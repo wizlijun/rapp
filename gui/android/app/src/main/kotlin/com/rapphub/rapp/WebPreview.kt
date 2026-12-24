@@ -45,7 +45,7 @@ internal sealed interface Decision {
     /** Another file of the directory, for the app to open: its path from there, as in a URL. */
     data class Open(val rel: String) : Decision
 
-    /** An action the person asked the canvas page for (`rapp-do:open`, `rapp-do:place`), for the app, which reads [url]. */
+    /** An action the person asked the canvas page for (`rapp-do:open`, `place`, `hold`), for the app, which reads [url]. */
     data class Act(val url: String) : Decision
 }
 
@@ -58,13 +58,14 @@ internal const val CANVAS_DIR = "/android_asset/flutter_assets/assets/pages/canv
 internal const val CANVAS_URL = "file://" + CANVAS_DIR + "index.html"
 
 /**
- * `open` or `place` when [url] is `rapp-do:open…` or `rapp-do:place…` (up to the `?`); null for anything else. Only the
- * word: Uri.getQueryParameter throws on such an opaque address, and Dart reads the rest (CanvasDo.parse).
+ * `open`, `place` or `hold` when [url] is `rapp-do:open…`, `rapp-do:place…` or `rapp-do:hold…` (up to the `?`); null for
+ * anything else (`holdx`, `Hold`). Only the word: Uri.getQueryParameter throws on such an opaque address, and Dart reads the
+ * rest (CanvasDo.parse).
  */
 internal fun canvasAction(url: String): String? {
     if (!url.startsWith("rapp-do:")) return null
     val word = url.removePrefix("rapp-do:").substringBefore('?')
-    return word.takeIf { it == "open" || it == "place" }
+    return word.takeIf { it == "open" || it == "place" || it == "hold" }
 }
 
 /** What the canvas page may load: its own files, by a path with no way out of its directory. Never the network. */
@@ -80,9 +81,13 @@ private val pictures = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "svg")
 
 /**
  * What becomes of a navigation of a page of [kind] in [dir] to [url] ([scheme], decoded [path]). [gesture]: the person tapped
- * (hasGesture). The table of the built-in browser spec §4.4.
+ * (hasGesture). [holding]: a press is going on in the canvas page that a `hold` may come from (CanvasPress.holding; only the
+ * canvas reads it). The table of the built-in browser spec §4.4.
  */
-internal fun decide(kind: PageKind, url: String, scheme: String?, path: String?, mainFrame: Boolean, gesture: Boolean, dir: File): Decision {
+internal fun decide(
+    kind: PageKind, url: String, scheme: String?, path: String?, mainFrame: Boolean, gesture: Boolean, dir: File,
+    holding: Boolean = false,
+): Decision {
     val web = scheme == "https" || scheme == "http"
     return when (kind) {
         PageKind.COPY -> when {
@@ -99,11 +104,12 @@ internal fun decide(kind: PageKind, url: String, scheme: String?, path: String?,
             // rapp-do: among them: the page asks the app for nothing; the bar over it is the app's (reader-toolbar spec §4.3).
             else -> Decision.Cancel
         }
-        // The page itself; `open` and `place` only right after a tap or a drag (project canvas spec §10). Not even the web: the
-        // page has no link out.
+        // The page itself; `open` and `place` only right after a tap or a drag (project canvas spec §10); `hold` only while a
+        // press is going on (round-table spec §13). Not even the web: the page has no link out.
         PageKind.CANVAS -> when {
             !mainFrame -> Decision.Cancel
             scheme == "file" && path == CANVAS_DIR + "index.html" -> Decision.Allow
+            scheme == "rapp-do" && canvasAction(url) == "hold" -> if (holding) Decision.Act(url) else Decision.Cancel
             scheme == "rapp-do" && gesture && canvasAction(url) != null -> Decision.Act(url)
             else -> Decision.Cancel
         }

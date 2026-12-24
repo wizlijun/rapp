@@ -24,12 +24,15 @@ pub enum Seat {
 #[derive(Debug, PartialEq, Clone)]
 pub enum What {
     Ls,
-    Log { device: Option<String>, all: bool, limit: Option<u32> },
+    /// `pair`: with `all`, only what these two Hosts said to each other.
+    Log { device: Option<String>, all: bool, limit: Option<u32>, pair: Option<(String, String)> },
     Seen { device: String },
     Seat(Seat),
     /// `on`: none is whoever takes up what is said to everyone.
     Say { on: Option<String>, queue: bool, text: String },
     Stop { on: String },
+    /// A suggestion in the group chat (a Host only).
+    Note { text: String },
 }
 
 fn one(rest: &[String], missing: &str) -> Result<String, String> {
@@ -65,25 +68,58 @@ fn parse_say(args: &[String]) -> Result<(What, bool), String> {
     }
 }
 
+/// `rapp chat note [--json] [--] <一句话>`: as `say`, the words one.
+fn parse_note(args: &[String]) -> Result<(What, bool), String> {
+    let (mut json, mut words) = (false, vec![]);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--" => {
+                words.extend(it.by_ref().cloned());
+                break;
+            }
+            "--json" => json = true,
+            o if o.starts_with("--") => return Err(format!("不认识的选项：{o}")),
+            w => words.push(w.to_string()),
+        }
+    }
+    match &words[..] {
+        [] => Err("要写一句话".into()),
+        [t] => Ok((What::Note { text: t.clone() }, json)),
+        _ => Err("只能写一句话；有空格就加引号".into()),
+    }
+}
+
 /// `rest` is what comes after `chat`; the bool is `--json`.
 pub fn parse(rest: &[String]) -> Result<(What, bool), String> {
     if rest.first().is_some_and(|v| v == "say") {
         return parse_say(&rest[1..]);
     }
+    if rest.first().is_some_and(|v| v == "note") {
+        return parse_note(&rest[1..]);
+    }
     let json = rest.iter().any(|a| a == "--json");
     let rest: Vec<String> = rest.iter().filter(|a| *a != "--json").cloned().collect();
-    let Some((verb, rest)) = rest.split_first() else { return Err("要写 ls、log、seen、seat、say 或 stop".into()) };
+    let Some((verb, rest)) = rest.split_first() else { return Err("要写 ls、log、seen、seat、say、stop 或 note".into()) };
     let what = match verb.as_str() {
         "ls" => match rest {
             [] => What::Ls,
             [x, ..] => return Err(format!("多写了：{x}")),
         },
         "log" => {
-            let (mut device, mut all, mut limit) = (None, false, None);
+            let (mut device, mut all, mut limit, mut pair) = (None, false, None, None);
             let mut it = rest.iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
                     "--all" => all = true,
+                    "--pair" => {
+                        let mut two = || it.next().filter(|v| !v.starts_with("--")).cloned();
+                        let (Some(a), Some(b)) = (two(), two()) else { return Err("--pair 后面要写两台设备".into()) };
+                        if a == b {
+                            return Err("--pair 要写两台不同的设备".into());
+                        }
+                        pair = Some((a, b));
+                    }
                     "--limit" => {
                         let n = it.next().and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=LIMIT_MAX).contains(n));
                         limit = Some(n.ok_or_else(|| format!("--limit 要在 1 到 {LIMIT_MAX} 之间"))?);
@@ -97,9 +133,12 @@ pub fn parse(rest: &[String]) -> Result<(What, bool), String> {
                 return Err("--all 不用写设备".into());
             }
             if !all && device.is_none() {
-                return Err("要写设备".into());
+                return Err(if pair.is_some() { "--pair 要和 --all 一起写".into() } else { "要写设备".into() });
             }
-            What::Log { device, all, limit }
+            if pair.is_some() && !all {
+                return Err("--pair 要和 --all 一起写".into());
+            }
+            What::Log { device, all, limit, pair }
         }
         "seen" => What::Seen { device: one(rest, "要写设备")? },
         "stop" => match rest {
@@ -217,6 +256,77 @@ pub fn log_lines(r: &Value) -> Vec<String> {
     out
 }
 
+/// Who said a turn's line in the group chat, and to whom: `你 → 小布`, `小布 对 小红B`.
+fn said_to(row: &Value) -> String {
+    let to = text(&row["name"]);
+    let w = &row["who"];
+    match w["kind"].as_str() {
+        Some("term") if row["from_host"].is_object() => format!("{} 对 {to}", text(&row["from_host"]["name"])),
+        Some("own") => format!("{to}（它自己接着做）"),
+        _ => format!("{} → {to}", who_word(w)),
+    }
+}
+
+/// The lines of `rapp chat log --all` for `r` (a `chat_log {all}` answer): who is on duty and who takes up a line, then
+/// the lines by time (the answer to the owner's marked 负责), the suggestions, and what waits for the owner at the end.
+pub fn all_lines(r: &Value) -> Vec<String> {
+    let hosts = r["hosts"].as_array().cloned().unwrap_or_default();
+    let mut out = vec![];
+    match r["pair"].as_array() {
+        Some(p) => {
+            let name = |id: &Value| hosts.iter().find(|h| &h["device"] == id).map(|h| text(&h["name"])).unwrap_or_else(|| text(id));
+            out.push(format!("只看 {} 和 {} 之间说的", name(&p[0]), name(&p[1])));
+        }
+        None => {
+            let lead = r["lead_name"].as_str().map(|l| format!(" · 不点名就给 {}", plain(l))).unwrap_or_default();
+            out.push(format!("{} 位在岗{lead}", hosts.len()));
+        }
+    }
+    for o in r["offline"].as_array().into_iter().flatten() {
+        out.push(format!("看不到 {}：{} 连不上", text(&o["name"]), text(&o["device_name"])));
+    }
+    match r["notes"].as_str() {
+        Some("no_center") => out.push("（没有中心服务：没有建议）".into()),
+        Some("error") => out.push("（中心服务没有回话：这次没有建议）".into()),
+        _ => {}
+    }
+    if r["more"] == true {
+        out.push("…（更早的用 --limit 看）".into());
+    }
+    for row in r["rows"].as_array().into_iter().flatten() {
+        if row["kind"] == "note" {
+            out.push(format!("{} 建议 · {}：{}", clock(&row["at"]), text(&row["name"]), plain(&row["text"].as_str().unwrap_or("").replace('\n', " "))));
+            continue;
+        }
+        let said = row["text"].as_str().map(|t| plain(&t.replace('\n', " "))).unwrap_or_default();
+        out.push(format!("{} {}：{}", clock(&row["at"]), said_to(row), said).trim_end().to_string());
+        if let Some(a) = row["answer"].as_object() {
+            let body: Vec<String> = a.get("text").and_then(Value::as_str).unwrap_or("").lines().map(plain).collect();
+            let shown = body.iter().take(3).cloned().collect::<Vec<_>>().join("\n      ");
+            let more = if body.len() > 3 || a.get("cut") == Some(&json!(true)) { " …" } else { "" };
+            let owner = matches!(row["who"]["kind"].as_str(), Some("me" | "keys"));
+            out.push(format!("{} {}{}：{}{}", clock(&a["at"].clone()), text(&row["name"]), if owner { "（负责）" } else { "" }, shown, more));
+        }
+    }
+    for h in hosts.iter().filter(|h| h["ask"].is_object()) {
+        out.push(format!("{} 等你：{}", text(&h["name"]), text(&h["ask"]["msg"])));
+    }
+    out
+}
+
+/// The code and the line for a `chat_note` that was not put in.
+pub fn note_failure(code: &str) -> (&'static str, String) {
+    match code {
+        "not host" => ("not_host", "只有 Host 终端里能放建议".into()),
+        "no_center" => ("no_center", "没有中心服务，放不了建议；大群照样能看能说".into()),
+        "empty" => ("usage", "要写一句话".into()),
+        "too long" => ("usage", "太长了：一条建议最多 2000 字节".into()),
+        "busy" => ("busy", "认不出是哪个终端在调；过一会再试".into()),
+        "no id" => ("failed", "这台设备还没有编号，放不了建议".into()),
+        c => failure(c),
+    }
+}
+
 fn seat_line(r: &Value) -> String {
     let mut out = vec![];
     for (n, s) in r["seats"].as_array().into_iter().flatten().enumerate() {
@@ -315,6 +425,20 @@ async fn say(on: Option<String>, queue: bool, text_: String, json_out: bool) -> 
     std::process::exit(exit)
 }
 
+async fn note(text_: String, json_out: bool) -> ! {
+    let out = Out { json: json_out };
+    let caller = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty());
+    let r = match ipc::call(json!({"cmd": "chat_note", "caller": caller, "text": text_}), CALL).await {
+        Ok(r) => r,
+        Err(Gone) => out.fail("not_running", NOT_RUNNING, None),
+    };
+    if r["ok"] == true {
+        out.ok(r.clone(), "放进大群了，标着「建议」；不会送进谁的终端");
+    }
+    let (code, line) = note_failure(r["error"].as_str().unwrap_or_default());
+    out.fail(code, &line, None)
+}
+
 async fn stop(on: String, json_out: bool) -> ! {
     let out = Out { json: json_out };
     let caller = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty());
@@ -340,11 +464,12 @@ pub async fn run(what: What, json_out: bool) -> ! {
     match what {
         What::Say { on, queue, text } => say(on, queue, text, json_out).await,
         What::Stop { on } => stop(on, json_out).await,
+        What::Note { text } => note(text, json_out).await,
         _ => {}
     }
     let cmd = match &what {
         What::Ls => json!({"cmd": "chat_ls"}),
-        What::Log { all: true, .. } => out.fail("usage", "还没做：rapp chat log --all（大群在第 6 片）", None),
+        What::Log { all: true, limit, pair, .. } => json!({"cmd": "chat_log", "all": true, "limit": limit, "pair": pair.as_ref().map(|(a, b)| vec![a, b])}),
         What::Log { device, limit, .. } => json!({"cmd": "chat_log", "device": device, "limit": limit}),
         What::Seen { device } => json!({"cmd": "chat_seen", "device": device}),
         What::Seat(s) => match s {
@@ -354,7 +479,7 @@ pub async fn run(what: What, json_out: bool) -> ! {
             Seat::Honor(d) => json!({"cmd": "chat_seat", "op": "honor", "device": d}),
             Seat::Lead(d) => json!({"cmd": "chat_seat", "op": "lead", "device": d}),
         },
-        What::Say { .. } | What::Stop { .. } => unreachable!(),
+        What::Say { .. } | What::Stop { .. } | What::Note { .. } => unreachable!(),
     };
     let r = match ipc::call(cmd, CALL).await {
         Ok(r) => r,
@@ -377,10 +502,11 @@ pub async fn run(what: What, json_out: bool) -> ! {
                 hosts.iter().map(ls_line).collect::<Vec<_>>().join("\n")
             }
         }
+        What::Log { all: true, .. } => all_lines(&r).join("\n"),
         What::Log { .. } => log_lines(&r).join("\n"),
         What::Seen { .. } => "标成看过了".to_string(),
         What::Seat(_) => seat_line(&r),
-        What::Say { .. } | What::Stop { .. } => unreachable!(),
+        What::Say { .. } | What::Stop { .. } | What::Note { .. } => unreachable!(),
     };
     out.ok(v, &line)
 }
@@ -397,9 +523,10 @@ mod tests {
     fn chat_parses() {
         assert_eq!(p("ls").unwrap(), (What::Ls, false));
         assert_eq!(p("ls --json").unwrap(), (What::Ls, true));
-        assert_eq!(p("log mini").unwrap().0, What::Log { device: Some("mini".into()), all: false, limit: None });
-        assert_eq!(p("log mini --limit 50").unwrap().0, What::Log { device: Some("mini".into()), all: false, limit: Some(50) });
-        assert_eq!(p("log --all").unwrap().0, What::Log { device: None, all: true, limit: None });
+        assert_eq!(p("log mini").unwrap().0, What::Log { device: Some("mini".into()), all: false, limit: None, pair: None });
+        assert_eq!(p("log mini --limit 50").unwrap().0, What::Log { device: Some("mini".into()), all: false, limit: Some(50), pair: None });
+        assert_eq!(p("log --all").unwrap().0, What::Log { device: None, all: true, limit: None, pair: None });
+        assert_eq!(p("log --all --pair m4 mini").unwrap().0, What::Log { device: None, all: true, limit: None, pair: Some(("m4".into(), "mini".into())) });
         assert_eq!(p("seat set a b c").unwrap().0, What::Seat(Seat::Set(vec!["a".into(), "b".into(), "c".into()])));
         assert_eq!(p("seat").unwrap().0, What::Seat(Seat::Ls));
         assert_eq!(p("seat honor mini").unwrap().0, What::Seat(Seat::Honor("mini".into())));
@@ -416,7 +543,11 @@ mod tests {
             ("seat x", "不认识的命令：chat seat x"),
             ("x", "不认识的命令：chat x"),
             ("ls a", "多写了：a"),
-            ("", "要写 ls、log、seen、seat、say 或 stop"),
+            ("", "要写 ls、log、seen、seat、say、stop 或 note"),
+            ("log --pair a b", "--pair 要和 --all 一起写"),
+            ("log mini --pair a b", "--pair 要和 --all 一起写"),
+            ("log --all --pair a", "--pair 后面要写两台设备"),
+            ("log --all --pair a a", "--pair 要写两台不同的设备"),
             ("stop", "要写 --on 设备"),
             ("stop --on", "--on 后面要写设备"),
         ] {
@@ -482,5 +613,43 @@ mod tests {
         assert_eq!(l[2], "—— 新对话 ——");
         assert!(l[3].ends_with("来自 小布：看日志"), "{l:?}");
         assert_eq!(l[4], "      （中间停下来问过 1 次）");
+    }
+
+    #[test]
+    fn chat_note_parses() {
+        assert_eq!(p("note 登录那件事也写上").unwrap(), (What::Note { text: "登录那件事也写上".into() }, false));
+        assert_eq!(p("note --json -- --x").unwrap(), (What::Note { text: "--x".into() }, true));
+        assert_eq!(p("note").unwrap_err(), "要写一句话");
+        assert_eq!(p("note a b").unwrap_err(), "只能写一句话；有空格就加引号");
+        assert_eq!(p("note --on m4 x").unwrap_err(), "不认识的选项：--on");
+        assert_eq!(note_failure("not host").0, "not_host");
+        assert_eq!(note_failure("no_center").0, "no_center");
+        assert_eq!(note_failure("too long").0, "usage");
+    }
+
+    #[test]
+    fn all_lines_mark_who_said_it_to_whom() {
+        let r = json!({"all": true, "lead_name": "小布", "notes": "ok", "offline": [{"name": "老布", "device_name": "air"}],
+            "hosts": [{"device": "m4", "name": "小布"}, {"device": "mini", "name": "小红B"}, {"device": "mac2", "name": "森·太一", "ask": {"msg": "发 0.15.240？"}}],
+            "rows": [
+                {"kind": "turn", "at": 0, "device": "m4", "name": "小布", "who": {"kind": "me"}, "text": "周报什么时候好？", "answer": {"at": 0, "text": "我去问小红B。"}},
+                {"kind": "turn", "at": 0, "device": "mini", "name": "小红B", "who": {"kind": "term", "label": "m4 小布"}, "from_host": {"device": "m4", "name": "小布"}, "text": "东家问周报", "answer": {"at": 0, "text": "四点前给。"}},
+                {"kind": "note", "at": 0, "device": "air", "name": "老布", "text": "登录那件事也写上"},
+                {"kind": "turn", "at": 0, "device": "mac2", "name": "森·太一", "who": {"kind": "term", "label": "小弟"}, "text": "做完了"},
+            ]});
+        let l = all_lines(&r);
+        assert_eq!(l[0], "3 位在岗 · 不点名就给 小布");
+        assert_eq!(l[1], "看不到 老布：air 连不上");
+        assert!(l[2].ends_with("你 → 小布：周报什么时候好？"), "{l:?}");
+        assert!(l[3].ends_with("小布（负责）：我去问小红B。"), "{l:?}");
+        assert!(l[4].ends_with("小布 对 小红B：东家问周报"), "{l:?}");
+        assert!(l[5].ends_with("小红B：四点前给。") && !l[5].contains("负责"), "{l:?}");
+        assert!(l[6].ends_with("建议 · 老布：登录那件事也写上"), "{l:?}");
+        assert!(l[7].ends_with("来自 小弟 → 森·太一：做完了"), "{l:?}");
+        assert_eq!(l[8], "森·太一 等你：发 0.15.240？");
+        let pair = json!({"pair": ["m4", "mini"], "notes": "ok", "hosts": [{"device": "m4", "name": "小布"}, {"device": "mini", "name": "小红B"}], "rows": []});
+        assert_eq!(all_lines(&pair), ["只看 小布 和 小红B 之间说的"]);
+        let none = json!({"notes": "no_center", "hosts": [], "rows": []});
+        assert_eq!(all_lines(&none), ["0 位在岗", "（没有中心服务：没有建议）"]);
     }
 }

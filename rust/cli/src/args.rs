@@ -67,6 +67,10 @@ rapp tokens tasks [设备] [--today|--week|--days N] [--json]   每个任务的�
 rapp tokens daily [设备] [--days N] [--json]      每天的汇总
 rapp tokens pick [--json]                          推荐一个还有余量的订阅和设备
 rapp tokens budget [--maze] [--json]               日预算（上周 7 天日均）；--maze 打印迷宫这一份；一份从中午 12 点算起
+rapp metric put [--who me|设备] --name 名字 --abbr 两个字符 --value 0-100 [--level ok|warn|danger] [--note 一句话] [--ttl 秒] [--json]   推一条指标，显示在头像上方（不写 --who 是东家的；--ttl 不写是 6 小时后算旧）
+rapp metric ls [--who me|设备] [--json]           看指标：东家推进来的，和每台设备 Host 的余力（LD）、额度（TK）；旧了的标出来
+rapp metric rm [--who me|设备] <名字> [--json]     删一条推进来的指标
+rapp metric pick [--who me|设备] <名字> [<名字>] [--json]   挑头像上方显示哪一两条（没挑过：Host 是 load、quota，东家是最先推进来的两条）
 rapp statusline [--agy]                            Claude / agy 的状态栏中转（接入额度时自动写进它们的设置）
 rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json] [--strict]   把一句话告诉中心服务
                                      （sink 为 true 是已进发送队列；带 --strict 时没进队列退出码是 3）
@@ -133,10 +137,12 @@ rapp host cron runs [<id>] [--limit N] [--json] | status   运行记录；调度
 （Host 目录：--dir，没写就看环境变量 RAPP_HOST_DIR，再没有就是当前目录）
 rapp chat ls [--json]                          所有在岗的 Host：座位、状态、最近一句、没看过几句
 rapp chat log <设备> [--limit N] [--json]       一位 Host 的聊天记录，一问一答
+rapp chat log --all [--pair <设备> <设备>] [--limit N] [--json]   大群：所有在岗 Host 的话按时间合在一起，加建议；--pair 只看这两位之间说的
 rapp chat seen <设备>                          标成看过
 rapp chat seat [ls]|set <设备>…|rm <设备>|honor <设备>|lead <设备>   看座位、由近到远摆座位、撤座位、定上位、定接话的人
 rapp chat say [--on 设备] [--queue] [--json] [--] <一句话>   说一句；它在干活时这一步做完就读到，--queue 是这一轮做完再读（工具支持才行）；不写 --on 就给接话的人
 rapp chat stop --on <设备> [--json]             让它停下手上这一轮（只在它干活时）
+rapp chat note [--json] [--] <一句话>           往大群里放一条建议（只在 Host 终端里能用；不送进谁的终端）
 rapp who ls [--device 设备] [--json]          当前整张目录
 rapp who show <id> [--json]                    一条的全部字段和状态
 rapp who log [<id>] [--since 日期] [--json]    改动历史，新的在前
@@ -198,6 +204,8 @@ pub enum Cmd {
     Components { what: crate::components::What, device: Option<String>, json: bool },
     /// `rapp tokens …` (AI usage spec §14).
     Tokens { what: crate::tokens::What, json: bool },
+    /// `rapp metric …` (roundtable spec §10, §11).
+    Metric { what: crate::metric::What, json: bool },
     /// `rapp statusline [--agy]`: the status-bar relay.
     Statusline { agy: bool },
     /// `rapp emit <level> <text> [--key k] [--json] [--strict]`: the program tells the center service.
@@ -224,7 +232,7 @@ pub enum Cmd {
     Lock { what: crate::lock::What, json: bool },
     /// `rapp wipe [--yes] [--json]`: forget everything this device keeps, as a new device.
     Wipe { yes: bool, json: bool },
-    /// `rapp chat ls|log|seen|seat` (round-table spec 2026-12-22 §11).
+    /// `rapp chat ls|log|seen|seat|say|stop|note` (round-table spec 2026-12-22 §11).
     Chat { what: crate::chat::What, json: bool },
     /// `rapp host …` (host-cli spec §6).
     Host { what: crate::host::What, opts: crate::host::Opts },
@@ -320,6 +328,11 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "load" => load(rest),
         "components" => crate::components::parse(rest).map(|(what, device, json)| Cmd::Components { what, device, json }),
         "tokens" => crate::tokens::parse(rest).map(|(what, json)| Cmd::Tokens { what, json }),
+        "metric" => match rest.split_first() {
+            None => Err("要写 put、ls、rm 或 pick".into()),
+            Some((c, rest)) if crate::metric::VERBS.contains(&c.as_str()) => crate::metric::parse(c, rest).map(|(what, json)| Cmd::Metric { what, json }),
+            Some((c, _)) => Err(format!("不认识的命令：metric {c}")),
+        },
         "statusline" => match rest {
             [] => Ok(Cmd::Statusline { agy: false }),
             [a] if a == "--agy" => Ok(Cmd::Statusline { agy: true }),

@@ -504,6 +504,23 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
   });
+  testWidgets('设置 picks what 说 does while a Host works: 现在说 by default, 排到后面 kept', (tester) async {
+    await boot(tester, rows: [term('y', 'blocked')]);
+    await resize(tester, phoneSize);
+    nav.open(PhoneView.settings);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(s.prefs.chatQueueBusy, isFalse);
+    await tester.scrollUntilVisible(find.byKey(const Key('chat-busy-queue')), 200, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.byKey(const Key('chat-busy-queue')));
+    await tester.pump();
+    expect(s.prefs.chatQueueBusy, isTrue);
+    await tester.tap(find.byKey(const Key('chat-busy-say')));
+    await tester.pump();
+    expect(s.prefs.chatQueueBusy, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   group('manual form switch buttons', () {
     const wide = Size(844, 390);
     final padBtn = find.byKey(const Key('pad-form-button'));

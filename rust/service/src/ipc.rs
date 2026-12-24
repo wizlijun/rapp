@@ -251,6 +251,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         crate::ai_usage::serve::ipc(state, &cmd).await
                     }
                     "tokens_all" => tokens_all(state, &cmd).await,
+                    // `rapp metric` (roundtable spec §10).
+                    c if c.starts_with("metric_") => crate::metric::ipc(state, &cmd).await,
                     "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
                     "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
@@ -271,8 +273,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         }
                         reply
                     }
-                    // `rapp chat say` / `stop`: as `host_send` and `term_send` (they go by them).
-                    "chat_say" | "chat_stop" => {
+                    // `rapp chat say` / `stop`: as `host_send` and `term_send` (they go by them); `note` by who calls, as they.
+                    "chat_say" | "chat_stop" | "chat_note" => {
                         let (cmd, peer_pid) = crate::origin::by_process(state, &mut origin, &cmd, peer_pid).await;
                         let mut gone = false;
                         let left = async {
@@ -280,7 +282,16 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                             gone = true;
                         };
                         let reply = match cmd["cmd"].as_str() {
-                            Some("chat_say") => crate::chat::say(state, &cmd, peer_pid, card.as_ref(), left).await,
+                            Some("chat_note") => {
+                                drop(left);
+                                // By the process, never by the terminal it names; none: the system does not say.
+                                let by = match origin.pid().await {
+                                    Some(_) => Some(origin.term(state).await.map(|(term, _)| term)),
+                                    None => None,
+                                };
+                                crate::chat::notes::ipc(state, &cmd, by, card.as_ref()).await
+                            }
+                            Some("chat_say") => crate::chat::say(state, &cmd, peer_pid, card.as_ref(), None, left).await,
                             _ => crate::chat::stop(state, &cmd, peer_pid, left).await,
                         };
                         if gone {
@@ -930,7 +941,7 @@ async fn at_device_for(
 }
 
 /// `rapp tokens`: every device's AI usage snapshot (or why there is none), this one first. `devices` narrows it.
-async fn tokens_all(state: &Arc<State>, cmd: &Value) -> Value {
+pub(crate) async fn tokens_all(state: &Arc<State>, cmd: &Value) -> Value {
     let wanted: Option<Vec<String>> = cmd["devices"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_lowercase).collect());
     let keep = |id: &str, name: &str| wanted.as_ref().is_none_or(|w| w.iter().any(|x| *x == id.to_lowercase() || *x == name.to_lowercase()));
     let refresh = cmd["refresh"] == true;
@@ -983,7 +994,7 @@ async fn tokens_all(state: &Arc<State>, cmd: &Value) -> Value {
     ok(json!({"devices": devices}))
 }
 
-async fn load_all(state: &Arc<State>, cmd: &Value) -> Value {
+pub(crate) async fn load_all(state: &Arc<State>, cmd: &Value) -> Value {
     let wanted: Option<Vec<String>> = cmd["devices"]
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).map(str::to_lowercase).collect());

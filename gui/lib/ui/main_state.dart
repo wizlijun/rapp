@@ -147,7 +147,8 @@ import 'workspace_store.dart';
 
 export 'lifecycle.dart' show hubWord, hubWords;
 
-enum PanelTab { sessions, devices, projects, resources }
+/// The side panel's tabs. [roundtable] is no tab of its own: its chip opens the round table over the window.
+enum PanelTab { sessions, devices, projects, resources, roundtable }
 
 /// The two top-bar corners; at most one is open.
 /// The top bar's popovers: the stream menu, 需要你, 本机, 远程, and the session list.
@@ -2563,6 +2564,12 @@ class MainState extends ChangeNotifier {
   /// 「记下提醒和我的处理」: saved.
   void setNeedsLog(bool v) {
     prefs.needsLog = v;
+    _save();
+  }
+
+  /// 干活时发的话 (round-table spec §12): true, 「说」 to a working Host goes behind its turn. Saved.
+  void setChatQueueBusy(bool v) {
+    prefs.chatQueueBusy = v;
     _save();
   }
 

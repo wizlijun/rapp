@@ -75,7 +75,8 @@ class _AssistantPageState extends State<AssistantPage> {
     final style = Theme.of(context).textTheme.bodyMedium!;
     return PhonePage(
       title: context.phoneWords.sheetAssistant,
-      onBack: widget.nav.home,
+      // Opened from the 聊天 list: back there.
+      onBack: widget.nav.back,
       trailing: _copied
           ? Padding(
               padding: const EdgeInsets.only(right: 16),

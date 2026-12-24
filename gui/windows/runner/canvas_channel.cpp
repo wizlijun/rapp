@@ -236,6 +236,8 @@ struct CanvasChannel::Page {
   bool has_bg = false;
 
   rapp::canvas::Taps taps;
+  // The window kCanvasHoldTimerId runs on while a hold is open; else null.
+  HWND hold_hwnd = nullptr;
 };
 
 CanvasChannel::CanvasChannel(flutter::BinaryMessenger* messenger,
@@ -345,6 +347,16 @@ LRESULT CALLBACK CanvasChannel::HostWndProc(HWND hwnd, UINT msg, WPARAM wparam,
         }
       }
       break;
+    case WM_TIMER:
+      if (wparam == kCanvasHoldTimerId) {
+        if (page != nullptr && page->owner != nullptr) {
+          page->owner->PollHold(page, hwnd);
+        } else {
+          ::KillTimer(hwnd, kCanvasHoldTimerId);
+        }
+        return 0;
+      }
+      break;
     case WM_ERASEBKGND:
       if (page != nullptr && page->has_bg) {
         RECT rc = {};
@@ -374,6 +386,16 @@ LRESULT CALLBACK CanvasChannel::DetachedWndProc(HWND hwnd, UINT msg,
         if (child_msg == WM_LBUTTONDOWN || child_msg == WM_POINTERDOWN) {
           page->taps.down(NowMs());
         }
+      }
+      break;
+    case WM_TIMER:
+      if (wparam == kCanvasHoldTimerId) {
+        if (page != nullptr && page->owner != nullptr) {
+          page->owner->PollHold(page, hwnd);
+        } else {
+          ::KillTimer(hwnd, kCanvasHoldTimerId);
+        }
+        return 0;
       }
       break;
     case WM_SIZE:
@@ -714,15 +736,21 @@ void CanvasChannel::StartWebView(const std::shared_ptr<Page>& page) {
                                         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN &&
                                     SUCCEEDED(args->get_VirtualKey(&vk)) &&
                                     (vk == VK_RETURN || vk == VK_SPACE)) {
-                                  p3->taps.up(NowMs());
+                                  p3->taps.key(NowMs());
                                 }
                                 return S_OK;
                               })
                               .Get(),
                           &accel_tok);
 
-                      // Restrict main-frame navigations to kPage and
-                      // user-initiated rapp-do:open / rapp-do:place (DD5, Task 6).
+                      // Restrict main-frame navigations to kPage,
+                      // user-initiated rapp-do:open / rapp-do:place (DD5, Task 6)
+                      // and rapp-do:hold while the left button is down on the
+                      // page (round-table spec §13). A touch (WM_POINTERDOWN)
+                      // never reads as the button down, so it is over before the
+                      // page asks: on Windows a hold comes from the mouse only,
+                      // and a touch gets the tap (open). Narrator activates by
+                      // an accessibility action, no press: no hold either.
                       // Note: WebView2 reports IsUserInitiated=TRUE even for
                       // script-triggered navigations from ExecuteScript, so
                       // rely on real WM_PARENTNOTIFY / keyboard taps.
@@ -751,11 +779,16 @@ void CanvasChannel::StartWebView(const std::shared_ptr<Page>& page) {
                                 const bool lbutton_down =
                                     (::GetAsyncKeyState(VK_LBUTTON) & 0x8000) !=
                                     0;
-                                p3->taps.lift_if_released(lbutton_down, now);
+                                if (p3->taps.lift_if_released(lbutton_down,
+                                                              now)) {
+                                  // A hold's press ended before the timer saw it.
+                                  EndHold(p3.get());
+                                }
                                 const bool tapped = p3->taps.just_now(now);
+                                const bool holding = p3->taps.holding(now);
 
-                                switch (rapp::canvas::decide(uri, true,
-                                                             tapped)) {
+                                switch (rapp::canvas::decide(uri, true, tapped,
+                                                             holding)) {
                                   case rapp::canvas::Nav::allow:
                                     break;
                                   case rapp::canvas::Nav::cancel:
@@ -763,7 +796,15 @@ void CanvasChannel::StartWebView(const std::shared_ptr<Page>& page) {
                                     break;
                                   case rapp::canvas::Nav::act:
                                     args->put_Cancel(TRUE);
-                                    Tell(p3->id, "do", &uri);
+                                    if (rapp::canvas::action(uri) == "hold") {
+                                      p3->taps.took_hold();
+                                      Tell(p3->id, "do", &uri);
+                                      // After the hold is told: a timer that
+                                      // cannot start cancels it at once.
+                                      WatchHold(p3.get());
+                                    } else {
+                                      Tell(p3->id, "do", &uri);
+                                    }
                                     break;
                                 }
                                 return S_OK;
@@ -859,6 +900,7 @@ void CanvasChannel::StartWebView(const std::shared_ptr<Page>& page) {
                                 if (!*channel_alive || !args) return S_OK;
                                 auto p3 = weak_page.lock();
                                 if (!p3 || !p3->alive) return S_OK;
+                                CancelHold(p3.get());
                                 COREWEBVIEW2_PROCESS_FAILED_KIND kind =
                                     COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED;
                                 args->get_ProcessFailedKind(&kind);
@@ -954,6 +996,7 @@ void CanvasChannel::ApplyFrame(const std::shared_ptr<Page>& page) {
       page->controller->put_IsVisible(TRUE);
     }
   } else {
+    CancelHold(page.get());
     ::ShowWindow(page->host_hwnd, SW_HIDE);
     if (page->controller) {
       page->controller->put_IsVisible(FALSE);
@@ -1016,6 +1059,7 @@ void CanvasChannel::HandleScript(const std::shared_ptr<Page>& page,
 void CanvasChannel::HandleDetach(const std::shared_ptr<Page>& page,
                                  const std::string& title) {
   if (!page) return;
+  CancelHold(page.get());
   const std::wstring caption =
       title.empty() ? std::wstring(L"rApp") : Utf8ToWide(title);
   if (page->detached_hwnd != nullptr && ::IsWindow(page->detached_hwnd)) {
@@ -1072,6 +1116,7 @@ void CanvasChannel::HandleDetach(const std::shared_ptr<Page>& page,
 
 void CanvasChannel::HandleAttach(const std::shared_ptr<Page>& page) {
   if (!page || page->detached_hwnd == nullptr) return;
+  CancelHold(page.get());
   HWND win = page->detached_hwnd;
   page->detached_hwnd = nullptr;
 
@@ -1111,6 +1156,12 @@ void CanvasChannel::HandleClose(const std::string& id) {
 
 void CanvasChannel::DestroyPage(const std::shared_ptr<Page>& page) {
   if (!page) return;
+  // Dart closed it: nothing more is told, the timer only stops.
+  page->taps.cancel();
+  if (page->hold_hwnd != nullptr && ::IsWindow(page->hold_hwnd)) {
+    ::KillTimer(page->hold_hwnd, kCanvasHoldTimerId);
+  }
+  page->hold_hwnd = nullptr;
   page->alive = false;
   page->ready = false;
   if (page->controller) {
@@ -1151,6 +1202,82 @@ void CanvasChannel::Tell(const std::string& id, const std::string& what,
   }
   channel_->InvokeMethod(
       "event", std::make_unique<flutter::EncodableValue>(std::move(args)));
+}
+
+void CanvasChannel::TellUp(const std::string& id, bool cancelled, bool has_xy,
+                           double x, double y) {
+  if (!*alive_ || !channel_) return;
+  flutter::EncodableMap args;
+  args[flutter::EncodableValue("id")] = flutter::EncodableValue(id);
+  args[flutter::EncodableValue("what")] = flutter::EncodableValue("up");
+  if (cancelled) {
+    args[flutter::EncodableValue("cancel")] = flutter::EncodableValue(true);
+  } else if (has_xy) {
+    args[flutter::EncodableValue("x")] = flutter::EncodableValue(x);
+    args[flutter::EncodableValue("y")] = flutter::EncodableValue(y);
+  }
+  channel_->InvokeMethod(
+      "event", std::make_unique<flutter::EncodableValue>(std::move(args)));
+}
+
+void CanvasChannel::WatchHold(Page* page) {
+  if (page == nullptr) return;
+  HWND hwnd = page->detached_hwnd != nullptr ? page->detached_hwnd
+                                             : page->host_hwnd;
+  if (page->hold_hwnd != nullptr && page->hold_hwnd != hwnd &&
+      ::IsWindow(page->hold_hwnd)) {
+    ::KillTimer(page->hold_hwnd, kCanvasHoldTimerId);
+  }
+  page->hold_hwnd = nullptr;
+  if (hwnd == nullptr || !::IsWindow(hwnd) ||
+      ::SetTimer(hwnd, kCanvasHoldTimerId, 16, nullptr) == 0) {
+    // No way to see the release: the hold is cancelled at once.
+    CancelHold(page);
+    return;
+  }
+  page->hold_hwnd = hwnd;
+}
+
+void CanvasChannel::PollHold(Page* page, HWND hwnd) {
+  if (page == nullptr || !page->taps.hold_taken() || page->hold_hwnd != hwnd) {
+    ::KillTimer(hwnd, kCanvasHoldTimerId);
+    if (page != nullptr && page->hold_hwnd == hwnd) page->hold_hwnd = nullptr;
+    return;
+  }
+  const bool down = (::GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+  if (page->taps.lift_if_released(down, NowMs())) EndHold(page);
+}
+
+void CanvasChannel::EndHold(Page* page) {
+  if (page == nullptr) return;
+  HWND hwnd = page->hold_hwnd;
+  page->hold_hwnd = nullptr;
+  bool has_xy = false;
+  double x = 0, y = 0;
+  if (hwnd != nullptr && ::IsWindow(hwnd)) {
+    ::KillTimer(hwnd, kCanvasHoldTimerId);
+    // The web view fills this window's client area (put_Bounds from 0, 0):
+    // its client pixels are the web view's, physical; Flutter's logical
+    // pixels are those over the window's DPI scale.
+    POINT pt = {};
+    if (::GetCursorPos(&pt) && ::ScreenToClient(hwnd, &pt)) {
+      const UINT dpi = ::GetDpiForWindow(hwnd);
+      const double scale = dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0;
+      x = static_cast<double>(pt.x) / scale;
+      y = static_cast<double>(pt.y) / scale;
+      has_xy = true;
+    }
+  }
+  TellUp(page->id, false, has_xy, x, y);
+}
+
+void CanvasChannel::CancelHold(Page* page) {
+  if (page == nullptr) return;
+  if (page->hold_hwnd != nullptr && ::IsWindow(page->hold_hwnd)) {
+    ::KillTimer(page->hold_hwnd, kCanvasHoldTimerId);
+  }
+  page->hold_hwnd = nullptr;
+  if (page->taps.cancel()) TellUp(page->id, true, false, 0, 0);
 }
 
 }  // namespace rapp

@@ -3,7 +3,9 @@
 //! The IPC `chat_ls`, `chat_log`, `chat_seen`, `chat_seat` (S1); the command line and the app use the same.
 
 pub mod deliver;
+pub mod everyone;
 pub mod fetch;
+pub mod notes;
 pub mod seats;
 pub mod status;
 pub mod turns;
@@ -28,6 +30,7 @@ fn now() -> u64 {
 pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
     match cmd["cmd"].as_str() {
         Some("chat_ls") => ls(state).await,
+        Some("chat_log") if cmd["all"] == true => everyone::log(state, cmd).await,
         Some("chat_log") => log(state, cmd).await,
         Some("chat_seen") => seen(state, cmd).await,
         Some("chat_seat") => seat(state, cmd).await,
@@ -361,7 +364,15 @@ async fn host_row(state: &Arc<State>, dev: &Dev) -> Result<Value, Value> {
 /// for the owner takes nothing (`blocked`), and the answer has what it asks (`ask`), for the answer to go the way answers go.
 /// `queue` while it is at work needs a way of its program to put a line behind the turn (`plan::TOOLS`); none: `working`,
 /// nothing sent. Sent: `{"result": "sent", "when", "sent_at", …}`; `unsure`: it may have gone.
-pub async fn say(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: Option<&(String, String)>, left: impl std::future::Future<Output = ()>) -> Value {
+/// `owner`: it is the owner's, from that paired device (by name): no source (`chat::request` only).
+pub async fn say(
+    state: &Arc<State>,
+    cmd: &Value,
+    peer_pid: Option<u32>,
+    card: Option<&(String, String)>,
+    owner: Option<&str>,
+    left: impl std::future::Future<Output = ()>,
+) -> Value {
     let dev = match target(state, cmd["device"].as_str(), true).await {
         Ok(d) => d,
         Err(e) => return e,
@@ -390,7 +401,7 @@ pub async fn say(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: O
         send["device"] = json!(dev.id);
     }
     let sent_at = now();
-    let mut r = crate::host::send::ipc(state, &send, peer_pid, card, left).await;
+    let mut r = crate::host::send::ipc_from(state, &send, peer_pid, card, owner, left).await;
     if r["ok"] == true {
         r["result"] = json!("sent");
         r["when"] = json!(deliver::when(&r));
@@ -443,6 +454,60 @@ fn no_queue() -> Value {
     let mut v = err("working");
     v["no_queue"] = json!(true);
     v
+}
+
+/// `chat` from another device (a phone or tablet, by the hub): the IPC's commands, a paired key-trusted device only. What it
+/// says is the owner's, so it goes to this device's Host only (`elsewhere` otherwise): the phone asks that device itself.
+/// Every answer names its `act`.
+pub async fn request(state: &Arc<State>, mut s: rapp_conn::Pipe, peer: &crate::state::Peer, op: rapp_net::msg::Op) -> anyhow::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let rapp_net::msg::Op::Chat { act, args } = op else { return Ok(()) };
+    let mut r = match crate::diag::admitted(peer) {
+        Ok(()) => answer(state, &act, &args, peer.name.as_deref().unwrap_or("?")).await,
+        Err(d) => {
+            state.log.event(rapp_net::log::Lvl::Warn, "chat_refused", crate::sharing::By::Remote(peer).fields(json!({"act": act, "reason": d})));
+            err(d)
+        }
+    };
+    r["act"] = json!(act);
+    rapp_net::line::write_json(&mut s, &r).await?;
+    s.shutdown().await?;
+    Ok(())
+}
+
+/// The answer to another device's `chat` `act` with `args`; `by`: that device's name.
+async fn answer(state: &Arc<State>, act: &str, args: &Value, by: &str) -> Value {
+    let mut cmd = match args {
+        Value::Object(_) => args.clone(),
+        Value::Null => json!({}),
+        _ => return err("usage"),
+    };
+    cmd["cmd"] = json!(format!("chat_{act}"));
+    // Never a terminal's name: only the IPC's caller has one.
+    if let Some(o) = cmd.as_object_mut() {
+        o.remove("caller");
+    }
+    match act {
+        "ls" | "log" | "seen" | "seat" => ipc(state, &cmd).await,
+        "say" | "stop" => {
+            let here = match cmd["device"].as_str() {
+                None => None,
+                Some(w) => fetch::device(state, w),
+            };
+            match here {
+                Some(d) if d.local => {}
+                Some(_) => return err("elsewhere"),
+                None => return err(if cmd["device"].is_null() { "usage" } else { "unknown device" }),
+            }
+            let stay = std::future::pending::<()>();
+            if act == "say" {
+                say(state, &cmd, None, None, Some(by), stay).await
+            } else {
+                stop(state, &cmd, None, stay).await
+            }
+        }
+        _ => err("unknown cmd"),
+    }
 }
 
 /// `v` with the device it is about.

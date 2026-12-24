@@ -19,6 +19,38 @@ export interface Live {
   device?: string
 }
 
+/** A bar over a seat's avatar (roundtable spec §10): how much is left, 0–100; null when nothing feeds it yet. The level is the
+ *  source's, never worked out here. */
+export interface SeatBar {
+  abbr: string
+  value: number | null
+  level: 'ok' | 'warn' | 'danger'
+  /** The number is old: the bar is grey and words says how old. */
+  stale?: boolean
+  words?: string
+}
+
+/** A seat at the round table (roundtable spec §5; rt-s4 contract §3): what the app puts on the node; the page only draws it. */
+export interface Seat {
+  kind: 'host' | 'me' | 'summary'
+  status?: 'needs_you' | 'news' | 'working' | 'idle' | 'offline'
+  initial?: string
+  name?: string
+  line?: string
+  strong?: boolean
+  note?: string
+  marks?: string[]
+  bars?: SeatBar[]
+  dim?: boolean
+  /** The device's display name, under the seat's name. */
+  device?: string
+  /** The summary's words and whether it can be tapped. */
+  text?: string
+  enabled?: boolean
+  /** The summary: how many rings of seats are round the table (its size). */
+  rings?: 1 | 2
+}
+
 export interface NodeExt {
   v: 1
   role: string
@@ -32,6 +64,7 @@ export interface NodeExt {
   style?: { tone?: Tone; personal?: boolean; fresh?: boolean }
   ref?: { session?: string; url?: string; file?: string; commit?: string }
   live?: Live
+  seat?: Seat
   [k: string]: unknown
 }
 

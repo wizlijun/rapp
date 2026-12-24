@@ -8,7 +8,7 @@ use std::path::Path;
 use rapp_canvas::bundle::Bundle;
 use rapp_canvas::fs::{inside, load, read_text, FILE_MAX};
 use rapp_canvas::schema::check_canvas;
-use rapp_canvas::template::{resolve, Axis};
+use rapp_canvas::template::resolve;
 use rapp_canvas::{frame_of, Canvas, Frame, Source};
 use rapp_ctx::table::{class_of, parse, Bad, Table};
 use serde_json::{json, Value};
@@ -107,7 +107,7 @@ fn frame_findings(place: &Place, bundle: &Bundle, table: Option<&Table>, skills:
             match resolve(&f.template, &bundle.templates, &bundle.unreadable, &f.params) {
                 Err(e) => out.push(error(id, e.to_string())),
                 Ok(t) => {
-                    if t.structure != "none" || matches!(t.x, Axis::Cards) || matches!(t.y, Axis::Cards) {
+                    if !rapp_canvas::template::drawable(&t) {
                         out.push(error(id, format!("模板 {} 画的这种图第 3 段才支持", f.template)));
                     }
                     classes.extend(t.needs.class.iter().filter(|c| class_of(c).is_some()).cloned());

@@ -555,6 +555,15 @@ pub enum Op {
     /// `{"ok":true,"digest"}`, the package's digest after the write. A key-trusted device only. An older device
     /// answers "unknown op".
     CanvasPlace { project: String, file: String, node: String, x: i64, y: i64, width: i64, height: i64 },
+    /// `rapp chat` from a phone or tablet (round-table spec §7, §11): `act` is `ls`, `log`, `seen`, `seat`, `say` or `stop`, and
+    /// `args` the IPC command's own fields (`device`, `limit`, `text`, `queue`, `op`, `order`, `sent`). Every answer
+    /// names its `act`. What a paired device says is the owner's: no source at its end. A key-trusted device only, never a
+    /// guest. An older device answers "unknown op".
+    Chat {
+        act: String,
+        #[serde(default, skip_serializing_if = "Value::is_null")]
+        args: Value,
+    },
 }
 
 impl Op {
@@ -569,6 +578,8 @@ impl Op {
             Op::HostAct { .. } => true,
             // A second `start` opens a second terminal; a second `apply` is refused, but is recorded as a failure.
             Op::Diag { act, .. } => matches!(act.as_str(), "start" | "apply"),
+            // A line said twice, or a second Esc.
+            Op::Chat { act, .. } => matches!(act.as_str(), "say" | "stop"),
             _ => false,
         }
     }
@@ -939,6 +950,19 @@ mod tests {
         let approve = json!({"op":"host_cron","act":"approve","job":"b","rev":"s","ui":"desktop"});
         assert_eq!(serde_json::to_value(serde_json::from_value::<Op>(approve.clone()).unwrap()).unwrap(), approve);
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_get"})).unwrap(), Op::HostGet);
+    }
+
+    #[test]
+    fn chat_roundtrip() {
+        let say = Op::Chat { act: "say".into(), args: json!({"device": "d", "text": "hi", "queue": true}) };
+        let j = json!({"op": "chat", "act": "say", "args": {"device": "d", "text": "hi", "queue": true}});
+        assert_eq!(serde_json::to_value(&say).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), say);
+        let ls = Op::Chat { act: "ls".into(), args: Value::Null };
+        assert_eq!(serde_json::to_value(&ls).unwrap(), json!({"op": "chat", "act": "ls"}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op": "chat", "act": "ls"})).unwrap(), ls);
+        assert!(say.once() && Op::Chat { act: "stop".into(), args: Value::Null }.once());
+        assert!(!ls.once() && !Op::Chat { act: "log".into(), args: Value::Null }.once());
     }
 
     #[test]
