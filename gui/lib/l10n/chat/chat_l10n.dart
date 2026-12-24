@@ -589,12 +589,6 @@ abstract class ChatL10n {
   /// **'Could not start listening'**
   String get rtVoiceFailed;
 
-  /// 点或按住东家自己的座位、点两位 Host 之间的线：大群还没做（S6）
-  ///
-  /// In en, this message translates to:
-  /// **'Talking to the whole table is not here yet'**
-  String get rtGroupLater;
-
   /// 按住说的话没送：那位 Host 在等东家回答（确认框），这句话不能当回答送进去；话放进聊天页的输入框
   ///
   /// In en, this message translates to:
@@ -660,6 +654,84 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'{name} is waiting for you'**
   String chatWaitsFor(String name);
+
+  /// 大群的标题：所有在岗的 Host 都在这一个群里（圆桌规格 §7.3）；手机聊天列表最上面那一行也用它
+  ///
+  /// In en, this message translates to:
+  /// **'Everyone'**
+  String get everyoneTitle;
+
+  /// 大群标题下面一行：几位 Host 在岗；提醒一句话只送给一位
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 Host on duty} other{{n} Hosts on duty}} · each line goes to one'**
+  String everyoneOnDuty(int n);
+
+  /// 东家在大群里说的一句没用 @ 点名，送给了接话的人；写在那一句下面
+  ///
+  /// In en, this message translates to:
+  /// **'No name · {name} takes it'**
+  String everyoneTakesIt(String name);
+
+  /// 大群里回答上的小标签：东家那句话是送给它的，这件事归它
+  ///
+  /// In en, this message translates to:
+  /// **'In charge'**
+  String get everyoneInCharge;
+
+  /// 大群里一位 Host 送给另一位的那句，标是谁对谁说的
+  ///
+  /// In en, this message translates to:
+  /// **'{from} to {to}'**
+  String everyoneSaidTo(String from, String to);
+
+  /// 大群里别的 Host 放的一条建议（rapp chat note）的小标签；它不送进谁的终端
+  ///
+  /// In en, this message translates to:
+  /// **'Suggestion'**
+  String get everyoneNote;
+
+  /// 大群输入框上方钉住的卡片：哪位 Host 在等东家回答
+  ///
+  /// In en, this message translates to:
+  /// **'{name} needs you'**
+  String everyoneWaits(String name);
+
+  /// 东家点名的那位正在等他回答，这一句算回答它；写在输入框上方（规格 §7.3、§9 第 4 条）
+  ///
+  /// In en, this message translates to:
+  /// **'You are answering {name}: {ask}'**
+  String everyoneAnswering(String name, String ask);
+
+  /// 大群里看不到一位 Host 的那一段，因为它的设备离线
+  ///
+  /// In en, this message translates to:
+  /// **'Can’t see {name}: {device} is offline'**
+  String everyoneOffline(String name, String device);
+
+  /// 没有中心服务时大群照样能看能说，只是没有建议
+  ///
+  /// In en, this message translates to:
+  /// **'No center service, so no suggestions here'**
+  String get everyoneNoNotes;
+
+  /// 东家用 @ 点了一个不是任何 Host 的名字；这一句没送出去，留在输入框里
+  ///
+  /// In en, this message translates to:
+  /// **'No Host is called {name}'**
+  String everyoneUnknownName(String name);
+
+  /// 没有接话的人（还没有座位），没点名的一句没地方送
+  ///
+  /// In en, this message translates to:
+  /// **'Nobody takes unnamed lines yet. Name a Host with @'**
+  String get everyoneNoLead;
+
+  /// 在圆桌上点两个座位之间的淡线打开的大群：只显示这两位之间的几句（规格 §5.7）
+  ///
+  /// In en, this message translates to:
+  /// **'Only what {a} and {b} said to each other'**
+  String everyonePair(String a, String b);
 
   /// 全局设置（手机：设置页）里的一项：Host 在干活时，点「说」发的话是现在说还是排到后面（规格 §12）
   ///

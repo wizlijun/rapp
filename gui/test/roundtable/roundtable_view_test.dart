@@ -185,10 +185,12 @@ void main() {
     await tester.tap(find.byKey(const Key('rt-top-c')));
     await tester.pump();
     expect(r.chats.last.device, 'c');
-    // The owner's seat is the big group's: not yet.
+    // The owner's seat opens the group chat over the table (S6).
     r.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fk%2Fme'));
     await tester.pumpAndSettle();
-    expect(r.told, [w.rtGroupLater]);
+    expect(find.byKey(const Key('everyone-page')), findsOneWidget);
+    expect(find.byKey(const Key('chat-c')), findsNothing);
+    expect(r.told, isEmpty);
     r.c.dispose();
   });
 
@@ -258,6 +260,46 @@ void main() {
     await tester.tap(find.byKey(const Key('rt-row-a')));
     await tester.pump();
     expect(r.chats.last.device, 'a');
+    r.c.dispose();
+  });
+
+  testWidgets('the group chat: a faint line shows what those two said; holding your seat talks to the lead', (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树', lead: true), hostJson('b', 1, name: '阿远')]);
+    await r.pump(tester);
+    r.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fl%2Fline%3Ab%3Aa'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('everyone-page')), findsOneWidget);
+    // Only those two: no input there.
+    expect(find.byKey(const Key('everyone-input')), findsNothing);
+    await tester.tap(find.byKey(const Key('everyone-close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('everyone-page')), findsNothing);
+    // Holding the owner's seat: an unnamed line, to whoever takes those up.
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fme&x=10&y=20&width=220&height=216'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text(w.rtTalkTo('阿树')), findsOneWidget);
+    expect(r.c.holding, 'a');
+    r.c.dispose();
+  });
+  testWidgets('busy_default_queue: a hold on the owner seat only says, even to a working lead', (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树', status: 'working', lead: true)])..queueFirst = true;
+    await r.pump(tester);
+    Future<void> hold(String node, String words) async {
+      r.pane.emit(CanvasDoUrl('rapp-do:hold?node=$node&x=10&y=20&width=220&height=216'));
+      await tester.pump();
+      await tester.pump();
+      r.voice.heard = words;
+      r.pane.emit(const CanvasHoldEnded(x: 50, y: 60));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await hold('rt%2Fk%2Fme', '大家看一下');
+    await hold('rt%2Fk%2Fseat%3Aa', '做完看看日志');
+    expect(r.chat.said, [('a', '大家看一下'), ('a', '做完看看日志')]);
+    expect(r.chat.queued, [false, true]);
     r.c.dispose();
   });
 }

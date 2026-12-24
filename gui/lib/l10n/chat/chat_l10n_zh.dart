@@ -299,9 +299,6 @@ class ChatL10nZh extends ChatL10n {
   String get rtVoiceFailed => '没能开始听';
 
   @override
-  String get rtGroupLater => '对整张桌子说还没做';
-
-  @override
   String get rtAnswerFirst => '它在等你回答，先回答它问的那件事';
 
   @override
@@ -336,6 +333,61 @@ class ChatL10nZh extends ChatL10n {
   @override
   String chatWaitsFor(String name) {
     return '$name 等你';
+  }
+
+  @override
+  String get everyoneTitle => '大群';
+
+  @override
+  String everyoneOnDuty(int n) {
+    return '$n 位在岗 · 一句只送一位';
+  }
+
+  @override
+  String everyoneTakesIt(String name) {
+    return '没点名 · $name 接话';
+  }
+
+  @override
+  String get everyoneInCharge => '负责';
+
+  @override
+  String everyoneSaidTo(String from, String to) {
+    return '$from 对 $to';
+  }
+
+  @override
+  String get everyoneNote => '建议';
+
+  @override
+  String everyoneWaits(String name) {
+    return '$name 等你';
+  }
+
+  @override
+  String everyoneAnswering(String name, String ask) {
+    return '你在回答 $name：$ask';
+  }
+
+  @override
+  String everyoneOffline(String name, String device) {
+    return '看不到 $name：$device 连不上';
+  }
+
+  @override
+  String get everyoneNoNotes => '没有中心服务，这里没有建议';
+
+  @override
+  String everyoneUnknownName(String name) {
+    return '没有叫 $name 的 Host';
+  }
+
+  @override
+  String get everyoneNoLead => '还没有接话的人。用 @ 点一位';
+
+  @override
+  String everyonePair(String a, String b) {
+    return '只看 $a 和 $b 之间说的';
   }
 
   @override

@@ -11,6 +11,7 @@ import '../chat/chat_page.dart';
 import '../chat/chat_pinned_ask.dart' show chatTint;
 import '../chat/chat_source.dart';
 import '../chat/chat_words.dart';
+import '../chat/everyone_page.dart';
 import '../l10n/words.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -46,12 +47,15 @@ List<String> chatSeatsAfterMove(List<ChatHost> hosts, String moved, String? befo
 }
 
 class ChatListPage extends StatefulWidget {
-  const ChatListPage({super.key, required this.state, required this.nav, this.source, this.refresh = const Duration(seconds: 5)});
+  const ChatListPage({super.key, required this.state, required this.nav, this.source, this.everyone, this.refresh = const Duration(seconds: 5)});
   final MainState state;
   final PhoneNav nav;
 
   /// Null: by the hub.
   final ChatSource? source;
+
+  /// The group chat; null: as [source] asks for it.
+  final EveryoneLoad? everyone;
   final Duration refresh;
 
   @override
@@ -142,6 +146,45 @@ class _ChatListPageState extends State<ChatListPage> {
     )).then((_) => _load()));
   }
 
+  /// The group chat (spec §7.3): what is typed while the named Host waits answers it, the way its own chat does.
+  void _openEveryone() {
+    final nav = Navigator.of(context);
+    ChatHost? hostOf(String device) => _board?.hosts.where((h) => h.device == device).firstOrNull;
+    unawaited(nav.push(MaterialPageRoute<void>(
+      builder: (page) => Scaffold(
+        resizeToAvoidBottomInset: false,
+        body: SafeArea(
+          child: EveryonePage(
+            load: widget.everyone ?? everyoneOf(_source),
+            say: (device, text) => _source.say(device, text),
+            onClose: () => Navigator.of(page).pop(),
+            answer: (device, text) async {
+              final h = hostOf(device);
+              return h != null && await _answer(page, h, text);
+            },
+            askCard: (context, device) {
+              final h = hostOf(device);
+              return h == null ? null : _askCard(context, h);
+            },
+            hold: widget.state.voice == null ? null : (context, say) => _holdEveryone(context, say),
+          ),
+        ),
+      ),
+    )).then((_) => _load()));
+  }
+
+  Widget _holdEveryone(BuildContext context, void Function(String text) say) => PhoneVoice(
+        key: const ValueKey('chat-hold-everyone'),
+        state: widget.state,
+        key2: 'chat\neveryone',
+        send: (text, _) {
+          say(text);
+          return null;
+        },
+        edit: say,
+        builder: (context, hold) => phoneVoiceSquare(hold, context.chatWords.chatHold, context.chatWords.chatHold, around: context),
+      );
+
   /// 「进终端」: the Host's session as it is, the reading view (spec §7.2). None there: false.
   bool _terminal(BuildContext page, ChatHost h) {
     final term = h.term;
@@ -231,6 +274,9 @@ class _ChatListPageState extends State<ChatListPage> {
       title: w.chatTitle,
       onBack: widget.nav.home,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // The group chat: the list's top row (spec §7.3).
+        if (shown.isNotEmpty)
+          EveryoneRow(onDuty: shown.where((h) => h.status != ChatStatus.offline).length, onTap: _openEveryone),
         Expanded(child: body),
         if (notes > 0)
           InkWell(

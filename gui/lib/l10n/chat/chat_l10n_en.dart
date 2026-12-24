@@ -335,9 +335,6 @@ class ChatL10nEn extends ChatL10n {
   String get rtVoiceFailed => 'Could not start listening';
 
   @override
-  String get rtGroupLater => 'Talking to the whole table is not here yet';
-
-  @override
   String get rtAnswerFirst => 'It is waiting for your answer. Answer its question first';
 
   @override
@@ -372,6 +369,67 @@ class ChatL10nEn extends ChatL10n {
   @override
   String chatWaitsFor(String name) {
     return '$name is waiting for you';
+  }
+
+  @override
+  String get everyoneTitle => 'Everyone';
+
+  @override
+  String everyoneOnDuty(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n Hosts on duty',
+      one: '1 Host on duty',
+    );
+    return '$_temp0 · each line goes to one';
+  }
+
+  @override
+  String everyoneTakesIt(String name) {
+    return 'No name · $name takes it';
+  }
+
+  @override
+  String get everyoneInCharge => 'In charge';
+
+  @override
+  String everyoneSaidTo(String from, String to) {
+    return '$from to $to';
+  }
+
+  @override
+  String get everyoneNote => 'Suggestion';
+
+  @override
+  String everyoneWaits(String name) {
+    return '$name needs you';
+  }
+
+  @override
+  String everyoneAnswering(String name, String ask) {
+    return 'You are answering $name: $ask';
+  }
+
+  @override
+  String everyoneOffline(String name, String device) {
+    return 'Can’t see $name: $device is offline';
+  }
+
+  @override
+  String get everyoneNoNotes => 'No center service, so no suggestions here';
+
+  @override
+  String everyoneUnknownName(String name) {
+    return 'No Host is called $name';
+  }
+
+  @override
+  String get everyoneNoLead => 'Nobody takes unnamed lines yet. Name a Host with @';
+
+  @override
+  String everyonePair(String a, String b) {
+    return 'Only what $a and $b said to each other';
   }
 
   @override
