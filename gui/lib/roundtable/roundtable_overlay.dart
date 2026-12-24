@@ -206,9 +206,10 @@ class RtAvatar extends StatelessWidget {
   }
 }
 
-/// The card that leans out of the seat of the Host waiting longest (spec §5.4): who it is, what it asks, and its buttons
-/// ([actions], the phone card's), which [ChatPinnedAsk] keeps unpressable for [chatAskSettle]. What does not fit in its
-/// lines gets only 「看全文」.
+/// The card that leans out of the seat of the Host waiting longest (spec §5.4): who it is, what it asks in large words, and
+/// its buttons ([actions], the phone card's), which cannot be pressed for [chatAskSettle] after the question came up, as
+/// on the chat page's pinned question. What does not fit in its lines gets only 「看全文」. Not [ChatPinnedAsk] itself: that
+/// one says 「你在回答：…」, and on the card the person has not begun to answer.
 class RtAskCard extends StatelessWidget {
   const RtAskCard({super.key, required this.host, required this.actions, required this.onSeeAll});
   final ChatHost host;
@@ -220,10 +221,14 @@ class RtAskCard extends StatelessWidget {
   /// The question's lines on the card.
   static const lines = 3;
 
+  static TextStyle _askStyle(BuildContext context) {
+    final base = Theme.of(context).textTheme.bodyMedium!;
+    return base.copyWith(fontSize: (base.fontSize ?? 14) * 1.25, fontWeight: FontWeight.w600, height: 1.3);
+  }
+
   bool _fits(BuildContext context, String text, double width) {
-    final style = Theme.of(context).textTheme.bodyMedium;
     final p = TextPainter(
-      text: TextSpan(text: text, style: style),
+      text: TextSpan(text: text, style: _askStyle(context)),
       maxLines: lines,
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
@@ -256,34 +261,91 @@ class RtAskCard extends StatelessWidget {
                     key: const Key('rt-card-who'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+                    style: style.copyWith(color: t.muted)),
               ),
               const SizedBox(width: 8),
               Text(host.deviceName, style: style.copyWith(color: t.muted, fontSize: (style.fontSize ?? 14) - 1)),
             ]),
           ),
           LayoutBuilder(builder: (context, box) {
-            final fits = _fits(context, w.chatAnswering(ask.msg), box.maxWidth - 24);
+            final fits = _fits(context, ask.msg, box.maxWidth - 24);
             final buttons = fits ? actions(context) : null;
-            return ChatPinnedAsk(
-              // A new question (a new status number) is a new card, its buttons waiting again.
-              key: ValueKey(('rt-ask', host.device, ask.seq, ask.msg)),
-              ask: ask,
-              child: buttons ??
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      key: Key(fits ? 'rt-card-open' : 'rt-card-see-all'),
-                      onPressed: onSeeAll,
-                      child: Text(fits ? w.rtOpenChat : w.rtSeeAll),
-                    ),
-                  ),
+            return Container(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+              color: t.fade(t.attention, .10),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                Text(ask.msg,
+                    key: const Key('rt-card-ask'),
+                    maxLines: lines,
+                    overflow: TextOverflow.ellipsis,
+                    style: _askStyle(context).copyWith(color: t.text)),
+                const SizedBox(height: 8),
+                RtSettle(
+                  // A new question (a new status number) is a new card, its buttons waiting again.
+                  ask: ask,
+                  child: buttons ??
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          key: Key(fits ? 'rt-card-open' : 'rt-card-see-all'),
+                          onPressed: onSeeAll,
+                          child: Text(fits ? w.rtOpenChat : w.rtSeeAll),
+                        ),
+                      ),
+                ),
+              ]),
             );
           }),
         ]),
       ),
     );
   }
+}
+
+/// [child] cannot be pressed until [chatAskSettle] after [ask] came up (spec §5.4, §17), as [ChatPinnedAsk]'s buttons;
+/// another question waits again.
+class RtSettle extends StatefulWidget {
+  const RtSettle({super.key, required this.ask, required this.child});
+  final ChatAsk ask;
+  final Widget child;
+
+  @override
+  State<RtSettle> createState() => _RtSettleState();
+}
+
+class _RtSettleState extends State<RtSettle> {
+  bool _armed = false;
+  Timer? _timer;
+
+  void _arm() {
+    _timer?.cancel();
+    _armed = false;
+    _timer = Timer(chatAskSettle, () {
+      if (mounted) setState(() => _armed = true);
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _arm();
+  }
+
+  @override
+  void didUpdateWidget(RtSettle old) {
+    super.didUpdateWidget(old);
+    if (old.ask != widget.ask) _arm();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      IgnorePointer(key: const Key('rt-card-settle'), ignoring: !_armed, child: widget.child);
 }
 
 /// The layer of a hold on [host]'s avatar: whom it is said to, what has been heard, how to send or not.
@@ -359,9 +421,25 @@ class RtTopRow extends StatelessWidget {
                     message: h.name,
                     child: InkWell(
                       key: Key('rt-top-${h.device}'),
-                      customBorder: const CircleBorder(),
+                      borderRadius: BorderRadius.circular(t.r),
                       onTap: () => onPick(h.device),
-                      child: Padding(padding: const EdgeInsets.all(4), child: RtAvatar(host: h, size: 28)),
+                      // The name under the avatar: on a tablet there is no hover, and 「小布」「小红B」 share a letter.
+                      child: SizedBox(
+                        width: 60,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            RtAvatar(host: h, size: 28),
+                            const SizedBox(height: 2),
+                            Text(h.name,
+                                key: Key('rt-top-name-${h.device}'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: t.muted, fontSize: t.textSize * .75, height: 1.1)),
+                          ]),
+                        ),
+                      ),
                     ),
                   ),
                 ),

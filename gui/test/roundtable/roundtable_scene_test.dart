@@ -84,6 +84,7 @@ void main() {
       'status': 'news',
       'initial': '森',
       'name': '森·太一',
+      'device': 'dev-m0',
       'line': '周报写好了。',
       'strong': true,
       'marks': ['上位', '接话'],
@@ -104,10 +105,31 @@ void main() {
     ]);
     final me = seat('me');
     expect([me['kind'], me['name'], me['initial'], me['dim']], ['me', '老板', '老', true]);
-    expect(seat('summary'), {'kind': 'summary', 'initial': '', 'name': '', 'text': '1 位有话说', 'enabled': true});
+    expect(seat('summary'), {'kind': 'summary', 'initial': '', 'name': '', 'text': '1 位有话说', 'enabled': true, 'rings': 1});
+    expect(off['device'], 'dev-m1', reason: 'the device by its shown name');
     // A seat whose Host is not in the list keeps no rapp.seat; nothing of the source is lost.
     expect((node('seat:zz')['rapp'] as Map).containsKey('seat'), isFalse);
     expect((scene['nodes'] as List).length, (out['nodes'] as List).length);
+  });
+
+  test('the summary says how many rings the template laid the table out in', () {
+    final b = ChatBoard.fromJson({'hosts': [hostJson('a', 0)]});
+    Map<String, Object?> scene(Object? data) => {
+          'nodes': [
+            {'id': 'rt', 'type': 'group', 'x': 0, 'y': 0, 'width': 1480, 'height': 1140, 'rapp': {'v': 1, 'role': 'frame', 'template': 'roundtable', 'data': ?data}},
+            {'id': 'rt/k/summary', 'type': 'text', 'x': 0, 'y': 0, 'width': 400, 'height': 60, 'rapp': {'v': 1, 'key': 'summary'}},
+          ],
+          'edges': [],
+        };
+    int rings(Object? data) {
+      final out = rtWithSeats(scene(data), w: w, board: b, metrics: const MetricBoard(), call: '你', now: DateTime(2026));
+      final n = (out['nodes'] as List).singleWhere((n) => (n as Map)['id'] == 'rt/k/summary') as Map;
+      return ((n['rapp'] as Map)['seat'] as Map)['rings'] as int;
+    }
+
+    expect(rings({'rings': 2}), 2);
+    expect(rings({'rings': 1}), 1);
+    expect(rings(null), 1, reason: 'none said: one ring');
   });
 
   test('the summary says how many, or that all is quiet', () {

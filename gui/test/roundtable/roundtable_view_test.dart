@@ -89,7 +89,7 @@ void main() {
     await r.pump(tester);
     expect(find.byKey(const Key('rt-card-b')), findsOneWidget, reason: 'the one waiting longest');
     expect(find.byKey(const Key('rt-card-a')), findsNothing);
-    expect(find.byType(ChatPinnedAsk), findsOneWidget);
+    expect(find.byKey(const Key('rt-card-ask')), findsOneWidget);
     // Answered: the next comes out by itself.
     r.chat.hosts = [waiting('a', 0, '阿树', '删掉旧备份？', 500), hostJson('b', 1, name: '阿远')];
     await r.c.round();
@@ -108,7 +108,9 @@ void main() {
     await r.pump(tester);
     final card = find.byKey(const Key('rt-card-a'));
     expect(find.descendant(of: card, matching: find.text(w.rtWaitsForYou('森·太一'))), findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text(w.chatAnswering('要发 0.15.260 吗？'))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('要发 0.15.260 吗？')), findsOneWidget, reason: 'the question itself, in large words');
+    // Nobody has begun to answer: not 「你在回答：…」.
+    expect(find.textContaining(w.chatAnswering('')), findsNothing);
     expect(find.textContaining('小布'), findsNothing);
     await tester.pump(chatAskSettle);
     r.c.dispose();
@@ -149,6 +151,9 @@ void main() {
     expect(tester.getTopLeft(find.byKey(const Key('rt-chat'))).dx, 0);
     expect(find.byKey(const Key('rt-top-a')), findsOneWidget);
     expect(find.byKey(const Key('rt-top-c')), findsOneWidget);
+    // Each small avatar has its name under it (no hover on a tablet).
+    expect(find.descendant(of: find.byKey(const Key('rt-top-a')), matching: find.text('阿树')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('rt-top-c')), matching: find.text('小红')), findsOneWidget);
     await tester.tap(find.byKey(const Key('rt-top-c')));
     await tester.pump();
     expect(r.chats.last.device, 'c');

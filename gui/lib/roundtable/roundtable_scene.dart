@@ -181,6 +181,8 @@ Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime 
     'status': rtStatusJson(h.status),
     'initial': rtInitial(h.name),
     'name': h.name,
+    // The device by the name it is shown with everywhere.
+    'device': h.deviceName,
     if (line != null && line.isNotEmpty) 'line': line,
     if (h.status == ChatStatus.news) 'strong': true,
     if (offline) 'note': seen == null ? w.chatStatusOffline : w.rtOfflineSince(metricAge(w, seen, now)),
@@ -205,6 +207,7 @@ Map<String, Object?> rtWithSeats(
   if (nodes is! List) return Map<String, Object?>.of(scene);
   final hosts = {for (final h in board.hosts) h.device: h};
   final sum = rtSummary(w, board);
+  final rings = rtRings(scene);
   final out = <Object?>[];
   for (final n in nodes) {
     final rapp = n is Map ? n['rapp'] : null;
@@ -220,7 +223,7 @@ Map<String, Object?> rtWithSeats(
         if (holding != null) 'dim': true,
       };
     } else if (key == rtSummaryKey) {
-      seat = {'kind': 'summary', 'initial': '', 'name': '', 'text': sum.text, 'enabled': sum.enabled};
+      seat = {'kind': 'summary', 'initial': '', 'name': '', 'text': sum.text, 'enabled': sum.enabled, 'rings': rings};
     } else if (dev != null && hosts[dev] != null) {
       seat = rtHostSeat(w, hosts[dev]!, metrics, now, dim: holding != null && holding != dev);
     }
@@ -234,6 +237,21 @@ Map<String, Object?> rtWithSeats(
     });
   }
   return {...scene, 'nodes': out};
+}
+
+/// How many rings the table is laid out in: the round-table container's `rapp.data.rings` (1 or 2); 1 when it says none.
+int rtRings(Map<String, Object?>? scene) {
+  final nodes = scene?['nodes'];
+  if (nodes is! List) return 1;
+  for (final n in nodes) {
+    if (n is! Map || n['type'] != 'group') continue;
+    final rapp = n['rapp'];
+    if (rapp is! Map || rapp['template'] != 'roundtable') continue;
+    final data = rapp['data'];
+    final r = data is Map ? data['rings'] : null;
+    return r is num && r.toInt() == 2 ? 2 : 1;
+  }
+  return 1;
 }
 
 /// What a tap on [id] is about: the rapp.key of that node of [scene], else what the id says after the container's
