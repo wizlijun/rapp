@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.263",
+    "name": "rApp 0.15.263",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-24T23:05:02Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.263",
+    "body": "Add Codex and Antigravity support to Roundtable chat delivery\n- Added Codex and Antigravity (agy) to the Host tool key table so Roundtable chat send, queue-while-working, and stop work across all supported CLI tools\n- Added queued message support while a tool is busy, respecting each tool's settings (such as Antigravity's queuedMessages setting)\n- Compatible with 0.15.35 and later\n\n圆桌发言支持 Codex 与 Antigravity（agy）\n- 工具表新增 Codex 与 Antigravity（agy），圆桌与聊天发话、干活时排队发送及停止操作均已支持\n- 干活中排队发送会自动按工具设置处理（如读取 agy 的 queuedMessages 配置），不支持排队时不误发\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Add Codex and Antigravity support to Roundtable chat delivery\n- Added Codex and Antigravity (agy) to the Host tool key table so Roundtable chat send, queue-while-working, and stop work across all supported CLI tools\n- Added queued message support while a tool is busy, respecting each tool's settings (such as Antigravity's queuedMessages setting)\n- Compatible with 0.15.35 and later",
+      "zh": "圆桌发言支持 Codex 与 Antigravity（agy）\n- 工具表新增 Codex 与 Antigravity（agy），圆桌与聊天发话、干活时排队发送及停止操作均已支持\n- 干活中排队发送会自动按工具设置处理（如读取 agy 的 queuedMessages 配置），不支持排队时不误发\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1566,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.263/latest.json"
+      },
+      {
+        "name": "rapp-0.15.263-android-arm64.apk",
+        "size": 88822809,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.263/rapp-0.15.263-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.263-macos-arm64.pkg",
+        "size": 54921999,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.263/rapp-0.15.263-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.263-macos-arm64.zip",
+        "size": 54967809,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.263/rapp-0.15.263-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.263-macos-x86_64.pkg",
+        "size": 50608263,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.263/rapp-0.15.263-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.263-macos-x86_64.zip",
+        "size": 50658831,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.263/rapp-0.15.263-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.262",
     "name": "rApp 0.15.262",
     "draft": false,
