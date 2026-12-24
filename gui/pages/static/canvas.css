@@ -192,12 +192,79 @@ a.node { text-decoration: none; color: inherit; }
 .diagram pre { margin: 0; align-self: stretch; overflow: hidden; font-size: 12px; font-family: var(--mono); color: var(--muted); white-space: pre-wrap; }
 .diagram .diagram-error { margin: 8px 0 0; align-self: stretch; color: var(--warn-text); font-size: 12px; }
 
+/* The round table (roundtable spec §5, §10; rt-s4 contract §3): a seat is two bars, the avatar, the name, its marks and its
+   last line, in a column in the middle of its box; the whole of it is tapped (open) and held (hold). The accent (--attention)
+   is only for waiting for you and offline; the bars and the marks of work are the active colour (--on). */
+.seat { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 6px; overflow: hidden; color: var(--text); text-align: center; -webkit-touch-callout: none; }
+.seat.dim { opacity: .28; }
+/* Two bars as wide as the avatar, how much is left (§10.1): round at both ends, at least a dot; red only for danger. */
+.seat .bars { position: relative; display: flex; flex-direction: column; gap: 4px; width: 88px; flex: none; padding-bottom: 4px; }
+.seat .bar { position: relative; display: block; height: 6px; }
+.seat .bar .ab { position: absolute; right: 100%; top: -2px; margin-right: 5px; font: 10px/10px var(--mono); color: var(--muted); white-space: nowrap; }
+.seat .bar .wd { position: absolute; left: 100%; top: -2px; margin-left: 6px; font-size: 10px; line-height: 10px; color: var(--muted); white-space: nowrap; }
+.seat .bar .tr { position: absolute; inset: 0; border-radius: 3px; isolation: isolate; }
+.seat .bar .tr::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--muted); opacity: .3; }
+.seat .bar .fl { display: block; min-width: 6px; max-width: 100%; height: 6px; border-radius: 3px; background: var(--on); box-shadow: 0 0 4px var(--glow); }
+.seat .bar.danger .fl { background: var(--danger); box-shadow: none; }
+.seat .bar.stale .fl { background: var(--muted); box-shadow: none; opacity: .6; }
+/* E-ink: the slot is a line round it, the fill solid. */
+.flat .seat .bar .tr { border: var(--stroke) solid var(--line); box-sizing: border-box; }
+.flat .seat .bar .tr::before { content: none; }
+.flat .seat .bar.stale .fl { opacity: 1; }
+/* The avatar (§5.3): a ring round it, the initial faint behind the mark in the middle; yours has the initial only. */
+.seat .av { position: relative; width: 88px; height: 88px; flex: none; border-radius: 50%; isolation: isolate; }
+.seat .av::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--on); opacity: .06; }
+.solid .seat .av::before { background: var(--panel-fill); opacity: 1; }
+.flat .seat .av::before { content: none; }
+.seat .ring { position: absolute; inset: 0; box-sizing: border-box; border-radius: 50%; border: calc(var(--stroke) * 2) solid var(--on); opacity: .55; }
+.seat .ini { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 36px; line-height: 1; color: var(--muted); opacity: .28; }
+.seat.me .ini { font-size: 26px; color: var(--text); opacity: 1; }
+.seat .mark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.mark.needs_you { width: 12px; height: 12px; background: var(--attention); transform: translate(-50%, -50%) rotate(45deg); }
+.mark.news { display: flex; gap: 3px; }
+.mark.news i { display: block; width: 5px; height: 5px; border-radius: 50%; background: var(--on); box-shadow: 0 0 5px var(--glow); }
+.mark.working { width: 9px; height: 9px; border-radius: 50%; background: var(--on); box-shadow: 0 0 8px 2px var(--glow); }
+.mark.idle { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
+.mark.offline { width: 13px; height: 12px; background: var(--attention); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.seat.st-needs_you .ring { border-color: var(--attention); border-width: calc(var(--stroke) * 3); opacity: 1; }
+.seat.st-news .ring { border-width: calc(var(--stroke) * 3); opacity: 1; box-shadow: 0 0 8px var(--glow); }
+.seat.st-offline .ring, .seat.st-offline .ini { opacity: .22; }
+.seat.st-offline .av::before { opacity: .02; }
+.seat.st-offline .nm { color: var(--muted); }
+/* Waiting for you blinks once a second; nothing else moves. Not on e-ink, not when the system asks for less motion. */
+.seat.st-needs_you .ring, .seat.st-needs_you .mark { animation: seat-wait 1s ease-in-out infinite; animation-play-state: var(--motion); }
+@keyframes seat-wait { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+.flat .seat.st-needs_you .ring, .flat .seat.st-needs_you .mark { animation: none; }
+@media (prefers-reduced-motion: reduce) { .seat.st-needs_you .ring, .seat.st-needs_you .mark { animation: none; } }
+.seat .nm { font-size: 17px; line-height: 24px; margin-top: 2px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seat .tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 100%; }
+.seat .tag { font-size: 12px; line-height: 18px; color: var(--muted); border: var(--stroke) solid var(--line); border-radius: calc(var(--r) / 2); padding: 0 6px; white-space: nowrap; }
+/* The last line, two lines at most; the text colour when it has something to say, else the secondary one. */
+.seat .ln { max-width: 100%; font-size: 13.5px; line-height: 20px; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.seat.strong .ln { color: var(--text); }
+.flat .seat.strong .ln { font-weight: 700; }
+/* The summary in the middle of the table (§5.5): a button; with nothing to go to it looks as if it cannot be pressed. */
+.summary { display: flex; align-items: center; justify-content: center; color: var(--text); }
+.summary .btn { position: relative; isolation: isolate; display: flex; align-items: center; gap: 8px; height: 48px; max-width: 100%; box-sizing: border-box; padding: 0 24px; border: var(--stroke) solid var(--line); border-radius: 24px; font-size: 18px; white-space: nowrap; overflow: hidden; }
+.summary .btn::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--on); opacity: .08; }
+.solid .summary .btn { background: var(--panel-fill); }
+.solid .summary .btn::before, .flat .summary .btn::before { content: none; }
+.summary .tx { overflow: hidden; text-overflow: ellipsis; }
+.summary .go { color: var(--muted); }
+.summary.off { color: var(--muted); cursor: default; }
+.summary.off .btn::before { content: none; }
+.solid .summary.off .btn { background: none; }
+
 /* Edges: one svg under the nodes. */
 .edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; color: var(--muted); pointer-events: none; }
 .edge path { fill: none; stroke: currentColor; stroke-width: calc(var(--stroke) * 1.5); }
 .edge.derived path { stroke-dasharray: 5 4; }
 .edge text { fill: var(--muted); font-size: 11px; text-anchor: middle; dominant-baseline: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
 .edges marker path { fill: var(--muted); }
+/* Host to Host (roundtable spec §5.7): the secondary colour, thin, solid, no arrows, nothing moving. */
+.edge.says { color: var(--muted); }
+.edge.says path { stroke-width: var(--stroke); opacity: .7; }
+.flat .edge.says path { opacity: 1; }
 
 /* The card the app marked (select): its report is open. Over every border a card may have. */
 .node.picked { border: calc(var(--stroke) * 2) solid var(--select) !important; }
