@@ -1,0 +1,50 @@
+{
+  "@@locale": "en",
+  "metricNotLinked": "Not connected yet",
+  "@metricNotLinked": {
+    "description": "头像上方的指标条：这一条从没接入过（东家还没推、这台设备没有负载或额度数据），画空槽，旁边写这句（圆桌规格 §10.1）"
+  },
+  "metricJustNow": "Just now",
+  "@metricJustNow": {
+    "description": "头像上方的指标条：数据旧了（过了有效期），旁边写量的时间；不到一分钟"
+  },
+  "metricMinutesAgo": "{n, plural, =1{1 min ago} other{{n} min ago}}",
+  "@metricMinutesAgo": {
+    "description": "指标条：数据旧了，量的时间是 n 分钟前",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "metricHoursAgo": "{n, plural, =1{1 hr ago} other{{n} hr ago}}",
+  "@metricHoursAgo": {
+    "description": "指标条：数据旧了，量的时间是 n 小时前",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "metricDaysAgo": "{n, plural, =1{1 day ago} other{{n} days ago}}",
+  "@metricDaysAgo": {
+    "description": "指标条：数据旧了，量的时间是 n 天前",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "metricLeft": "{abbr}: {value} left",
+  "@metricLeft": {
+    "description": "读屏念的：一条指标的缩写和还剩多少（0–100）",
+    "placeholders": {
+      "abbr": {
+        "type": "String"
+      },
+      "value": {
+        "type": "int"
+      }
+    }
+  }
+}

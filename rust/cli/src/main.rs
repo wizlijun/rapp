@@ -26,6 +26,7 @@ mod statusline;
 mod tokens;
 mod load;
 mod lock;
+mod metric;
 mod out;
 // Pure; called on macOS only, its tests run everywhere.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -218,6 +219,7 @@ async fn main() {
         Cmd::Canvas { what, json } => canvas::run(what, json).await,
         Cmd::Who { what, json } => std::process::exit(who::run(what, json).await),
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
+        Cmd::Metric { what, json } => metric::run(what, json).await,
         Cmd::Trust { what, json } => trust::run(what, json).await,
         Cmd::Audit { days, json } => audit::run(days, json),
         Cmd::Lock { what, json } => lock::run(what, json).await,
