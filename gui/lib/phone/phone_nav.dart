@@ -65,6 +65,7 @@ class PhoneNav extends ChangeNotifier {
     }
     entered = key;
     cameFrom = null;
+    _from = null;
     _now = PhoneView.session;
     notifyListeners();
   }
@@ -74,15 +75,28 @@ class PhoneNav extends ChangeNotifier {
     assistantDraft = null;
     state.setPhone(form: true, inSession: false);
     cameFrom = null;
+    _from = null;
     _now = PhoneView.home;
     notifyListeners();
   }
 
-  /// One of the pages of the bottom sheet.
-  void open(PhoneView v) {
+  /// The page [open] was asked from, where [back] goes; null: the home.
+  PhoneView? _from;
+
+  /// One of the pages of the bottom sheet; [from]: the page it was opened from (the 聊天 list's row to the 助理's notes), where
+  /// its back goes.
+  void open(PhoneView v, {PhoneView? from}) {
     pendingDraft = null;
     cameFrom = null;
+    _from = from;
     _now = v;
     notifyListeners();
+  }
+
+  /// Back from a page: to the page it was opened from, else the home.
+  void back() {
+    final f = _from;
+    if (f == null || f == _now) return home();
+    open(f);
   }
 }

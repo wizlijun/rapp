@@ -39,6 +39,7 @@ class FakeChat implements ChatSource {
   List<Map<String, Object?>> hosts;
   Object? fail;
   final said = <(String?, String)>[];
+  final queued = <bool>[];
   Map<String, Object?> Function(String? device, String text) answer =
       (_, _) => {'ok': true, 'result': 'sent', 'when': 'now', 'sent_at': 100};
 
@@ -59,6 +60,7 @@ class FakeChat implements ChatSource {
   @override
   Future<ChatSend> say(String? device, String text, {bool queue = false}) async {
     said.add((device, text));
+    queued.add(queue);
     return ChatSend.fromJson(text, answer(device, text));
   }
 

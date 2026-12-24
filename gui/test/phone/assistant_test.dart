@@ -182,6 +182,19 @@ void main() {
     expect(s.tidyOf('assistant').would(_long), isFalse);
   });
 
+  testWidgets('the notes opened from the 聊天 list go back there; from the home, back home', (tester) async {
+    await boot(tester);
+    nav.open(PhoneView.chat);
+    nav.open(PhoneView.assistant, from: PhoneView.chat);
+    nav.back();
+    expect(nav.now, PhoneView.chat);
+    nav.back();
+    expect(nav.now, PhoneView.home);
+    nav.open(PhoneView.assistant);
+    nav.back();
+    expect(nav.now, PhoneView.home);
+  });
+
   testWidgets('编辑 opens the page with the words in the input; only 存下 adds a note', (tester) async {
     await boot(tester);
     await tester.pumpWidget(host(HomeScreen(state: s, nav: nav)));

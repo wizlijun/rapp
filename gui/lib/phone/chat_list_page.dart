@@ -139,6 +139,7 @@ class _ChatListPageState extends State<ChatListPage> {
             answer: (host, text) => _answer(page, host, text),
             hold: widget.state.voice == null ? null : (context, say) => _hold(context, h, say),
             onTerminal: () => _terminal(page, h),
+            queueFirst: () => widget.state.prefs.chatQueueBusy,
           ),
         ),
       ),
@@ -280,7 +281,7 @@ class _ChatListPageState extends State<ChatListPage> {
         if (notes > 0)
           InkWell(
             key: const Key('chat-earlier-notes'),
-            onTap: () => widget.nav.open(PhoneView.assistant),
+            onTap: () => widget.nav.open(PhoneView.assistant, from: PhoneView.chat),
             child: Container(
               constraints: const BoxConstraints(minHeight: phoneTap),
               alignment: Alignment.centerLeft,

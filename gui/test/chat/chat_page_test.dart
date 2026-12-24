@@ -12,6 +12,7 @@ class FakeSource implements ChatSource {
   List<Map<String, Object?>> rows;
   int? staleAt;
   final said = <String>[];
+  final queued = <bool>[];
   Map<String, Object?> Function(String text) answer = (_) => {'ok': true, 'result': 'sent', 'when': 'now', 'sent_at': 100};
   int stops = 0, seens = 0;
 
@@ -25,6 +26,7 @@ class FakeSource implements ChatSource {
   @override
   Future<ChatSend> say(String? device, String text, {bool queue = false}) async {
     said.add(text);
+    queued.add(queue);
     return ChatSend.fromJson(text, answer(text), queue: queue);
   }
 
@@ -131,6 +133,51 @@ void main() {
     await open(tester, s, key: const Key('again'), askCard: card);
     await tester.tap(find.byKey(const Key('ans')), warnIfMissed: false);
     expect(taps, 1);
+    await close(tester);
+  });
+
+  testWidgets('busy_default_queue: a tap on a working Host goes behind its turn, and says so', (tester) async {
+    var queueFirst = true;
+    final s = FakeSource(host: host('working'));
+    await tester.pumpWidget(app(ChatPage(source: s, device: 'mac2', refresh: const Duration(hours: 1), queueFirst: () => queueFirst)));
+    await tester.pump();
+    await tester.pump();
+    expect(find.descendant(of: find.byKey(const Key('chat-say')), matching: find.text('排到后面')), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('chat-input')), '这一轮完了看看日志');
+    await tester.pump();
+    expect(inkOf(tester, 'chat-say').onLongPress, isNotNull, reason: 'a long press still offers both');
+    await tester.tap(find.byKey(const Key('chat-say')));
+    await tester.pump();
+    await tester.pump();
+    expect(s.said, ['这一轮完了看看日志']);
+    expect(s.queued, [true]);
+    // Free: 说 is 说, whatever the setting.
+    s.host = host('idle');
+    await tester.pumpWidget(app(ChatPage(
+        key: const Key('idle'), source: s, device: 'mac2', refresh: const Duration(hours: 1), queueFirst: () => queueFirst)));
+    await tester.pump();
+    await tester.pump();
+    expect(find.descendant(of: find.byKey(const Key('chat-say')), matching: find.text('说')), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('chat-input')), '在吗');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat-say')));
+    await tester.pump();
+    await tester.pump();
+    expect(s.queued, [true, false]);
+    // The setting off (the default): a working Host is told at once.
+    queueFirst = false;
+    s.host = host('working');
+    await tester.pumpWidget(app(ChatPage(
+        key: const Key('off'), source: s, device: 'mac2', refresh: const Duration(hours: 1), queueFirst: () => queueFirst)));
+    await tester.pump();
+    await tester.pump();
+    expect(find.descendant(of: find.byKey(const Key('chat-say')), matching: find.text('说')), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('chat-input')), '先停一下手');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat-say')));
+    await tester.pump();
+    await tester.pump();
+    expect(s.queued, [true, false, false]);
     await close(tester);
   });
 

@@ -25,6 +25,7 @@ typedef RtChatPageBuilder = Widget Function({
   Future<bool> Function(ChatHost host, String text)? answer,
   bool Function()? onTerminal,
   MetricBoard? metrics,
+  bool Function()? queueFirst,
 });
 
 /// S3's [ChatPage] with the round table's slots: [top] is the row of the Hosts it covers and the summary button.
@@ -41,6 +42,7 @@ Widget rtChatPage({
   Future<bool> Function(ChatHost host, String text)? answer,
   bool Function()? onTerminal,
   MetricBoard? metrics,
+  bool Function()? queueFirst,
 }) =>
     ChatPage(
       key: key,
@@ -55,6 +57,7 @@ Widget rtChatPage({
       answer: answer,
       onTerminal: onTerminal,
       metrics: metrics,
+      queueFirst: queueFirst,
     );
 
 /// The bars by this computer's service (metric_ls), on a connection of its own for each ask.

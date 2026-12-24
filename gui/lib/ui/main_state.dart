@@ -2567,6 +2567,12 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
+  /// 干活时发的话 (round-table spec §12): true, 「说」 to a working Host goes behind its turn. Saved.
+  void setChatQueueBusy(bool v) {
+    prefs.chatQueueBusy = v;
+    _save();
+  }
+
   /// 「记录终端历史」 of this machine; null where there is no local service, or one too old to know it.
   bool? get termHistory {
     final on = !caps.hasService ? null : monitor?.termHistory;

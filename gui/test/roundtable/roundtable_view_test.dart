@@ -36,6 +36,7 @@ class Rig {
   final told = <String>[];
   final chats = <({String device, String? draft, String? why})>[];
   int taps = 0;
+  bool queueFirst = false;
 
   /// The chat page's last answer slot, and what went the answer way (device, status number, words).
   Future<bool> Function(ChatHost host, String text)? chatAnswer;
@@ -54,6 +55,7 @@ class Rig {
     Future<bool> Function(ChatHost host, String text)? answer,
     bool Function()? onTerminal,
     MetricBoard? metrics,
+    bool Function()? queueFirst,
   }) {
     chats.add((device: device, draft: draft, why: draftWhy));
     chatAnswer = answer;
@@ -73,6 +75,7 @@ class Rig {
           actions: (context, h) => TextButton(key: Key('ans-${h.device}'), onPressed: () => taps++, child: Text('好 ${h.ask?.seq}')),
           tell: told.add,
           chatPage: chatPage,
+          queueFirst: () => queueFirst,
         ),
       );
 
@@ -212,6 +215,27 @@ void main() {
     r.c.dispose();
   });
 
+  testWidgets('busy_default_queue: a hold on a working Host goes behind its turn; on an idle one it is said', (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树', status: 'working'), hostJson('b', 1, name: '阿远')])..queueFirst = true;
+    await r.pump(tester);
+    Future<void> hold(String d, String words) async {
+      r.pane.emit(CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fseat%3A$d&x=10&y=20&width=220&height=216'));
+      await tester.pump();
+      await tester.pump();
+      r.voice.heard = words;
+      r.pane.emit(const CanvasHoldEnded(x: 50, y: 60));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await hold('a', '做完看看日志');
+    await hold('b', '在吗');
+    expect(r.chat.said, [('a', '做完看看日志'), ('b', '在吗')]);
+    expect(r.chat.queued, [true, false]);
+    r.c.dispose();
+  });
+
   testWidgets('the summary goes to the next one', (tester) async {
     final r = Rig([hostJson('a', 0, name: '阿树', status: 'news', last: {'at': 5, 'text': 'x', 'who': 'host'}), waiting('b', 1, '阿远', '好吗？', 9)]);
     await r.pump(tester);
@@ -256,6 +280,26 @@ void main() {
     await tester.pump();
     expect(find.text(w.rtTalkTo('阿树')), findsOneWidget);
     expect(r.c.holding, 'a');
+    r.c.dispose();
+  });
+  testWidgets('busy_default_queue: a hold on the owner seat only says, even to a working lead', (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树', status: 'working', lead: true)])..queueFirst = true;
+    await r.pump(tester);
+    Future<void> hold(String node, String words) async {
+      r.pane.emit(CanvasDoUrl('rapp-do:hold?node=$node&x=10&y=20&width=220&height=216'));
+      await tester.pump();
+      await tester.pump();
+      r.voice.heard = words;
+      r.pane.emit(const CanvasHoldEnded(x: 50, y: 60));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await hold('rt%2Fk%2Fme', '大家看一下');
+    await hold('rt%2Fk%2Fseat%3Aa', '做完看看日志');
+    expect(r.chat.said, [('a', '大家看一下'), ('a', '做完看看日志')]);
+    expect(r.chat.queued, [false, true]);
     r.c.dispose();
   });
 }

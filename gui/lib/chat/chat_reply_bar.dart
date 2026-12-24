@@ -19,7 +19,11 @@ class ChatReplyBar extends StatelessWidget {
     required this.onStop,
     this.hold,
     this.hint,
+    this.queueFirst = false,
   });
+
+  /// 全局设置 「干活时发的话」 is 「排到后面」: while it works a tap goes behind its turn, and the button says so.
+  final bool queueFirst;
 
   /// The input's hint; null: 「打字…」.
   final String? hint;
@@ -97,7 +101,8 @@ class ChatReplyBar extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Builder(
-            builder: (context) => button(const Key('chat-say'), w.chatSay, empty ? null : () => onSay(queue: false),
+            builder: (context) => button(const Key('chat-say'), working && queueFirst ? w.chatQueue : w.chatSay,
+                empty ? null : () => onSay(queue: working && queueFirst),
                 // It is free: 「说」 and 「排到后面」 are the same, so only 「说」 (spec §9 rule 1).
                 onLong: empty || !working ? null : () => _menu(context), primary: true),
           ),

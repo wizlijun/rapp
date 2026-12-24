@@ -118,6 +118,36 @@ class SettingsPage extends StatelessWidget {
                   ],
                 ),
               ),
+              // 干活时发的话 (round-table spec §12): the phone has no 全局设置, so here.
+              Padding(
+                padding: const EdgeInsets.only(top: 12, bottom: 4),
+                child: Text(context.chatWords.chatBusyTitle, style: style?.copyWith(color: t.muted)),
+              ),
+              for (final (queue, label) in [(false, context.chatWords.chatSayNow), (true, context.chatWords.chatQueue)])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12), // Q2
+                  child: InkWell(
+                    key: Key('chat-busy-${queue ? 'queue' : 'say'}'),
+                    onTap: () => state.setChatQueueBusy(queue),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: phoneTap),
+                      alignment: Alignment.centerLeft,
+                      child: Row(children: [
+                        Expanded(
+                          child: Text(label,
+                              style: style?.copyWith(
+                                  color: queue == state.prefs.chatQueueBusy ? t.text : t.muted,
+                                  fontWeight: queue == state.prefs.chatQueueBusy ? FontWeight.w600 : null)),
+                        ),
+                        if (queue == state.prefs.chatQueueBusy) Icon(Icons.check, size: 18, color: t.text),
+                      ]),
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(context.chatWords.chatBusyNote, style: style?.copyWith(color: t.muted)),
+              ),
               // What each device's Host may do without asking (exec-permission spec §4.3).
               if (hub != null) TrustSettingsRow(
                   sources: [for (final (_, s) in trustSources(state)) s],

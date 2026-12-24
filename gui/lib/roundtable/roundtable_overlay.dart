@@ -86,7 +86,8 @@ class RtTalk extends ChangeNotifier {
 
   /// The recogniser; null: hold to talk is off here.
   final RtVoice? Function() voice;
-  final Future<ChatSend> Function(String device, String text) say;
+  /// Says [text] to [device]'s Host; [everyone]: the hold was on the owner's seat (大群, which only says: never behind a turn).
+  final Future<ChatSend> Function(String device, String text, {required bool everyone}) say;
 
   /// [text] as the answer to [ask] of [host]; true when it went that way.
   final Future<bool> Function(ChatHost host, ChatAsk ask, String text) answer;
@@ -99,6 +100,7 @@ class RtTalk extends ChangeNotifier {
 
   String? _device;
   CanvasRect? _at;
+  bool _everyone = false;
   RtVoice? _voice;
   Future<bool>? _started;
 
@@ -106,8 +108,9 @@ class RtTalk extends ChangeNotifier {
   String? get device => _device;
   RtVoice? get listening => _device == null ? null : _voice;
 
-  /// The press on [device]'s avatar at [r] held.
-  Future<void> begin(String device, CanvasRect r) async {
+  /// The press on [device]'s avatar at [r] held; [everyone]: on the owner's seat, said to [device] as the one who takes up
+  /// what is said to everyone (大群: always 「说」, whatever 全局设置 says for a working Host).
+  Future<void> begin(String device, CanvasRect r, {bool everyone = false}) async {
     if (_device != null) return;
     final v = voice();
     if (v == null) {
@@ -116,6 +119,7 @@ class RtTalk extends ChangeNotifier {
     }
     _device = device;
     _at = r;
+    _everyone = everyone;
     _voice = v;
     notifyListeners();
     final started = _started = v.start();
@@ -147,7 +151,7 @@ class RtTalk extends ChangeNotifier {
     final w = words();
     final host = hostOf(d);
     final name = host?.deviceName ?? d;
-    final s = await say(d, text);
+    final s = await say(d, text, everyone: _everyone);
     switch (s.result) {
       case ChatResult.sent || ChatResult.read || ChatResult.unsure:
         tell(chatSendWord(w, s, device: name));

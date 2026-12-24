@@ -205,6 +205,7 @@ class _RoundtablePageState extends State<RoundtablePage> {
       tell: _s.say,
       onTerminal: _terminal,
       onBack: back,
+      queueFirst: () => _s.prefs.chatQueueBusy,
     );
   }
 }
@@ -260,8 +261,12 @@ class RoundtableView extends StatefulWidget {
     this.onTerminal,
     this.onBack,
     this.chatPage = rtChatPage,
+    this.queueFirst,
     this.everyone,
   });
+
+  /// 全局设置 「干活时发的话」 (spec §12): true, a hold on a working Host's avatar and 「说」 on its chat go behind its turn.
+  final bool Function()? queueFirst;
 
   final RoundtableController controller;
   final ChatSource source;
@@ -288,7 +293,9 @@ class _RoundtableViewState extends State<RoundtableView> {
   RoundtableController get _c => widget.controller;
   late final RtTalk _talk = RtTalk(
     voice: widget.voice,
-    say: (d, text) => widget.source.say(d, text),
+    // 全局设置 「干活时发的话」 (spec §12) for a working Host's avatar; the owner's seat (大群) only says.
+    say: (d, text, {required everyone}) => widget.source.say(d, text,
+        queue: !everyone && (widget.queueFirst?.call() ?? false) && _c.hostOf(d)?.status == ChatStatus.working),
     answer: widget.answer,
     openChat: (d, draft, why) => _openChat(d, draft: draft, why: why),
     tell: widget.tell,
@@ -381,9 +388,8 @@ class _RoundtableViewState extends State<RoundtableView> {
       // Holding the owner's own seat talks in the group chat: an unnamed line, to whoever takes those up (spec §5.2).
       final lead = _c.board?.lead;
       if (lead != null && _c.hostOf(lead) != null) {
-        // 「说」 only, whatever the setting for a Host's own avatar: once feat/chat-s8 is in, this is
-        // _talk.begin(lead, r, everyone: true) (S8's RtTalk; merging must not miss it, it compiles either way).
-        unawaited(_talk.begin(lead, r));
+        // 「说」 only, whatever 全局设置 says for a working Host's own avatar (the group chat only says).
+        unawaited(_talk.begin(lead, r, everyone: true));
       } else {
         widget.tell(_w.everyoneNoLead);
       }
@@ -448,6 +454,7 @@ class _RoundtableViewState extends State<RoundtableView> {
       onClose: _closeChat,
       draft: _draft,
       draftWhy: _why,
+      queueFirst: widget.queueFirst,
       askCard: (context, h) => widget.actions(context, h) ?? const SizedBox.shrink(),
       // While it waits, what is typed or said on its chat page answers that question (spec §5.6, §9 rule 4): the same way
       // a hold on its avatar does, with the question as the app has it now; never 「说」, never taken for 「好」.

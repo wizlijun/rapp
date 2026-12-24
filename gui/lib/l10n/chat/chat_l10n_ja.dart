@@ -62,7 +62,7 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String chatEarlierNotes(int n) {
-    return '以前のメモ（$n）›';
+    return 'この端末のメモ（$n）›';
   }
 
   @override
@@ -389,4 +389,15 @@ class ChatL10nJa extends ChatL10n {
   String everyonePair(String a, String b) {
     return '$a と $b のやりとりだけ';
   }
+
+  @override
+  String get chatBusyTitle => '作業中の Host に送る言葉';
+
+  @override
+  String chatBusyIs(String choice) {
+    return '作業中の Host に送る言葉：$choice';
+  }
+
+  @override
+  String get chatBusyNote => '「送る」を長押しすると、もう一方を選べます。';
 }
