@@ -68,7 +68,7 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> Re
             let mut v = line(now);
             (v["doc"], v["epoch"], v["can"]) = (json!(now.doc), json!(now.epoch), json!(["watch"]));
             if knows >= 2 {
-                v["more"] = state.docs.more(w.path()).await;
+                v["more"] = state.docs.more(w.path(), knows).await;
                 more = Some(v["more"].clone());
             }
             v
@@ -79,7 +79,7 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> Re
     log_request(state, peer, json!({"op": "doc_watch"}), &first);
     write_json(&mut s, &first).await?;
     if let Ok(begun) = begun {
-        follow(state, &mut s, &term, begun, more).await;
+        follow(state, &mut s, &term, begun, more, knows).await;
     }
     let _ = timeout(TAKE_WAIT, s.shutdown()).await;
     taken(&mut s, TAKE_WAIT).await;
@@ -129,7 +129,7 @@ fn line(now: &Now) -> Value {
 
 /// Tells what changes until the other device closes the stream, the component stops or the session ends. `more`: what the
 /// first line said besides, if the other device knows that.
-async fn follow(state: &Arc<State>, s: &mut Pipe, term: &str, (mut w, first, mut running): Begun, mut more: Option<Value>) {
+async fn follow(state: &Arc<State>, s: &mut Pipe, term: &str, (mut w, first, mut running): Begun, mut more: Option<Value>, version: u64) {
     let mut epoch = first.epoch;
     let mut tick = state.docs.more_told();
     let (knows, path) = (more.is_some(), w.path().to_path_buf());
@@ -177,7 +177,7 @@ async fn follow(state: &Arc<State>, s: &mut Pipe, term: &str, (mut w, first, mut
         }
         // After whatever happened: a new version may change it as well.
         if let Some(told) = &mut more {
-            let now = state.docs.more(w.path()).await;
+            let now = state.docs.more(w.path(), version).await;
             if *told != now {
                 *told = now;
                 if write_json(s, &ok(json!({"more": told}))).await.is_err() {
@@ -331,7 +331,9 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
         None if super::writes(&op) => tool_in(state, &at.term).await.to_string(),
         None => String::new(),
     };
-    state.docs.ask(state, &at, op, &Who { name: Some(name), how: How::Cli, cli: true, term: None, from: None }).await
+    // The terminal by the name it has now (step 3 spec §8.1).
+    let term = row_of(state, &at.term).await["name"].as_str().filter(|n| !n.is_empty()).map(String::from);
+    state.docs.ask(state, &at, op, &Who { name: Some(name), how: How::Cli, cli: true, term, from: None }).await
 }
 
 /// `{"cmd":"doc_open","path","term"}`, `{"cmd":"doc_close","path"}`, `{"cmd":"doc_diff","path","term"}`.

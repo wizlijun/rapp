@@ -130,6 +130,12 @@ pub(super) struct Shared {
     pub touched: Touched,
     /// The documents kept open.
     pub opened: Opened,
+    /// What is held on phones (step 3 spec §6.3).
+    pub holds: super::hold::Holds,
+    /// Changes of persons that were overwritten, to be put back by themselves (step 3 spec §7), and when.
+    pub redos: super::redo::Redos,
+    /// What changed between versions, by the `rev` of the later one (step 3 spec §8.2).
+    pub parts: super::redo::Parts,
 }
 
 /// The documents that changed and were not handed to the notes yet.
@@ -166,6 +172,9 @@ impl Shared {
             more: watch::channel(0).0,
             touched: Touched::default(),
             opened: Opened::default(),
+            holds: Default::default(),
+            redos: Default::default(),
+            parts: Default::default(),
         }
     }
 

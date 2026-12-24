@@ -3,10 +3,12 @@
 //! may also ask for its versions and notes, and change it if the component's setting lets them; nothing else writes one.
 
 pub mod component;
+mod hold;
 mod notes;
 mod open;
 mod place;
 mod put;
+mod redo;
 mod seen;
 pub mod serve;
 mod store;
@@ -138,6 +140,12 @@ impl Docs {
                     // Neither or both is no request.
                     Op::DocPut { .. } => err("bad_args"),
                     Op::DocUp { up, at: from, text, .. } => docs.shared.up_piece(&up, from, &text),
+                    Op::DocHold { part, off, .. } => {
+                        if docs.shared.hold_part(&at.real, who.name.as_deref().unwrap_or("?"), &part, off) {
+                            docs.tell_more();
+                        }
+                        ok(json!({}))
+                    }
                     Op::DocPick { mid, id, take, .. } => docs.pick(&at, &mid, &id, &take, &who),
                     Op::DocSkip { mid, of, .. } => docs.skip(&at, &mid, &of),
                     Op::DocAsks { .. } => docs.asks(&at),
@@ -157,16 +165,23 @@ impl Docs {
         tokio::task::spawn_blocking(move || shared.text_of(&at, &rev)).await.unwrap_or_else(|_| Err(err("failed")))
     }
 
-    /// What a device that knows step 2 hears of the document at `real` besides its versions (step 2 spec §13.2).
-    async fn more(self: &Arc<Self>, real: &Path) -> Value {
+    /// What a device that knows step 2 hears of the document at `real` besides its versions (step 2 spec §13.2); one that
+    /// knows step 3 (`knows` 3) hears more (step 3 spec §12.2).
+    async fn more(self: &Arc<Self>, real: &Path, knows: u64) -> Value {
         let (docs, real) = (self.clone(), real.to_path_buf());
         let work = move || {
             let why = docs.shared.why(&real);
             let (conflicts, covered) = docs.shared.asked(&real);
-            json!({
+            let mut v = json!({
                 "write": why.is_none(), "why": why, "open": docs.shared.is_open(&real), "note_rev": notes::note_rev(&docs, &real),
                 "conflicts": conflicts, "covered": covered,
-            })
+            });
+            if knows >= 3 {
+                v["held"] = json!(docs.shared.held(&real));
+                v["redone"] = json!(docs.shared.redone(&real).len());
+                v["merge"] = json!(true);
+            }
+            v
         };
         tokio::task::spawn_blocking(work).await.unwrap_or(Value::Null)
     }

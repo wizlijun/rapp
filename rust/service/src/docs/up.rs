@@ -9,8 +9,6 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// The most text of one piece the command sends; what comes may be a little longer.
-pub const PIECE: usize = 48 * 1024;
 /// The most a piece may be, in bytes: what fits in one line with all around it.
 const MOST: usize = 60 * 1024;
 /// Pieces nobody added to for so long are thrown away.
@@ -126,7 +124,7 @@ mod tests {
         let (d, _home) = docs();
         let s = &d.shared;
         let text = "一二三".repeat(10_000);
-        let cut = text.char_indices().map(|(i, _)| i).find(|i| *i >= PIECE).unwrap();
+        let cut = text.char_indices().map(|(i, _)| i).find(|i| *i >= 48 * 1024).unwrap();
         let (a, b) = text.split_at(cut);
         assert_eq!(s.up_piece("u_1", 0, a), ok(json!({"have": a.len()})));
         // The same again.

@@ -13,6 +13,8 @@ use rapp_docs::marks;
 use rapp_docs::merge;
 use rapp_net::line::{err, ok, FILES_LINE, MAX_LINE};
 use rapp_net::msg::{DocEdit, DocWhole};
+#[cfg(test)]
+use rapp_net::msg::DocPart;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::borrow::Cow;
@@ -31,6 +33,8 @@ const LOG_ROWS: usize = 200;
 const LOOK_BACK: usize = 50;
 /// The most `old` and `new` may be together.
 const MOST: usize = 32 * 1024;
+/// How long a change that was put back by itself is told so.
+const REDONE_MS: u64 = 24 * 60 * 60 * 1000;
 /// How many texts from before it a change remembers.
 const OLDER: usize = 5;
 /// What a person changed is looked after for so long.
@@ -103,6 +107,20 @@ impl Docs {
         if !good_name(mid) || e.old.trim().is_empty() || e.old.len() + e.new.len() > MOST {
             return err("bad_args");
         }
+        // A command waits for a person who is changing it on a phone (step 3 spec §6.3); a person does not.
+        let waited = if who.cli {
+            let change = Edit { heading: e.heading.clone(), old: e.old.clone(), new: e.new.clone(), before: e.before.clone(), after: e.after.clone() };
+            self.wait_held(&at.real, |now| match edit::apply(&bare(now), &change) {
+                Applied::New { text, .. } => Some(text),
+                _ => None,
+            })
+        } else {
+            std::time::Duration::ZERO
+        };
+        with_wait(self.put_now(at, mid, base, e, redo, who), waited)
+    }
+
+    fn put_now(&self, at: &At, mid: &str, base: &str, e: &DocEdit, redo: Option<&str>, who: &Who) -> Value {
         let s = &self.shared;
         let lock = s.writing.asked(&at.real);
         let _mine = hold(&lock);
@@ -206,6 +224,17 @@ impl Docs {
         if rapp_docs::has_conflict_marks(&mine) {
             return refused(&Wrote::No(No::Git));
         }
+        let waited = self.wait_held(&at.real, |now| {
+            let made_on = s.store.content(&at.real, base).map(|b| String::from_utf8_lossy(&b).into_owned());
+            let made_on = made_on.or_else(|| (rapp_docs::rev(now.as_bytes()) == base).then(|| now.to_string()))?;
+            Some(merge::merge(&made_on, now, &mine)).filter(|m| m.clashes.is_empty()).map(|m| m.text)
+        });
+        with_wait(self.put_whole_now(at, mid, base, whole, exact, who, &mine), waited)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn put_whole_now(&self, at: &At, mid: &str, base: &str, whole: &DocWhole, exact: bool, who: &Who, mine: &str) -> Value {
+        let s = &self.shared;
         let lock = s.writing.asked(&at.real);
         let _mine = hold(&lock);
         if let Some(a) = s.store.answered(&at.real, mid) {
@@ -228,7 +257,7 @@ impl Docs {
             clashed = None;
             let Ok(now) = std::str::from_utf8(b) else { return Next::Conflict(Value::Null) };
             merged = rapp_docs::rev(b) != base;
-            let m = merge::merge(&made_on, now, &mine);
+            let m = merge::merge(&made_on, now, mine);
             if !m.clashes.is_empty() {
                 clashed = Some((m.clashes, rapp_docs::rev(b)));
                 return Next::Conflict(Value::Null);
@@ -444,7 +473,7 @@ impl Docs {
             was = Some(b.to_vec());
             Next::Write(whole.clone())
         });
-        self.may_cover(at, who, &wrote, was);
+        self.may_cover(at, &by, &wrote, was);
         match wrote {
             // Somebody wrote again and again: there is nothing to choose between.
             Wrote::Conflict(_) => err("busy"),
@@ -457,7 +486,7 @@ impl Docs {
         let s = &self.shared;
         if let (true, Wrote::Done { rev, .. }) = (who.cli, wrote) {
             if let Some(now) = s.store.content(&at.real, rev) {
-                s.overwritten(&at.real, was.as_deref(), &now);
+                s.overwritten_by(&at.real, was.as_deref(), &now, who.how);
             }
         }
     }
@@ -465,7 +494,22 @@ impl Docs {
     /// `doc_log`: the last versions, the newest first.
     pub(super) fn log(&self, at: &At) -> Value {
         let rows = self.shared.store.rows(&at.real, now_ms());
-        let row = |r: &rapp_docs::log::Row| json!({"n": r.n, "rev": r.rev, "at": r.at, "how": r.how, "by": r.by, "bytes": r.bytes});
+        let begun = std::time::Instant::now();
+        let row = |r: &rapp_docs::log::Row| {
+            let mut v = json!({"n": r.n, "rev": r.rev, "at": r.at, "how": r.how, "by": r.by, "bytes": r.bytes});
+            // Step 3 (spec §8): from which terminal and computer, and what it changed, when that is known.
+            if let Some(t) = &r.term {
+                v["term"] = json!(t);
+            }
+            if let Some(f) = &r.from {
+                v["from"] = json!(f);
+            }
+            let parts = r.prev.as_deref().filter(|_| begun.elapsed() < super::redo::PARTS_OF).and_then(|p| self.shared.parts_of(&at.real, p, &r.rev));
+            if let Some(Value::Object(p)) = parts {
+                v.as_object_mut().expect("an object").extend(p);
+            }
+            v
+        };
         ok(json!({"rows": rows.iter().rev().take(LOG_ROWS).map(row).collect::<Vec<_>>()}))
     }
 
@@ -528,7 +572,11 @@ impl Docs {
         // What the person wrote before that is kept, and not told.
         let conflicts = fit(conflicts.into_iter().map(|c| json!(Copy { earlier: vec![], with: vec![], ..c })).collect());
         let covered = fit(covered.iter().map(|k| json!({"mid": k.mid, "at": k.at, "n": k.n, "heading": k.heading, "old": k.old, "new": k.new})).collect());
+        let redone = fit(s.redone(&at.real).iter().map(|k| json!({"mid": k.mid, "of": k.mid.strip_prefix("redo-"), "at": k.at, "n": k.n, "heading": k.heading, "old": k.old, "new": k.new, "auto": k.auto})).collect());
         let mut v = json!({"conflicts": conflicts, "covered": covered});
+        if !redone.is_empty() {
+            v["redone"] = json!(redone);
+        }
         if more_than {
             v["more_than"] = json!(true);
         }
@@ -548,6 +596,14 @@ impl Shared {
             Err(Wrote::No(super::place::No::TooBig)) => Err(err("too big")),
             Err(_) => Err(err("failed")),
         }
+    }
+
+    /// The changes that were put back by themselves of late, and nobody let go of yet (step 3 spec §7).
+    pub(super) fn redone(&self, path: &Path) -> Vec<Kept> {
+        let mut all: Vec<Kept> = self.files(path, "edits");
+        all.retain(|k| k.mid.starts_with("redo-") && k.state == Stands::Ok && k.auto.is_some_and(|t| now_ms().saturating_sub(t) <= REDONE_MS));
+        all.sort_by(|a, b| (a.at, &a.mid).cmp(&(b.at, &b.mid)));
+        all
     }
 
     /// How many conflicts of the document at `path` are open, and how many changes were covered.
@@ -647,6 +703,12 @@ impl Shared {
     /// The document at `path` was `before`, and somebody else has made `now` of it: which changes of a person did that cover, and
     /// which did it bring back?
     pub fn overwritten(&self, path: &Path, before: Option<&[u8]>, now: &[u8]) {
+        self.overwritten_by(path, before, now, How::External)
+    }
+
+    /// The same, of a version that came `how`: what it covered is put back by itself (step 3 spec §7), but not when it was
+    /// put back on purpose, nor when documents may not be written.
+    pub fn overwritten_by(&self, path: &Path, before: Option<&[u8]>, now: &[u8], how: How) {
         let mut kept: Vec<Kept> = self.files(path, "edits");
         kept.retain(|k| k.state != Stands::Settled && now_ms().saturating_sub(k.at) <= LOOK_AFTER_MS);
         if kept.is_empty() {
@@ -681,6 +743,9 @@ impl Shared {
                 k.state = state;
                 self.look_after(path, &k);
                 told = true;
+                if state == Stands::Covered && k.auto.is_none() && how != How::Restore && *self.write.borrow() {
+                    self.redo_later(path, &k.mid);
+                }
             }
         }
         if told {
@@ -841,6 +906,14 @@ fn clash_answer(clashes: Vec<merge::Clash>, rev: &str) -> Value {
     let mut a = json!({"ok": false, "error": "conflict", "rev": rev, "clashes": out});
     if more {
         a["more_than"] = json!(true);
+    }
+    a
+}
+
+/// `a`, and how long it waited for a person to let go (ms), if it did.
+fn with_wait(mut a: Value, waited: std::time::Duration) -> Value {
+    if !waited.is_zero() && a.is_object() {
+        a["waited"] = json!(waited.as_millis() as u64);
     }
     a
 }
@@ -1934,6 +2007,97 @@ mod tests {
         fs::write(&file, v.to_string()).unwrap();
         assert_eq!(r.pick("p-1", &id, "mine")["ok"], true);
         assert_eq!(r.text(), TWO.replace(PARA, "My first words. My second words."));
+    }
+
+
+    // ---- step 3: put back by itself, who wrote what, held on a phone (spec §6.3, §7, §8) ----
+
+    #[test]
+    fn overwritten_is_put_back_once() {
+        let r = rig(DOC);
+        r.put("m-1", DOC, "first words here", "mine");
+        let now = DOC.replace("last", "LAST");
+        r.outside(&now);
+        assert_eq!(r.docs.shared.redos_due(), [(r.at.real.clone(), "m-1".to_string())]);
+        let a = r.docs.redo(&r.at.real, "m-1");
+        assert_eq!(a["ok"], true, "{a}");
+        assert_eq!(r.text(), now.replace("first words here", "mine"));
+        let last = r.rows().pop().unwrap();
+        assert_eq!((last.how, last.by.as_deref(), last.mid.as_deref()), (How::Merge, Some("rApp"), Some("redo-m-1")));
+        assert!(r.asks("covered").is_empty());
+        let redone = r.docs.asks(&r.at)["redone"].clone();
+        assert_eq!((&redone[0]["mid"], &redone[0]["of"], &redone[0]["new"]), (&json!("redo-m-1"), &json!("m-1"), &json!("mine")), "{redone}");
+        // Once only.
+        assert_eq!(r.docs.redo(&r.at.real, "m-1")["ok"], false);
+        // Overwritten again: told, and not put back.
+        r.outside(&now);
+        assert_eq!(r.asks("covered")[0]["mid"], "redo-m-1");
+        assert_eq!(r.docs.shared.redos_due().len(), 1, "no other one");
+        assert_eq!(r.docs.redo(&r.at.real, "redo-m-1")["ok"], false);
+        assert_eq!(r.text(), now);
+        // Let go of: not told any more.
+        r.docs.skip(&r.at, "s-1", "redo-m-1");
+        assert!(r.docs.asks(&r.at).get("redone").is_none());
+    }
+
+    #[test]
+    fn what_was_put_back_on_purpose_or_with_writing_off_is_not() {
+        let r = rig(DOC);
+        r.put("m-1", DOC, "first words here", "mine");
+        assert_eq!(r.docs.restore(&r.at, "m-2", &rapp_docs::rev(DOC.as_bytes()), &agent())["ok"], true);
+        assert_eq!(r.asks("covered").len(), 1);
+        assert!(r.docs.shared.redos_due().is_empty());
+        let r = rig(DOC);
+        r.put("m-1", DOC, "first words here", "mine");
+        r.docs.shared.write.send_replace(false);
+        r.outside(DOC);
+        assert_eq!(r.asks("covered").len(), 1);
+        assert!(r.docs.shared.redos_due().is_empty());
+    }
+
+    #[test]
+    fn the_log_says_who_from_where_and_what() {
+        let r = rig(DOC);
+        r.outside(DOC);
+        let mine = DOC.replace("last", "last of all");
+        let far = Who { from: Some("MacBook Air".into()), ..agent() };
+        let up = "u-x";
+        r.docs.shared.up_piece(up, 0, &mine);
+        let w = DocWhole { up: up.into(), size: mine.len() as u64, rev: rapp_docs::rev(mine.as_bytes()) };
+        assert_eq!(r.docs.put_whole(&r.at, "cli-1", &rapp_docs::rev(DOC.as_bytes()), &w, false, &far)["ok"], true);
+        let log = r.docs.log(&r.at);
+        let row = &log["rows"][0];
+        assert_eq!((&row["by"], &row["term"], &row["from"], &row["how"]), (&json!("claude"), &json!("rapp-3"), &json!("MacBook Air"), &json!("cli")), "{row}");
+        assert_eq!(row["parts"], json!([{"heading": "Two", "do": "changed"}]));
+        // The first has none before it; a phone's has no term nor from.
+        assert!(log["rows"][1].get("parts").is_none() && log["rows"][1].get("term").is_none(), "{log}");
+        r.put("m-1", &mine, "first words here", "first words here, and more");
+        let row = r.docs.log(&r.at)["rows"][0].clone();
+        assert!(row.get("term").is_none() && row.get("from").is_none(), "{row}");
+        assert_eq!(row["parts"], json!([{"heading": "One", "do": "changed"}]));
+    }
+
+    /// A command waits while a person changes that part on a phone; another part it does not wait for.
+    #[test]
+    fn a_command_waits_for_what_is_held() {
+        let r = rig(DOC);
+        r.outside(DOC);
+        *r.docs.shared.holds.wait.lock().unwrap() = Some(std::time::Duration::from_millis(300));
+        r.docs.shared.hold_part(&r.at.real, "iPhone 7", &DocPart { heading: "One".into(), old: "first words here".into() }, false);
+        let a = r.whole("cli-1", DOC, &DOC.replace("last", "LAST"), false);
+        assert!(a["ok"] == true && a.get("waited").is_none(), "{a}");
+        let now = r.text();
+        let a = r.whole("cli-2", &now, &now.replace("first words here", "agent words"), false);
+        assert!(a["ok"] == true && a["waited"].as_u64().unwrap() >= 300, "{a}");
+        // `rapp doc edit` too; a phone does not wait.
+        let e = change("agent words", "agent words, again");
+        let a = r.docs.put(&r.at, "cli-3", "", &e, None, &agent());
+        assert!(a.get("waited").is_none(), "nothing held there now: {a}");
+        r.docs.shared.hold_part(&r.at.real, "iPhone 7", &DocPart { heading: "One".into(), old: "agent words, again".into() }, false);
+        let a = r.docs.put(&r.at, "cli-4", "", &change("agent words, again", "x"), None, &agent());
+        assert!(a["waited"].as_u64().unwrap() >= 300, "{a}");
+        let a = r.put("m-1", &r.text(), "x", "y");
+        assert!(a.get("waited").is_none(), "{a}");
     }
 
 }

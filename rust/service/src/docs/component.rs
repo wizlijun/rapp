@@ -43,6 +43,7 @@ impl Component<State> for DocsComponent {
             tokio::select! {
                 r = state.docs.run_on(ctx.stopped(), says, stays) => r,
                 never = state.docs.tell_notes(&state) => match never {},
+                never = state.docs.redo_all() => match never {},
             }
         })
     }
