@@ -2,6 +2,12 @@
 //! programs that a sandbox lets reach a path but not a port). Both speak the same protocol: first line
 //! `{"token":…}` (from `ipc.token`), then JSON-line commands. No reply to a good token line; a bad one
 //! gets an error and EOF.
+//!
+//! [`OWNER_ONLY`] (the device password, the shared key, the relay) also want the owner's token, from `owner.token`, on the
+//! first line (`{"token":…,"owner":…}`, for the whole connection) or in the command (`"owner"`) (SF-261213-31 ①); without
+//! it `status` leaves out the password:
+//! the Host's sandbox opens `ipc.token` and the socket, so that `rapp` works there, but not that file. The app and the
+//! person's own terminal read it; the Host, and what it starts in its sandbox, do not.
 
 use crate::state::State;
 use crate::update;
@@ -62,7 +68,26 @@ pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBuf
     work.await
 }
 
-pub async fn serve(state: Arc<State>, listener: TcpListener, token: String) {
+/// What only the app and the person's own terminal may ask: what gives away or changes the device password, the shared
+/// key or the relay. With it, anything that reaches the IPC could pair a device of its own (SF-261213-08 review, item 1).
+pub const OWNER_ONLY: [&str; 4] = ["connect", "show_key", "set_password", "set_relay"];
+/// The answer to one of [`OWNER_ONLY`] without the owner's token.
+pub const OWNER_REFUSED: &str = "owner only";
+
+/// The two tokens of the IPC: `ipc.token`'s, for every command, and `owner.token`'s, for [`OWNER_ONLY`] too.
+#[derive(Clone)]
+pub struct Tokens {
+    pub ipc: String,
+    pub owner: String,
+}
+
+/// Whether `cmd` comes from the owner: its connection said the owner's token on its first line (`by_owner`), or it
+/// does itself.
+fn from_owner(cmd: &Value, owner: &str, by_owner: bool) -> bool {
+    by_owner || cmd["owner"].as_str().is_some_and(|t| ct_eq(t, owner))
+}
+
+pub async fn serve(state: Arc<State>, listener: TcpListener, token: Tokens) {
     while let Ok((tcp, _)) = listener.accept().await {
         let peer = match (tcp.peer_addr(), tcp.local_addr()) {
             (Ok(p), Ok(l)) => crate::origin::Peer::Tcp { peer: p.port(), ipc: l.port() },
@@ -73,8 +98,8 @@ pub async fn serve(state: Arc<State>, listener: TcpListener, token: String) {
 }
 
 /// `peer`: how the program at the other end is reached, to tell which process it is (external-risk card spec §4.1).
-fn spawn_conn(state: &Arc<State>, stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static, token: &str, peer: crate::origin::Peer) {
-    let (state, token) = (state.clone(), token.to_string());
+fn spawn_conn(state: &Arc<State>, stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static, token: &Tokens, peer: crate::origin::Peer) {
+    let (state, token) = (state.clone(), token.clone());
     tokio::spawn(async move {
         if let Err(e) = conn(&state, stream, &token, peer).await {
             state.log.msg(Lvl::Warn, format!("ipc: {e:#}"));
@@ -85,7 +110,7 @@ fn spawn_conn(state: &Arc<State>, stream: impl AsyncRead + AsyncWrite + Send + U
 /// The socket entrance: the same connections as the TCP one. A failed accept (out of file
 /// descriptors, say) is logged and tried again after a pause, never a busy loop and never the end of the entrance.
 #[cfg(unix)]
-pub async fn serve_sock(state: Arc<State>, listener: tokio::net::UnixListener, token: String) {
+pub async fn serve_sock(state: Arc<State>, listener: tokio::net::UnixListener, token: Tokens) {
     loop {
         match listener.accept().await {
             Ok((sock, _)) => {
@@ -127,9 +152,10 @@ pub fn bind_sock(path: &std::path::Path) -> Result<tokio::net::UnixListener> {
 async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     state: &Arc<State>,
     stream: S,
-    token: &str,
+    tokens: &Tokens,
     peer: crate::origin::Peer,
 ) -> Result<()> {
+    let token = tokens.ipc.as_str();
     // As before: the process the socket tells, none for TCP. Where a request comes from, `origin` says (looked up only when
     // there is a card marked 外部风险).
     let peer_pid = match peer {
@@ -144,6 +170,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     if !first["token"].as_str().is_some_and(|t| ct_eq(t, token)) {
         return write_json(&mut w, &err("bad token")).await;
     }
+    // The app says the owner's token once, for all it asks on this connection.
+    let by_owner = first["owner"].as_str().is_some_and(|t| ct_eq(t, &tokens.owner));
     let mut feed: Option<tokio::sync::watch::Receiver<u64>> = None;
     let windows = Windows(state, CONN_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     // Dropped when this function returns: every `update_apply`/`update_rollback` on this
@@ -172,6 +200,12 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         continue;
                     }
                 };
+                let owner = from_owner(&cmd, &tokens.owner, by_owner);
+                if !owner && OWNER_ONLY.contains(&cmd["cmd"].as_str().unwrap_or("")) {
+                    state.log.event(Lvl::Warn, "owner_only_refused", json!({"cmd": cmd["cmd"]}));
+                    write_json(&mut w, &err(OWNER_REFUSED)).await?;
+                    continue;
+                }
                 if cmd["cmd"] == "subscribe" {
                     let mut rx = state.changed.subscribe();
                     rx.mark_unchanged();
@@ -411,6 +445,14 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         }
                         Err(e) => err(&e),
                     },
+                    // The device password is the owner's to see, as `connect`'s string is.
+                    "status" if !owner => {
+                        let mut st = state.status();
+                        if let Some(m) = st.as_object_mut() {
+                            m.remove("password");
+                        }
+                        st
+                    }
                     _ => handle(state, &cmd),
                 };
                 // Asked for even when the client hung up before reading the reply.
@@ -549,7 +591,7 @@ fn in_history(v: &Value) -> bool {
         Some("session_start" | "session_end" | "term_inputs" | "auth_fail" | "rejected" | "input_blocked" | "unlock" | "auto_lock" | "auto_lock_failed"
             | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed" | "component_set" | "component_refused" | "ai_usage_link" | "ai_usage_link_failed" | "ai_usage_clear" | "ai_usage_refused" | "host_profile_refused"
             | "host_set" | "host_init" | "host_get_refused" | "host_set_refused" | "host_init_refused" | "host_cron"
-            | "host_cron_refused" | "diag" | "diag_refused") => true,
+            | "host_cron_refused" | "diag" | "diag_refused" | "owner_only_refused") => true,
         Some("request") => v["result"] != "ok" && !v["op"].as_str().is_some_and(|op| op.starts_with("doc_")) && !matches!(v["op"].as_str(), Some("watch_terms" | "watch_labels" | "load" | "watch_load" | "components" | "watch_components" | "ai_usage" | "watch_ai_usage" | "ai_usage_daily" | "ai_usage_refresh")),
         _ => false,
     };

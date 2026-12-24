@@ -60,6 +60,32 @@ async fn password_is_carried_never_stored_and_login_host_says_hello_again() {
     hub.finish().await;
 }
 
+/// SF-261213-31 ①: a device that comes in on the password is told in A's `status` (`paired_new`, for 「需要你」), with
+/// its real fingerprint and when; a new password forgets it, and the reminder with it.
+#[tokio::test]
+async fn a_device_paired_with_the_password_is_told() {
+    let a = service().await;
+    let key = rapp_wire::Key::new_local();
+    let mut ipc = Ipc::open(&a.svc, a.home.path()).await;
+    assert_eq!(ipc.call(json!({"cmd":"set_relay","relay":"","key":key.to_string()})).await["ok"], true);
+    assert_eq!(ipc.call(json!({"cmd":"status"})).await["paired_new"], json!([]));
+    let home = tempfile::tempdir().unwrap();
+    rapp_net::config::write_json(&home.path().join("service.json"), &json!({"key": key.to_string()})).unwrap();
+    let mut hub = Hub::start(home.path(), a.bins.path());
+    let at = format!("{}@{}", a.id, a_addr(&a.svc));
+    let r = hub.call(json!({"cmd":"add_host","id":at,"password":PASSWORD,"req":1})).await;
+    assert_eq!(r["event"], "host_added", "{r}");
+    let b = rapp_wire::Identity::load_or_create(home.path(), "device").unwrap();
+    let st = ipc.call(json!({"cmd":"status"})).await;
+    let new = st["paired_new"].as_array().cloned().unwrap_or_default();
+    assert_eq!(new.len(), 1, "{st}");
+    assert_eq!(new[0]["fp"], b.fp.to_string(), "{st}");
+    assert!(new[0]["since"].as_str().is_some_and(|s| s.ends_with('Z')), "{st}");
+    hub.finish().await;
+    assert_eq!(ipc.call(json!({"cmd":"set_password","password":"other-pass-3"})).await["ok"], true);
+    assert_eq!(ipc.call(json!({"cmd":"status"})).await["paired_new"], json!([]));
+}
+
 // ---- A enforcing the password (Task 3) ----
 
 use rapp_conn::mux::{Mux, Reader, Writer};

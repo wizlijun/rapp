@@ -12,6 +12,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{watch, Notify};
 
+/// How long a device let in on the password stays in `status`'s `paired_new` (「需要你」, SF-261213-31 ①): a week.
+const PAIRED_NEW_SECS: u64 = 7 * 24 * 3600;
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
 /// Who is on the other end of a request: B's address, its self-declared name, and the path.
 #[derive(Clone, Debug)]
 pub struct Peer {
@@ -381,6 +388,10 @@ impl State {
             "fp": self.identity.fp.to_string(), "auto_lock": cfg.auto_lock(),
             "no_lock": cfg.no_lock(), "no_lock_held": self.no_lock.held(),
             "paired_unreadable": self.paired.is_broken(),
+            // 「需要你」: who came in on the device password lately (SF-261213-31 ①).
+            "paired_new": self.paired.new_by_password(now_secs().saturating_sub(PAIRED_NEW_SECS)).iter()
+                .map(|n| json!({"fp": n.fp.to_string(), "name": n.name, "id": n.id, "since": n.since}))
+                .collect::<Vec<_>>(),
             "components_unreadable": self.components.unreadable(),
             "public": self.is_public(),
         });

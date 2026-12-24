@@ -47,6 +47,17 @@
       }
     }
   },
+  "msPairedNew": "\"{name}\" signed in to this computer with its device password ({when}). If you didn't add it, change the password.",
+  "@msPairedNew": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "when": {
+        "type": "String"
+      }
+    }
+  },
   "msComponentsUnreadable": "Couldn't read the component settings, so the defaults are in use",
   "msEnded": "Ended",
   "@msEnded": {
@@ -1995,6 +2006,7 @@
   "needsYouOpenComponents": "Open this device’s components",
   "needsYouSeeOverview": "See it on Overview",
   "needsYouOpenHostSettings": "Open Host settings",
+  "needsYouChangePassword": "Change password",
   "needsYouGoToSession": "Go to this session",
   "needsYouRowLabel": "{text}, {where}",
   "@needsYouRowLabel": {

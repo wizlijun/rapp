@@ -204,7 +204,7 @@ class TermFail {
   static const diag = {TermNext.diag, TermNext.retry};
 }
 
-enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron, modelTier, modelStop, keptStop }
+enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron, modelTier, modelStop, keptStop, pairedNew }
 
 /// 「需要你」's row for a kept terminal its device stopped opening again (kept-restart spec §5): [name] the terminal's,
 /// [device] the device's name, [n] how many times it had been opened again (taken away once more since).
@@ -222,6 +222,14 @@ String modelTierText(String title, String mark, Tier tier, String project, Tier 
 String hostCronText(Map pending) {
   final name = '${pending['name'] ?? ''}'.isEmpty ? '${pending['id']}' : '${pending['name']}';
   return uiMNow.msHostCronPending(name, '${pending['when'] ?? ''}');
+}
+
+/// 「需要你」's row for a device let in on this machine's device password (SF-261213-31 ①): [name] what it calls itself,
+/// [since] when (`YYYY-MM-DDTHH:MM:SSZ`), shown as this machine's local month, day and time.
+String pairedNewText(String name, String since) {
+  final at = DateTime.tryParse(since)?.toLocal();
+  final when = at == null ? since : '${at.month}-${at.day} ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+  return uiMNow.msPairedNew(name.isEmpty ? '?' : name, when);
 }
 
 /// Writes this machine's approval of job [job] at [sig] (a person's, in this app) as the service's record: one file a
@@ -302,6 +310,7 @@ class NeedItem {
         NeedKind.modelTier => 'tier\n$device\n$target',
         NeedKind.modelStop => 'stop\n$device\n$target',
         NeedKind.keptStop => 'kstop\n$device\n$target',
+        NeedKind.pairedNew => target,
       };
 
   /// This time it happened, for 忽略这一条 (spec §3): a terminal's ask is its [key] and the program's `seq`; the rest are
@@ -1857,6 +1866,8 @@ class MainState extends ChangeNotifier {
         corner = null;
         notifyListeners();
         if (n.device != null) unawaited(restoreSaved(n.device!, [TermStopped(n.target, '').key]));
+      case NeedKind.pairedNew:
+        showLocal();
       case NeedKind.hostSuggest || NeedKind.hostCron:
         // 「设置 Host ›」 and the Host's settings need a screen to open on: the row's own buttons do that (needs_you.dart).
         corner = null;
@@ -2786,6 +2797,27 @@ class MainState extends ChangeNotifier {
             device: id, title: job, at: _firstSeen(key), sit: '$key\n$sig', key: key);
       }
     }
+  }
+
+/// 「需要你」's rows for devices let in on this machine's device password lately (SF-261213-31 ①): one each, [NeedItem.target]
+  /// `paired\n<fingerprint>`, until it is a week old or the password changes (which forgets them). Its 「改密码」 opens
+  /// 「本机」, where the password is.
+  Iterable<NeedItem> _pairedNewNeeds(Set<String> seen) sync* {
+    if (!caps.hasService) return;
+    for (final p in monitor?.status?.pairedNew ?? const <({String fp, String name, String since})>[]) {
+      final key = 'paired\n${p.fp}';
+      seen.add(key);
+      yield NeedItem(NeedKind.pairedNew, key, pairedNewText(p.name, p.since), _termNeedSeq.putIfAbsent(key, () => ++_seq),
+          title: p.name, at: _firstSeen(key), key: key);
+    }
+  }
+
+  /// Opens 「本机」 (the devices panel on this machine), where the device password is.
+  void showLocal() {
+    panel = PanelTab.devices;
+    deviceTab = null;
+    corner = null;
+    notifyListeners();
   }
 
   // ---- 项目最低档提醒 (model tier spec §6) ----
@@ -4323,6 +4355,7 @@ class MainState extends ChangeNotifier {
     out.addAll(_aiNeeds(seen));
     out.addAll(_hostSuggestNeeds(seen));
     out.addAll(_hostCronNeeds(seen));
+    out.addAll(_pairedNewNeeds(seen));
     out.addAll(_modelTierNeeds(seen));
     out.addAll(_modelStopNeeds(seen));
     out.addAll(_keptStopNeeds(seen));
@@ -10820,7 +10853,7 @@ class MainState extends ChangeNotifier {
         // A terminal row's target is the terminal's id: [goToNeed] opens it as `<device>/<id>`.
         NeedKind.terminal || NeedKind.modelTier || NeedKind.modelStop => tagsOfSession('${n.device}/${n.target}'),
         NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron ||
-        NeedKind.keptStop => null,
+        NeedKind.keptStop || NeedKind.pairedNew => null,
       };
 
   bool needInScope(NeedItem n) {
@@ -10868,7 +10901,7 @@ class MainState extends ChangeNotifier {
           NeedKind.session || NeedKind.app => ks.contains(n.target),
           NeedKind.terminal || NeedKind.modelTier || NeedKind.modelStop => ks.contains('${n.device}/${n.target}'),
           NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron ||
-          NeedKind.keptStop => false,
+          NeedKind.keptStop || NeedKind.pairedNew => false,
         });
   }
 

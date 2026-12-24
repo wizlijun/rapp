@@ -24,6 +24,11 @@ class UiML10nJa extends UiML10n {
   }
 
   @override
+  String msPairedNew(String name, String when) {
+    return '「$name」がデバイスのパスワードでこのコンピュータに接続しました（$when）。追加した覚えがなければ、パスワードを変更してください';
+  }
+
+  @override
   String get msComponentsUnreadable => 'コンポーネントの設定を読めないため、既定の設定で動いています';
 
   @override
@@ -1605,6 +1610,9 @@ class UiML10nJa extends UiML10n {
 
   @override
   String get needsYouOpenHostSettings => 'ホストの設定を開く';
+
+  @override
+  String get needsYouChangePassword => 'パスワードを変更';
 
   @override
   String get needsYouGoToSession => 'このセッションに切り替える';

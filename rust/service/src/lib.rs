@@ -205,6 +205,8 @@ pub fn startup_prelude(marker_dir: &Path, root: &Path, legacy: &Path) -> Result<
 
 /// The service's log in `Opts::log_dir` (observability spec §3).
 pub const LOG_FILE: &str = "service.log";
+/// In `local/`: the token [`ipc::OWNER_ONLY`] want beside `ipc.token`'s (SF-261213-31 ①). New at every start, as that one.
+pub const OWNER_TOKEN: &str = "owner.token";
 /// launchd's catch-all for panics and pre-log output; emptied at start once past this.
 const LAUNCHD_LOG_MAX: u64 = 5 * 1024 * 1024;
 
@@ -488,8 +490,10 @@ impl Service {
             }
             (endpoint, got.0, listener, got.1, shifted)
         };
-        let ipc_token = rapp_net::crypto::random_hex(16);
-        rapp_net::config::write_private(&opts.home.join("ipc.token"), ipc_token.as_bytes())?;
+        let ipc_token = ipc::Tokens { ipc: rapp_net::crypto::random_hex(16), owner: rapp_net::crypto::random_hex(16) };
+        // The owner's first: a program that finds the new `ipc.token` finds the owner's that goes with it.
+        rapp_net::config::write_private(&opts.home.join(OWNER_TOKEN), ipc_token.owner.as_bytes())?;
+        rapp_net::config::write_private(&opts.home.join("ipc.token"), ipc_token.ipc.as_bytes())?;
         // The socket entrance for programs in a sandbox. Failing to bind never keeps the service from starting.
         #[cfg(unix)]
         let ipc_sock = match ipc::bind_sock(&opts.home.join("ipc.sock")) {

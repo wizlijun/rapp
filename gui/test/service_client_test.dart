@@ -381,6 +381,34 @@ void main() {
     });
     tearDown(() => svc.stop());
 
+    // SF-261213-31 ①: the device password, the shared key and the relay are the owner's; the app says the owner's token
+    // on its command connection's first line, and only there.
+    test("the app's command connection carries the owner's token; the watches do not", () async {
+      final m = ServiceMonitor(
+          readToken: () async => 'tok-1', readOwner: () async => 'own-1', port: svc.port, retry: const Duration(milliseconds: 20))
+        ..start();
+      addTearDown(m.dispose);
+      for (var i = 0; i < 100 && !m.running; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(svc.firstLines.where((l) => l['owner'] == 'own-1'), hasLength(1), reason: '${svc.firstLines}');
+      expect(svc.firstLines.every((l) => l['token'] == 'tok-1'), isTrue);
+      final own = await m.ownConnection();
+      addTearDown(own.close);
+      for (var i = 0; i < 100 && svc.firstLines.where((l) => l['owner'] == 'own-1').length < 2; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(svc.firstLines.where((l) => l['owner'] == 'own-1'), hasLength(2), reason: 'its own connections too');
+    });
+
+    test('without an owner token file the first line is as before', () async {
+      final d = Directory.systemTemp.createTempSync('owner');
+      addTearDown(() => d.deleteSync(recursive: true));
+      expect(await ownerFileReader(() => d.path)(), isNull);
+      File('${d.path}${Platform.pathSeparator}owner.token').writeAsStringSync('abc\n');
+      expect(await ownerFileReader(() => d.path)(), 'abc');
+    });
+
     test('sends the token line first, then commands', () async {
       final c = await ServiceConnection.connect(token: 'tok-1', port: svc.port);
       final st = await c.status();

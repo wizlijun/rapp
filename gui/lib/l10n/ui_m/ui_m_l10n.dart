@@ -115,6 +115,12 @@ abstract class UiML10n {
   /// **'Host added a scheduled command \"{name}\" ({when}). Look it over, then approve it.'**
   String msHostCronPending(String name, String when);
 
+  /// No description provided for @msPairedNew.
+  ///
+  /// In en, this message translates to:
+  /// **'\"{name}\" signed in to this computer with its device password ({when}). If you didn\'t add it, change the password.'**
+  String msPairedNew(String name, String when);
+
   /// No description provided for @msComponentsUnreadable.
   ///
   /// In en, this message translates to:
@@ -2664,6 +2670,12 @@ abstract class UiML10n {
   /// In en, this message translates to:
   /// **'Open Host settings'**
   String get needsYouOpenHostSettings;
+
+  /// No description provided for @needsYouChangePassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Change password'**
+  String get needsYouChangePassword;
 
   /// No description provided for @needsYouGoToSession.
   ///
