@@ -240,7 +240,7 @@ async fn asked(state: &Arc<State>, peer: &Peer, op: Op) -> Value {
         Some((term, path)) => locate(state, peer, term, path).await,
         None => crate::term::allowed(state).map(|_| nowhere()).map_err(|e| err(&e)),
     };
-    let who = Who { name: peer.name.clone().or_else(|| peer.id.clone()), how: How::App, cli: false };
+    let who = Who { name: peer.name.clone().or_else(|| peer.id.clone()), how: How::App, cli: false, term: None, from: None };
     match at {
         Ok(at) => state.docs.ask(state, &at, op, &who).await,
         Err(no) => no,
@@ -258,7 +258,11 @@ fn place_of(op: &Op) -> Option<(&str, &str)> {
         | Op::DocNote { term, path, .. }
         | Op::DocPick { term, path, .. }
         | Op::DocRestore { term, path, .. }
-        | Op::DocSkip { term, path, .. } => Some((term, path)),
+        | Op::DocSkip { term, path, .. }
+        | Op::DocUp { term, path, .. }
+        | Op::DocHold { term, path, .. }
+        | Op::DocTake { term, path, .. }
+        | Op::DocMoved { term, path, .. } => Some((term, path)),
         _ => None,
     }
 }
@@ -327,7 +331,7 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
         None if super::writes(&op) => tool_in(state, &at.term).await.to_string(),
         None => String::new(),
     };
-    state.docs.ask(state, &at, op, &Who { name: Some(name), how: How::Cli, cli: true }).await
+    state.docs.ask(state, &at, op, &Who { name: Some(name), how: How::Cli, cli: true, term: None, from: None }).await
 }
 
 /// `{"cmd":"doc_open","path","term"}`, `{"cmd":"doc_close","path"}`, `{"cmd":"doc_diff","path","term"}`.

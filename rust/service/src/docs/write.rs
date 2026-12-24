@@ -5,7 +5,7 @@
 //! wrote is lost, whoever was first.
 
 use super::place::{self, No};
-use super::store::Kept;
+use super::store::{Kept, Sign};
 use super::swap::{self, SwapErr};
 use super::watch::{DocState, Now, Shared, MAX_BYTES};
 use super::{Docs, Who};
@@ -186,6 +186,11 @@ struct Flight {
     how: How,
     by: Option<String>,
     mid: Option<String>,
+    /// Who it is of besides (step 3 spec §8.1); not written when not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    term: Option<String>,
+    #[serde(default, rename = "from_device", skip_serializing_if = "Option::is_none")]
+    from_device: Option<String>,
     at: u64,
     stage: Stage,
 }
@@ -231,6 +236,13 @@ impl Docs {
         let lock = self.shared.writing.lock(job.real);
         let _mine = hold(&lock);
         self.shared.write_held(job, make)
+    }
+
+    /// [`Docs::write`] for a whole document (step 3 spec §5.3): what several wrote at once is merged sentence by sentence.
+    pub(super) fn write_whole(&self, job: &Job, make: &mut dyn FnMut(&[u8]) -> Next) -> Wrote {
+        let lock = self.shared.writing.lock(job.real);
+        let _mine = hold(&lock);
+        self.shared.write_held_as(job, make, true)
     }
 
     /// Makes a document that is not there yet; None: there is one. Blocks.
@@ -299,6 +311,11 @@ impl Shared {
     }
 
     fn write_held(self: &Arc<Self>, job: &Job, make: &mut dyn FnMut(&[u8]) -> Next) -> Wrote {
+        self.write_held_as(job, make, false)
+    }
+
+    /// `sentences`: what several wrote at once is put together sentence by sentence, as a whole document is merged.
+    fn write_held_as(self: &Arc<Self>, job: &Job, make: &mut dyn FnMut(&[u8]) -> Next, sentences: bool) -> Wrote {
         if let Err(no) = self.allowed(job.real, job.companion) {
             return no;
         }
@@ -419,7 +436,7 @@ impl Shared {
                     ours.remove(0);
                 }
                 let on = ours.iter().rev().min_by_key(|o| change(&lines(o), &lines(&old.bytes)).0.len());
-                whole = on.and_then(|on| both(on, &old.bytes, &bytes));
+                whole = on.and_then(|on| if sentences { both_sentences(on, &old.bytes, &bytes) } else { both(on, &old.bytes, &bytes) });
             }
             (base, there) = (Some(old.bytes.clone()), Some(bytes));
             if let Some(before) = theirs.replace(old) {
@@ -448,7 +465,7 @@ impl Shared {
         let kept = match job.who.how {
             // Somebody else's words, put where they belong.
             How::External => self.saw(job.real, bytes, None),
-            how => self.store.add(job.real, bytes, now_ms(), how, job.who.name.as_deref(), job.mid),
+            how => self.store.add_signed(job.real, bytes, now_ms(), how, sign_of(job.who, job.mid)),
         };
         if self.writing.dies(Step::Logged) {
             return Wrote::Busy;
@@ -502,6 +519,8 @@ impl Shared {
             how: job.who.how,
             by: job.who.name.clone(),
             mid: job.mid.map(String::from),
+            term: job.who.term.clone(),
+            from_device: job.who.from.clone(),
             at: now_ms(),
             stage: Stage::Ready,
         };
@@ -614,7 +633,7 @@ impl Shared {
     /// `put_back`; when the file is in use, it is tried `tries` times more, a while later each.
     fn put_back_tries(self: &Arc<Self>, real: &Path, theirs: Option<Old>, ours: &[u8], tries: usize) -> bool {
         let Some(mut old) = theirs else { return true };
-        let who = Who { name: None, how: How::External, cli: false };
+        let who = Who { name: None, how: How::External, cli: false, term: None, from: None };
         let job = Job { real, mid: None, who: &who, companion: place::is_note(real) };
         // What is thought to be in the file, and what goes there instead of the old one as it is.
         let (mut there, mut all) = (ours.to_vec(), None::<Vec<u8>>);
@@ -721,7 +740,7 @@ impl Shared {
         if let Some(late) = late {
             let kept = flight.from.as_ref().and_then(|r| self.store.content(real, r));
             let from = was.map(<[u8]>::to_vec).or(kept).unwrap_or_default();
-            let who = Who { name: None, how: How::External, cli: false };
+            let who = Who { name: None, how: How::External, cli: false, term: None, from: None };
             let job = Job { real, mid: None, who: &who, companion: place::is_note(real) };
             let ours = &flight.to;
             let mut noted = false;
@@ -866,7 +885,8 @@ impl Shared {
             // It was swapped.
             if rev_of(&temp) == flight.from {
                 let bytes = now.unwrap_or_default();
-                let kept = self.store.add(real, &bytes, now_ms(), flight.how, flight.by.as_deref(), flight.mid.as_deref());
+                let sign = Sign { by: flight.by.as_deref(), mid: flight.mid.as_deref(), term: flight.term.as_deref(), from: flight.from_device.as_deref() };
+                let kept = self.store.add_signed(real, &bytes, now_ms(), flight.how, sign);
                 if let Some(mid) = flight.mid.as_ref().filter(|m| self.store.answered(real, m).is_none()) {
                     let _ = self.store.answer(real, mid, now_ms(), &done(kept.n, &kept.rev));
                 }
@@ -880,6 +900,11 @@ impl Shared {
         }
         self.let_go(work, flight);
     }
+}
+
+/// What the log says of who made a version.
+fn sign_of<'a>(who: &'a Who, mid: Option<&'a str>) -> Sign<'a> {
+    Sign { by: who.name.as_deref(), mid, term: who.term.as_deref(), from: who.from.as_deref() }
 }
 
 /// What a change that was made is answered.
@@ -926,6 +951,17 @@ fn both(from: &[u8], one: &[u8], two: &[u8]) -> Option<Vec<u8>> {
         std::mem::swap(&mut a, &mut b);
     }
     (a.0.end <= b.0.start).then(|| [&from[..a.0.start], &a.1, &from[a.0.end..b.0.start], &b.1, &from[b.0.end..]].concat().concat())
+}
+
+/// [both], sentence by sentence (step 3 spec §4); by lines when that does not come together.
+fn both_sentences(from: &[u8], one: &[u8], two: &[u8]) -> Option<Vec<u8>> {
+    if let (Ok(f), Ok(o), Ok(t)) = (std::str::from_utf8(from), std::str::from_utf8(one), std::str::from_utf8(two)) {
+        let m = rapp_docs::merge::merge(f, o, t);
+        if m.clashes.is_empty() {
+            return Some(m.text.into_bytes());
+        }
+    }
+    both(from, one, two)
 }
 
 fn lines(b: &[u8]) -> Vec<&[u8]> {
@@ -1028,7 +1064,7 @@ pub(super) mod tests {
     }
 
     fn phone() -> Who {
-        Who { name: Some("phone".into()), how: How::App, cli: false }
+        Who { name: Some("phone".into()), how: How::App, cli: false, term: None, from: None }
     }
 
     /// Sets the line `who: ` of `text` to `to`.

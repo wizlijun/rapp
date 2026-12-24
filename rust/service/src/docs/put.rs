@@ -10,8 +10,9 @@ use super::place::No;
 use rapp_docs::edit::{self, Among, Applied, Edit};
 use rapp_docs::log::How;
 use rapp_docs::marks;
-use rapp_net::line::{err, ok, FILES_LINE};
-use rapp_net::msg::DocEdit;
+use rapp_docs::merge;
+use rapp_net::line::{err, ok, FILES_LINE, MAX_LINE};
+use rapp_net::msg::{DocEdit, DocWhole};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::borrow::Cow;
@@ -19,6 +20,11 @@ use std::path::{Path, PathBuf};
 
 /// That version is not kept (any more), or never was one.
 const NO_VERSION: &str = "no version";
+/// The version a whole document was made on is not kept (step 3 spec §5.3): it is read again, and made anew.
+const NO_BASE: &str = "no base";
+/// How many clashes an answer tells at most, and how long a text of one may be in it.
+const CLASHES: usize = 20;
+const CLASH_TEXT: usize = 6 * 1024;
 /// How many versions a list has.
 const LOG_ROWS: usize = 200;
 /// So many of the last versions are looked through for what a change was made on.
@@ -166,6 +172,67 @@ impl Docs {
             s.settle(&at.real, of);
         }
         refused(&wrote)
+    }
+
+    /// `doc_put` with `whole` (step 3 spec §5.3): the whole document, handed over in `doc_up` pieces, made on version
+    /// `base`, is merged with what is there now, first block by block, then sentence by sentence. When a sentence both
+    /// changed is another on each side, not a byte is written: the program hears where, and makes it anew on what is there.
+    /// `exact`: not merged at all when `base` is not what is there. Blocks.
+    pub(super) fn put_whole(&self, at: &At, mid: &str, base: &str, whole: &DocWhole, exact: bool, who: &Who) -> Value {
+        if !good_name(mid) {
+            return err("bad_args");
+        }
+        let s = &self.shared;
+        let mine = match s.up_whole(&whole.up, whole.size, &whole.rev) {
+            Ok(b) => b,
+            Err(no) => return no,
+        };
+        let Ok(mine) = String::from_utf8(mine) else { return err("not text") };
+        if rapp_docs::has_conflict_marks(&mine) {
+            return refused(&Wrote::No(No::Git));
+        }
+        let lock = s.writing.asked(&at.real);
+        let _mine = hold(&lock);
+        if let Some(a) = s.store.answered(&at.real, mid) {
+            s.up_done(&whole.up);
+            return a;
+        }
+        let there = std::fs::read(&at.real).ok();
+        let there_rev = there.as_deref().map(rapp_docs::rev);
+        let is_there = there_rev.as_deref() == Some(base);
+        let made_on = s.store.content(&at.real, base).or_else(|| there.filter(|_| is_there));
+        // A version that is not kept is not guessed at: on another one somebody's words would seem taken out.
+        let Some(made_on) = made_on.map(|b| String::from_utf8_lossy(&b).into_owned()) else { return err(NO_BASE) };
+        if exact && !is_there {
+            return json!({"ok": false, "error": "stale", "rev": there_rev});
+        }
+        let (mut clashed, mut merged, mut was) = (None, false, None);
+        let job = Job { real: &at.real, mid: Some(mid), who, companion: false };
+        let wrote = self.write_whole(&job, &mut |b| {
+            was = Some(b.to_vec());
+            clashed = None;
+            let Ok(now) = std::str::from_utf8(b) else { return Next::Conflict(Value::Null) };
+            merged = rapp_docs::rev(b) != base;
+            let m = merge::merge(&made_on, now, &mine);
+            if !m.clashes.is_empty() {
+                clashed = Some((m.clashes, rapp_docs::rev(b)));
+                return Next::Conflict(Value::Null);
+            }
+            if m.text.as_bytes() == b { Next::Same } else { Next::Write(m.text.into_bytes()) }
+        });
+        self.may_cover(at, who, &wrote, was);
+        let answer = match wrote {
+            Wrote::Done { n, rev } => json!({"ok": true, "n": n, "rev": rev, "merged": merged}),
+            Wrote::Same { n, rev } => json!({"ok": true, "n": n, "rev": rev, "same": true}),
+            Wrote::Conflict(_) => match clashed {
+                Some((clashes, rev)) => clash_answer(clashes, &rev),
+                // Somebody wrote again and again.
+                None => err("busy"),
+            },
+            other => return refused(&other),
+        };
+        s.up_done(&whole.up);
+        answer
     }
 
     /// `doc_pick`: settles the conflict `id`.
@@ -633,8 +700,45 @@ fn dressed(orig: &str, new: &str) -> String {
     String::from_utf8(out).expect("whole letters: what is cut is put together again")
 }
 
+/// The answer to a whole document that clashed (step 3 spec §12.1): where, in the order of the file, as many as fit in one
+/// line and at most [CLASHES].
+fn clash_answer(clashes: Vec<merge::Clash>, rev: &str) -> Value {
+    let cut = |s: String| {
+        if s.len() <= CLASH_TEXT {
+            return s;
+        }
+        let mut end = CLASH_TEXT;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}…", &s[..end])
+    };
+    let (mut room, mut out, mut more) = (MAX_LINE - 8192, vec![], false);
+    for c in clashes {
+        if out.len() == CLASHES {
+            more = true;
+            break;
+        }
+        let mut v = json!({"heading": cut(c.heading), "was": cut(c.was), "mine": cut(c.mine), "now": cut(c.now), "before": cut(c.before), "after": cut(c.after)});
+        if c.whole {
+            v["whole"] = json!(true);
+        }
+        let Some(left) = room.checked_sub(v.to_string().len() + 1) else {
+            more = true;
+            break;
+        };
+        room = left;
+        out.push(v);
+    }
+    let mut a = json!({"ok": false, "error": "conflict", "rev": rev, "clashes": out});
+    if more {
+        a["more_than"] = json!(true);
+    }
+    a
+}
+
 /// Whether `s` may be the name of a file here: the ids devices make.
-fn good_name(s: &str) -> bool {
+pub(super) fn good_name(s: &str) -> bool {
     (1..=100).contains(&s.len()) && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
@@ -682,7 +786,7 @@ mod tests {
     }
 
     fn phone() -> Who {
-        Who { name: Some("iPhone 7".into()), how: How::App, cli: false }
+        Who { name: Some("iPhone 7".into()), how: How::App, cli: false, term: None, from: None }
     }
 
     fn change(old: &str, new: &str) -> DocEdit {
@@ -817,7 +921,7 @@ mod tests {
         let r = rig(DOC);
         r.outside(DOC);
         r.outside(&DOC.replace("first words here", "theirs"));
-        let agent = Who { name: Some("claude".into()), how: How::Cli, cli: true };
+        let agent = Who { name: Some("claude".into()), how: How::Cli, cli: true, term: None, from: None };
         let a = r.docs.put(&r.at, "m-1", &rapp_docs::rev(DOC.as_bytes()), &change("first words here", "mine"), None, &agent);
         assert_eq!(a, json!({"ok": false, "error": "conflict", "now": "theirs"}));
         assert!(r.asks("conflicts").is_empty());
@@ -953,7 +1057,7 @@ mod tests {
         assert!(r.asks("covered").is_empty());
         let r = rig(DOC);
         r.put("m-1", DOC, "first words here", "mine");
-        let agent = Who { name: Some("claude".into()), how: How::Cli, cli: true };
+        let agent = Who { name: Some("claude".into()), how: How::Cli, cli: true, term: None, from: None };
         assert_eq!(r.docs.restore(&r.at, "m-2", &old, &agent)["ok"], true);
         assert_eq!((r.asks("covered").len(), r.rows().pop().unwrap().how), (1, How::Restore));
     }
@@ -1217,4 +1321,209 @@ mod tests {
         let c = a["conflicts"].as_array().unwrap();
         assert!(c.len() > 20 && c.last().unwrap()["mine"].as_str().unwrap().starts_with("39 "), "the newest are there: {}", c.len());
     }
+
+    // ---- step 3: the whole document from a command (spec §5.3) ----
+
+    /// A paragraph of two sentences.
+    const TWO: &str = "# T\n\nintro\n\n## One\n\nFirst words here. Second words here.\n\nsecond\n\n## Two\n\nlast\n";
+
+    fn agent() -> Who {
+        Who { name: Some("claude".into()), how: How::Cli, cli: true, term: Some("rapp-3".into()), from: None }
+    }
+
+    impl Rig {
+        /// Hands `mine` over in pieces, as the command does, and puts it on `base` (its text).
+        fn whole(&self, mid: &str, base: &str, mine: &str, exact: bool) -> Value {
+            self.whole_rev(mid, &rapp_docs::rev(base.as_bytes()), mine, exact)
+        }
+
+        fn whole_rev(&self, mid: &str, base: &str, mine: &str, exact: bool) -> Value {
+            let up = format!("u-{mid}");
+            let mut at = 0;
+            while at < mine.len() {
+                let mut end = (at + 1000).min(mine.len());
+                while !mine.is_char_boundary(end) {
+                    end += 1;
+                }
+                assert_eq!(self.docs.shared.up_piece(&up, at as u64, &mine[at..end])["ok"], true);
+                at = end;
+            }
+            let w = DocWhole { up, size: mine.len() as u64, rev: rapp_docs::rev(mine.as_bytes()) };
+            self.docs.put_whole(&self.at, mid, base, &w, exact, &agent())
+        }
+    }
+
+    #[test]
+    fn a_whole_document_on_what_is_there() {
+        let r = rig(DOC);
+        let mine = DOC.replace("last", "the last one");
+        let a = r.whole("cli-1", DOC, &mine, false);
+        assert_eq!(a, json!({"ok": true, "n": 2, "rev": rapp_docs::rev(mine.as_bytes()), "merged": false}));
+        assert_eq!(r.text(), mine);
+        let last = r.rows().pop().unwrap();
+        assert_eq!((last.how, last.by.as_deref(), last.mid.as_deref(), last.term.as_deref()), (How::Cli, Some("claude"), Some("cli-1"), Some("rapp-3")));
+        // Asked again: written once.
+        for _ in 0..5 {
+            assert_eq!(r.whole("cli-1", DOC, &mine, false)["n"], 2);
+        }
+        assert_eq!(r.rows().len(), 2);
+    }
+
+    #[test]
+    fn a_whole_document_is_merged_on_what_it_was_made_on() {
+        let r = rig(TWO);
+        r.outside(TWO);
+        // Another sentence of the same paragraph, and another paragraph.
+        let now = TWO.replace("Second words here.", "Their second words.").replace("intro", "the intro");
+        r.outside(&now);
+        let mine = TWO.replace("First words here.", "My first words.").replace("last", "LAST");
+        let a = r.whole("cli-1", TWO, &mine, false);
+        assert_eq!((&a["ok"], &a["merged"]), (&json!(true), &json!(true)), "{a}");
+        assert_eq!(r.text(), TWO.replace("First words here.", "My first words.").replace("Second words here.", "Their second words.").replace("intro", "the intro").replace("last", "LAST"));
+    }
+
+    /// Made on a version five back: what came after it is all there (design §4.9 item 10).
+    #[test]
+    fn five_versions_back() {
+        let r = rig(DOC);
+        r.outside(DOC);
+        let mut now = DOC.to_string();
+        for (i, w) in ["intro", "second", "last"].iter().enumerate() {
+            now = now.replace(w, &format!("{w} {i}"));
+            r.outside(&now);
+        }
+        now = now.replace("# T", "# T\n\nA new start.");
+        r.outside(&now);
+        now = format!("{now}\nThe very end.\n");
+        r.outside(&now);
+        let mine = DOC.replace("first words here", "words of the agent");
+        assert_eq!(r.whole("cli-1", DOC, &mine, false)["ok"], true);
+        let t = r.text();
+        for want in ["intro 0", "second 1", "last 2", "A new start.", "The very end.", "words of the agent"] {
+            assert!(t.contains(want), "{want}: {t}");
+        }
+    }
+
+    /// Both changed the same sentence: not a byte is written, and the command hears what is there.
+    #[test]
+    fn the_same_sentence_from_a_command_writes_nothing() {
+        let r = rig(DOC);
+        r.outside(DOC);
+        let now = DOC.replace("first words here", "theirs here");
+        r.outside(&now);
+        let rows = r.rows().len();
+        let mine = DOC.replace("first words here", "mine here").replace("last", "LAST");
+        let a = r.whole("cli-1", DOC, &mine, false);
+        assert_eq!((&a["ok"], &a["error"], &a["rev"]), (&json!(false), &json!("conflict"), &json!(rapp_docs::rev(now.as_bytes()))), "{a}");
+        let c = &a["clashes"];
+        assert_eq!((c.as_array().unwrap().len(), &c[0]["was"], &c[0]["mine"], &c[0]["now"], &c[0]["heading"]), (1, &json!("first words here"), &json!("mine here"), &json!("theirs here"), &json!("One")), "{a}");
+        assert!(a.get("more_than").is_none());
+        assert_eq!((r.text(), r.rows().len()), (now, rows));
+        // Agents are not a person's business.
+        assert!(r.asks("conflicts").is_empty() && !r.docs.shared.store.folder(&r.at.real).join("conflicts").exists());
+    }
+
+    #[test]
+    fn without_its_version_nothing_is_guessed() {
+        let r = rig(DOC);
+        let a = r.whole_rev("cli-1", &rapp_docs::rev(b"never kept"), &DOC.replace("last", "x"), false);
+        assert_eq!(a, err("no base"));
+        let a = r.whole_rev("cli-2", "", &DOC.replace("last", "x"), false);
+        assert_eq!(a, err("no base"));
+        assert_eq!(r.text(), DOC);
+    }
+
+    #[test]
+    fn exact_is_not_merged() {
+        let r = rig(DOC);
+        r.outside(DOC);
+        let now = DOC.replace("intro", "the intro");
+        r.outside(&now);
+        let a = r.whole("cli-1", DOC, &DOC.replace("last", "x"), true);
+        assert_eq!(a, json!({"ok": false, "error": "stale", "rev": rapp_docs::rev(now.as_bytes())}));
+        assert_eq!(r.text(), now);
+        assert_eq!(r.whole("cli-2", &now, &now.replace("last", "x"), true)["ok"], true);
+    }
+
+    #[test]
+    fn the_same_is_nothing_to_do() {
+        let r = rig(DOC);
+        r.outside(DOC);
+        let a = r.whole("cli-1", DOC, DOC, false);
+        assert_eq!(a, json!({"ok": true, "n": 1, "rev": rapp_docs::rev(DOC.as_bytes()), "same": true}));
+        assert_eq!(r.rows().len(), 1);
+    }
+
+    #[test]
+    fn a_whole_document_keeps_the_marks() {
+        let was = DOC.replace("first words here", "first {==words==}{>>why<<} here");
+        let r = rig(&was);
+        r.outside(&was);
+        // The agent read it without marks (`--plain`), and lost none of the words.
+        let mine = DOC.replace("last", "LAST");
+        assert_eq!(r.whole("cli-1", &was, &mine, false)["ok"], true);
+        assert_eq!(r.text(), was.replace("last", "LAST"));
+    }
+
+    #[test]
+    fn pieces_that_are_not_the_whole_are_refused() {
+        let r = rig(DOC);
+        r.docs.shared.up_piece("u-x", 0, "abc");
+        let w = DocWhole { up: "u-x".into(), size: 4, rev: rapp_docs::rev(b"abcd") };
+        let a = r.docs.put_whole(&r.at, "cli-1", &rapp_docs::rev(DOC.as_bytes()), &w, false, &agent());
+        assert_eq!(a, json!({"ok": false, "error": "bad_args", "why": "pieces"}));
+        assert_eq!(r.text(), DOC);
+    }
+
+    #[test]
+    fn no_conflict_marks_come_in() {
+        let r = rig(DOC);
+        let mine = format!("{DOC}<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n");
+        assert_eq!(r.whole("cli-1", DOC, &mine, false), json!({"ok": false, "error": "unwritable", "why": "git"}));
+        assert_eq!(r.text(), DOC);
+    }
+
+    #[test]
+    fn with_writing_off_not_a_byte() {
+        let r = rig(DOC);
+        r.docs.shared.write.send_replace(false);
+        assert_eq!(r.whole("cli-1", DOC, &DOC.replace("last", "x"), false), err("write_off"));
+        assert_eq!((r.text(), r.rows().len()), (DOC.to_string(), 0));
+    }
+
+    /// Many clashes, long ones: the answer fits in one line all the same.
+    #[test]
+    fn many_clashes_fit_in_a_line() {
+        let base: String = (0..60).map(|i| format!("Paragraph {i} says this.\n\n")).collect();
+        let r = rig(&base);
+        r.outside(&base);
+        let now: String = (0..60).map(|i| format!("Paragraph {i} says {}.\n\n", "theirs ".repeat(400))).collect();
+        r.outside(&now);
+        let mine: String = (0..60).map(|i| format!("Paragraph {i} says {}.\n\n", "mine ".repeat(400))).collect();
+        let a = r.whole("cli-1", &base, &mine, false);
+        assert_eq!(a["error"], "conflict");
+        assert!(serde_json::to_vec(&a).unwrap().len() < rapp_net::line::MAX_LINE - 4096, "{}", a.to_string().len());
+        let n = a["clashes"].as_array().unwrap().len();
+        assert!((1..=20).contains(&n) && a["more_than"] == true, "{n}");
+        assert_eq!(r.text(), now);
+    }
+
+    /// Somebody wrote another sentence of the paragraph while it was written: that is merged too (spec §5.3, last part).
+    #[test]
+    fn written_in_between_is_merged_again() {
+        let r = rig(TWO);
+        r.outside(TWO);
+        let theirs = TWO.replace("Second words here.", "Theirs too.");
+        let (f, t, mut first) = (r.at.real.clone(), theirs.clone(), true);
+        *r.docs.shared.writing.hook.lock().unwrap() = Some(Box::new(move |s| {
+            if s == super::super::write::Step::Made && std::mem::take(&mut first) {
+                fs::write(&f, &t).unwrap();
+            }
+            false
+        }));
+        let mine = TWO.replace("First words here.", "Mine first.");
+        assert_eq!(r.whole("cli-1", TWO, &mine, false)["ok"], true);
+        assert_eq!(r.text(), TWO.replace("First words here.", "Mine first.").replace("Second words here.", "Theirs too."));
+    }
+
 }

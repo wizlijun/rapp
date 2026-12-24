@@ -11,6 +11,7 @@ mod seen;
 pub mod serve;
 mod store;
 mod swap;
+mod up;
 pub mod watch;
 mod write;
 
@@ -45,6 +46,10 @@ pub struct Who {
     pub how: How,
     /// A program on this computer asked, not a person.
     pub cli: bool,
+    /// The terminal it came from, by its name, when a program there asked and that is known (step 3 spec §8.1).
+    pub term: Option<String>,
+    /// The device it came from when that is another computer: the name this one knows it by, from the connection.
+    pub from: Option<String>,
 }
 
 /// A document that may be asked about: whoever asks was let to it.
@@ -60,7 +65,7 @@ pub struct At {
 
 /// Whether `op` may change something.
 fn writes(op: &Op) -> bool {
-    matches!(op, Op::DocPut { .. } | Op::DocNote { .. } | Op::DocPick { .. } | Op::DocRestore { .. } | Op::DocSkip { .. })
+    matches!(op, Op::DocPut { .. } | Op::DocNote { .. } | Op::DocPick { .. } | Op::DocRestore { .. } | Op::DocSkip { .. } | Op::DocUp { .. })
 }
 
 impl Docs {
@@ -129,8 +134,10 @@ impl Docs {
                 let (docs, at, who) = (state.docs.clone(), at.clone(), who.clone());
                 let work = move || match op {
                     Op::DocPut { mid, base, edit: Some(edit), whole: None, redo, .. } => docs.put(&at, &mid, &base, &edit, redo.as_deref(), &who),
-                    // The whole document (step 3) comes with group B; neither or both is no request.
+                    Op::DocPut { mid, base, edit: None, whole: Some(whole), exact, .. } => docs.put_whole(&at, &mid, &base, &whole, exact, &who),
+                    // Neither or both is no request.
                     Op::DocPut { .. } => err("bad_args"),
+                    Op::DocUp { up, at: from, text, .. } => docs.shared.up_piece(&up, from, &text),
                     Op::DocPick { mid, id, take, .. } => docs.pick(&at, &mid, &id, &take, &who),
                     Op::DocSkip { mid, of, .. } => docs.skip(&at, &mid, &of),
                     Op::DocAsks { .. } => docs.asks(&at),
