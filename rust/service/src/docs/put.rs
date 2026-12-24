@@ -61,6 +61,10 @@ pub(super) struct Copy {
     /// The changes that did that.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub with: Vec<String>,
+    /// When it is one sentence (step 3 spec §10): the paragraph it is in, as each side had it. `was`, `mine` and `now` are
+    /// that sentence then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub para: Option<merge::Para>,
 }
 
 /// One change a person made (`edits/<mid>.json`, §7.5).
@@ -76,6 +80,9 @@ pub(super) struct Kept {
     /// What was there before `old`, when the person had changed that too: a program may have it still.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub older: Vec<String>,
+    /// When it was put back by itself after it was overwritten (step 3 spec §7); then it is not again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +128,13 @@ impl Docs {
         let n = match &wrote {
             Wrote::Done { n, .. } | Wrote::Same { n, .. } => *n,
             Wrote::Conflict(_) => {
+                // Step 3: sentence by sentence, on the version it was made on.
+                if let Some(a) = made_on.as_deref().and_then(|t| self.put_merged(at, mid, base, t, &e, who)) {
+                    if let (Some(of), true) = (redo, a["ok"] == true) {
+                        s.settle(&at.real, of);
+                    }
+                    return a;
+                }
                 if who.cli {
                     return json!({"ok": false, "error": "conflict", "now": s.stands_there(&at.real, base, &e)});
                 }
@@ -160,13 +174,14 @@ impl Docs {
                     state: "open".into(),
                     earlier: vec![],
                     with: vec![],
+                    para: None,
                 };
                 return s.keep_copy(&at.real, mid, &copy);
             }
             other => return refused(other),
         };
         if !who.cli {
-            s.look_after_new(&at.real, Kept { mid: mid.into(), at: now_ms(), n, heading: e.heading, old: e.old, new: e.new, state: Stands::Ok, older: vec![] });
+            s.look_after_new(&at.real, Kept { mid: mid.into(), at: now_ms(), n, heading: e.heading, old: e.old, new: e.new, state: Stands::Ok, older: vec![], auto: None });
         }
         if let Some(of) = redo {
             s.settle(&at.real, of);
@@ -235,6 +250,78 @@ impl Docs {
         answer
     }
 
+    /// A change of a person or a command that does not fit what is there (step 3 spec §6.2): the document as it was made on,
+    /// with the change in it, merged with what is there now. All of it written: `merged`. A clash: a command's writes
+    /// nothing; a person's writes what came together, and each clash is a copy to choose. None: as in step 2 (the change is
+    /// not in what it was made on, a command clashed, or nothing came together and each clash is a paragraph).
+    fn put_merged(&self, at: &At, mid: &str, base: &str, made_on: &str, e: &Edit, who: &Who) -> Option<Value> {
+        let Applied::New { text: mine, .. } = edit::apply(made_on, e) else { return None };
+        let s = &self.shared;
+        let real = &at.real;
+        let (mut clashes, mut part, mut was) = (vec![], None, None);
+        let job = Job { real, mid: Some(mid), who, companion: false };
+        let wrote = self.write(&job, &mut |b| {
+            (clashes, part, was) = (vec![], None, Some(b.to_vec()));
+            let Ok(now) = std::str::from_utf8(b) else { return Next::Conflict(Value::Null) };
+            let m = merge::merge(made_on, now, &mine);
+            let same = m.text.as_bytes() == b;
+            if !m.clashes.is_empty() && (who.cli || same && m.clashes.iter().all(|c| sentence_of(c).is_none())) {
+                return Next::Conflict(Value::Null);
+            }
+            part = changed_part(now, &m.text);
+            clashes = m.clashes;
+            if same { Next::Same } else { Next::Write(m.text.into_bytes()) }
+        });
+        self.may_cover(at, who, &wrote, was);
+        let (n, rev) = match &wrote {
+            Wrote::Done { n, rev } | Wrote::Same { n, rev } => (*n, rev.clone()),
+            Wrote::Conflict(_) => return None,
+            other => return Some(refused(other)),
+        };
+        if let (false, Wrote::Done { .. }, Some((old, new))) = (who.cli, &wrote, part) {
+            s.look_after_new(real, Kept { mid: mid.into(), at: now_ms(), n, heading: e.heading.clone(), old, new, state: Stands::Ok, older: vec![], auto: None });
+        }
+        if clashes.is_empty() {
+            let mut a = super::write::done(n, &rev);
+            a["merged"] = json!(true);
+            let _ = s.store.answer(real, mid, now_ms(), &a);
+            return Some(a);
+        }
+        let mut ids = vec![];
+        for c in clashes {
+            let para = sentence_of(&c);
+            let heading = if c.heading.is_empty() { e.heading.clone() } else { c.heading };
+            let copy = Copy {
+                id: s.new_id(real, mid),
+                mid: mid.into(),
+                at: now_ms(),
+                by: who.name.clone(),
+                base: base.into(),
+                n,
+                heading,
+                was: c.was,
+                mine: c.mine,
+                now: c.now,
+                before: c.before,
+                after: c.after,
+                state: "open".into(),
+                earlier: vec![],
+                with: vec![],
+                para,
+            };
+            let file = s.store.folder(real).join("conflicts").join(format!("{}.json", copy.id));
+            // Not kept is not answered: the device has it still, and asks again.
+            if s.store.save(&file, &serde_json::to_vec(&copy).unwrap_or_default(), false).is_err() {
+                return Some(err("full"));
+            }
+            ids.push(copy.id);
+        }
+        let a = json!({"ok": false, "error": "conflict", "conflict": ids[0], "conflicts": ids, "n": n, "rev": rev});
+        let _ = s.store.answer(real, mid, now_ms(), &a);
+        s.tell_more();
+        Some(a)
+    }
+
     /// `doc_pick`: settles the conflict `id`.
     pub(super) fn pick(&self, at: &At, mid: &str, id: &str, take: &str, who: &Who) -> Value {
         if !good_name(mid) || !good_name(id) || !matches!(take, "mine" | "now" | "both" | "file") {
@@ -256,10 +343,27 @@ impl Docs {
             let (n, rev) = last.map_or((0, String::new()), |r| (r.n, r.rev));
             return ok(json!({"n": n, "rev": rev, "took": copy.state}));
         }
-        let new = if take == "both" && !copy.now.is_empty() && !copy.mine.is_empty() { format!("{}\n\n{}", copy.now, copy.mine) } else { copy.mine.clone() };
+        let both = take == "both" && !copy.now.is_empty() && !copy.mine.is_empty();
+        let para = copy.para.clone();
+        let new = match (both, &para) {
+            (true, Some(_)) => joined(&copy.now, &copy.mine),
+            (true, None) => format!("{}\n\n{}", copy.now, copy.mine),
+            (false, _) => copy.mine.clone(),
+        };
         let e = Edit { heading: copy.heading.clone(), old: copy.now.clone(), new, before: copy.before.clone(), after: copy.after.clone() };
+        // The paragraph a sentence was put in, as it became.
+        let picked = std::cell::RefCell::new(None);
         // With nothing there now, it goes where it was.
-        let make = |b: &[u8]| if e.old.trim().is_empty() { put_in(b, &e) } else { changed(b, &once(b, &e)) };
+        let make = |b: &[u8]| match &para {
+            Some(p) => {
+                let Some(e) = in_paragraph(b, &copy, p, &e.new) else { return Next::Conflict(Value::Null) };
+                let next = changed(b, &once(b, &e));
+                *picked.borrow_mut() = Some(e);
+                next
+            }
+            None if e.old.trim().is_empty() => put_in(b, &e),
+            None => changed(b, &once(b, &e)),
+        };
         let wrote = match take {
             "now" => self.write(&Job { real, mid: Some(mid), who, companion: false }, &mut |_| Next::Same),
             "both" if copy.mine.is_empty() => self.write(&Job { real, mid: Some(mid), who, companion: false }, &mut |_| Next::Same),
@@ -297,14 +401,18 @@ impl Docs {
                     let _ = s.store.answer(real, mid, now_ms(), &answer);
                 }
                 if matches!(take, "mine" | "both") && !copy.now.is_empty() {
-                    s.look_after_new(real, Kept { mid: mid.into(), at: now_ms(), n, heading: e.heading, old: e.old, new: e.new, state: Stands::Ok, older: vec![] });
+                    let e = picked.borrow_mut().take().unwrap_or(e);
+                    s.look_after_new(real, Kept { mid: mid.into(), at: now_ms(), n, heading: e.heading, old: e.old, new: e.new, state: Stands::Ok, older: vec![], auto: None });
                 }
                 s.tell_more();
                 answer
             }
             Wrote::Conflict(_) => {
                 // It is another one by now: the person has not seen that.
-                copy.now = s.stands_there(real, &copy.base, &Edit { old: copy.was.clone(), ..e });
+                match copy.para.take() {
+                    Some(p) => copy.para = Some(again(real, &mut copy, p)),
+                    None => copy.now = s.stands_there(real, &copy.base, &Edit { old: copy.was.clone(), ..e }),
+                }
                 s.keep_copy(real, mid, &copy)
             }
             other => refused(other),
@@ -735,6 +843,151 @@ fn clash_answer(clashes: Vec<merge::Clash>, rev: &str) -> Value {
         a["more_than"] = json!(true);
     }
     a
+}
+
+/// The paragraph of a clash that is one sentence of it; None when the sentence is all there is of it, or it is no sentence.
+fn sentence_of(c: &merge::Clash) -> Option<merge::Para> {
+    c.para.clone().filter(|p| !(p.was == c.was && p.mine == c.mine && p.now == c.now))
+}
+
+/// What of `now` became another in `new`, whole paragraphs, without the marks: `(old, new)`. None: nothing.
+fn changed_part(now: &str, new: &str) -> Option<(String, String)> {
+    let (a, b) = (bare(now), bare(new));
+    let (a, b) = (a.as_ref(), b.as_ref());
+    let mut front = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+    let most = a.len().min(b.len()) - front;
+    let mut back = a.bytes().rev().zip(b.bytes().rev()).take(most).take_while(|(x, y)| x == y).count();
+    if front == a.len() && front == b.len() {
+        return None;
+    }
+    // From the paragraph it begins in to the one it ends in.
+    front = a[..front].rfind("\n\n").map_or(0, |i| i + 2);
+    while !b.is_char_boundary(front) {
+        front -= 1;
+    }
+    let tail = |t: &str, back: usize| t.len() - back;
+    let end_a = a[tail(a, back).max(front)..].find("\n\n").map_or(a.len(), |i| tail(a, back).max(front) + i);
+    back = a.len() - end_a;
+    let end_b = b.len().saturating_sub(back).max(front);
+    if !b.is_char_boundary(end_b) || !b[end_b..].eq(&a[end_a..]) {
+        return None;
+    }
+    let plain = |s: &str| marks::plain(s).text.trim_matches('\n').to_string();
+    Some((plain(&a[front..end_a]), plain(&b[front..end_b])))
+}
+
+/// `now` and `mine`, two sentences, in one: the one that is there first, a space between them, but none in Chinese.
+fn joined(now: &str, mine: &str) -> String {
+    let (head, tail) = (now.trim_end(), &now[now.trim_end().len()..]);
+    let mine = mine.trim();
+    if head.is_empty() {
+        return format!("{mine}{tail}");
+    }
+    let wide = |c: Option<char>| c.is_some_and(|c| matches!(c as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF));
+    let gap = if wide(head.chars().last()) || wide(mine.chars().next()) { "" } else { " " };
+    format!("{head}{gap}{mine}{tail}")
+}
+
+/// The paragraph of the document `bytes` that the sentence of `copy` is in, as the change that makes `new` of that
+/// sentence there (step 3 spec §10). None when it is not to be found.
+fn in_paragraph(bytes: &[u8], copy: &Copy, para: &merge::Para, new: &str) -> Option<Edit> {
+    let text = bare(std::str::from_utf8(bytes).ok()?).into_owned();
+    let plain = marks::plain(&text).text;
+    let (block, at) = paragraph_of(&plain, copy, para)?;
+    let here = &plain[block.clone()];
+    let now = copy.now.trim();
+    let changed = if now.is_empty() {
+        // It is not there: it goes behind the sentence that was before it in what the person wrote.
+        let new = new.trim();
+        let mut out = here.to_string();
+        let gap = |a: &str, b: &str| if joined("x", b).len() == 1 + b.len() || a.is_empty() || a.ends_with(char::is_whitespace) { "" } else { " " };
+        match at {
+            Some(i) => out.insert_str(i, &format!("{}{new}", gap(&here[..i], new))),
+            None => out.insert_str(0, &format!("{new}{}", if joined("x", new).len() == 1 + new.len() { "" } else { " " })),
+        }
+        out
+    } else {
+        let i = at?;
+        let new = new.trim();
+        let rest = &here[i + now.len()..];
+        if new.is_empty() {
+            // Taken out, and the space after it.
+            let rest = rest.trim_start_matches([' ', '\t']);
+            format!("{}{rest}", if rest.is_empty() { here[..i].trim_end() } else { &here[..i] })
+        } else {
+            format!("{}{new}{rest}", &here[..i])
+        }
+    };
+    let around = |s: &str, back: bool| -> String {
+        if back { s.chars().rev().take(merge::AROUND).collect::<Vec<_>>().into_iter().rev().collect() } else { s.chars().take(merge::AROUND).collect() }
+    };
+    Some(Edit {
+        heading: copy.heading.clone(),
+        old: here.to_string(),
+        new: changed,
+        before: around(&plain[..block.start], true),
+        after: around(&plain[block.end..], false),
+    })
+}
+
+/// Where the sentence of `copy` is in `plain`: its paragraph, and in it where it begins, or with none there where it would
+/// go. The paragraph that is as the other one had it is the one; else the one that has the sentence where the person saw it.
+fn paragraph_of(plain: &str, copy: &Copy, para: &merge::Para) -> Option<(std::ops::Range<usize>, Option<usize>)> {
+    let now = copy.now.trim();
+    let blocks = merge::blocks(plain);
+    let near = |r: &std::ops::Range<usize>| {
+        let (before, after) = (copy.before.trim_end(), copy.after.trim_start());
+        let tail: String = before.chars().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect();
+        let head: String = after.chars().take(40).collect();
+        usize::from(!tail.is_empty() && plain[..r.end].contains(tail.trim())) + usize::from(!head.is_empty() && plain[r.start..].contains(head.trim()))
+    };
+    let best = blocks
+        .into_iter()
+        .filter(|r| if now.is_empty() { plain[r.clone()] == *para.now || shared(&plain[r.clone()], &para.now) > 0 } else { plain[r.clone()].contains(now) })
+        .max_by_key(|r| (plain[r.clone()] == *para.now, shared(&plain[r.clone()], &para.now), near(r), std::cmp::Reverse(r.start)))?;
+    let here = &plain[best.clone()];
+    if !now.is_empty() {
+        // Of several, the one nearest where it was.
+        let want = para.now.find(now).unwrap_or(0);
+        let at = here.match_indices(now).map(|(i, _)| i).min_by_key(|i| i.abs_diff(want));
+        return Some((best, at));
+    }
+    // Behind the last sentence of what was before it in what the person wrote, if that is there.
+    let mine = copy.mine.trim();
+    let k = para.mine.find(mine).unwrap_or(0);
+    let before = &para.mine[..k];
+    let last = merge::units(before).into_iter().map(|u| before[u].trim()).filter(|u| !u.is_empty()).next_back();
+    let at = match last {
+        Some(u) => here.find(u).map(|i| i + u.len()),
+        None => None,
+    };
+    Some((best, at.or((k > 0).then_some(here.len()))))
+}
+
+/// How many sentences `a` and `b` have in common.
+fn shared(a: &str, b: &str) -> usize {
+    let theirs: std::collections::HashSet<&str> = merge::units(b).into_iter().map(|u| b[u].trim()).filter(|u| !u.is_empty()).collect();
+    merge::units(a).into_iter().filter(|u| theirs.contains(a[u.clone()].trim())).count()
+}
+
+/// The paragraph of a sentence copy that changed again before it was chosen: as it is now, and the sentence in it that is
+/// most like the one there was.
+fn again(real: &Path, copy: &mut Copy, mut para: merge::Para) -> merge::Para {
+    let Some(text) = std::fs::read(real).ok().and_then(|b| String::from_utf8(b).ok()) else { return para };
+    let plain = marks::plain(&bare(&text)).text;
+    let best = merge::blocks(&plain).into_iter().max_by_key(|r| shared(&plain[r.clone()], &para.now).max(shared(&plain[r.clone()], &para.was)));
+    let Some(best) = best else { return para };
+    let block = plain[best].to_string();
+    let like = |u: &str| {
+        let a: Vec<char> = u.chars().collect();
+        let b: Vec<char> = copy.now.trim().chars().collect();
+        a.iter().zip(&b).take_while(|(x, y)| x == y).count() + a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count()
+    };
+    let units: Vec<&str> = merge::units(&block).into_iter().map(|u| block[u].trim()).filter(|u| !u.is_empty()).collect();
+    let old: std::collections::HashSet<&str> = merge::units(&para.now).into_iter().map(|u| para.now[u].trim()).collect();
+    copy.now = units.iter().filter(|u| !old.contains(**u)).max_by_key(|u| like(u)).map_or(String::new(), |u| u.to_string());
+    para.now = block;
+    para
 }
 
 /// Whether `s` may be the name of a file here: the ids devices make.
@@ -1524,6 +1777,163 @@ mod tests {
         let mine = TWO.replace("First words here.", "Mine first.");
         assert_eq!(r.whole("cli-1", TWO, &mine, false)["ok"], true);
         assert_eq!(r.text(), TWO.replace("First words here.", "Mine first.").replace("Second words here.", "Theirs too."));
+    }
+
+
+    // ---- step 3: a paragraph or a section from a phone, merged sentence by sentence (spec §6.2, §10) ----
+
+    fn two_change(old: &str, new: &str) -> DocEdit {
+        DocEdit { heading: "One".into(), old: old.into(), new: new.into(), before: "## One\n\n".into(), after: "\n\nsecond".into() }
+    }
+
+    const PARA: &str = "First words here. Second words here.";
+
+    impl Rig {
+        /// The other one changed the second sentence of the paragraph of `TWO` to `theirs`.
+        fn theirs_two(&self, theirs: &str) -> String {
+            self.outside(TWO);
+            let now = TWO.replace("Second words here.", theirs);
+            self.outside(&now);
+            now
+        }
+
+        fn put_two(&self, mid: &str, new: &str, who: &Who) -> Value {
+            self.docs.put(&self.at, mid, &rapp_docs::rev(TWO.as_bytes()), &two_change(PARA, new), None, who)
+        }
+    }
+
+    #[test]
+    fn another_sentence_of_the_paragraph_is_merged() {
+        let r = rig(TWO);
+        let now = r.theirs_two("Their second words.");
+        let a = r.put_two("m-1", "My first words. Second words here.", &phone());
+        let want = now.replace("First words here.", "My first words.");
+        assert_eq!(a, json!({"ok": true, "n": 3, "rev": rapp_docs::rev(want.as_bytes()), "merged": true}));
+        assert_eq!(r.text(), want);
+        assert!(r.asks("conflicts").is_empty());
+        // What the person wrote is looked after as it is in the file.
+        r.outside(&now);
+        assert_eq!(r.asks("covered").len(), 1, "{:?}", r.asks("covered"));
+    }
+
+    /// The same sentence: what else the person changed is written, and that one sentence waits for a choice.
+    #[test]
+    fn the_same_sentence_keeps_a_copy_and_writes_the_rest() {
+        let r = rig(TWO);
+        let now = r.theirs_two("Their second words.");
+        let a = r.put_two("iphone7-1a-1", "My first words. My second words.", &phone());
+        let want = now.replace("First words here.", "My first words.");
+        assert_eq!((&a["ok"], &a["error"], &a["n"], &a["rev"]), (&json!(false), &json!("conflict"), &json!(3), &json!(rapp_docs::rev(want.as_bytes()))), "{a}");
+        assert_eq!(a["conflicts"], json!([a["conflict"]]));
+        assert_eq!(r.text(), want);
+        let c = r.asks("conflicts").remove(0);
+        assert_eq!((&c["id"], &c["was"], &c["mine"], &c["now"]), (&a["conflict"], &json!("Second words here."), &json!("My second words."), &json!("Their second words.")), "{c}");
+        assert_eq!(c["para"], json!({"was": PARA, "mine": "My first words. My second words.", "now": "First words here. Their second words."}));
+        assert_eq!((&c["heading"], &c["by"], &c["state"]), (&json!("One"), &json!("iPhone 7"), &json!("open")));
+        // Asked again, the same; nothing more is written, and there is one copy.
+        for _ in 0..3 {
+            assert_eq!(r.put_two("iphone7-1a-1", "My first words. My second words.", &phone()), a);
+        }
+        assert_eq!((r.asks("conflicts").len(), r.rows().len()), (1, 3));
+    }
+
+    #[test]
+    fn a_sentence_is_chosen_four_ways() {
+        for (take, want) in [
+            ("mine", "My first words. My second words."),
+            ("now", "My first words. Their second words."),
+            ("both", "My first words. Their second words. My second words."),
+            ("file", "My first words. Their second words."),
+        ] {
+            let r = rig(TWO);
+            r.theirs_two("Their second words.");
+            let id = r.put_two("m-1", "My first words. My second words.", &phone())["conflict"].clone();
+            let a = r.pick("p-1", &id, take);
+            assert_eq!(a["ok"], true, "{take}: {a}");
+            assert_eq!(r.text(), TWO.replace(PARA, want), "{take}");
+            assert!(r.asks("conflicts").is_empty(), "{take}");
+            if take == "file" {
+                let beside: Vec<_> = fs::read_dir(r.at.real.parent().unwrap()).unwrap().map(|e| e.unwrap().path()).filter(|p| *p != r.at.real).collect();
+                assert_eq!(fs::read_to_string(&beside[0]).unwrap(), TWO.replace(PARA, "My first words. My second words."));
+            }
+        }
+    }
+
+    /// Two kept in Chinese are put together with no space.
+    #[test]
+    fn both_sentences_in_chinese() {
+        let doc = "# 计划\n\n## 一\n\n先换缓存。再换数据库。\n\n最后\n";
+        let r = rig(doc);
+        r.outside(doc);
+        r.outside(&doc.replace("再换数据库。", "再换两个数据库。"));
+        let e = DocEdit { heading: "一".into(), old: "先换缓存。再换数据库。".into(), new: "先换缓存。下周再换数据库。".into(), before: String::new(), after: String::new() };
+        let a = r.docs.put(&r.at, "m-1", &rapp_docs::rev(doc.as_bytes()), &e, None, &phone());
+        assert_eq!(a["error"], "conflict", "{a}");
+        assert_eq!(r.pick("p-1", &a["conflict"], "both")["ok"], true);
+        assert_eq!(r.text(), doc.replace("再换数据库。", "再换两个数据库。下周再换数据库。"));
+    }
+
+    #[test]
+    fn two_clashes_are_two_copies() {
+        let doc = "# T\n\n## One\n\nA one. B one. C one.\n\nend\n";
+        let r = rig(doc);
+        r.outside(doc);
+        r.outside(&doc.replace("A one.", "A theirs.").replace("C one.", "C theirs."));
+        let e = DocEdit { heading: "One".into(), old: "A one. B one. C one.".into(), new: "A mine. B mine. C mine.".into(), ..Default::default() };
+        let a = r.docs.put(&r.at, "m-1", &rapp_docs::rev(doc.as_bytes()), &e, None, &phone());
+        assert_eq!(a["conflicts"].as_array().map(Vec::len), Some(2), "{a}");
+        assert_eq!(a["conflict"], a["conflicts"][0]);
+        assert_eq!(r.text(), doc.replace("A one. B one. C one.", "A theirs. B mine. C theirs."));
+        let c = r.asks("conflicts");
+        let both: Vec<Value> = c.iter().map(|c| json!([c["mine"], c["now"]])).collect();
+        assert_eq!(both, [json!(["A mine.", "A theirs."]), json!(["C mine.", "C theirs."])]);
+        assert_eq!(r.pick("p-1", &a["conflicts"][1], "mine")["ok"], true);
+        assert_eq!(r.pick("p-2", &a["conflicts"][0], "mine")["ok"], true);
+        assert_eq!(r.text(), doc.replace("A one. B one. C one.", "A mine. B mine. C mine."));
+    }
+
+    /// A section: a heading and the paragraphs under it.
+    #[test]
+    fn a_section_from_a_phone() {
+        let r = rig(TWO);
+        r.outside(TWO);
+        let now = TWO.replace("\nsecond\n", "\nsecond, by them\n");
+        r.outside(&now);
+        let old = format!("## One\n\n{PARA}\n\nsecond");
+        let e = DocEdit { heading: "One".into(), old: old.clone(), new: old.replace("First words here.", "Mine first."), ..Default::default() };
+        let a = r.docs.put(&r.at, "m-1", &rapp_docs::rev(TWO.as_bytes()), &e, None, &phone());
+        assert_eq!(a["ok"], true, "{a}");
+        assert_eq!(r.text(), now.replace("First words here.", "Mine first."));
+    }
+
+    /// `rapp doc edit`: merged as well, but a clash writes nothing, as in step 2.
+    #[test]
+    fn a_command_edit_is_merged_or_not_written() {
+        let r = rig(TWO);
+        let now = r.theirs_two("Their second words.");
+        let a = r.put_two("cli-1", "My first words. Second words here.", &agent());
+        assert_eq!(a["ok"], true, "{a}");
+        let want = now.replace("First words here.", "My first words.");
+        assert_eq!(r.text(), want);
+        let a = r.docs.put(&r.at, "cli-2", &rapp_docs::rev(TWO.as_bytes()), &two_change(PARA, "First words here. My second."), None, &agent());
+        assert_eq!((&a["ok"], &a["error"]), (&json!(false), &json!("conflict")), "{a}");
+        assert!(a["now"].as_str().unwrap().contains("Their second words."), "{a}");
+        assert_eq!(r.text(), want);
+        assert!(r.asks("conflicts").is_empty());
+    }
+
+    /// A phone of step 2 knows no `para`: it chooses by `mine` and `now`, and that is right all the same.
+    #[test]
+    fn a_sentence_copy_without_para() {
+        let r = rig(TWO);
+        r.theirs_two("Their second words.");
+        let id = r.put_two("m-1", "My first words. My second words.", &phone())["conflict"].clone();
+        let file = r.docs.shared.store.folder(&r.at.real).join("conflicts").join(format!("{}.json", id.as_str().unwrap()));
+        let mut v: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("para");
+        fs::write(&file, v.to_string()).unwrap();
+        assert_eq!(r.pick("p-1", &id, "mine")["ok"], true);
+        assert_eq!(r.text(), TWO.replace(PARA, "My first words. My second words."));
     }
 
 }

@@ -268,11 +268,12 @@ impl Store {
         self.save(&at, bytes, false)
     }
 
-    /// What the change `mid` of the document at `path` was answered, if it was: the first answer stands.
+    /// What the change `mid` of the document at `path` was answered, if it was: the last answer stands. A change of a person
+    /// that was written in part and kept as copies too is first answered as written, then as a conflict (step 3 spec §6.2).
     pub(super) fn answered(&self, path: &Path, mid: &str) -> Option<Value> {
         let text = std::fs::read(self.folder(path).join("done.ndjson")).ok()?;
         let said = |l: &str| serde_json::from_str::<Value>(l).ok().filter(|v| v["mid"] == mid).map(|v| v["answer"].clone());
-        String::from_utf8_lossy(&text).lines().find_map(said)
+        String::from_utf8_lossy(&text).lines().rev().find_map(said)
     }
 
     /// Keeps the answer to `mid`, for when it is asked again.
