@@ -104,4 +104,12 @@ class PagePanesTest {
         assertNull(pickedOf(null))
         assertNull("over 48 KB of bytes, not of letters", pickedOf(good.replace("\"a\"", "\"" + "字".repeat(17000) + "\"")))
     }
+
+    /** Live documents step 3 spec §6.1: what the page says of a section goes to the app only when it is an object. */
+    @Test fun aSectionIsAnObjectOrNothing() {
+        val good = """{"heading":"一","old":"# 一","before":"","after":""}"""
+        assertEquals(good, sectionOf(good))
+        assertEquals(good, sectionOf(" $good\n"))
+        for (bad in listOf(null, "null", "", "[]", "\"{}\"", "7", "{")) assertNull(bad, sectionOf(bad))
+    }
 }
