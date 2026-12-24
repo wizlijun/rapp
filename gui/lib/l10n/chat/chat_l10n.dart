@@ -654,6 +654,12 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'Not sent · the question may be gone; look in the terminal'**
   String get chatAnswerNot;
+
+  /// 钉住的等你卡片第一行：谁在等你
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is waiting for you'**
+  String chatWaitsFor(String name);
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

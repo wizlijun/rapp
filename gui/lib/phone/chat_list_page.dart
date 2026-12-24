@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../chat/chat_model.dart';
 import '../chat/chat_page.dart';
+import '../chat/chat_pinned_ask.dart' show chatTint;
 import '../chat/chat_source.dart';
 import '../chat/chat_words.dart';
 import '../l10n/words.dart';
@@ -291,10 +292,14 @@ class ChatListRow extends StatelessWidget {
     final waits = h.status == ChatStatus.needsYou;
     final loud = waits || h.status == ChatStatus.offline;
     final mark = loud ? t.attention : (h.status == ChatStatus.working ? t.on : t.muted);
-    final line = waits ? h.ask?.msg : h.last?.text;
+    final offline = h.status == ChatStatus.offline;
+    // Offline: says so first (sketch 09), the last line seen after it.
+    final line = waits ? h.ask?.msg : (offline ? [w.chatStatusOffline, ?h.last?.text].join(' · ') : h.last?.text);
+    final tint = waits ? chatTint(t, t.attention, .12) : null;
     return Material(
-      type: waits ? MaterialType.canvas : MaterialType.transparency,
-      color: waits ? t.fade(t.attention, .12) : null,
+      type: tint != null ? MaterialType.canvas : MaterialType.transparency,
+      color: tint,
+      shape: waits ? Border(left: BorderSide(color: t.attention, width: 4)) : null,
       child: InkWell(
         key: Key('chat-open-${h.device}'),
         onTap: onTap,

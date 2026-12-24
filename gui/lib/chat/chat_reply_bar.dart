@@ -91,7 +91,7 @@ class ChatReplyBar extends StatelessWidget {
               minLines: 1,
               maxLines: 5,
               style: style.copyWith(color: t.text),
-              decoration: InputDecoration(hintText: hint ?? w.chatInputHint),
+              decoration: InputDecoration(hintText: hint ?? w.chatInputHint, hintMaxLines: 1),
               onChanged: (_) => userInput(),
             ),
           ),

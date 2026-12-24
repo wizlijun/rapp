@@ -67,8 +67,9 @@ void main() {
         host: host('needs_you', ask: {'msg': '发 0.15.240？', 'kind': 'permission', 'seq': 7}),
         rows: [for (var i = 0; i < 40; i++) turn(i * 10, '第 $i 句', '回答 $i')]);
     await open(tester, s, askCard: (_, h) => TextButton(key: const Key('ans'), onPressed: () {}, child: Text('好 ${h.ask!.seq}')));
-    expect(find.text('你在回答：发 0.15.240？'), findsOneWidget);
-    expect(find.byKey(const Key('chat-input')), findsNothing, reason: 'while it waits the input is the answer');
+    expect(find.text('◆ 森·太一 等你'), findsOneWidget);
+    expect(find.text('发 0.15.240？'), findsOneWidget);
+    expect(find.byKey(const Key('chat-input')), findsNothing, reason: 'no way to answer with words: the card only');
     final at = tester.getTopLeft(find.byKey(const Key('chat-pinned-ask')));
     await tester.drag(find.byKey(const Key('chat-list')), const Offset(0, 600));
     await tester.pump();
@@ -89,6 +90,7 @@ void main() {
     });
     expect(find.byKey(const Key('chat-pinned-ask')), findsOneWidget);
     expect(find.text('说一句，或写要怎么改…'), findsOneWidget);
+    expect(find.text('你在回答：用哪个分支？'), findsOneWidget, reason: 'over the input (sketch 11)');
     expect(find.byKey(const Key('chat-stop')).hitTestable(), findsOneWidget);
     expect(tester.widget<InkWell>(find.byKey(const Key('chat-stop'))).onTap, isNull);
     await tester.enterText(find.byKey(const Key('chat-input')), '用 main');
@@ -109,7 +111,7 @@ void main() {
   });
 
   testWidgets('a card out of a seat shows the question alone', (tester) async {
-    await tester.pumpWidget(app(const ChatPinnedAsk(ask: ChatAsk(msg: '发吗？'), answering: false, child: SizedBox())));
+    await tester.pumpWidget(app(const ChatPinnedAsk(ask: ChatAsk(msg: '发吗？'), child: SizedBox())));
     expect(find.text('发吗？'), findsOneWidget);
     expect(find.textContaining('你在回答'), findsNothing);
   });
