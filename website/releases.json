@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.258",
+    "name": "rApp 0.15.258",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-24T03:25:47Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.258",
+    "body": "Single-row compact Canvas header on desktop\n- When viewing a Canvas on desktop, the window header steps aside so Canvas uses a single compact top bar (same height as mobile)\n- Panel toggle, Needs You, and fullscreen controls now live directly in the Canvas bar, adapting gracefully on narrow windows\n- Source info (\"From ...\") and stale/outdated service notices now appear as a subtle subtitle under the title instead of taking an extra row, and sample canvases place \"Back to samples\" in the same bar\n- Mobile, tablet, and other desktop views are unchanged\n- Compatible with 0.15.35 and later\n\n电脑端画布顶部精简为单层顶栏\n- 电脑主区域查看画布时，窗口顶栏自动让开，画布顶部只保留一层紧凑顶栏（与手机端同高），留出更多画布视野\n- 侧栏切换、「需要你」和全屏按钮直接整合进画布顶栏，窄窗口下自动按优先级收起\n- 「画面来自 …」及数据过旧/服务版本提醒改为标题下方的副标题，不再单占一行；示例画布的「回到示例列表」也收进同一层\n- 手机、平板及其他页面顶栏保持不变\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Single-row compact Canvas header on desktop\n- When viewing a Canvas on desktop, the window header steps aside so Canvas uses a single compact top bar (same height as mobile)\n- Panel toggle, Needs You, and fullscreen controls now live directly in the Canvas bar, adapting gracefully on narrow windows\n- Source info (\"From ...\") and stale/outdated service notices now appear as a subtle subtitle under the title instead of taking an extra row, and sample canvases place \"Back to samples\" in the same bar\n- Mobile, tablet, and other desktop views are unchanged\n- Compatible with 0.15.35 and later",
+      "zh": "电脑端画布顶部精简为单层顶栏\n- 电脑主区域查看画布时，窗口顶栏自动让开，画布顶部只保留一层紧凑顶栏（与手机端同高），留出更多画布视野\n- 侧栏切换、「需要你」和全屏按钮直接整合进画布顶栏，窄窗口下自动按优先级收起\n- 「画面来自 …」及数据过旧/服务版本提醒改为标题下方的副标题，不再单占一行；示例画布的「回到示例列表」也收进同一层\n- 手机、平板及其他页面顶栏保持不变\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2012,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.258/latest.json"
+      },
+      {
+        "name": "rapp-0.15.258-android-arm64.apk",
+        "size": 88426713,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.258/rapp-0.15.258-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.258-macos-arm64.pkg",
+        "size": 54240854,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.258/rapp-0.15.258-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.258-macos-arm64.zip",
+        "size": 54288971,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.258/rapp-0.15.258-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.258-macos-x86_64.pkg",
+        "size": 49844161,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.258/rapp-0.15.258-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.258-macos-x86_64.zip",
+        "size": 49899810,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.258/rapp-0.15.258-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.257",
     "name": "rApp 0.15.257",
     "draft": false,
