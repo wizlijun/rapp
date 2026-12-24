@@ -82,7 +82,7 @@ mod tests {
 
     fn turn(who: Who, answered: Option<u64>) -> Row {
         let answer = answered.map(|at| Answer { at, state: "done".into(), text: "x".into(), cut: false, seq: 1 });
-        Row::Turn(Turn { at: 1, who, text: None, answer, asked: vec![], key: "k".into() })
+        Row::Turn(Box::new(Turn { at: 1, who, text: None, answer, asked: vec![], key: "k".into() }))
     }
 
     #[test]

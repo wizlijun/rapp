@@ -17,6 +17,8 @@ pub enum Who {
     Term { device: Option<String>, label: String, num: String },
     /// Nobody: the program stopped again with no line in between (it went on by itself).
     Own,
+    /// The Host component of rApp (its patrol: `巡检：…`).
+    Auto,
 }
 
 impl Who {
@@ -30,6 +32,7 @@ impl Who {
             Who::Me => json!({"kind": "me"}),
             Who::Keys => json!({"kind": "keys"}),
             Who::Own => json!({"kind": "own"}),
+            Who::Auto => json!({"kind": "auto"}),
             Who::Term { device, label, num } => json!({"kind": "term", "device": device, "label": label, "num": num}),
         }
     }
@@ -78,7 +81,7 @@ pub enum NewWhy {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
-    Turn(Turn),
+    Turn(Box<Turn>),
     New { at: u64, why: NewWhy },
 }
 
@@ -143,6 +146,10 @@ pub fn split_source(line: &str) -> (&str, Option<Who>) {
     (text, Some(who))
 }
 
+/// How the Host component's patrol begins its lines (`rapp_patrol`): no line of the owner's. Other lines that come with no
+/// source (a Host's own timers, say) cannot be told from the owner's: the timeline does not keep who sent a text.
+const PATROL: &str = "巡检：";
+
 /// The AI programs: starting one of them in the terminal begins a new conversation.
 const TOOLS: [&str; 5] = ["claude", "codex", "agy", "opencode", "gemini"];
 
@@ -154,7 +161,7 @@ pub fn rows(key: &str, lines: &[Value]) -> Vec<Row> {
     let mut asking = false;
     let flush = |cur: &mut Option<Turn>, out: &mut Vec<Row>| {
         if let Some(t) = cur.take() {
-            out.push(Row::Turn(t));
+            out.push(Row::Turn(Box::new(t)));
         }
     };
     let new_row = |out: &mut Vec<Row>, at: u64, why: NewWhy| {
@@ -215,9 +222,10 @@ pub fn rows(key: &str, lines: &[Value]) -> Vec<Row> {
                         flush(&mut cur, &mut out);
                         let (words, who) = split_source(text);
                         let words = words.trim();
+                        let who = who.unwrap_or(if words.starts_with(PATROL) { Who::Auto } else { Who::Me });
                         cur = Some(Turn {
                             at,
-                            who: who.unwrap_or(Who::Me),
+                            who,
                             text: (!words.is_empty()).then(|| words.to_string()),
                             answer: None,
                             asked: vec![],
@@ -406,6 +414,16 @@ mod tests {
         ]);
         assert!(!turn(&r[0]).who.is_me());
         assert_eq!(turn(&r[0]).text.as_deref(), Some("帮看一下"));
+    }
+
+    #[test]
+    fn a_patrol_line_is_not_mine() {
+        let r = turns(&[
+            json!({"t": "in", "at": 2, "src": "text", "text": "巡检：小弟 gtm-articles 做完了"}),
+            json!({"t": "stop", "at": 3, "state": "done", "seq": 1, "text": "⏺ 看了"}),
+        ]);
+        assert_eq!(turn(&r[0]).who, Who::Auto);
+        assert!(!turn(&r[0]).who.is_me());
     }
 
     #[test]

@@ -7,6 +7,7 @@ mod args;
 mod auth;
 mod canvas;
 mod center;
+mod chat;
 mod emit;
 mod gather;
 // Called on Windows only; its tests run everywhere.
@@ -217,6 +218,7 @@ async fn main() {
         Cmd::Gather { what, json } => gather::run(what, json).await,
         Cmd::Canvas { what, json } => canvas::run(what, json).await,
         Cmd::Who { what, json } => std::process::exit(who::run(what, json).await),
+        Cmd::Chat { what, json } => chat::run(what, json).await,
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
         Cmd::Trust { what, json } => trust::run(what, json).await,
         Cmd::Audit { days, json } => audit::run(days, json),
