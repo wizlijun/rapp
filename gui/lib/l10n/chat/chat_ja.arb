@@ -6,5 +6,18 @@
   "metricMinutesAgo": "{n} 分前",
   "metricHoursAgo": "{n} 時間前",
   "metricDaysAgo": "{n} 日前",
-  "metricLeft": "{abbr} 残り {value}"
+  "metricLeft": "{abbr} 残り {value}",
+  "everyoneTitle": "全員",
+  "everyoneOnDuty": "{n} 人が在席 · 1 件ずつ 1 人に送ります",
+  "everyoneTakesIt": "名指しなし · {name} が受けます",
+  "everyoneInCharge": "担当",
+  "everyoneSaidTo": "{from} → {to}",
+  "everyoneNote": "提案",
+  "everyoneWaits": "{name} があなたを待っています",
+  "everyoneAnswering": "{name} に回答中：{ask}",
+  "everyoneOffline": "{name} は表示できません：{device} に接続できません",
+  "everyoneNoNotes": "センターサービスがないため、提案は表示されません",
+  "everyoneUnknownName": "{name} という Host はいません",
+  "everyoneNoLead": "まだ受け手がいません。@ で Host を指名してください",
+  "everyonePair": "{a} と {b} のやりとりだけ"
 }

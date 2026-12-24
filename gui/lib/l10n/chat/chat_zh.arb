@@ -5,5 +5,18 @@
   "metricMinutesAgo": "{n} 分钟前",
   "metricHoursAgo": "{n} 小时前",
   "metricDaysAgo": "{n} 天前",
-  "metricLeft": "{abbr} 还剩 {value}"
+  "metricLeft": "{abbr} 还剩 {value}",
+  "everyoneTitle": "大群",
+  "everyoneOnDuty": "{n} 位在岗 · 一句只送一位",
+  "everyoneTakesIt": "没点名 · {name} 接话",
+  "everyoneInCharge": "负责",
+  "everyoneSaidTo": "{from} 对 {to}",
+  "everyoneNote": "建议",
+  "everyoneWaits": "{name} 等你",
+  "everyoneAnswering": "你在回答 {name}：{ask}",
+  "everyoneOffline": "看不到 {name}：{device} 连不上",
+  "everyoneNoNotes": "没有中心服务，这里没有建议",
+  "everyoneUnknownName": "没有叫 {name} 的 Host",
+  "everyoneNoLead": "还没有接话的人。用 @ 点一位",
+  "everyonePair": "只看 {a} 和 {b} 之间说的"
 }
