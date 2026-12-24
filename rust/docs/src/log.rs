@@ -32,6 +32,12 @@ pub struct Row {
     #[serde(default)]
     pub mid: Option<String>,
     pub bytes: u64,
+    /// The terminal it came from, when a program there sent it and that is known (step 3 spec §8.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub term: Option<String>,
+    /// The device it came from when that is another computer: the name this one knows it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl Row {
@@ -60,12 +66,12 @@ mod tests {
     use super::*;
 
     fn row(n: u64) -> Row {
-        Row { n, rev: format!("r{n}"), prev: None, at: n * 1000, how: How::External, by: None, mid: None, bytes: 1 }
+        Row { n, rev: format!("r{n}"), prev: None, at: n * 1000, how: How::External, by: None, mid: None, bytes: 1, term: None, from: None }
     }
 
     #[test]
     fn a_line_is_as_in_the_spec() {
-        let one = Row { n: 42, rev: "c0".into(), prev: Some("9f".into()), at: 5, how: How::External, by: None, mid: None, bytes: 7 };
+        let one = Row { n: 42, rev: "c0".into(), prev: Some("9f".into()), at: 5, how: How::External, by: None, mid: None, bytes: 7, term: None, from: None };
         assert_eq!(one.line(), "{\"n\":42,\"rev\":\"c0\",\"prev\":\"9f\",\"at\":5,\"how\":\"external\",\"by\":null,\"mid\":null,\"bytes\":7}\n");
         assert_eq!(parse(&one.line()), (vec![one], 0));
     }
@@ -80,5 +86,17 @@ mod tests {
     fn a_bad_line_in_the_middle_is_dropped() {
         let text = format!("{}not json\n{}", row(1).line(), row(2).line());
         assert_eq!(parse(&text), (vec![row(1), row(2)], 1));
+    }
+
+    #[test]
+    fn term_and_from_are_written_only_when_known() {
+        let one = Row { term: Some("rapp-3".into()), from: Some("MacBook Air".into()), how: How::Cli, by: Some("claude".into()), ..row(4) };
+        assert_eq!(one.line(), "{\"n\":4,\"rev\":\"r4\",\"prev\":null,\"at\":4000,\"how\":\"cli\",\"by\":\"claude\",\"mid\":null,\"bytes\":1,\"term\":\"rapp-3\",\"from\":\"MacBook Air\"}\n");
+        assert_eq!(parse(&one.line()), (vec![one], 0));
+        // A line of step 2 has neither.
+        let old = "{\"n\":42,\"rev\":\"c0\",\"prev\":\"9f\",\"at\":5,\"how\":\"app\",\"by\":\"iPhone\",\"mid\":\"m\",\"bytes\":7}\n";
+        let (rows, bad) = parse(old);
+        assert_eq!((rows[0].term.as_deref(), rows[0].from.as_deref(), bad), (None, None, 0));
+        assert_eq!(rows[0].line(), old);
     }
 }

@@ -128,7 +128,9 @@ impl Docs {
             op => {
                 let (docs, at, who) = (state.docs.clone(), at.clone(), who.clone());
                 let work = move || match op {
-                    Op::DocPut { mid, base, edit, redo, .. } => docs.put(&at, &mid, &base, &edit, redo.as_deref(), &who),
+                    Op::DocPut { mid, base, edit: Some(edit), whole: None, redo, .. } => docs.put(&at, &mid, &base, &edit, redo.as_deref(), &who),
+                    // The whole document (step 3) comes with group B; neither or both is no request.
+                    Op::DocPut { .. } => err("bad_args"),
                     Op::DocPick { mid, id, take, .. } => docs.pick(&at, &mid, &id, &take, &who),
                     Op::DocSkip { mid, of, .. } => docs.skip(&at, &mid, &of),
                     Op::DocAsks { .. } => docs.asks(&at),

@@ -615,7 +615,7 @@ async fn give(hub: &Hub, item: &Item) -> Result<Value> {
         async move { BESIDE.scope(true, hub.request(&host, &op)).await.map(|(_, r, _)| r) }
     };
     let op = match item.what.clone() {
-        What::Edit { edit } => Op::DocPut { term, path, mid, base, edit, redo: None },
+        What::Edit { edit } => Op::DocPut { term, path, mid, base, edit: Some(edit), whole: None, exact: false, redo: None },
         What::Note { act } => Op::DocNote { term, path, mid, act },
         What::Pick { conflict, take } => Op::DocPick { term, path, mid, id: conflict, take },
         What::Restore { rev } => Op::DocRestore { term, path, mid, rev },
@@ -625,7 +625,7 @@ async fn give(hub: &Hub, item: &Item) -> Result<Value> {
             let asks = ask(Op::DocAsks { term: term.clone(), path: path.clone() }).await?;
             let Some(was) = asks["covered"].as_array().into_iter().flatten().find(|c| c["mid"] == of.as_str()) else { return Ok(asks) };
             let edit = serde_json::from_value::<DocEdit>(was.clone()).context("bad reply")?;
-            Op::DocPut { term, path, mid, base, edit, redo: Some(of) }
+            Op::DocPut { term, path, mid, base, edit: Some(edit), whole: None, exact: false, redo: Some(of) }
         }
     };
     ask(op).await

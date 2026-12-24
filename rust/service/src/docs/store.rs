@@ -175,6 +175,9 @@ impl Store {
                 by: by.map(String::from),
                 mid: mid.map(String::from),
                 bytes: bytes.len() as u64,
+                // Who sent it from which terminal or computer: group B of step 3 fills them in.
+                term: None,
+                from: None,
             },
         };
         let stored = if d.rows.last().is_some_and(|l| l.n == row.n) {
