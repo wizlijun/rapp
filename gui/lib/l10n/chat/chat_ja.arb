@@ -1,0 +1,10 @@
+{
+  "@@locale": "ja",
+  "@@x-review": "待母语审",
+  "metricNotLinked": "未接続",
+  "metricJustNow": "たった今",
+  "metricMinutesAgo": "{n} 分前",
+  "metricHoursAgo": "{n} 時間前",
+  "metricDaysAgo": "{n} 日前",
+  "metricLeft": "{abbr} 残り {value}"
+}

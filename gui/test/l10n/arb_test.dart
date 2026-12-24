@@ -26,7 +26,7 @@ void main() {
   });
 
   test('the slices are the ones l10nDelegates lists', () {
-    expect(slices, ['common', 'embed', 'pages', 'phone', 'root', 'service', 'ui_a', 'ui_m']);
+    expect(slices, ['chat', 'common', 'embed', 'pages', 'phone', 'root', 'service', 'ui_a', 'ui_m']);
     expect(l10nDelegates.length, slices.length + 3);
   });
 
