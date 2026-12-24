@@ -237,4 +237,93 @@ class ChatL10nZh extends ChatL10n {
   String chatUnseen(int n) {
     return '$n 句没看过';
   }
+
+  @override
+  String get rtTitle => '圆桌';
+
+  @override
+  String rtSummaryNeeds(int n) {
+    return '$n 件等你';
+  }
+
+  @override
+  String rtSummaryNews(int n) {
+    return '$n 位有话说';
+  }
+
+  @override
+  String rtSummaryJoin(String a, String b) {
+    return '$a · $b';
+  }
+
+  @override
+  String get rtAllQuiet => '都没事';
+
+  @override
+  String get rtYou => '你';
+
+  @override
+  String get rtHonor => '上位';
+
+  @override
+  String get rtLead => '接话';
+
+  @override
+  String rtOfflineSince(String ago) {
+    return '离线 · $ago';
+  }
+
+  @override
+  String rtWaitsForYou(String name) {
+    return '$name 在等你';
+  }
+
+  @override
+  String get rtSeeAll => '看全文';
+
+  @override
+  String get rtOpenChat => '打开聊天';
+
+  @override
+  String rtTalkTo(String name) {
+    return '对 $name 说';
+  }
+
+  @override
+  String get rtHoldHint => '松手就发，滑开取消';
+
+  @override
+  String get rtNoVoice => '这台设备没开按住说话';
+
+  @override
+  String get rtVoiceFailed => '没能开始听';
+
+  @override
+  String get rtGroupLater => '对整张桌子说还没做';
+
+  @override
+  String get rtAnswerFirst => '它在等你回答，先回答它问的那件事';
+
+  @override
+  String get rtChatNotReady => '聊天记录页还没接上';
+
+  @override
+  String get rtDraftLabel => '你说的';
+
+  @override
+  String get rtNoSource => '这台设备找不到各位 Host';
+
+  @override
+  String rtLoadFailed(String why) {
+    return '取不到圆桌：$why';
+  }
+
+  @override
+  String get rtLoading => '正在找各位 Host…';
+
+  @override
+  String get rtNoHosts => '还没有 Host 入座';
+
+  @override
+  String get rtClose => '关闭';
 }

@@ -346,5 +346,143 @@
         "type": "int"
       }
     }
+  },
+  "rtTitle": "Round table",
+  "@rtTitle": {
+    "description": "侧栏里的一项、圆桌页的标题：所有 Host 围着东家坐的那张画布（圆桌规格 §5）"
+  },
+  "rtSummaryNeeds": "{n, plural, =1{1 waiting for you} other{{n} waiting for you}}",
+  "@rtSummaryNeeds": {
+    "description": "桌面中间的汇总按钮的前半：几位 Host 在等东家回答（规格 §5.5）",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "rtSummaryNews": "{n, plural, =1{1 has news} other{{n} have news}}",
+  "@rtSummaryNews": {
+    "description": "汇总按钮的后半：几位 Host 有东家没看过的回答",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "rtSummaryJoin": "{a} · {b}",
+  "@rtSummaryJoin": {
+    "description": "汇总按钮：两半连起来（页面和原生按钮能点时自己在末尾加 ›）",
+    "placeholders": {
+      "a": {
+        "type": "String"
+      },
+      "b": {
+        "type": "String"
+      }
+    }
+  },
+  "rtAllQuiet": "All quiet",
+  "@rtAllQuiet": {
+    "description": "汇总按钮：没有人在等东家、也没人有话说；这时按钮点不了"
+  },
+  "rtYou": "You",
+  "@rtYou": {
+    "description": "东家座位上的称呼：上位那位 Host 和另一侧最近那位都没设对东家的称呼时用（规格 §5.2）"
+  },
+  "rtHonor": "Senior",
+  "@rtHonor": {
+    "description": "座位上的小标签：这一位是上位（东家左手边最近那位，规格 §5.1）"
+  },
+  "rtLead": "Lead",
+  "@rtLead": {
+    "description": "座位上的小标签：对整张桌子说的话由这一位接（规格 §11）"
+  },
+  "rtOfflineSince": "Offline · {ago}",
+  "@rtOfflineSince": {
+    "description": "座位上代替最近一句：这位 Host 离线，ago 是最后看到它的时间，比如「3 小时前」",
+    "placeholders": {
+      "ago": {
+        "type": "String"
+      }
+    }
+  },
+  "rtWaitsForYou": "{name} is waiting for you",
+  "@rtWaitsForYou": {
+    "description": "探出的等你卡片的标题：是哪位 Host 在问（名字取自应用自己的数据）",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "rtSeeAll": "See all",
+  "@rtSeeAll": {
+    "description": "等你卡片：问的那句太长装不下，只给这个按钮，打开它的聊天记录"
+  },
+  "rtOpenChat": "Open chat",
+  "@rtOpenChat": {
+    "description": "等你卡片：这台设备不能直接在卡片上回答时，给这个按钮去聊天记录"
+  },
+  "rtTalkTo": "Talking to {name}",
+  "@rtTalkTo": {
+    "description": "按住头像说话时浮出的那一层：这句话是对谁说的（名字取自应用自己的数据）",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "rtHoldHint": "Let go to send. Move off to cancel",
+  "@rtHoldHint": {
+    "description": "按住头像说话的那一层下面的提示"
+  },
+  "rtNoVoice": "Hold to talk is off on this device",
+  "@rtNoVoice": {
+    "description": "按住了头像，但这台设备没有语音识别或「内置语音输入」关着"
+  },
+  "rtVoiceFailed": "Could not start listening",
+  "@rtVoiceFailed": {
+    "description": "按住头像说话：语音识别没能开始（没给麦克风权限、识别器不可用）"
+  },
+  "rtGroupLater": "Talking to the whole table is not here yet",
+  "@rtGroupLater": {
+    "description": "点或按住东家自己的座位、点两位 Host 之间的线：大群还没做（S6）"
+  },
+  "rtAnswerFirst": "It is waiting for your answer. Answer its question first",
+  "@rtAnswerFirst": {
+    "description": "按住说的话没送：那位 Host 在等东家回答（确认框），这句话不能当回答送进去；话放进聊天页的输入框"
+  },
+  "rtChatNotReady": "The chat page is not connected yet",
+  "@rtChatNotReady": {
+    "description": "圆桌里打开聊天记录的占位：聊天记录页还没做好"
+  },
+  "rtDraftLabel": "What you said",
+  "@rtDraftLabel": {
+    "description": "聊天记录页占位里：没送出去的那句话的标题"
+  },
+  "rtNoSource": "This device cannot reach the Hosts",
+  "@rtNoSource": {
+    "description": "圆桌没有取数的路：这台没有本机服务，也没有在线的设备可以问"
+  },
+  "rtLoadFailed": "Could not get the round table: {why}",
+  "@rtLoadFailed": {
+    "description": "圆桌第一次取数就失败了；why 是原因",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "rtLoading": "Finding the Hosts…",
+  "@rtLoading": {
+    "description": "圆桌刚打开、还没取到数据"
+  },
+  "rtNoHosts": "No Host has a seat yet",
+  "@rtNoHosts": {
+    "description": "圆桌上一位 Host 都没有"
+  },
+  "rtClose": "Close",
+  "@rtClose": {
+    "description": "圆桌页里盖上来的聊天页的关闭按钮"
   }
 }

@@ -492,6 +492,156 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'{n, plural, =1{1 new answer} other{{n} new answers}}'**
   String chatUnseen(int n);
+
+  /// 侧栏里的一项、圆桌页的标题：所有 Host 围着东家坐的那张画布（圆桌规格 §5）
+  ///
+  /// In en, this message translates to:
+  /// **'Round table'**
+  String get rtTitle;
+
+  /// 桌面中间的汇总按钮的前半：几位 Host 在等东家回答（规格 §5.5）
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 waiting for you} other{{n} waiting for you}}'**
+  String rtSummaryNeeds(int n);
+
+  /// 汇总按钮的后半：几位 Host 有东家没看过的回答
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 has news} other{{n} have news}}'**
+  String rtSummaryNews(int n);
+
+  /// 汇总按钮：两半连起来（页面和原生按钮能点时自己在末尾加 ›）
+  ///
+  /// In en, this message translates to:
+  /// **'{a} · {b}'**
+  String rtSummaryJoin(String a, String b);
+
+  /// 汇总按钮：没有人在等东家、也没人有话说；这时按钮点不了
+  ///
+  /// In en, this message translates to:
+  /// **'All quiet'**
+  String get rtAllQuiet;
+
+  /// 东家座位上的称呼：上位那位 Host 和另一侧最近那位都没设对东家的称呼时用（规格 §5.2）
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get rtYou;
+
+  /// 座位上的小标签：这一位是上位（东家左手边最近那位，规格 §5.1）
+  ///
+  /// In en, this message translates to:
+  /// **'Senior'**
+  String get rtHonor;
+
+  /// 座位上的小标签：对整张桌子说的话由这一位接（规格 §11）
+  ///
+  /// In en, this message translates to:
+  /// **'Lead'**
+  String get rtLead;
+
+  /// 座位上代替最近一句：这位 Host 离线，ago 是最后看到它的时间，比如「3 小时前」
+  ///
+  /// In en, this message translates to:
+  /// **'Offline · {ago}'**
+  String rtOfflineSince(String ago);
+
+  /// 探出的等你卡片的标题：是哪位 Host 在问（名字取自应用自己的数据）
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is waiting for you'**
+  String rtWaitsForYou(String name);
+
+  /// 等你卡片：问的那句太长装不下，只给这个按钮，打开它的聊天记录
+  ///
+  /// In en, this message translates to:
+  /// **'See all'**
+  String get rtSeeAll;
+
+  /// 等你卡片：这台设备不能直接在卡片上回答时，给这个按钮去聊天记录
+  ///
+  /// In en, this message translates to:
+  /// **'Open chat'**
+  String get rtOpenChat;
+
+  /// 按住头像说话时浮出的那一层：这句话是对谁说的（名字取自应用自己的数据）
+  ///
+  /// In en, this message translates to:
+  /// **'Talking to {name}'**
+  String rtTalkTo(String name);
+
+  /// 按住头像说话的那一层下面的提示
+  ///
+  /// In en, this message translates to:
+  /// **'Let go to send. Move off to cancel'**
+  String get rtHoldHint;
+
+  /// 按住了头像，但这台设备没有语音识别或「内置语音输入」关着
+  ///
+  /// In en, this message translates to:
+  /// **'Hold to talk is off on this device'**
+  String get rtNoVoice;
+
+  /// 按住头像说话：语音识别没能开始（没给麦克风权限、识别器不可用）
+  ///
+  /// In en, this message translates to:
+  /// **'Could not start listening'**
+  String get rtVoiceFailed;
+
+  /// 点或按住东家自己的座位、点两位 Host 之间的线：大群还没做（S6）
+  ///
+  /// In en, this message translates to:
+  /// **'Talking to the whole table is not here yet'**
+  String get rtGroupLater;
+
+  /// 按住说的话没送：那位 Host 在等东家回答（确认框），这句话不能当回答送进去；话放进聊天页的输入框
+  ///
+  /// In en, this message translates to:
+  /// **'It is waiting for your answer. Answer its question first'**
+  String get rtAnswerFirst;
+
+  /// 圆桌里打开聊天记录的占位：聊天记录页还没做好
+  ///
+  /// In en, this message translates to:
+  /// **'The chat page is not connected yet'**
+  String get rtChatNotReady;
+
+  /// 聊天记录页占位里：没送出去的那句话的标题
+  ///
+  /// In en, this message translates to:
+  /// **'What you said'**
+  String get rtDraftLabel;
+
+  /// 圆桌没有取数的路：这台没有本机服务，也没有在线的设备可以问
+  ///
+  /// In en, this message translates to:
+  /// **'This device cannot reach the Hosts'**
+  String get rtNoSource;
+
+  /// 圆桌第一次取数就失败了；why 是原因
+  ///
+  /// In en, this message translates to:
+  /// **'Could not get the round table: {why}'**
+  String rtLoadFailed(String why);
+
+  /// 圆桌刚打开、还没取到数据
+  ///
+  /// In en, this message translates to:
+  /// **'Finding the Hosts…'**
+  String get rtLoading;
+
+  /// 圆桌上一位 Host 都没有
+  ///
+  /// In en, this message translates to:
+  /// **'No Host has a seat yet'**
+  String get rtNoHosts;
+
+  /// 圆桌页里盖上来的聊天页的关闭按钮
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get rtClose;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

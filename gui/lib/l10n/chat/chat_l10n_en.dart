@@ -261,4 +261,105 @@ class ChatL10nEn extends ChatL10n {
     );
     return '$_temp0';
   }
+
+  @override
+  String get rtTitle => 'Round table';
+
+  @override
+  String rtSummaryNeeds(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n waiting for you',
+      one: '1 waiting for you',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String rtSummaryNews(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n have news',
+      one: '1 has news',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String rtSummaryJoin(String a, String b) {
+    return '$a · $b';
+  }
+
+  @override
+  String get rtAllQuiet => 'All quiet';
+
+  @override
+  String get rtYou => 'You';
+
+  @override
+  String get rtHonor => 'Senior';
+
+  @override
+  String get rtLead => 'Lead';
+
+  @override
+  String rtOfflineSince(String ago) {
+    return 'Offline · $ago';
+  }
+
+  @override
+  String rtWaitsForYou(String name) {
+    return '$name is waiting for you';
+  }
+
+  @override
+  String get rtSeeAll => 'See all';
+
+  @override
+  String get rtOpenChat => 'Open chat';
+
+  @override
+  String rtTalkTo(String name) {
+    return 'Talking to $name';
+  }
+
+  @override
+  String get rtHoldHint => 'Let go to send. Move off to cancel';
+
+  @override
+  String get rtNoVoice => 'Hold to talk is off on this device';
+
+  @override
+  String get rtVoiceFailed => 'Could not start listening';
+
+  @override
+  String get rtGroupLater => 'Talking to the whole table is not here yet';
+
+  @override
+  String get rtAnswerFirst => 'It is waiting for your answer. Answer its question first';
+
+  @override
+  String get rtChatNotReady => 'The chat page is not connected yet';
+
+  @override
+  String get rtDraftLabel => 'What you said';
+
+  @override
+  String get rtNoSource => 'This device cannot reach the Hosts';
+
+  @override
+  String rtLoadFailed(String why) {
+    return 'Could not get the round table: $why';
+  }
+
+  @override
+  String get rtLoading => 'Finding the Hosts…';
+
+  @override
+  String get rtNoHosts => 'No Host has a seat yet';
+
+  @override
+  String get rtClose => 'Close';
 }

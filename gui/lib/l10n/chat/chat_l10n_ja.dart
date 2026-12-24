@@ -237,4 +237,93 @@ class ChatL10nJa extends ChatL10n {
   String chatUnseen(int n) {
     return '未読 $n 件';
   }
+
+  @override
+  String get rtTitle => '円卓';
+
+  @override
+  String rtSummaryNeeds(int n) {
+    return '$n 件があなた待ち';
+  }
+
+  @override
+  String rtSummaryNews(int n) {
+    return '$n 人から話があります';
+  }
+
+  @override
+  String rtSummaryJoin(String a, String b) {
+    return '$a · $b';
+  }
+
+  @override
+  String get rtAllQuiet => '特になし';
+
+  @override
+  String get rtYou => 'あなた';
+
+  @override
+  String get rtHonor => '上座';
+
+  @override
+  String get rtLead => '取り次ぎ';
+
+  @override
+  String rtOfflineSince(String ago) {
+    return 'オフライン · $ago';
+  }
+
+  @override
+  String rtWaitsForYou(String name) {
+    return '$name があなたを待っています';
+  }
+
+  @override
+  String get rtSeeAll => '全文を見る';
+
+  @override
+  String get rtOpenChat => 'チャットを開く';
+
+  @override
+  String rtTalkTo(String name) {
+    return '$name に話しています';
+  }
+
+  @override
+  String get rtHoldHint => '離すと送信、外へずらすと取り消し';
+
+  @override
+  String get rtNoVoice => 'この端末では長押しで話す機能がオフです';
+
+  @override
+  String get rtVoiceFailed => '聞き取りを始められませんでした';
+
+  @override
+  String get rtGroupLater => 'テーブル全体に話す機能はまだありません';
+
+  @override
+  String get rtAnswerFirst => '返事を待っています。先に質問に答えてください';
+
+  @override
+  String get rtChatNotReady => 'チャット画面はまだつながっていません';
+
+  @override
+  String get rtDraftLabel => '話した内容';
+
+  @override
+  String get rtNoSource => 'この端末から Host につながりません';
+
+  @override
+  String rtLoadFailed(String why) {
+    return '円卓を取得できません：$why';
+  }
+
+  @override
+  String get rtLoading => 'Host を探しています…';
+
+  @override
+  String get rtNoHosts => 'まだ席についた Host はいません';
+
+  @override
+  String get rtClose => '閉じる';
 }
