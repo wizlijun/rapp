@@ -916,8 +916,30 @@ fn settling(mem: &Mem, now: u64) -> bool {
 }
 
 /// The programs a line from `rapp host send` goes to while they are at work: one that takes it in as a new message
-/// from the user, and does not break off what it runs (host-send spec §4, rule 7).
+/// from the user, and does not break off what it runs (host-send spec §4, rule 7). Each is in [`TOOLS`].
 pub const TAKES_WHILE_WORKING: &[&str] = &["claude-code"];
+
+/// How a line goes to a program while it is at work, as tried on a device (round-table spec 2026-12-22 §9 rule 2;
+/// docs/superpowers/measurements/2026-12-24-rapp-chat-tool-keys.md). Only what was tried is here: none is not supported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tool {
+    /// `ps.app` as the program reports it.
+    pub app: &'static str,
+    /// Keys that put a line behind the turn it is in (it reads it once the turn is over); none: no such way was found.
+    pub queue: Option<&'static [&'static str]>,
+    /// Keys that stop it at once.
+    pub stop: Option<&'static [&'static str]>,
+}
+
+/// The programs tried. Claude Code 2.1.358: Enter while at work goes in this turn, once its tools are done; `Ctrl+X` and
+/// Enter is the same, no queue behind the turn; `Esc` stops it.
+pub const TOOLS: &[Tool] = &[Tool { app: "claude-code", queue: None, stop: Some(&["Esc"]) }];
+
+/// The program `app` in [`TOOLS`].
+pub fn tool(app: Option<&str>) -> Option<&'static Tool> {
+    let app = app?;
+    TOOLS.iter().find(|t| t.app == app)
+}
 
 /// How a line from `rapp host send` goes to the Host, once `can_send` lets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1065,6 +1087,15 @@ mod tests {
 
     fn cfg() -> HostCfg {
         cfg_of(Value::Null)
+    }
+
+    #[test]
+    fn every_program_that_takes_lines_at_work_is_a_tool() {
+        assert!(TAKES_WHILE_WORKING.iter().all(|a| tool(Some(a)).is_some()));
+        let claude = tool(Some("claude-code")).unwrap();
+        assert_eq!((claude.queue, claude.stop), (None, Some(&["Esc"][..])));
+        assert_eq!(tool(Some("codex")), None);
+        assert_eq!(tool(None), None);
     }
 
     fn row(v: Value) -> TermRow {

@@ -174,6 +174,10 @@ pub enum Op {
         term: String,
         #[serde(default, skip_serializing_if = "is_zero")]
         from: u64,
+        /// The page holds about the last this many bytes instead (chat); the answer says `"tail":true`. An older device
+        /// does not know it and answers the page from `from`, without `tail`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tail: Option<u64>,
     },
     /// Give terminal session `term` the name `name`.
     RenameTerm { term: String, name: String },
@@ -1169,7 +1173,8 @@ mod tests {
             Op::ParkTerm { term: "t".into(), force: true },
             Op::ResumeTerm { term: "1796734500T00".into(), app: Some("Terminal".into()) },
             Op::EndedTerms { parked: true, from: 3 },
-            Op::TermRecord { term: "t".into(), from: 5 },
+            Op::TermRecord { term: "t".into(), from: 5, tail: None },
+            Op::TermRecord { term: "t".into(), from: 0, tail: Some(9) },
         ] {
             let v = serde_json::to_value(&op).unwrap();
             assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
@@ -1183,7 +1188,7 @@ mod tests {
         assert_eq!(ended, Op::EndedTerms { parked: false, from: 0 });
         assert_eq!(serde_json::to_value(&ended).unwrap(), json!({"op":"ended_terms"}));
         let record = serde_json::from_value::<Op>(json!({"op":"term_record","term":"t"})).unwrap();
-        assert_eq!(record, Op::TermRecord { term: "t".into(), from: 0 });
+        assert_eq!(record, Op::TermRecord { term: "t".into(), from: 0, tail: None });
         assert_eq!(serde_json::to_value(&record).unwrap(), json!({"op":"term_record","term":"t"}));
     }
 
