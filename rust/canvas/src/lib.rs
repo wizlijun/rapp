@@ -14,5 +14,6 @@ pub mod schema;
 mod select;
 pub mod template;
 
+pub use derive::ring::ROUNDTABLE_SOURCE;
 pub use derive::{derive, Derived, Input, Problem};
 pub use doc::{frame_of, parse_last, Canvas, Edge, Filter, Frame, Node, Rec, Source};
