@@ -24,6 +24,10 @@ use tokio::task::{JoinHandle, JoinSet};
 /// While a sink is known (or an `on: false` is still to be told), the known devices are looked
 /// at this often: new ones, and ones not reached last time, are told then.
 pub const TELL_EVERY: Duration = Duration::from_secs(300);
+/// A sink the relay no longer lists, and that nothing else vouches for, is tried this often (reliability spec §4.1).
+pub const PROBE_EVERY: Duration = Duration::from_secs(30);
+/// That many tries in a row without an answer drop it.
+pub const PROBE_MISSES: u8 = 3;
 /// The learned sinks, in the device's `local/`.
 const FILE: &str = "state-sinks.json";
 
@@ -41,6 +45,10 @@ struct Saved {
     /// Learned from the relay's list (`from_relay`): dropped when that list no longer has it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     relay: bool,
+    /// Heard of from somewhere other than the relay (a `StateSink` notice, a share list): the relay's list no
+    /// longer having it does not drop it (reliability spec §4.1).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    other: bool,
 }
 
 #[derive(Default)]
@@ -49,8 +57,14 @@ struct Inner {
     local: Option<u16>,
     /// Other devices' sinks, by device ID.
     remote: BTreeMap<String, u16>,
-    /// Those of `remote` the relay's list told of (`from_relay`).
+    /// Those of `remote` the relay's list told of (`from_relay`). One the list no longer has keeps the mark while
+    /// it waits in `unlisted`, so that a restart still knows to try it.
     relayed: BTreeSet<String>,
+    /// Those of `remote` heard of from elsewhere too (`learn`, a notice, a share list).
+    other: BTreeSet<String>,
+    /// Those of `relayed` the relay no longer lists and no other source vouches for: tried every `PROBE_EVERY`, the
+    /// value is how many tries in a row went unanswered (`probed`).
+    unlisted: BTreeMap<String, u8>,
     /// Notices that changed the table, not yet seen by the tell loop: (from host, id, port, on).
     heard: Vec<Heard>,
 }
@@ -94,8 +108,9 @@ impl Sinks {
             Err(e) => (vec![], Some(e.to_string())),
         };
         let relayed = saved.iter().filter(|s| s.relay).map(|s| s.id.clone()).collect();
+        let other = saved.iter().filter(|s| s.other).map(|s| s.id.clone()).collect();
         let remote = saved.into_iter().map(|s| (s.id, s.port)).collect();
-        let inner = Inner { remote, relayed, ..Default::default() };
+        let inner = Inner { remote, relayed, other, ..Default::default() };
         (Sinks { path: (!readonly).then_some(path), inner: Mutex::new(inner), changed: watch::channel(0).0 }, why)
     }
 
@@ -111,29 +126,46 @@ impl Sinks {
         true
     }
 
-    /// Device `id` has a sink on `port`. True when that is new (then it is saved).
+    /// Device `id` has a sink on `port`, heard of from elsewhere than the relay. True when that is new (then it is
+    /// saved).
     pub fn learn(&self, id: &str, port: u16) -> bool {
-        self.change(id, Some(port), None).is_some()
+        self.change(id, Some(port), None, true).is_some()
     }
 
     /// Device `id` has no sink. True when one was known (then it is saved).
     pub fn forget(&self, id: &str) -> bool {
-        self.change(id, None, None).is_some()
+        self.change(id, None, None, false).is_some()
     }
 
     /// Sets (`Some`) or drops (`None`) the sink of `id`. When that changed the table, it is saved
     /// and the port involved is returned (the new one, or the one dropped). `heard` is the notice
-    /// behind the change, if any: the tell loop then counts its sender as knowing it.
-    fn change(&self, id: &str, port: Option<u16>, heard: Option<Heard>) -> Option<u16> {
+    /// behind the change, if any: the tell loop then counts its sender as knowing it. `vouched`: the device itself
+    /// said so (its share list, its own notice), so a sink set here is marked as having a source other than the
+    /// relay (`other`). A notice passed on by a third device does not vouch: devices tell each other what the relay
+    /// told them, and two that did would keep a sink that is gone for ever. One dropped here loses every mark.
+    fn change(&self, id: &str, port: Option<u16>, heard: Option<Heard>, vouched: bool) -> Option<u16> {
         let mut inner = self.inner.lock().unwrap();
-        let was = match port {
-            Some(p) => inner.remote.insert(id.to_string(), p),
+        let (was, marked) = match port {
+            Some(p) => {
+                let mut marked = vouched && inner.other.insert(id.to_string());
+                // Vouched for now: no longer the relay's to drop, nor to be tried.
+                if vouched && inner.unlisted.remove(id).is_some() {
+                    inner.relayed.remove(id);
+                    marked = true;
+                }
+                (inner.remote.insert(id.to_string(), p), marked)
+            }
             None => {
                 inner.relayed.remove(id);
-                inner.remote.remove(id)
+                inner.other.remove(id);
+                inner.unlisted.remove(id);
+                (inner.remote.remove(id), false)
             }
         };
         if was == port {
+            if marked {
+                self.save(&inner);
+            }
             return None;
         }
         inner.heard.extend(heard);
@@ -146,27 +178,34 @@ impl Sinks {
     /// Writes the table. A failed write keeps it in memory; the next change writes it again.
     fn save(&self, inner: &Inner) {
         let saved: Vec<Saved> =
-            inner.remote.iter().map(|(id, port)| Saved { id: id.clone(), port: *port, relay: inner.relayed.contains(id) }).collect();
+            inner.remote.iter().map(|(id, port)| Saved { id: id.clone(), port: *port, relay: inner.relayed.contains(id), other: inner.other.contains(id) }).collect();
         if let Some(path) = &self.path {
             let _ = rapp_net::config::write_json(path, &saved);
         }
     }
 
     /// The relay's whole list of devices serving a sink (`list`, this device's own one left out): each is learned
-    /// and marked as the relay's; one marked so that the list no longer has is dropped. Returns what changed: (id,
-    /// port, on).
-    fn relay_list(&self, list: &[(String, u16)]) -> Vec<Say> {
+    /// and marked as the relay's. One marked so that the list no longer has is not dropped (reliability spec §4.1):
+    /// with another source (`other`, or on `listed_hosts`, the IDs of `hosts.json`) only the mark goes; any other
+    /// waits in `unlisted` to be tried (`probed`). Returns what changed: (id, port, on), all `on` now.
+    pub(crate) fn relay_list(&self, list: &[(String, u16)], listed_hosts: &[String]) -> Vec<Say> {
         let mut inner = self.inner.lock().unwrap();
         let mut changed = Vec::new();
+        let (mut marked, mut unlisted) = (false, false);
         let gone: Vec<String> = inner.relayed.iter().filter(|id| !list.iter().any(|(l, _)| l == *id)).cloned().collect();
         for id in gone {
-            inner.relayed.remove(&id);
-            if let Some(p) = inner.remote.remove(&id) {
-                changed.push((id, p, false));
+            if !inner.remote.contains_key(&id) {
+                marked |= inner.relayed.remove(&id);
+            } else if inner.other.contains(&id) || listed_hosts.contains(&id) {
+                marked |= inner.relayed.remove(&id);
+                inner.unlisted.remove(&id);
+            } else if !inner.unlisted.contains_key(&id) {
+                inner.unlisted.insert(id, 0);
+                unlisted = true;
             }
         }
-        let mut marked = false;
         for (id, port) in list {
+            inner.unlisted.remove(id);
             marked |= inner.relayed.insert(id.clone());
             if inner.remote.insert(id.clone(), *port) != Some(*port) {
                 changed.push((id.clone(), *port, true));
@@ -176,10 +215,40 @@ impl Sinks {
             self.save(&inner);
         }
         drop(inner);
-        if !changed.is_empty() {
+        // A sink to try is a change too: the probe loop waits for one.
+        if unlisted || !changed.is_empty() {
             self.bump();
         }
         changed
+    }
+
+    /// The sinks waiting to be tried (`unlisted`), by ID, with their ports.
+    pub fn unlisted(&self) -> Vec<(String, u16)> {
+        let inner = self.inner.lock().unwrap();
+        inner.unlisted.keys().filter_map(|id| inner.remote.get(id).map(|p| (id.clone(), *p))).collect()
+    }
+
+    /// A try of the unlisted sink `id`: answered, its misses start over; not, one more, and at `PROBE_MISSES` in a
+    /// row it is dropped (saved), and its port returned. None for a sink not waiting to be tried.
+    pub fn probed(&self, id: &str, answered: bool) -> Option<u16> {
+        let mut inner = self.inner.lock().unwrap();
+        let misses = inner.unlisted.get_mut(id)?;
+        if answered {
+            *misses = 0;
+            return None;
+        }
+        *misses = misses.saturating_add(1);
+        if *misses < PROBE_MISSES {
+            return None;
+        }
+        inner.unlisted.remove(id);
+        inner.relayed.remove(id);
+        inner.other.remove(id);
+        let port = inner.remote.remove(id)?;
+        self.save(&inner);
+        drop(inner);
+        self.bump();
+        Some(port)
     }
 
     fn bump(&self) {
@@ -240,9 +309,9 @@ fn logged(state: &State, id: &str, port: u16, on: bool, from: &str) {
     state.log.event(Lvl::Info, "state_sink", json!({"id": id, "port": port, "on": on, "from": from}));
 }
 
-/// `Sinks::change`, logged (`from`: what told) when it changed anything.
-fn change(state: &State, id: &str, port: Option<u16>, heard: Option<Heard>, from: &str) -> bool {
-    match state.sinks.change(id, port, heard) {
+/// `Sinks::change`, logged (`from`: what told) when it changed anything. `vouched`: see `Sinks::change`.
+fn change(state: &State, id: &str, port: Option<u16>, heard: Option<Heard>, vouched: bool, from: &str) -> bool {
+    match state.sinks.change(id, port, heard, vouched) {
         Some(p) => {
             logged(state, id, p, port.is_some(), from);
             true
@@ -253,7 +322,7 @@ fn change(state: &State, id: &str, port: Option<u16>, heard: Option<Heard>, from
 
 /// `Sinks::forget`, logged (`from`: what told) when it changed anything.
 pub fn forget(state: &State, id: &str, from: &str) -> bool {
-    change(state, id, None, None, from)
+    change(state, id, None, None, false, from)
 }
 
 /// `Sinks::set_local`, logged when it changed anything. The companion (`crate::companion`) calls
@@ -281,7 +350,7 @@ fn seen(own: Option<&str>, id: &str, items: &[Value]) -> Option<Option<u16>> {
 /// and a sink known on `id` is gone.
 pub fn saw(state: &Arc<State>, id: &str, items: &[Value]) {
     if let Some(port) = seen(own_id(state).as_deref(), id, items) {
-        change(state, id, port, None, "shares");
+        change(state, id, port, None, true, "shares");
     }
 }
 
@@ -307,18 +376,22 @@ fn answer(state: &State, op: Op, peer: &Peer) -> Value {
     }
     // The device that told is counted as knowing it, so the notice is not sent back.
     let from = known_hosts(&state.home).into_iter().find(|h| h.fp.is_some() && h.fp == peer.fp).map(|h| h.id);
+    // Only the sink's own device vouches for it (`Sinks::change`).
+    let vouched = from.as_deref() == Some(id.as_str());
     let heard = from.map(|f| (f, id.clone(), port, on));
-    change(state, &id, on.then_some(port), heard, "notice");
+    change(state, &id, on.then_some(port), heard, vouched, "notice");
     ok(json!({}))
 }
 
-/// The relay's list of the devices on it that serve the center service (`Pushed::Centers`): learned, and the ones it
-/// told of before and no longer does are forgotten. No device has to be added for this (center spec §11).
+/// The relay's list of the devices on it that serve the center service (`Pushed::Centers`): learned. The ones it told
+/// of before and no longer does are not forgotten here: those of `hosts.json` or heard of elsewhere stay, the others
+/// are tried (`spawn_probe`). No device has to be added for this (center spec §11).
 pub fn from_relay(state: &State, list: &[(String, u16)]) {
     let own = own_id(state);
     let list: Vec<(String, u16)> =
         list.iter().filter(|(id, port)| is_id(id) && *port != 0 && Some(id) != own.as_ref()).cloned().collect();
-    for (id, port, on) in state.sinks.relay_list(&list) {
+    let listed_hosts = known_ids(&state.home).unwrap_or_default();
+    for (id, port, on) in state.sinks.relay_list(&list, &listed_hosts) {
         logged(state, &id, port, on, "relay");
     }
 }
@@ -499,15 +572,133 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (sinks, _) = Sinks::load(dir.path());
         assert!(sinks.learn("333333333", 8102)); // heard elsewhere
-        assert_eq!(sinks.relay_list(&[s("111111111", 8102)]), vec![("111111111".to_string(), 8102, true)]);
-        // Restarted: the mark is kept on disk.
+        assert_eq!(sinks.relay_list(&[s("111111111", 8102)], &[]), vec![("111111111".to_string(), 8102, true)]);
+        // Restarted: the mark is kept on disk. Gone from the list, it is not dropped at once any more (reliability
+        // step 1, A1): it waits to be tried (`unlisted`).
         let (sinks, _) = Sinks::load(dir.path());
-        assert_eq!(sinks.relay_list(&[]), vec![("111111111".to_string(), 8102, false)]);
-        assert_eq!(sinks.remote(), vec![s("333333333", 8102)], "what the relay never told of stays");
-        // Told by the relay, then gone from its list: dropped even though it was heard elsewhere first.
-        sinks.relay_list(&[s("333333333", 8102)]);
-        assert_eq!(sinks.relay_list(&[]), vec![("333333333".to_string(), 8102, false)]);
+        assert_eq!(sinks.relay_list(&[], &[]), vec![]);
+        assert_eq!(sinks.unlisted(), vec![s("111111111", 8102)]);
+        assert_eq!(sinks.remote(), vec![s("111111111", 8102), s("333333333", 8102)], "what the relay never told of stays");
+        // Told by the relay, then gone from its list. This used to drop it even though it was heard elsewhere
+        // first; now a sink with another source is kept (reliability spec §4.1 「另有出处的不删」): only the
+        // relay's mark goes, and it is not tried.
+        sinks.relay_list(&[s("333333333", 8102)], &[]);
+        assert_eq!(sinks.relay_list(&[], &[]), vec![]);
+        assert_eq!(sinks.unlisted(), vec![s("111111111", 8102)]);
+        assert!(sinks.remote().contains(&s("333333333", 8102)));
+    }
+
+    #[test]
+    fn an_empty_relay_list_drops_nothing_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        sinks.relay_list(&[s("111111111", 8102)], &[]);
+        assert_eq!(sinks.relay_list(&[], &[]), vec![]);
+        assert_eq!(sinks.remote(), vec![s("111111111", 8102)]);
+        assert_eq!(sinks.unlisted(), vec![s("111111111", 8102)]);
+    }
+
+    #[test]
+    fn a_sink_heard_only_from_the_relay_is_dropped_after_three_misses() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        sinks.relay_list(&[s("111111111", 8102)], &[]);
+        sinks.relay_list(&[], &[]);
+        assert_eq!(sinks.probed("111111111", false), None);
+        assert_eq!(sinks.probed("111111111", false), None);
+        assert_eq!(sinks.probed("111111111", false), Some(8102));
         assert!(sinks.remote().is_empty());
+        assert!(sinks.unlisted().is_empty());
+        // Gone on disk too.
+        let (again, _) = Sinks::load(dir.path());
+        assert!(again.remote().is_empty());
+        // One not waiting to be tried is not touched.
+        assert_eq!(sinks.probed("222222222", false), None);
+    }
+
+    #[test]
+    fn an_answer_clears_the_misses() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        sinks.relay_list(&[s("111111111", 8102)], &[]);
+        sinks.relay_list(&[], &[]);
+        for answered in [false, false, true, false, false] {
+            assert_eq!(sinks.probed("111111111", answered), None);
+        }
+        assert_eq!(sinks.remote(), vec![s("111111111", 8102)]);
+        assert_eq!(sinks.unlisted(), vec![s("111111111", 8102)], "still tried: the relay does not list it");
+    }
+
+    #[test]
+    fn listed_again_is_no_longer_probed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        sinks.relay_list(&[s("111111111", 8102)], &[]);
+        sinks.relay_list(&[], &[]);
+        assert_eq!(sinks.probed("111111111", false), None);
+        sinks.relay_list(&[s("111111111", 8102)], &[]);
+        assert!(sinks.unlisted().is_empty());
+        // Its misses are gone with it: three more are needed once it is unlisted again.
+        sinks.relay_list(&[], &[]);
+        assert_eq!(sinks.probed("111111111", false), None);
+        assert_eq!(sinks.probed("111111111", false), None);
+        assert_eq!(sinks.remote(), vec![s("111111111", 8102)]);
+    }
+
+    #[test]
+    fn a_sink_with_another_source_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        // Heard by a notice or a share list first.
+        assert!(sinks.learn("111111111", 8102));
+        sinks.relay_list(&[s("111111111", 8102)], &[]);
+        assert_eq!(sinks.relay_list(&[], &[]), vec![]);
+        assert!(sinks.unlisted().is_empty());
+        assert_eq!(sinks.remote(), vec![s("111111111", 8102)]);
+        // On `hosts.json` (the second argument): the same.
+        sinks.relay_list(&[s("222222222", 8103)], &[]);
+        assert_eq!(sinks.relay_list(&[], &["222222222".to_string()]), vec![]);
+        assert!(sinks.unlisted().is_empty());
+        assert_eq!(sinks.remote(), vec![s("111111111", 8102), s("222222222", 8103)]);
+        // Forgotten (its share gone, an `on: false`): that is still the end of it.
+        assert!(sinks.forget("111111111"));
+        assert_eq!(sinks.remote(), vec![s("222222222", 8103)]);
+    }
+
+    #[test]
+    fn a_notice_passed_on_does_not_keep_a_sink() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        sinks.relay_list(&[s("111111111", 8102)], &[]);
+        // Another device told of 111 (it heard it from the relay too): that is no source of its own.
+        let heard = ("222222222".to_string(), "111111111".to_string(), 8102, true);
+        assert_eq!(sinks.change("111111111", Some(8102), Some(heard), false), None);
+        sinks.relay_list(&[], &[]);
+        assert_eq!(sinks.unlisted(), vec![s("111111111", 8102)]);
+        // 111 itself telling of it vouches, and it is no longer tried.
+        let heard = ("111111111".to_string(), "111111111".to_string(), 8102, true);
+        assert_eq!(sinks.change("111111111", Some(8102), Some(heard), true), None);
+        assert!(sinks.unlisted().is_empty());
+        assert_eq!(sinks.remote(), vec![s("111111111", 8102)]);
+    }
+
+    #[test]
+    fn old_saved_files_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(FILE), r#"[{"id":"111111111","port":8102,"relay":true}]"#).unwrap();
+        let (sinks, why) = Sinks::load(dir.path());
+        assert_eq!(why, None);
+        assert_eq!(sinks.remote(), vec![s("111111111", 8102)]);
+        // The relay's mark was read: gone from its list, it waits to be tried.
+        sinks.relay_list(&[], &[]);
+        assert_eq!(sinks.unlisted(), vec![s("111111111", 8102)]);
+        // Learned elsewhere: the mark of another source is kept over a restart.
+        assert!(sinks.learn("222222222", 8103));
+        let (again, _) = Sinks::load(dir.path());
+        again.relay_list(&[s("222222222", 8103)], &[]);
+        again.relay_list(&[], &[]);
+        assert_eq!(again.unlisted(), vec![s("111111111", 8102)], "222 has another source: not tried");
+        assert!(again.remote().contains(&s("222222222", 8103)));
     }
 
     #[test]
@@ -560,7 +751,7 @@ mod tests {
         // What `saw` does with what `seen` says.
         let saw = |id: &str, items: &[Value]| {
             if let Some(port) = seen(me, id, items) {
-                sinks.change(id, port, None);
+                sinks.change(id, port, None, true);
             }
         };
         saw(id, &[json!({"port": 8000}), json!({"port": 8102, "kind": "state"})]);
