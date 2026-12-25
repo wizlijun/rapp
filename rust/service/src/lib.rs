@@ -655,6 +655,8 @@ impl Service {
             relay_out::spawn(state.clone()),
             spawn_forward_sums(state.clone(), opts.forward_sum_every),
             sink::spawn(state.clone()),
+            // Center services the relay no longer lists are tried before they are dropped (reliability spec §4.1).
+            sink::spawn_probe(state.clone()),
             outbox::spawn(state.clone()),
             gather::spawn(state.clone()),
             // The owner typing here goes to the center service for the Hosts' maze (spec 2026-12-20 §8).

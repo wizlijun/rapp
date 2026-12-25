@@ -14,6 +14,7 @@ use rapp_net::msg::Op;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -305,15 +306,34 @@ pub(crate) fn own_id(state: &State) -> Option<String> {
     state.cfg.lock().unwrap().id.clone()
 }
 
-fn logged(state: &State, id: &str, port: u16, on: bool, from: &str) {
-    state.log.event(Lvl::Info, "state_sink", json!({"id": id, "port": port, "on": on, "from": from}));
+/// One line per sink added or dropped: its ID and port, what told (`from`), and for a drop why (`reason`, reliability
+/// spec §4.1). Never what it holds.
+fn logged(state: &State, id: &str, port: u16, on: bool, from: &str, reason: Option<&str>) {
+    let mut line = json!({"id": id, "port": port, "on": on, "from": from});
+    if let Some(reason) = reason {
+        line["reason"] = json!(reason);
+    }
+    state.log.event(Lvl::Info, "state_sink", line);
+}
+
+/// Why a sink that `from` dropped is gone: its share list no longer has it, or its share is `not shared` any more
+/// (`unshared`); an `on: false` notice (`told_off`); its device taken off `hosts.json` (`taken_off`); not on the
+/// relay's list and not answering (`relay_gone_unreachable`).
+fn off_reason(from: &str) -> Option<&'static str> {
+    match from {
+        "shares" | "outbox" => Some("unshared"),
+        "notice" => Some("told_off"),
+        "hosts" => Some("taken_off"),
+        "relay" => Some("relay_gone_unreachable"),
+        _ => None,
+    }
 }
 
 /// `Sinks::change`, logged (`from`: what told) when it changed anything. `vouched`: see `Sinks::change`.
 fn change(state: &State, id: &str, port: Option<u16>, heard: Option<Heard>, vouched: bool, from: &str) -> bool {
     match state.sinks.change(id, port, heard, vouched) {
         Some(p) => {
-            logged(state, id, p, port.is_some(), from);
+            logged(state, id, p, port.is_some(), from, if port.is_some() { None } else { off_reason(from) });
             true
         }
         None => false,
@@ -331,7 +351,7 @@ pub fn set_local(state: &State, port: Option<u16>) -> bool {
     let was = state.sinks.local();
     let changed = state.sinks.set_local(port);
     if let (true, Some(p)) = (changed, port.or(was)) {
-        logged(state, &own_id(state).unwrap_or_default(), p, port.is_some(), "local");
+        logged(state, &own_id(state).unwrap_or_default(), p, port.is_some(), "local", None);
     }
     changed
 }
@@ -392,8 +412,69 @@ pub fn from_relay(state: &State, list: &[(String, u16)]) {
         list.iter().filter(|(id, port)| is_id(id) && *port != 0 && Some(id) != own.as_ref()).cloned().collect();
     let listed_hosts = known_ids(&state.home).unwrap_or_default();
     for (id, port, on) in state.sinks.relay_list(&list, &listed_hosts) {
-        logged(state, &id, port, on, "relay");
+        logged(state, &id, port, on, "relay", None);
     }
+}
+
+/// The longest a try of a sink (`answers`) takes.
+const ANSWER_WAIT: Duration = Duration::from_secs(10);
+
+/// Whether the sink on `port` of device `id` answers: a pipe to it, the way the outbox opens one, then its
+/// `GET /v1/health` must say `rapp-state` (`outbox::send::connect`). At most `ANSWER_WAIT`.
+pub(crate) async fn answers(state: &Arc<State>, id: &str, port: u16) -> bool {
+    let ask = async {
+        let Ok((pipe, _)) = pipe::open(state, id, port).await else { return false };
+        crate::outbox::send::connect(pipe).await.is_ok()
+    };
+    tokio::time::timeout(ANSWER_WAIT, ask).await.unwrap_or(false)
+}
+
+/// One round of tries: every sink waiting to be tried (`Sinks::unlisted`) is asked at once (`ask(id, port)`, true:
+/// it answered), and `Sinks::probed` told. Returns the ones dropped, by ID.
+async fn probe_round<F, Fut>(sinks: &Sinks, ask: F) -> Vec<(String, u16)>
+where
+    F: Fn(String, u16) -> Fut,
+    Fut: Future<Output = bool> + Send + 'static,
+{
+    let mut tries = JoinSet::new();
+    for (id, port) in sinks.unlisted() {
+        let asked = ask(id.clone(), port);
+        tries.spawn(async move { (id, asked.await) });
+    }
+    let mut dropped = Vec::new();
+    while let Some(Ok((id, answered))) = tries.join_next().await {
+        if let Some(port) = sinks.probed(&id, answered) {
+            dropped.push((id, port));
+        }
+    }
+    dropped.sort();
+    dropped
+}
+
+/// The probe loop (reliability spec §4.1): while a sink waits to be tried, a round every `PROBE_EVERY`; a sink
+/// dropped is logged. With none, it only waits for a change.
+pub fn spawn_probe(state: Arc<State>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut changes = state.sinks.subscribe();
+        loop {
+            changes.borrow_and_update();
+            if state.sinks.unlisted().is_empty() {
+                if changes.changed().await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            tokio::time::sleep(PROBE_EVERY).await;
+            let asking = state.clone();
+            let ask = move |id: String, port: u16| {
+                let state = asking.clone();
+                async move { answers(&state, &id, port).await }
+            };
+            for (id, port) in probe_round(&state.sinks, ask).await {
+                logged(&state, &id, port, false, "relay", off_reason("relay"));
+            }
+        }
+    })
 }
 
 /// The sink that is chosen: the first candidate.
@@ -680,6 +761,71 @@ mod tests {
         assert_eq!(sinks.change("111111111", Some(8102), Some(heard), true), None);
         assert!(sinks.unlisted().is_empty());
         assert_eq!(sinks.remote(), vec![s("111111111", 8102)]);
+    }
+
+    fn unlisted_111(dir: &Path) -> Sinks {
+        let (sinks, _) = Sinks::load(dir);
+        sinks.relay_list(&[s("111111111", 8102)], &[]);
+        sinks.relay_list(&[], &[]);
+        sinks
+    }
+
+    #[tokio::test]
+    async fn probe_round_drops_after_three_rounds_without_an_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let sinks = unlisted_111(dir.path());
+        let ask = |_: String, _: u16| async { false };
+        assert_eq!(probe_round(&sinks, ask).await, vec![]);
+        assert_eq!(probe_round(&sinks, ask).await, vec![]);
+        assert_eq!(probe_round(&sinks, ask).await, vec![s("111111111", 8102)]);
+        assert!(sinks.remote().is_empty());
+        assert_eq!(probe_round(&sinks, ask).await, vec![], "nothing is left to try");
+    }
+
+    #[tokio::test]
+    async fn probe_round_keeps_one_that_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let sinks = unlisted_111(dir.path());
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for _ in 0..10 {
+            let asked = asked.clone();
+            let ask = move |id: String, port: u16| {
+                assert_eq!((id.as_str(), port), ("111111111", 8102));
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { true }
+            };
+            assert_eq!(probe_round(&sinks, ask).await, vec![]);
+        }
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 10);
+        assert_eq!(sinks.remote(), vec![s("111111111", 8102)]);
+    }
+
+    #[tokio::test]
+    async fn a_sink_in_hosts_json_is_never_probed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        sinks.relay_list(&[s("111111111", 8102)], &[]);
+        sinks.relay_list(&[], &["111111111".to_string()]);
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for _ in 0..5 {
+            let asked = asked.clone();
+            let ask = move |_: String, _: u16| {
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { false }
+            };
+            assert_eq!(probe_round(&sinks, ask).await, vec![]);
+        }
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(sinks.remote(), vec![s("111111111", 8102)]);
+    }
+
+    #[test]
+    fn every_drop_says_why() {
+        assert_eq!(off_reason("shares"), Some("unshared"));
+        assert_eq!(off_reason("outbox"), Some("unshared"));
+        assert_eq!(off_reason("notice"), Some("told_off"));
+        assert_eq!(off_reason("hosts"), Some("taken_off"));
+        assert_eq!(off_reason("relay"), Some("relay_gone_unreachable"));
     }
 
     #[test]
