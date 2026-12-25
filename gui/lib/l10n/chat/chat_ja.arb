@@ -76,7 +76,6 @@
   "rtHonor": "上座",
   "rtLead": "取り次ぎ",
   "rtOfflineSince": "オフライン · {ago}",
-  "rtWaitsForYou": "{name} があなたを待っています",
   "rtSeeAll": "全文を見る",
   "rtOpenChat": "チャットを開く",
   "rtTalkTo": "{name} に話しています",
@@ -109,5 +108,7 @@
   "everyonePair": "{a} と {b} のやりとりだけ",
   "chatBusyTitle": "作業中の Host に送る言葉",
   "chatBusyIs": "作業中の Host に送る言葉：{choice}",
-  "chatBusyNote": "「送る」を長押しすると、もう一方を選べます。"
+  "chatBusyNote": "「送る」を長押しすると、もう一方を選べます。",
+  "rtHere": "{n} 人在席",
+  "rtAway": "{n} 人オフライン"
 }

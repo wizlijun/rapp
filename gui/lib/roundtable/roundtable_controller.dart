@@ -115,11 +115,29 @@ class RoundtableController extends ChangeNotifier {
 
   /// The device whose avatar is held: the other seats are dimmed.
   String? get holding => _holding;
-  set holding(String? device) {
-    if (_holding == device) return;
+  set holding(String? device) => hold(device);
+
+  /// [device]'s avatar is held ([me]: the owner's own seat was, said to the group with [device] taking it up), or none is.
+  void hold(String? device, {bool me = false}) {
+    me = me && device != null;
+    if (_holding == device && _holdingMe == me) return;
     _holding = device;
+    _holdingMe = me;
     refresh();
   }
+
+  bool _holdingMe = false;
+
+  /// Where the card of what a Host asks is in the page's window (the page joins it to the seat); null: no card out, or
+  /// not over the page.
+  RtCardAt? get card => _card;
+  set card(RtCardAt? c) {
+    if (_card == c) return;
+    _card = c;
+    refresh();
+  }
+
+  RtCardAt? _card;
 
   /// Whether [key]'s seat is right of the table's middle; null when it is not drawn.
   bool? onRight(String key) => rtOnRight(_shown, key);
@@ -217,6 +235,8 @@ class RoundtableController extends ChangeNotifier {
     final pictures = <String, RtPicture>{};
     final pick = avatarOf;
     final next = rtWithSeats(base, w: w, board: b, metrics: _metrics, call: call, now: clock(), holding: _holding,
+        holdingMe: _holdingMe,
+        card: _card,
         avatarOf: pick == null
             ? null
             : (h) {

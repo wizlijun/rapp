@@ -547,12 +547,6 @@ abstract class ChatL10n {
   /// **'Offline · {ago}'**
   String rtOfflineSince(String ago);
 
-  /// 探出的等你卡片的标题：是哪位 Host 在问（名字取自应用自己的数据）
-  ///
-  /// In en, this message translates to:
-  /// **'{name} is waiting for you'**
-  String rtWaitsForYou(String name);
-
   /// 等你卡片：问的那句太长装不下，只给这个按钮，打开它的聊天记录
   ///
   /// In en, this message translates to:
@@ -750,6 +744,18 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'Press and hold \"Say\" to pick the other one.'**
   String get chatBusyNote;
+
+  /// 圆桌顶栏：有几位 Host 入座且在线（草图 03「5 位在」）
+  ///
+  /// In en, this message translates to:
+  /// **'{n} here'**
+  String rtHere(int n);
+
+  /// 圆桌顶栏：入座的 Host 里有几位离线（草图 03「1 位离线」），没有离线的不出
+  ///
+  /// In en, this message translates to:
+  /// **'{n} offline'**
+  String rtAway(int n);
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

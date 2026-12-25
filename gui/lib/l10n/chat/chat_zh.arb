@@ -75,7 +75,6 @@
   "rtHonor": "上位",
   "rtLead": "接话",
   "rtOfflineSince": "离线 · {ago}",
-  "rtWaitsForYou": "{name} 在等你",
   "rtSeeAll": "看全文",
   "rtOpenChat": "打开聊天",
   "rtTalkTo": "对 {name} 说",
@@ -108,5 +107,7 @@
   "everyonePair": "只看 {a} 和 {b} 之间说的",
   "chatBusyTitle": "Host 在干活时发的话",
   "chatBusyIs": "Host 在干活时发的话：{choice}",
-  "chatBusyNote": "长按「说」能换另一种。"
+  "chatBusyNote": "长按「说」能换另一种。",
+  "rtHere": "{n} 位在",
+  "rtAway": "{n} 位离线"
 }

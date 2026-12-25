@@ -6,7 +6,7 @@ import { wireDrag } from './drag'
 import { arrowDefs, drawEdge, drawFrame, drawNode, isMore, redecorate, type DrawCtx } from './draw'
 import { wireHold } from './hold'
 import { LOADING, picturePath, Pictures, whyWords } from './images'
-import { holdable } from './seat'
+import { cardOf, holdable, leashLine } from './seat'
 import { Store } from './store'
 import type { CanvasApi, CanvasEdge, CanvasNode } from './types'
 import { createView, LOD_BELOW, STEP, zoomAt, type Bounds, type View } from './view'
@@ -39,12 +39,16 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   const nodes = el('div', { className: 'nodes' })
   world.append(frames, edges, nodes)
   const labels = el('div', { className: 'labels' })
+  // The line from a seat to the app's card of what that Host asks (round table): over the world, in window terms.
+  const leash = document.createElementNS(SVG, 'svg')
+  leash.setAttribute('class', 'leash')
+  leash.setAttribute('aria-hidden', 'true')
   const zoom = el('div', { className: 'zoom' })
   const hint = el('div', { className: 'hint', hidden: true })
   hint.append(el('div', { textContent: '两指张开放大，拖动平移' }), el('div', { textContent: '点卡片看汇报；正在干活的卡片点了进终端' }))
   // Only the page knows a scene has nothing on it (B2).
   const empty = el('div', { className: 'empty', hidden: true, textContent: '这张画布上还没有图。在电脑上运行 rapp canvas add 加一个。' })
-  stage.append(world, labels, zoom, hint, empty)
+  stage.append(world, labels, leash, zoom, hint, empty)
   document.body.append(stage)
 
   const store = new Store()
@@ -241,6 +245,34 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       Object.assign(f.style, { left: `${v.x + n.x * v.scale}px`, top: `${v.y + n.y * v.scale}px`, maxWidth: `${n.width * v.scale}px` })
     }
   }
+  /** The line from the avatar of the Host whose question is out on the app's card to that card (roundtable spec §5.4):
+   *  again whenever the view or the scene moves, so it still joins the two after a pan or a zoom. The card's place is the
+   *  app's (seat.card, in the window); none, or no seat drawn: no line. */
+  const drawLeash = () => {
+    let line: ReturnType<typeof leashLine> = null
+    for (const n of store.nodes.values()) {
+      const card = cardOf(n.rapp?.seat)
+      if (!card) continue
+      const av = nodeEls.get(n.id)?.querySelector('.av')
+      if (av) {
+        const s = stage.getBoundingClientRect()
+        const a = av.getBoundingClientRect()
+        line = leashLine({ x: a.left - s.left, y: a.top - s.top, width: a.width, height: a.height }, { ...card, x: card.x - s.left, y: card.y - s.top })
+      }
+      break
+    }
+    if (!line) {
+      if (leash.firstChild) leash.replaceChildren()
+      return
+    }
+    const l = document.createElementNS(SVG, 'line')
+    l.setAttribute('x1', String(line.x1))
+    l.setAttribute('y1', String(line.y1))
+    l.setAttribute('x2', String(line.x2))
+    l.setAttribute('y2', String(line.y2))
+    leash.replaceChildren(l)
+  }
+
   /** The scene changed: the labels' words again. */
   const relabel = () => {
     labelsFresh = false
@@ -256,6 +288,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     }
     drawLabels()
     showPictures()
+    drawLeash()
   }
   const control = createView(stage, world, (v) => onView(v))
   const fitAll = () => control.fitTo(bounds())
@@ -370,6 +403,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   // A new window size: fitted again until the person has moved the view.
   document.defaultView?.addEventListener('resize', () => {
     if (shown && !control.touched()) fitAll()
+    else drawLeash()
   })
 
   return {
@@ -423,6 +457,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
         fitAll()
       } else drawLabels()
       showPictures()
+      drawLeash()
     },
     patch(p) {
       const wasEmpty = store.nodes.size === 0
@@ -468,6 +503,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       showPictures()
       // A drag goes on through a patch (B13): what was drawn again is put where the drag has it.
       dragger.again()
+      drawLeash()
     },
     theme(t) {
       theme = t

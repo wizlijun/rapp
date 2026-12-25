@@ -310,11 +310,6 @@ class ChatL10nEn extends ChatL10n {
   }
 
   @override
-  String rtWaitsForYou(String name) {
-    return '$name is waiting for you';
-  }
-
-  @override
   String get rtSeeAll => 'See all';
 
   @override
@@ -442,4 +437,14 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get chatBusyNote => 'Press and hold \"Say\" to pick the other one.';
+
+  @override
+  String rtHere(int n) {
+    return '$n here';
+  }
+
+  @override
+  String rtAway(int n) {
+    return '$n offline';
+  }
 }

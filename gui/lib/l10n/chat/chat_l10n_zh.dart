@@ -274,11 +274,6 @@ class ChatL10nZh extends ChatL10n {
   }
 
   @override
-  String rtWaitsForYou(String name) {
-    return '$name 在等你';
-  }
-
-  @override
   String get rtSeeAll => '看全文';
 
   @override
@@ -400,4 +395,14 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String get chatBusyNote => '长按「说」能换另一种。';
+
+  @override
+  String rtHere(int n) {
+    return '$n 位在';
+  }
+
+  @override
+  String rtAway(int n) {
+    return '$n 位离线';
+  }
 }

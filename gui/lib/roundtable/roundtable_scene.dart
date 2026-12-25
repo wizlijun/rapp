@@ -2,6 +2,8 @@
 // the app, the records the app feeds the derivation (the hub's canvas_derive), and the rapp.seat the app puts on the seat,
 // owner and summary nodes after it. Pure functions; the controller asks and the page draws.
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart' show StringCharacters;
 
@@ -172,9 +174,79 @@ List<Map<String, Object?>> rtBars(ChatL10n w, MetricBoard m, String who, DateTim
         },
     ];
 
-/// The rapp.seat of the Host [h] (contract §3). [dim]: another seat is held. [avatar]: its picture as the page was given
-/// it (rt_avatars.dart), by its key; without one yet the page draws the ring and the mark only.
-Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime now, {bool dim = false, RtPicture? avatar}) {
+/// The top bar's line once the Hosts came (sketch 03): 「5 位在 · 1 位离线」, the offline half only when there are any; null
+/// with no Host seated.
+String? rtPresence(ChatL10n w, ChatBoard b) {
+  final seated = rtSeated(b);
+  if (seated.isEmpty) return null;
+  final away = seated.where((h) => h.status == ChatStatus.offline).length;
+  final here = w.rtHere(seated.length - away);
+  return away == 0 ? here : w.rtSummaryJoin(here, w.rtAway(away));
+}
+
+/// Where the card of what a Host asks is, in the canvas page's window (CSS pixels, the same as the app's logical ones):
+/// the page draws a line from that Host's avatar to it (spec §5.4).
+typedef RtCardAt = ({String device, int x, int y, int width, int height});
+
+/// The page's view when it fits the scene (gui/pages/src/canvas/view.ts fitView, FIT_MARGIN): the whole of every node in a
+/// [size] window with 24 round it, never above 100 %, in the middle. Screen = x + world × scale.
+({double x, double y, double scale})? rtFitView(Map<String, Object?>? scene, ui.Size size) {
+  final nodes = scene?['nodes'];
+  if (nodes is! List || size.width <= 0 || size.height <= 0) return null;
+  double x0 = double.infinity, y0 = double.infinity, x1 = double.negativeInfinity, y1 = double.negativeInfinity;
+  for (final n in nodes) {
+    if (n is! Map) continue;
+    final x = n['x'], y = n['y'], w = n['width'], h = n['height'];
+    if (x is! num || y is! num || w is! num || h is! num) continue;
+    x0 = math.min(x0, x.toDouble());
+    y0 = math.min(y0, y.toDouble());
+    x1 = math.max(x1, (x + w).toDouble());
+    y1 = math.max(y1, (y + h).toDouble());
+  }
+  if (x0 == double.infinity || !(x1 > x0) || !(y1 > y0)) return null;
+  const margin = 24.0 * 2;
+  final scale = math.min(math.min((size.width - margin) / (x1 - x0), (size.height - margin) / (y1 - y0)), 1.0).clamp(0.05, 4.0);
+  return (x: (size.width - (x1 - x0) * scale) / 2 - x0 * scale, y: (size.height - (y1 - y0) * scale) / 2 - y0 * scale, scale: scale);
+}
+
+/// Where the node with rapp.key [key] is in a [size] window that fits [scene], as a rect; null when it is not drawn.
+ui.Rect? rtOnScreen(Map<String, Object?>? scene, String key, ui.Size size) {
+  final v = rtFitView(scene, size);
+  final nodes = scene?['nodes'];
+  if (v == null || nodes is! List) return null;
+  for (final n in nodes) {
+    if (n is! Map) continue;
+    final rapp = n['rapp'];
+    if (rapp is! Map || rapp['key'] != key) continue;
+    final x = n['x'], y = n['y'], w = n['width'], h = n['height'];
+    if (x is! num || y is! num || w is! num || h is! num) return null;
+    return ui.Rect.fromLTWH(v.x + x * v.scale, v.y + y * v.scale, w * v.scale, h * v.scale);
+  }
+  return null;
+}
+
+/// How far the card stands off its seat, and off the window's edge.
+const rtCardGap = 8.0, rtCardEdge = 12.0;
+
+/// Where the card of [device]'s question goes (spec §5.4, sketch 04): out of its seat towards the middle of the table, its
+/// top level with the seat's, in a [size] window that fits [scene]; kept inside the window. Null when the seat is not drawn
+/// or the window is too small for the card: the card then stays where it was before (bottom left).
+ui.Offset? rtCardSpot(Map<String, Object?>? scene, String device, ui.Size size, ui.Size card) {
+  final key = rtSeatKey(device);
+  final seat = rtOnScreen(scene, key, size);
+  if (seat == null) return null;
+  final maxX = size.width - rtCardEdge - card.width, maxY = size.height - rtCardEdge - card.height;
+  if (maxX < rtCardEdge || maxY < rtCardEdge) return null;
+  final right = rtOnRight(scene, key) ?? false;
+  final x = right ? seat.left - rtCardGap - card.width : seat.right + rtCardGap;
+  return ui.Offset(x.clamp(rtCardEdge, maxX), seat.top.clamp(rtCardEdge, maxY));
+}
+
+/// The rapp.seat of the Host [h] (contract §3). [dim]: another seat is held. [talk]: its avatar is held and listened to.
+/// [card]: where the card of what it asks is, in the page's window. [avatar]: its picture as the page was given it
+/// (rt_avatars.dart), by its key; without one yet the page draws the ring and the mark only.
+Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime now,
+    {bool dim = false, bool talk = false, RtCardAt? card, RtPicture? avatar}) {
   final offline = h.status == ChatStatus.offline;
   final seen = h.staleAt ?? h.last?.at;
   final line = h.last?.text;
@@ -193,12 +265,16 @@ Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime 
     'marks': [if (h.honor) w.rtHonor, if (h.lead) w.rtLead],
     'bars': rtBars(w, m, h.device, now),
     if (dim) 'dim': true,
+    if (talk) 'talk': true,
+    if (card != null) 'card': {'x': card.x, 'y': card.y, 'width': card.width, 'height': card.height},
   };
 }
 
 /// [scene] with rapp.seat on the seat, owner and summary nodes (found by their rapp.key): what the page draws them with.
-/// [holding]: the device whose avatar is held; every other seat, and the owner's, is dimmed. [avatarOf]: each Host's
-/// avatar (rt_avatars.dart); the owner's seat keeps its initial. [scene] is not changed.
+/// [holding]: the device whose avatar is held; every other seat, and the owner's, is dimmed; [holdingMe]: it was the
+/// owner's own seat that was held (said to the group, [holding] taking it up): only that seat is lit. [card]: where the
+/// card of what a Host asks is (the page joins it to that seat). [avatarOf]: each Host's avatar (rt_avatars.dart); the
+/// owner's seat keeps its initial. [scene] is not changed.
 Map<String, Object?> rtWithSeats(
   Map<String, Object?> scene, {
   required ChatL10n w,
@@ -207,6 +283,8 @@ Map<String, Object?> rtWithSeats(
   required String call,
   required DateTime now,
   String? holding,
+  bool holdingMe = false,
+  RtCardAt? card,
   RtPicture? Function(ChatHost h)? avatarOf,
 }) {
   final nodes = scene['nodes'];
@@ -226,12 +304,18 @@ Map<String, Object?> rtWithSeats(
         'initial': rtInitial(call),
         'name': call,
         'bars': rtBars(w, metrics, 'me', now),
-        if (holding != null) 'dim': true,
+        if (holding != null && !holdingMe) 'dim': true,
+        if (holding != null && holdingMe) 'talk': true,
       };
     } else if (key == rtSummaryKey) {
       seat = {'kind': 'summary', 'initial': '', 'name': '', 'text': sum.text, 'enabled': sum.enabled, 'rings': rings};
     } else if (dev != null && hosts[dev] != null) {
-      seat = rtHostSeat(w, hosts[dev]!, metrics, now, dim: holding != null && holding != dev, avatar: avatarOf?.call(hosts[dev]!));
+      final held = holding != null && holding == dev && !holdingMe;
+      seat = rtHostSeat(w, hosts[dev]!, metrics, now,
+          dim: holding != null && !held,
+          talk: held,
+          card: card != null && card.device == dev ? card : null,
+          avatar: avatarOf?.call(hosts[dev]!));
     }
     if (seat == null || n is! Map || rapp is! Map) {
       out.add(n);

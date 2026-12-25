@@ -371,8 +371,13 @@ class ChatListRow extends StatelessWidget {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('${h.name} · ${h.deviceName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text)),
+                // Has news: the line in the text's colour, as on the round table (spec §5.3); the others secondary.
                 if (line != null && line.isNotEmpty)
-                  Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.muted))
+                  Text(line,
+                      key: Key('chat-line-${h.device}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: style.copyWith(color: h.status == ChatStatus.news ? t.text : t.muted))
                 else
                   Text(chatStatusWord(w, h.status), maxLines: 1, style: style.copyWith(color: t.muted)),
               ]),

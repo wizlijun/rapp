@@ -274,11 +274,6 @@ class ChatL10nJa extends ChatL10n {
   }
 
   @override
-  String rtWaitsForYou(String name) {
-    return '$name があなたを待っています';
-  }
-
-  @override
   String get rtSeeAll => '全文を見る';
 
   @override
@@ -400,4 +395,14 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get chatBusyNote => '「送る」を長押しすると、もう一方を選べます。';
+
+  @override
+  String rtHere(int n) {
+    return '$n 人在席';
+  }
+
+  @override
+  String rtAway(int n) {
+    return '$n 人オフライン';
+  }
 }

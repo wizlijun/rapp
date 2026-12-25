@@ -406,15 +406,6 @@
       }
     }
   },
-  "rtWaitsForYou": "{name} is waiting for you",
-  "@rtWaitsForYou": {
-    "description": "探出的等你卡片的标题：是哪位 Host 在问（名字取自应用自己的数据）",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "rtSeeAll": "See all",
   "@rtSeeAll": {
     "description": "等你卡片：问的那句太长装不下，只给这个按钮，打开它的聊天记录"
@@ -618,5 +609,23 @@
   "chatBusyNote": "Press and hold \"Say\" to pick the other one.",
   "@chatBusyNote": {
     "description": "这一项下面的小字：在聊天页长按「说」随时能选另一种"
+  },
+  "rtHere": "{n} here",
+  "@rtHere": {
+    "description": "圆桌顶栏：有几位 Host 入座且在线（草图 03「5 位在」）",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "rtAway": "{n} offline",
+  "@rtAway": {
+    "description": "圆桌顶栏：入座的 Host 里有几位离线（草图 03「1 位离线」），没有离线的不出",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
   }
 }

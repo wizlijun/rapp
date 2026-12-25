@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCanvas } from '../src/canvas/canvas'
 import { HOLD_MS } from '../src/canvas/hold'
-import { TABLE } from '../src/canvas/seat'
+import { cardOf, leashLine, TABLE } from '../src/canvas/seat'
 import type { CanvasApi, CanvasEdge, CanvasNode, Scene, Seat, SeatBar } from '../src/canvas/types'
 import { holdUrl, openUrl } from '../src/canvas/urls'
 import { PAN_SLOP } from '../src/canvas/view'
@@ -558,5 +558,55 @@ describe('avatars (U4)', () => {
     expect(css).toMatch(/\.seat \.av \{[^}]*width: 88px; height: 88px;/)
     // The mark lies over the picture.
     expect(css).toMatch(/\.seat \.mark \{[^}]*z-index: 1;/)
+  })
+})
+
+describe('a held avatar and the card leaning out of a seat (rt-desk)', () => {
+  const withSeat = (scene: Scene, id: string, more: Partial<Seat>): Scene => ({
+    ...scene,
+    nodes: scene.nodes.map((n) => (n.id === id ? { ...n, rapp: { ...n.rapp!, seat: { ...n.rapp!.seat!, ...more } } } : n)),
+  })
+
+  it('the held avatar has three rings of sound; no other seat has any', () => {
+    const { api } = mountTable()
+    api.set(withSeat(tableScene(), 'rt/k/seat:mac4', { talk: true }))
+    expect(el('rt/k/seat:mac4')!.classList.contains('talk')).toBe(true)
+    expect(q('rt/k/seat:mac4', '.av .waves')!.querySelectorAll('i').length).toBe(3)
+    expect(document.querySelectorAll('.waves').length).toBe(1)
+    // Let go: the rings go with the next patch.
+    api.patch({ v: 1, seq: 2, upsert: { nodes: [withSeat(tableScene(), 'rt/k/seat:mac4', {}).nodes.find((n) => n.id === 'rt/k/seat:mac4')!] } })
+    expect(document.querySelectorAll('.waves').length).toBe(0)
+  })
+
+  it('the card the app put out is joined to its seat by one line; none without a card', () => {
+    const { api } = mountTable()
+    expect(document.querySelector('.leash')!.querySelectorAll('line').length).toBe(0)
+    api.set(withSeat(tableScene(), 'rt/k/seat:mac2', { card: { x: 300, y: 40, width: 300, height: 200 } }))
+    const lines = document.querySelector('.leash')!.querySelectorAll('line')
+    expect(lines.length).toBe(1)
+    // Never in the way of a tap.
+    expect(css).toMatch(/\.leash \{[^}]*pointer-events: none;/)
+    // The card taken back: the line goes.
+    api.patch({ v: 1, seq: 2, upsert: { nodes: [tableScene().nodes.find((n) => n.id === 'rt/k/seat:mac2')!] } })
+    expect(document.querySelector('.leash')!.querySelectorAll('line').length).toBe(0)
+  })
+
+  it('a card that is not four numbers is no card', () => {
+    expect(cardOf({ kind: 'host', card: { x: 1, y: 2, width: 3, height: 4 } })).toEqual({ x: 1, y: 2, width: 3, height: 4 })
+    for (const card of [undefined, null, 'x', { x: 1, y: 2, width: 0, height: 4 }, { x: NaN, y: 2, width: 3, height: 4 }, { x: '1', y: 2, width: 3, height: 4 }]) {
+      expect(cardOf({ kind: 'host', card } as unknown as Seat)).toBeNull()
+    }
+  })
+
+  it('the line runs level from the side of the avatar that faces the card to the card', () => {
+    const av = { x: 100, y: 100, width: 88, height: 88 }
+    // A card on the right, as high as the avatar.
+    expect(leashLine(av, { x: 260, y: 90, width: 300, height: 200 })).toEqual({ x1: 188, y1: 144, x2: 260, y2: 144 })
+    // On the left.
+    expect(leashLine(av, { x: -250, y: 90, width: 300, height: 200 })).toEqual({ x1: 100, y1: 144, x2: 50, y2: 144 })
+    // A card lower down: met near its top, never at its corner.
+    expect(leashLine(av, { x: 260, y: 300, width: 300, height: 200 })).toEqual({ x1: 188, y1: 144, x2: 260, y2: 312 })
+    // Over the avatar side to side: nothing to draw.
+    expect(leashLine(av, { x: 150, y: 300, width: 300, height: 200 })).toBeNull()
   })
 })

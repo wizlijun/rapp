@@ -258,6 +258,18 @@ a.node { text-decoration: none; color: inherit; }
 /* The last line, two lines at most; the text colour when it has something to say, else the secondary one. */
 .seat .ln { max-width: 100%; font-size: 13.5px; line-height: 20px; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .seat.strong .ln { color: var(--text); }
+/* Held and listened to (§5.6, sketch 05): three thin rings of sound round the avatar, the farther the fainter; still (only
+   waiting for you moves). */
+.seat .waves { position: absolute; inset: 0; pointer-events: none; }
+.seat .waves i { position: absolute; border-radius: 50%; border: var(--stroke) solid var(--on); }
+.seat .waves i:nth-child(1) { inset: -6px; opacity: .7; }
+.seat .waves i:nth-child(2) { inset: -12px; opacity: .45; }
+.seat .waves i:nth-child(3) { inset: -18px; opacity: .25; }
+.flat .seat .waves i:nth-child(n) { opacity: 1; border-color: var(--line); }
+/* The line from a seat to the app's card of what that Host asks (§5.4, sketch 04). */
+.leash { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.leash line { stroke: var(--attention); stroke-width: var(--stroke); opacity: .85; }
+.flat .leash line { opacity: 1; }
 .flat .seat.strong .ln { font-weight: 700; }
 /* The summary in the middle of the table (§5.5): a button; with nothing to go to it looks as if it cannot be pressed. */
 .summary { display: flex; align-items: center; justify-content: center; color: var(--text); }
