@@ -430,23 +430,22 @@ class _ChatPageState extends State<ChatPage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
-              // The device, then each role as a small tag.
-              SingleChildScrollView(
+              // The device, then each role as a small tag; what does not fit goes to the next line, never cut off.
+              Wrap(
                 key: const Key('chat-subtitle'),
-                scrollDirection: Axis.horizontal,
-                physics: const NeverScrollableScrollPhysics(),
-                child: Row(children: [
-                  Text(_deviceName, style: t.monoOf(small)),
-                  for (final r in roles) ...[
-                    const SizedBox(width: 6),
+                spacing: 6,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(_deviceName, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.monoOf(small)),
+                  for (final r in roles)
                     Container(
                       key: Key('chat-role-$r'),
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       decoration: BoxDecoration(border: Border.fromBorderSide(t.side(t.line)), borderRadius: BorderRadius.circular(t.r)),
-                      child: Text(r, maxLines: 1, style: small),
+                      child: Text(r, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
                     ),
-                  ],
-                ]),
+                ],
               ),
             ]),
           ),

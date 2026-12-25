@@ -142,12 +142,17 @@ String metricAge(ChatL10n w, int at, DateTime now) {
 
 /// Draws the track and its fill, both with round ends. [empty]: the track only, as an outline (还没接入).
 class MetricBarPainter extends CustomPainter {
-  const MetricBarPainter({required this.fraction, required this.color, required this.track, this.empty = false, this.stroke = 1});
+  const MetricBarPainter(
+      {required this.fraction, required this.color, required this.track, this.empty = false, this.stroke = 1, this.outline = false});
 
   final double fraction;
   final Color color, track;
   final bool empty;
   final double stroke;
+
+  /// The track as an outline under the fill (Paper: a colour is never faded, so a faint track would be the fill's colour
+  /// and a bar would look full whatever it says).
+  final bool outline;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -163,14 +168,30 @@ class MetricBarPainter extends CustomPainter {
       );
       return;
     }
-    canvas.drawRRect(whole, Paint()..color = track);
     final w = metricFillWidth(size.width, fraction);
+    if (outline) {
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, size.height), r), Paint()..color = color);
+      canvas.drawRRect(
+        whole.deflate(stroke / 2),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke
+          ..color = track,
+      );
+      return;
+    }
+    canvas.drawRRect(whole, Paint()..color = track);
     canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, size.height), r), Paint()..color = color);
   }
 
   @override
   bool shouldRepaint(MetricBarPainter old) =>
-      old.fraction != fraction || old.color != color || old.track != track || old.empty != empty || old.stroke != stroke;
+      old.fraction != fraction ||
+      old.color != color ||
+      old.track != track ||
+      old.empty != empty ||
+      old.stroke != stroke ||
+      old.outline != outline;
 }
 
 /// One bar: 「LD ▓▓▓▓▓░░」, as wide as the avatar ([width]). The theme's own colour, red when the source says 危险
@@ -209,9 +230,10 @@ class MetricBar extends StatelessWidget {
       painter: MetricBarPainter(
         fraction: (m?.value ?? 0) / 100,
         color: colour,
-        track: m == null ? t.line : t.fade(colour, .22),
+        track: m == null || t.eink ? t.line : t.fade(colour, .22),
         empty: m == null,
         stroke: t.stroke,
+        outline: t.eink,
       ),
       size: const Size(double.infinity, metricBarHeight),
     );
