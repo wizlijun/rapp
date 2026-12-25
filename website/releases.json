@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.266",
+    "name": "rApp 0.15.266",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-25T04:29:04Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.266",
+    "body": "Security hardening for Host sandboxing, built-in desktop reader, and session board\n- Closed 4 Host approval bypass gaps: device password/shared keys/relay settings are now owner-only, Claude Code Host requires sandbox mode, `rapp term open --sandbox` runs AI agents in the same sandbox (without `--sandbox` prompts for approval), and approved scheduled command tasks run isolated from `local/`\n- On desktop, clicking Markdown, text, or image files now opens them in the built-in reader by default (with a centered 760px Markdown layout and an \"Open with external app\" button in the top bar); web pages, PDF, Office, and video still open externally\n- Updated the Roundtable page to follow your current App theme while keeping the canvas independent of the Canvas Look setting\n- Updated the live session canvas board so working cards show status text only when waiting for confirmation, display last-change timestamps on the top right, and dim ended sessions\n- Compatible with 0.15.35 and later\n\nHost 沙箱安全加固、电脑自带阅读页与会话运行看板\n- 修复 Host 绕过审批的 4 项安全问题：设备密码/共享钥匙/中继设置改为仅主人可用；Claude Code Host 须开启沙箱；`rapp term open --sandbox` 启动 AI 小弟进入同级沙箱（不带 `--sandbox` 时弹出「需要你」确认卡片）；已批准的命令定时任务在隔离 `local/` 的沙箱内运行\n- 电脑端点击 Markdown、文本、图片默认使用内置阅读页打开（Markdown 正文居中、最宽 760px），顶栏提供「用外部程序打开」；网页、PDF、Office、视频仍交系统程序打开\n- 圆桌页改为跟随当前 App 主题（画布仍独立于画布外观设置）\n- 优化画布会话运行看板：工作中的卡片仅在等待确认时显示提示句，第一行右侧显示状态时间，已结束会话自动变灰\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Security hardening for Host sandboxing, built-in desktop reader, and session board\n- Closed 4 Host approval bypass gaps: device password/shared keys/relay settings are now owner-only, Claude Code Host requires sandbox mode, `rapp term open --sandbox` runs AI agents in the same sandbox (without `--sandbox` prompts for approval), and approved scheduled command tasks run isolated from `local/`\n- On desktop, clicking Markdown, text, or image files now opens them in the built-in reader by default (with a centered 760px Markdown layout and an \"Open with external app\" button in the top bar); web pages, PDF, Office, and video still open externally\n- Updated the Roundtable page to follow your current App theme while keeping the canvas independent of the Canvas Look setting\n- Updated the live session canvas board so working cards show status text only when waiting for confirmation, display last-change timestamps on the top right, and dim ended sessions\n- Compatible with 0.15.35 and later",
+      "zh": "Host 沙箱安全加固、电脑自带阅读页与会话运行看板\n- 修复 Host 绕过审批的 4 项安全问题：设备密码/共享钥匙/中继设置改为仅主人可用；Claude Code Host 须开启沙箱；`rapp term open --sandbox` 启动 AI 小弟进入同级沙箱（不带 `--sandbox` 时弹出「需要你」确认卡片）；已批准的命令定时任务在隔离 `local/` 的沙箱内运行\n- 电脑端点击 Markdown、文本、图片默认使用内置阅读页打开（Markdown 正文居中、最宽 760px），顶栏提供「用外部程序打开」；网页、PDF、Office、视频仍交系统程序打开\n- 圆桌页改为跟随当前 App 主题（画布仍独立于画布外观设置）\n- 优化画布会话运行看板：工作中的卡片仅在等待确认时显示提示句，第一行右侧显示状态时间，已结束会话自动变灰\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2745,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.266/latest.json"
+      },
+      {
+        "name": "rapp-0.15.266-android-arm64.apk",
+        "size": 89643725,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.266/rapp-0.15.266-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.266-macos-arm64.pkg",
+        "size": 55631493,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.266/rapp-0.15.266-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.266-macos-arm64.zip",
+        "size": 55687380,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.266/rapp-0.15.266-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.266-macos-x86_64.pkg",
+        "size": 51387401,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.266/rapp-0.15.266-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.266-macos-x86_64.zip",
+        "size": 51447930,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.266/rapp-0.15.266-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.265",
     "name": "rApp 0.15.265",
     "draft": false,
