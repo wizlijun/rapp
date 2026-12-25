@@ -245,4 +245,68 @@ void main() {
       expect(find.byTooltip('用外部程序打开'), findsNothing);
     });
   });
+
+  group('how wide the words are on a wide window', () {
+    const para = '这是一段很长的正文，用来看宽窗口里一行有多宽。这是一段很长的正文，用来看宽窗口里一行有多宽。这是一段很长的正文，用来看宽窗口里一行有多宽。这是一段很长的正文，用来看宽窗口里一行有多宽。这是一段很长的正文，用来看宽窗口里一行有多宽。这是一段很长的正文，用来看宽窗口里一行有多宽。这是一段很长的正文，用来看宽窗口里一行有多宽。这是一段很长的正文，用来看宽窗口里一行有多宽。这是一段很长的正文，用来看宽窗口里一行有多宽。这是一段很长的正文，用来看宽窗口里一行有多宽。这是一段很长的正文，用来看宽窗口里一行有多宽。这是一段很长的正文，用来看宽窗口里一行有多宽。';
+
+    Future<void> wide(WidgetTester t, String path) async {
+      t.view.physicalSize = const Size(1280, 800);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: Builder(
+          builder: (c) => TextButton(
+            onPressed: () => openView(c, ViewFile(path: path, source: '/w/${nameOf(path)}', device: '1')),
+            child: const Text('go'),
+          ),
+        ),
+      ));
+      await t.tap(find.text('go'));
+      for (var i = 0; i < 10; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+        await t.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    Rect words(WidgetTester t) => t.getRect(find.textContaining('一行有多宽', findRichText: true).first);
+
+    testWidgets('a computer keeps Markdown to a column of about 760 in the middle', (t) async {
+      File('$dir/a.md').writeAsStringSync('# 标题\n\n$para\n');
+      await wide(t, '$dir/a.md');
+      final r = words(t);
+      expect(r.width, lessThanOrEqualTo(deskMeasure));
+      expect(r.width, greaterThan(deskMeasure - 80), reason: 'a long paragraph fills the column');
+      expect(r.center.dx, closeTo(640, 2));
+    });
+
+    testWidgets('the margins beside the column scroll it too', (t) async {
+      File('$dir/a.md').writeAsStringSync('# 标题\n\n${'$para\n\n' * 30}');
+      await wide(t, '$dir/a.md');
+      final before = words(t).top;
+      await t.dragFrom(const Offset(40, 600), const Offset(0, -300));
+      await t.pumpAndSettle();
+      expect(words(t).top, lessThan(before - 50));
+    });
+
+    testWidgets('a phone or tablet keeps its width', (t) async {
+      caps = PlatformCaps.forOs('ios');
+      File('$dir/a.md').writeAsStringSync('# 标题\n\n$para\n');
+      await wide(t, '$dir/a.md');
+      expect(words(t).width, greaterThan(1000));
+    });
+
+    testWidgets('text that is not Markdown (code, logs) keeps the whole width', (t) async {
+      File('$dir/a.txt').writeAsStringSync('$para\n');
+      await wide(t, '$dir/a.txt');
+      expect(words(t).width, greaterThan(1000));
+    });
+
+    testWidgets('a picture is not held to the column', (t) async {
+      await wide(t, put('p.png', png(1600, 1000)));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await t.pump();
+      expect(t.getSize(find.byType(Image)).width, greaterThan(1000));
+    });
+  });
 }

@@ -131,8 +131,11 @@ class MdController extends ChangeNotifier {
 }
 
 class MdView extends StatefulWidget {
-  const MdView({super.key, required this.blocks, required this.dir, this.controller, required this.onLink});
+  const MdView({super.key, required this.blocks, required this.dir, this.controller, required this.onLink, this.measure});
   final List<MdBlock> blocks;
+
+  /// The widest its words are, in the middle; the rest of the width is margin, which scrolls it too. Null: all of it.
+  final double? measure;
 
   /// Where the document is: its pictures are here or below.
   final String dir;
@@ -187,11 +190,15 @@ class _MdViewState extends State<MdView> {
     final low = widget.controller == null;
     const start = ValueKey('start');
     return LayoutBuilder(builder: (context, c) {
-      final width = c.maxWidth - 2 * _inset;
+      final side = switch (widget.measure) {
+        final m? => math.max(_inset, (c.maxWidth - m) / 2),
+        null => _inset,
+      };
+      final width = c.maxWidth - 2 * side;
       Widget block(int i) => _Block(key: ValueKey(i), block: blocks[i], width: width, dir: widget.dir, onLink: widget.onLink);
       Widget part({Key? key, required int count, required int Function(int) at}) => SliverPadding(
             key: key,
-            padding: const EdgeInsets.symmetric(horizontal: _inset),
+            padding: EdgeInsets.symmetric(horizontal: side),
             sliver: SliverList.builder(itemCount: count, itemBuilder: (_, i) => block(at(i))),
           );
       return SelectionArea(
