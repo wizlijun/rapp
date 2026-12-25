@@ -618,5 +618,21 @@
   "chatBusyNote": "Press and hold \"Say\" to pick the other one.",
   "@chatBusyNote": {
     "description": "这一项下面的小字：在聊天页长按「说」随时能选另一种"
+  },
+  "chatYou": "You",
+  "@chatYou": {
+    "description": "聊天页里东家自己说的那一句上面：「你 · 10:12」"
+  },
+  "chatCloseToTable": "Close the chat and go back to the round table",
+  "@chatCloseToTable": {
+    "description": "圆桌上盖着的聊天页右上角 × 的提示字"
+  },
+  "chatAskNo": "No",
+  "@chatAskNo": {
+    "description": "聊天页、圆桌卡片上回答等你那件事的左边按钮（草图「不要 / 好」）"
+  },
+  "chatAskYes": "OK",
+  "@chatAskYes": {
+    "description": "聊天页、圆桌卡片上回答等你那件事的右边按钮（草图「不要 / 好」）"
   }
 }

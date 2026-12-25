@@ -3,11 +3,14 @@
 // same page; what differs comes in by the slots: the answer card, hold to talk, the terminal, the round table's own row.
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 
 import '../l10n/chat/chat_l10n.dart';
 import '../l10n/words.dart';
+import '../ui/lamp.dart';
 import '../ui/tokens.dart';
+import 'chat_avatar.dart';
 import 'chat_model.dart';
 import 'chat_pinned_ask.dart';
 import 'chat_reply_bar.dart';
@@ -44,7 +47,12 @@ class ChatPage extends StatefulWidget {
     this.metrics,
     this.refresh = chatRefresh,
     this.queueFirst,
+    this.closeAtEnd = false,
   });
+
+  /// [onClose] as an × at the right end of the top bar, right of 「进终端」, and no ← on the left: the round table, where
+  /// the chat covers part of the table (sketch 06). False: a ← on the left (the phone).
+  final bool closeAtEnd;
 
   /// 全局设置 「干活时发的话」 (spec §12), read when used: true, words to it while it works go behind its turn (the tap on
   /// 「说」 and hold to talk; a long press on 「说」 still offers both). Null: as soon as it can.
@@ -58,7 +66,7 @@ class ChatPage extends StatefulWidget {
   /// What the list knew of it; asked again either way.
   final ChatHost? host;
 
-  /// Under the top bar: the round table's row of the Hosts it covers (S4).
+  /// Over the top bar: the round table's row of the Hosts it covers (S4, sketch 06).
   final Widget? top;
   final VoidCallback? onClose;
 
@@ -113,8 +121,9 @@ class _ChatPageState extends State<ChatPage> {
   Timer? _waitTimer;
   String? _stopNot;
 
-  /// Words on their way: shown while 「说」 waits for its answer.
+  /// Words on their way: shown while 「说」 waits for its answer; when they were said.
   String? _saying;
+  int _sayingAt = 0;
 
   final Set<int> _open = {};
 
@@ -205,11 +214,13 @@ class _ChatPageState extends State<ChatPage> {
     if (!again) {
       setState(() {
         _saying = text;
+        _sayingAt = clock.now().millisecondsSinceEpoch ~/ 1000;
         _failed = null;
         _why = null;
         _stopNot = null;
         _input.clear();
       });
+      _toEnd();
     }
     final s = await widget.source.say(widget.device, text, queue: queue);
     if (!mounted) return;
@@ -228,8 +239,18 @@ class _ChatPageState extends State<ChatPage> {
         _sends.add(s);
       }
     });
+    // What came of it shows at the end, where it was said: the line under it, or 「没送到」 over the input (it takes room
+    // from the list, which would otherwise hide half of the last line).
+    _toEnd();
     if (s.result == ChatResult.failed && s.reason == 'blocked') unawaited(_load(all: true));
     if (s.result != ChatResult.failed) unawaited(_load());
+  }
+
+  /// Scrolls to the end of the chat once this frame is laid out (the list may have just grown, or lost room).
+  void _toEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    });
   }
 
   bool _answerNot = false;
@@ -251,6 +272,7 @@ class _ChatPageState extends State<ChatPage> {
         _answerNot = true;
         if (_input.text.trim().isEmpty) _input.text = text;
       });
+      _toEnd();
     } else {
       unawaited(_load(all: true));
     }
@@ -322,10 +344,11 @@ class _ChatPageState extends State<ChatPage> {
     return Material(
       color: t.bg,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _top(context),
         ?widget.top,
-        if (_notFound) _banner(context, w.chatTermNotFound(_name), key: const Key('chat-not-found'), action: (w.chatTryAgain, _terminal)),
-        if (_offline) _banner(context, w.chatOfflineSeen, key: const Key('chat-offline')),
+        _top(context),
+        if (_notFound)
+          _banner(context, w.chatTermNotFound(_name), key: const Key('chat-not-found'), action: (w.chatTryAgain, _terminal), alert: true),
+        if (_offline) _banner(context, w.chatOfflineSeen, key: const Key('chat-offline'), alert: true),
         if (log != null && log.oldDevice) _banner(context, w.chatOldDevice, key: const Key('chat-old-device')),
         if (error != null && (log == null || log.rows.isEmpty))
           _banner(context, w.chatLogFailed(chatWhyWord(w, error, device: _deviceName)),
@@ -384,17 +407,22 @@ class _ChatPageState extends State<ChatPage> {
     final t = RappTokens.of(context);
     final w = context.chatWords;
     final style = Theme.of(context).textTheme.bodyMedium!;
-    final roles = chatRolesWord(w, _host?.roles ?? const []);
+    final small = Theme.of(context).textTheme.bodySmall!.copyWith(color: t.muted);
+    final roles = chatRoleWords(w, _host?.roles ?? const []);
     final slots = (widget.metrics ?? const MetricBoard()).slots(widget.device);
+    final host = _host;
+    final close = widget.onClose;
     return Container(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
       decoration: BoxDecoration(border: Border(bottom: t.side(t.line))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          if (widget.onClose != null)
-            IconButton(key: const Key('chat-close'), onPressed: widget.onClose, icon: Icon(Icons.arrow_back, color: t.text))
+          if (close != null && !widget.closeAtEnd)
+            IconButton(key: const Key('chat-close'), onPressed: close, icon: Icon(Icons.arrow_back, color: t.text))
           else
             const SizedBox(width: 12),
+          // Who it is, at a glance (sketches 06, 11): its avatar with the mark of its state.
+          if (host != null) ...[ChatAvatar(key: const Key('chat-top-avatar'), host: host, size: 36), const SizedBox(width: 10)],
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               Text(_name,
@@ -402,12 +430,30 @@ class _ChatPageState extends State<ChatPage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
-              Text([_deviceName, if (roles.isNotEmpty) roles].join(' · '),
-                  key: const Key('chat-subtitle'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.muted)),
+              // The device, then each role as a small tag.
+              SingleChildScrollView(
+                key: const Key('chat-subtitle'),
+                scrollDirection: Axis.horizontal,
+                physics: const NeverScrollableScrollPhysics(),
+                child: Row(children: [
+                  Text(_deviceName, style: t.monoOf(small)),
+                  for (final r in roles) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      key: Key('chat-role-$r'),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      decoration: BoxDecoration(border: Border.fromBorderSide(t.side(t.line)), borderRadius: BorderRadius.circular(t.r)),
+                      child: Text(r, maxLines: 1, style: small),
+                    ),
+                  ],
+                ]),
+              ),
             ]),
           ),
           if (widget.onTerminal != null)
             TextButton(key: const Key('chat-terminal'), onPressed: _terminal, child: Text(w.chatGoTerminal, style: style.copyWith(color: t.on))),
+          if (close != null && widget.closeAtEnd)
+            IconButton(key: const Key('chat-close'), tooltip: w.chatCloseToTable, onPressed: close, icon: Icon(Icons.close, color: t.muted)),
         ]),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
@@ -426,16 +472,29 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  Widget _banner(BuildContext context, String text, {required Key key, (String, VoidCallback)? action}) {
+  /// A line over the chat. [alert]: what stops the owner (「找不到 … 的终端。」「离线 · 上次看到的」, sketch 07): ▲, an
+  /// accent border and a faint accent fill; else a plain grey line.
+  Widget _banner(BuildContext context, String text, {required Key key, (String, VoidCallback)? action, bool alert = false}) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium!;
     return Container(
       key: key,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      decoration: BoxDecoration(color: chatTint(t, t.muted, .12), border: t.eink ? Border(bottom: t.side(t.line)) : null),
+      padding: EdgeInsets.fromLTRB(12, action == null ? 8 : 4, 8, action == null ? 8 : 4),
+      decoration: alert
+          ? BoxDecoration(color: chatTint(t, t.attention, .13), border: Border.fromBorderSide(t.side(t.attention)))
+          : BoxDecoration(color: chatTint(t, t.muted, .12), border: t.eink ? Border(bottom: t.side(t.line)) : null),
       child: Row(children: [
+        if (alert) ...[
+          StatusLamp(Lamp.disconnected, key: const Key('chat-banner-mark'), size: 8),
+          const SizedBox(width: 8),
+        ],
         Expanded(child: Text(text, style: style.copyWith(color: t.text))),
-        if (action != null) TextButton(onPressed: action.$2, child: Text(action.$1)),
+        if (action != null)
+          OutlinedButton(
+            onPressed: action.$2,
+            style: alert ? OutlinedButton.styleFrom(side: t.side(t.attention), foregroundColor: t.text) : null,
+            child: Text(action.$1),
+          ),
       ]),
     );
   }
@@ -472,8 +531,8 @@ class _ChatPageState extends State<ChatPage> {
     final land = log.landing(_host?.seenAt);
     final items = <Widget>[
       for (final (i, r) in log.rows.indexed) KeyedSubtree(key: i == land ? _landing : null, child: _row(context, w, r)),
-      for (final s in _sends) _said(context, s.text, chatSendWord(w, s, device: _deviceName)),
-      if (_saying case final s?) _said(context, s, null),
+      for (final s in _sends) _said(context, s.text, chatSendWord(w, s, device: _deviceName), at: s.at),
+      if (_saying case final s?) _said(context, s, null, at: _sayingAt),
     ];
     if (items.isEmpty) {
       return Center(child: Text(w.chatNoHistory, key: const Key('chat-empty'), style: style.copyWith(color: t.muted)));
@@ -500,12 +559,21 @@ class _ChatPageState extends State<ChatPage> {
         final said = r.text ?? (r.who.kind == ChatWhoKind.keys ? w.chatTypedInTerm : '');
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (r.who.owner)
-            _said(context, said, _readAt.contains(r.at) ? w.chatRead : null, key: Key('chat-said-${r.at}'))
+            _said(context, said, _readAt.contains(r.at) ? w.chatRead : null, key: Key('chat-said-${r.at}'), at: r.at)
           else
             Padding(
               key: Key('chat-said-${r.at}'),
               padding: const EdgeInsets.only(top: 8),
-              child: Text([?mark, said].join(' '), style: style.copyWith(color: t.muted)),
+              // Where it came from, the words, when (sketch 11: 「来自 小布 帮看一下 relay 的日志 10:31」).
+              child: Text.rich(
+                TextSpan(children: [
+                  TextSpan(text: [?mark, said].join(' ')),
+                  const TextSpan(text: '  '),
+                  TextSpan(text: chatClock(r.at), style: t.monoOf(Theme.of(context).textTheme.bodySmall!.copyWith(color: t.muted))),
+                ]),
+                key: Key('chat-time-${r.at}'),
+                style: style.copyWith(color: t.muted),
+              ),
             ),
           if (r.answer case final a?) _answer(context, w, r.at, a),
         ]);
@@ -513,13 +581,20 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   /// A line said by the owner: on the right, with what came of it under it.
-  Widget _said(BuildContext context, String text, String? outcome, {Key? key}) {
+  Widget _said(BuildContext context, String text, String? outcome, {Key? key, required int at}) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium!;
+    final small = Theme.of(context).textTheme.bodySmall!.copyWith(color: t.muted);
     return Padding(
       key: key,
       padding: const EdgeInsets.only(top: 8, left: 48),
       child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        // Who and when (sketch 11): 「你 · 10:12」.
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: Text.rich(TextSpan(children: [TextSpan(text: '${context.chatWords.chatYou} · '), TextSpan(text: chatClock(at), style: t.monoOf(small))]),
+              key: key == null ? null : Key('chat-time-$at'), style: small),
+        ),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(

@@ -8,13 +8,13 @@ import 'package:flutter/material.dart';
 
 import '../canvas/canvas_link.dart' show CanvasRect;
 import '../canvas/canvas_pane.dart' show CanvasHoldEnded;
+import '../chat/chat_avatar.dart';
 import '../chat/chat_model.dart';
 import '../chat/chat_pinned_ask.dart';
 import '../chat/chat_words.dart';
 import '../embed/voice_input.dart';
 import '../l10n/chat/chat_l10n.dart';
 import '../l10n/words.dart';
-import '../ui/host_avatar.dart' show ProfileHostAvatar, hostCardAvatarSize;
 import '../ui/tokens.dart';
 
 /// How far outside the held avatar a press may be let go of and still send (contract §4: the hold's r, 24 wider).
@@ -177,44 +177,15 @@ class RtTalk extends ChangeNotifier {
   }
 }
 
-Color _ring(RappTokens t, ChatStatus s) => switch (s) {
-      ChatStatus.needsYou || ChatStatus.offline => t.attention,
-      ChatStatus.news => t.text,
-      _ => t.line,
-    };
-
-/// How far in from a small avatar's edge its picture sits: room for the ring at its thickest (2.5). The 28 px avatars (the
-/// row over a chat, the card) get the 22 px maze of the Host card ([hostCardAvatarSize]), whose walls still show that small.
-const rtAvatarInset = 3.0;
-
-/// A small avatar: the Host's own picture, or its maze, as everywhere else ([ProfileHostAvatar]), in a ring that says its
-/// state; dimmed while offline.
+/// A small avatar of the round table: [ChatAvatar], the same one as the phone's chat list (the picture or its maze, the
+/// ring and the mark of its state, dimmed while offline).
 class RtAvatar extends StatelessWidget {
   const RtAvatar({super.key, required this.host, this.size = 32});
   final ChatHost host;
   final double size;
 
   @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    final strong = host.status == ChatStatus.needsYou || host.status == ChatStatus.news;
-    return Opacity(
-      opacity: host.status == ChatStatus.offline && !t.eink ? .5 : 1,
-      child: Container(
-        key: Key('rt-avatar-${host.device}'),
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: t.raise.first,
-          border: Border.all(color: _ring(t, host.status), width: strong ? 2.5 : t.stroke),
-        ),
-        // The same size whatever the ring: the picture does not move when the state does (U8).
-        child: ProfileHostAvatar(name: host.name, id: host.device, size: size - 2 * rtAvatarInset),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ChatAvatar(key: Key('rt-avatar-${host.device}'), host: host, size: size);
 }
 
 /// The card that leans out of the seat of the Host waiting longest (spec §5.4): who it is, what it asks in large words, and

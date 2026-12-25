@@ -173,7 +173,8 @@ class _RoundtablePageState extends State<RoundtablePage> {
     if (row == null) return null;
     final r = _reply(h, row);
     if (r.kind == ReplyKind.none) return null;
-    return ReplyActions(item: _item(h, r), reply: r, replies: _replies);
+    final w = context.chatWords;
+    return ReplyActions(item: _item(h, r), reply: r, replies: _replies, words: (no: w.chatAskNo, yes: w.chatAskYes));
   }
 
   /// Words said to a Host that waits: only where the card takes words (a plan's 「要改」) do they go as its answer.

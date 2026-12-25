@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../chat/chat_avatar.dart';
 import '../chat/chat_model.dart';
 import '../chat/chat_page.dart';
 import '../chat/chat_pinned_ask.dart' show chatTint;
@@ -13,7 +14,6 @@ import '../chat/chat_source.dart';
 import '../chat/chat_words.dart';
 import '../chat/everyone_page.dart';
 import '../l10n/words.dart';
-import '../ui/host_avatar.dart' show ProfileHostAvatar;
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import 'card_kit.dart';
@@ -216,10 +216,12 @@ class _ChatListPageState extends State<ChatListPage> {
     if (item == null) return const SizedBox.shrink();
     final reply = _kit.cardReply(item);
     if (reply.kind == ReplyKind.none) return const SizedBox.shrink();
+    final cw = context.chatWords;
     return ReplyActions(
       item: item,
       reply: reply,
       replies: widget.nav.replies,
+      words: (no: cw.chatAskNo, yes: cw.chatAskYes),
       voice: _kit.canVoice(item, reply)
           ? (label, use) => _kit.voiceFor(item, reply, label, use, editIn: (_, _) {}, mounted: () => mounted)
           : null,
@@ -338,8 +340,6 @@ class ChatListRow extends StatelessWidget {
     final style = Theme.of(context).textTheme.bodyMedium!;
     final h = host;
     final waits = h.status == ChatStatus.needsYou;
-    final loud = waits || h.status == ChatStatus.offline;
-    final mark = loud ? t.attention : (h.status == ChatStatus.working ? t.on : t.muted);
     final offline = h.status == ChatStatus.offline;
     // Offline: says so first (sketch 09), the last line seen after it.
     final line = waits ? h.ask?.msg : (offline ? [w.chatStatusOffline, ?h.last?.text].join(' · ') : h.last?.text);
@@ -355,18 +355,8 @@ class ChatListRow extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: 64),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(children: [
-            Semantics(
-              label: chatStatusWord(w, h.status),
-              child: Container(
-                key: Key('chat-mark-${h.device}'),
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: mark, width: loud ? 3 : 1.5)),
-                // The Host's own picture, or its maze, as everywhere else; as big whatever the ring.
-                child: ProfileHostAvatar(name: h.name, id: h.device, size: 40 - 2 * 4.5),
-              ),
-            ),
+            // The Host's own picture, or its maze, in the ring and with the mark of its state (spec §5.3), as on the round table.
+            ChatAvatar(key: Key('chat-mark-${h.device}'), host: h, size: 40),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
