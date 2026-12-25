@@ -120,7 +120,9 @@ class _PhoneShellState extends State<PhoneShell> with UnlockAsks<PhoneShell> {
         PhoneView.assistant => _page(AssistantPage(store: widget.nav.assistant, nav: widget.nav)),
         PhoneView.files => _page(FilesPage(state: _s, nav: widget.nav)),
         // 聊天 (round-table spec §7): by the hub; without one (a test, a service in this process) nothing to show.
-        PhoneView.chat => _page(_s.hub == null ? const SizedBox.shrink() : ChatListPage(state: _s, nav: widget.nav)),
+        PhoneView.chat => _page(
+          _s.hub == null ? const SizedBox.shrink() : ChatListPage(state: _s, nav: widget.nav, metrics: phoneMetricSource(_s).ls),
+        ),
       },
     );
   }

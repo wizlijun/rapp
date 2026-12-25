@@ -14,6 +14,7 @@ import '../chat/chat_source.dart';
 import '../chat/chat_words.dart';
 import '../chat/everyone_page.dart';
 import '../chat/metric_bar.dart';
+import '../chat/metric_source.dart';
 import '../l10n/words.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -37,6 +38,9 @@ String? chatViaOf(MainState state) {
 
 /// The phone's chats: by the hub.
 ChatSource phoneChatSource(MainState state) => HubChatSource(state.hub!, via: () => chatViaOf(state));
+
+/// The phone's bars (spec §7.1, §10): `rapp metric ls` of the same device, by the hub; an older one gives none (还没接入).
+MetricSource phoneMetricSource(MainState state) => HubMetricSource(state.hub!, via: () => chatViaOf(state));
 
 /// The seats after [moved] was put before [before] (null: last), as the list shows them: the order of the others does
 /// not change, whatever their state.

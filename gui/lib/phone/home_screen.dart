@@ -462,7 +462,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _toGroup(text, cw.rtAnswerFirst);
       case ChatResult.failed:
         _toGroup(text, chatSendWord(cw, s, device: lead.deviceName));
-      case ChatResult.sent || ChatResult.read || ChatResult.unsure:
+      case ChatResult.sent || ChatResult.read || ChatResult.unsure || ChatResult.held:
         setState(() => _groupSaid = pw.homeGroupSaid(lead.name, chatSendWord(cw, s, device: lead.deviceName)));
         _groupSaidTimer?.cancel();
         _groupSaidTimer = Timer(const Duration(seconds: 6), () {
