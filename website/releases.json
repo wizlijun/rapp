@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.264",
+    "name": "rApp 0.15.264",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-25T02:06:49Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.264",
+    "body": "Live documents step 3: multi-party collaborative editing\n- Multiple people and Agents can now edit the same live document concurrently without losing text, with sentence-level three-way merge and conflict choices\n- Mobile supports editing a section (up to 16 KB) or the whole document, shows active editors, and supports comparing any two versions\n- Added switching the document's primary computer from mobile (the previous host switches to read-only before handoff)\n- Added `rapp doc get`, `rapp doc put`, `rapp doc diff --from`, and `--on` cross-device document commands\n- Compatible with 0.15.35 and later\n\n实时文档第 3 步：多方同时编辑\n- 多人与 Agent 同时编辑同一篇实时文档不再丢字，支持句子级三方自动合并与按句二选一\n- 手机端支持「改一节」（上限 16 KB）与改整篇，显示当前编辑者，并支持对比任意两版差异与版本署名\n- 支持在手机端将文档「换一台为主」（切换前原主设备先切为只读，避免双边写入）\n- 命令行新增 `rapp doc get`、`put`、`diff --from` 及 `--on` 跨设备读写文档\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Live documents step 3: multi-party collaborative editing\n- Multiple people and Agents can now edit the same live document concurrently without losing text, with sentence-level three-way merge and conflict choices\n- Mobile supports editing a section (up to 16 KB) or the whole document, shows active editors, and supports comparing any two versions\n- Added switching the document's primary computer from mobile (the previous host switches to read-only before handoff)\n- Added `rapp doc get`, `rapp doc put`, `rapp doc diff --from`, and `--on` cross-device document commands\n- Compatible with 0.15.35 and later",
+      "zh": "实时文档第 3 步：多方同时编辑\n- 多人与 Agent 同时编辑同一篇实时文档不再丢字，支持句子级三方自动合并与按句二选一\n- 手机端支持「改一节」（上限 16 KB）与改整篇，显示当前编辑者，并支持对比任意两版差异与版本署名\n- 支持在手机端将文档「换一台为主」（切换前原主设备先切为只读，避免双边写入）\n- 命令行新增 `rapp doc get`、`put`、`diff --from` 及 `--on` 跨设备读写文档\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1995,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.264/latest.json"
+      },
+      {
+        "name": "rapp-0.15.264-android-arm64.apk",
+        "size": 89643629,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.264/rapp-0.15.264-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.264-macos-arm64.pkg",
+        "size": 55578528,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.264/rapp-0.15.264-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.264-macos-arm64.zip",
+        "size": 55624404,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.264/rapp-0.15.264-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.264-macos-x86_64.pkg",
+        "size": 51327401,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.264/rapp-0.15.264-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.264-macos-x86_64.zip",
+        "size": 51380973,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.264/rapp-0.15.264-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.263",
     "name": "rApp 0.15.263",
     "draft": false,
