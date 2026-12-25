@@ -562,13 +562,13 @@ abstract class ChatL10n {
   /// 按住头像说话时浮出的那一层：这句话是对谁说的（名字取自应用自己的数据）
   ///
   /// In en, this message translates to:
-  /// **'Talking to {name}'**
+  /// **'Talking to {name}:'**
   String rtTalkTo(String name);
 
   /// 按住头像说话的那一层下面的提示
   ///
   /// In en, this message translates to:
-  /// **'Let go to send. Move off to cancel'**
+  /// **'Let go to send · Slide off to cancel'**
   String get rtHoldHint;
 
   /// 按住了头像，但这台设备没有语音识别或「内置语音输入」关着

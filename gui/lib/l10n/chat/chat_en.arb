@@ -414,7 +414,7 @@
   "@rtOpenChat": {
     "description": "等你卡片：这台设备不能直接在卡片上回答时，给这个按钮去聊天记录"
   },
-  "rtTalkTo": "Talking to {name}",
+  "rtTalkTo": "Talking to {name}:",
   "@rtTalkTo": {
     "description": "按住头像说话时浮出的那一层：这句话是对谁说的（名字取自应用自己的数据）",
     "placeholders": {
@@ -423,7 +423,7 @@
       }
     }
   },
-  "rtHoldHint": "Let go to send. Move off to cancel",
+  "rtHoldHint": "Let go to send · Slide off to cancel",
   "@rtHoldHint": {
     "description": "按住头像说话的那一层下面的提示"
   },

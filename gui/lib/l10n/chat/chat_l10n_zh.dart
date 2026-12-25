@@ -281,11 +281,11 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String rtTalkTo(String name) {
-    return '对 $name 说';
+    return '正在对 $name 说：';
   }
 
   @override
-  String get rtHoldHint => '松手就发，滑开取消';
+  String get rtHoldHint => '松手发送 · 滑开取消';
 
   @override
   String get rtNoVoice => '这台设备没开按住说话';

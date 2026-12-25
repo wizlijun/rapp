@@ -317,11 +317,11 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String rtTalkTo(String name) {
-    return 'Talking to $name';
+    return 'Talking to $name:';
   }
 
   @override
-  String get rtHoldHint => 'Let go to send. Move off to cancel';
+  String get rtHoldHint => 'Let go to send · Slide off to cancel';
 
   @override
   String get rtNoVoice => 'Hold to talk is off on this device';

@@ -384,11 +384,7 @@ class RtTalkLayer extends StatelessWidget {
       child: ListenableBuilder(
         listenable: voice,
         builder: (context, _) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Icon(Icons.mic, size: 16, color: t.muted),
-            const SizedBox(width: 6),
-            Expanded(child: Text(w.rtTalkTo(name), key: const Key('rt-talk-to'), style: small.copyWith(fontSize: style.fontSize! - 1))),
-          ]),
+          Text(w.rtTalkTo(name), key: const Key('rt-talk-to'), style: small.copyWith(fontSize: (style.fontSize ?? t.textSize) - 1)),
           if (voice.text.isNotEmpty) ...[
             const SizedBox(height: 2),
             Text(voice.text,
@@ -502,7 +498,8 @@ class RtNarrowList extends StatelessWidget {
           onTap: () => onOpen(h.device),
           child: Container(
             constraints: const BoxConstraints(minHeight: 64),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            // Paper's line on the left takes its width off the padding: the avatar and the words stay where the other rows have them.
+            padding: EdgeInsets.fromLTRB(h.status == ChatStatus.needsYou && t.eink ? 13 : 16, 8, 16, 8),
             // chatTint: no wash on Paper (t.fade does not fade there and turns the row solid); a line there instead.
             decoration: h.status == ChatStatus.needsYou
                 ? BoxDecoration(

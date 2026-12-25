@@ -272,7 +272,9 @@ class RtBar extends StatelessWidget {
             onPressed: onBack,
           ),
         const SizedBox(width: 4),
-        Text(context.chatWords.rtTitle, style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+        // The page's name large, the line after it small (sketch 03).
+        Text(context.chatWords.rtTitle,
+            key: const Key('rt-title'), style: style.copyWith(color: t.text, fontSize: (style.fontSize ?? t.textSize) * 1.4, height: 1.2)),
         if (line != null) ...[
           const SizedBox(width: 12),
           Expanded(

@@ -281,11 +281,11 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String rtTalkTo(String name) {
-    return '$name に話しています';
+    return '$name に話しています：';
   }
 
   @override
-  String get rtHoldHint => '離すと送信、外へずらすと取り消し';
+  String get rtHoldHint => '離すと送信 · ずらすと取り消し';
 
   @override
   String get rtNoVoice => 'この端末では長押しで話す機能がオフです';
