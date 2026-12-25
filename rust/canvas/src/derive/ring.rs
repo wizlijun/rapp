@@ -743,6 +743,20 @@ mod tests {
         assert!(d.scene.node("rt/k/summary").is_none());
     }
 
+    /// Not a check: with `RAPP_RING_SCENES=<dir>`, the scenes of 6, 7, 13 and 20 seats (devices d0…, a faint line from d2
+    /// to d3), as the default source derives them, for crew/rt-ring-shots (gui/test/roundtable/rt_ring_shots_test.dart).
+    #[test]
+    fn ring_shot_scenes() {
+        let Ok(dir) = std::env::var("RAPP_RING_SCENES") else { return };
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in [6, 7, 13, 20] {
+            let mut rs = table(n);
+            rs.push(line("d2", "d3"));
+            let d = run(&rs);
+            std::fs::write(format!("{dir}/scene-{n}.json"), d.scene.to_value().to_string()).unwrap();
+        }
+    }
+
     #[test]
     fn default_source_passes_the_check() {
         let doc: Value = serde_json::from_str(ROUNDTABLE_SOURCE).unwrap();
