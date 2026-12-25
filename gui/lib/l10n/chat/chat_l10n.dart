@@ -751,6 +751,36 @@ abstract class ChatL10n {
   /// **'Press and hold \"Say\" to pick the other one.'**
   String get chatBusyNote;
 
+  /// 聊天页里东家自己说的那一句上面：「你 · 10:12」
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get chatYou;
+
+  /// 圆桌上盖着的聊天页右上角 × 的提示字
+  ///
+  /// In en, this message translates to:
+  /// **'Close the chat and go back to the round table'**
+  String get chatCloseToTable;
+
+  /// 聊天页、圆桌卡片上回答等你那件事的左边按钮（草图「不要 / 好」）
+  ///
+  /// In en, this message translates to:
+  /// **'No'**
+  String get chatAskNo;
+
+  /// 聊天页、圆桌卡片上回答等你那件事的右边按钮（草图「不要 / 好」）
+  ///
+  /// In en, this message translates to:
+  /// **'OK'**
+  String get chatAskYes;
+
+  /// 手机聊天列表一行的最近一句是别的 Host 送来的：句子前面标来源（草图 09）
+  ///
+  /// In en, this message translates to:
+  /// **'From {who}'**
+  String chatListFrom(String who);
+
   /// 聊天记录里东家选了「排到后面」的一句：它用的工具（Claude Code）没有排到后面的键，rApp 替它排着，等这一轮做完（空着）再送进去（圆桌规格 §9）
   ///
   /// In en, this message translates to:

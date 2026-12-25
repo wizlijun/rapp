@@ -3522,6 +3522,30 @@ abstract class PhoneL10n {
   /// In en, this message translates to:
   /// **'Couldn\'t look on your other computers. Try again later.'**
   String get docWhereFailed;
+
+  /// 手机首页最下面的按住说话：话送给大群里接话的那位 Host（和大群里不点名说一样）
+  ///
+  /// In en, this message translates to:
+  /// **'Hold to talk to Everyone'**
+  String get homeHoldGroup;
+
+  /// 首页最下面有卡片时，左边那个小方块上的字：按住在大群里说
+  ///
+  /// In en, this message translates to:
+  /// **'Everyone'**
+  String get homeGroupShort;
+
+  /// 首页按住说完、话送到了接话的 Host：底下出一句，how 是送到哪了（送进去了…）
+  ///
+  /// In en, this message translates to:
+  /// **'Said to {name} · {how}'**
+  String homeGroupSaid(String name, String how);
+
+  /// 「助理」页最上面：这页只读了，以后的话在大群里说
+  ///
+  /// In en, this message translates to:
+  /// **'What you say now goes to Everyone: hold to talk on the home page. Notes kept on this phone before stay here.'**
+  String get assistantMoved;
 }
 
 class _PhoneL10nDelegate extends LocalizationsDelegate<PhoneL10n> {

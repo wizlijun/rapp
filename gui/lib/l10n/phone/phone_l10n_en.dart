@@ -2026,4 +2026,18 @@ class PhoneL10nEn extends PhoneL10n {
 
   @override
   String get docWhereFailed => 'Couldn\'t look on your other computers. Try again later.';
+
+  @override
+  String get homeHoldGroup => 'Hold to talk to Everyone';
+
+  @override
+  String get homeGroupShort => 'Everyone';
+
+  @override
+  String homeGroupSaid(String name, String how) {
+    return 'Said to $name · $how';
+  }
+
+  @override
+  String get assistantMoved => 'What you say now goes to Everyone: hold to talk on the home page. Notes kept on this phone before stay here.';
 }

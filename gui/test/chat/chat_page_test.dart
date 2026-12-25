@@ -4,6 +4,7 @@ import 'package:rapp/chat/chat_model.dart';
 import 'package:rapp/chat/chat_page.dart';
 import 'package:rapp/chat/chat_pinned_ask.dart';
 import 'package:rapp/chat/chat_source.dart';
+import 'package:rapp/chat/chat_words.dart';
 import 'package:rapp/ui/tokens.dart';
 
 class FakeSource implements ChatSource {
@@ -339,6 +340,146 @@ void main() {
     await tester.tap(find.byKey(const Key('chat-show-all-10')));
     await tester.pump();
     expect(tester.widget<Text>(find.byKey(const Key('chat-answer-10'))).data, long);
+    await close(tester);
+  });
+
+  testWidgets('closeAtEnd: × at the right end, right of 进终端, and no ← (sketch 06)', (tester) async {
+    var closed = 0;
+    final s = FakeSource(host: host('idle'));
+    await tester.pumpWidget(app(ChatPage(
+        source: s, device: 'mac2', refresh: const Duration(hours: 1), onClose: () => closed++, onTerminal: () => true, closeAtEnd: true,
+        top: const SizedBox(key: Key('covered-row'), height: 30))));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byIcon(Icons.arrow_back), findsNothing);
+    expect(find.byIcon(Icons.close), findsOneWidget);
+    expect(tester.getRect(find.byKey(const Key('chat-close'))).left, greaterThan(tester.getRect(find.byKey(const Key('chat-terminal'))).right - 1));
+    expect(tester.widget<IconButton>(find.byKey(const Key('chat-close'))).tooltip, '收起聊天记录，回到圆桌');
+    expect(tester.getRect(find.byKey(const Key('covered-row'))).bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('chat-title'))).top),
+        reason: 'the row of covered Hosts is over the top bar (sketch 06)');
+    await tester.tap(find.byKey(const Key('chat-close')));
+    expect(closed, 1);
+    // The phone: ← on the left, as before.
+    await tester.pumpWidget(app(ChatPage(key: const Key('p'), source: s, device: 'mac2', refresh: const Duration(hours: 1), onClose: () {})));
+    await tester.pump();
+    expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+    expect(find.byIcon(Icons.close), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('top bar: its avatar, the device and each role as a small tag', (tester) async {
+    final s = FakeSource(host: {
+      ...host('needs_you', ask: {'msg': '发吗？', 'seq': 1}),
+      'roles': [
+        {'role': 'pm', 'project': 'rapp'},
+        {'role': 'gardener'},
+      ],
+    });
+    await open(tester, s);
+    expect(find.byKey(const Key('chat-top-avatar')), findsOneWidget);
+    expect(find.byKey(const Key('chat-mark-needs-you')), findsOneWidget);
+    expect(find.byKey(const Key('chat-role-rapp 的项目经理')), findsOneWidget);
+    expect(find.byKey(const Key('chat-role-畅想家')), findsOneWidget);
+    // A long device name: the tags go to the next line, not under 「进终端」.
+    s.host = {...s.host, 'device_name': 'bruce-mac-studio-in-the-back-room'};
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await open(tester, s, key: const Key('long'), onTerminal: () => true);
+    final term = tester.getRect(find.byKey(const Key('chat-terminal')));
+    for (final k in ['chat-role-rapp 的项目经理', 'chat-role-畅想家']) {
+      expect(tester.getRect(find.byKey(Key(k))).right, lessThanOrEqualTo(term.left), reason: k);
+    }
+    await close(tester);
+  });
+
+  testWidgets('terminal not found and offline: ▲, an accent frame, a faint accent fill (sketch 07)', (tester) async {
+    final s = FakeSource(host: host('idle'));
+    await open(tester, s, onTerminal: () => false);
+    await tester.tap(find.byKey(const Key('chat-terminal')));
+    await tester.pump();
+    final t = RappTokens.of(tester.element(find.byType(ChatPage)));
+    BoxDecoration deco(String key) => tester.widget<Container>(find.byKey(Key(key))).decoration! as BoxDecoration;
+    expect(find.descendant(of: find.byKey(const Key('chat-not-found')), matching: find.byKey(const Key('chat-banner-mark'))), findsOneWidget);
+    expect((deco('chat-not-found').border! as Border).top.color, t.attention);
+    expect(deco('chat-not-found').color, t.fade(t.attention, .13));
+    final off = FakeSource(host: host('offline'), rows: [turn(10, '早', '早')], staleAt: 9);
+    await open(tester, off, key: const Key('off'));
+    expect(find.descendant(of: find.byKey(const Key('chat-offline')), matching: find.byKey(const Key('chat-banner-mark'))), findsOneWidget);
+    expect((deco('chat-offline').border! as Border).top.color, t.attention);
+    await close(tester);
+  });
+
+  testWidgets('each line has its time: 你 · 10:12, and after one from elsewhere', (tester) async {
+    final at = DateTime.now().copyWith(hour: 10, minute: 12, second: 0).millisecondsSinceEpoch ~/ 1000;
+    final s = FakeSource(host: host('idle'), rows: [
+      turn(at, '合并能进吗', '能'),
+      {'kind': 'turn', 'at': at + 60 * 19, 'who': {'kind': 'term', 'label': '小布'}, 'text': '看一下日志', 'answer': {'at': at + 60 * 20, 'text': '看了'}},
+    ]);
+    await open(tester, s);
+    expect(find.text('你 · 10:12'), findsOneWidget);
+    expect(find.textContaining('10:31'), findsOneWidget);
+    expect(find.textContaining('（来自 小布） 看一下日志'), findsOneWidget);
+    expect(chatClock(at - 86400, now: DateTime.fromMillisecondsSinceEpoch(at * 1000)), matches(RegExp(r'^\d\d-\d\d 10:12$')));
+    await close(tester);
+  });
+
+  testWidgets('停 has its ■; 说 as wide while it goes behind the turn (03-chat-working-queue-first)', (tester) async {
+    final s = FakeSource(host: host('working'));
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(app(ChatPage(source: s, device: 'mac2', refresh: const Duration(hours: 1), queueFirst: () => true)));
+    await tester.pump();
+    await tester.pump();
+    expect(find.descendant(of: find.byKey(const Key('chat-stop')), matching: find.byKey(const Key('chat-stop-mark'))), findsOneWidget);
+    final queued = tester.getSize(find.byKey(const Key('chat-say')));
+    final box = tester.getSize(find.byKey(const Key('chat-input')));
+    expect(find.byKey(const Key('chat-say-under')), findsOneWidget);
+    await tester.pumpWidget(app(ChatPage(key: const Key('now'), source: s, device: 'mac2', refresh: const Duration(hours: 1))));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.getSize(find.byKey(const Key('chat-say'))), queued);
+    expect(tester.getSize(find.byKey(const Key('chat-input'))), box, reason: 'the input is not pushed to two lines');
+    await close(tester);
+  });
+
+  testWidgets('a long press on 说: the two items over the button, never on it or on 停', (tester) async {
+    final s = FakeSource(host: host('working'));
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await open(tester, s);
+    await tester.enterText(find.byKey(const Key('chat-input')), '看一下');
+    await tester.pump();
+    await tester.longPress(find.byKey(const Key('chat-say')));
+    await tester.pumpAndSettle();
+    final say = tester.getRect(find.byKey(const Key('chat-say'))), stop = tester.getRect(find.byKey(const Key('chat-stop')));
+    for (final k in ['chat-say-now', 'chat-say-queue']) {
+      final r = tester.getRect(find.byKey(Key(k)));
+      expect(r.bottom, lessThanOrEqualTo(say.top), reason: k);
+      expect(r.overlaps(stop), isFalse);
+    }
+    await tester.tap(find.byKey(const Key('chat-say-queue')));
+    await tester.pumpAndSettle();
+    expect(s.queued, [true]);
+    await close(tester);
+  });
+
+  testWidgets('没送到 shows and the list follows: the last line is not hidden', (tester) async {
+    final s = FakeSource(host: host('working'), rows: [for (var i = 0; i < 30; i++) turn(i * 10, '第 $i 句', '回答 $i')])
+      ..answer = (_) => {'ok': false, 'result': 'failed', 'error': 'working', 'no_queue': true};
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await open(tester, s);
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('chat-input')), '看一下日志\n还有这个\n和那个');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat-say')));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('chat-failed')), findsOneWidget);
+    final list = tester.getRect(find.byKey(const Key('chat-list')));
+    final last = tester.getRect(find.text('回答 29'));
+    expect(last.bottom, lessThanOrEqualTo(list.bottom), reason: 'the last line in full over the bar');
     await close(tester);
   });
 }

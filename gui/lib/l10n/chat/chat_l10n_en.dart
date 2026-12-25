@@ -444,6 +444,23 @@ class ChatL10nEn extends ChatL10n {
   String get chatBusyNote => 'Press and hold \"Say\" to pick the other one.';
 
   @override
+  String get chatYou => 'You';
+
+  @override
+  String get chatCloseToTable => 'Close the chat and go back to the round table';
+
+  @override
+  String get chatAskNo => 'No';
+
+  @override
+  String get chatAskYes => 'OK';
+
+  @override
+  String chatListFrom(String who) {
+    return 'From $who';
+  }
+
+  @override
   String get chatHeld => 'Queued · goes in when this turn is done';
 
   @override

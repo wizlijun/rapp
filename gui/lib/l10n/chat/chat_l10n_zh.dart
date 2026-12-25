@@ -402,6 +402,23 @@ class ChatL10nZh extends ChatL10n {
   String get chatBusyNote => '长按「说」能换另一种。';
 
   @override
+  String get chatYou => '你';
+
+  @override
+  String get chatCloseToTable => '收起聊天记录，回到圆桌';
+
+  @override
+  String get chatAskNo => '不要';
+
+  @override
+  String get chatAskYes => '好';
+
+  @override
+  String chatListFrom(String who) {
+    return '来自 $who';
+  }
+
+  @override
   String get chatHeld => '排着，这一轮完了送';
 
   @override

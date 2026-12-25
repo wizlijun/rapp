@@ -402,6 +402,23 @@ class ChatL10nJa extends ChatL10n {
   String get chatBusyNote => '「送る」を長押しすると、もう一方を選べます。';
 
   @override
+  String get chatYou => 'あなた';
+
+  @override
+  String get chatCloseToTable => 'チャットを閉じて円卓に戻る';
+
+  @override
+  String get chatAskNo => 'いいえ';
+
+  @override
+  String get chatAskYes => 'はい';
+
+  @override
+  String chatListFrom(String who) {
+    return '$who から';
+  }
+
+  @override
   String get chatHeld => '順番待ち · このターンが終わったら送ります';
 
   @override
