@@ -10,28 +10,77 @@ import WebKit
 /// What becomes of a navigation of the canvas page.
 enum CanvasNav: Equatable {
   case allow, cancel
-  /// An action the person asked for (`rapp-do:open`, `rapp-do:place`), for the app.
+  /// An action the person asked for (`rapp-do:open`, `rapp-do:place`, `rapp-do:hold`), for the app.
   case act(URL)
 }
 
-/// The canvas page's table (spec §10, plan B's contract): the page itself; `open` and `place` right after a tap or a drag;
-/// nothing else, not even the web (the page has no link out, B1).
+/// The canvas page's table (spec §10, plan B's contract; round-table spec §13): the page itself; `open` and `place` right
+/// after a tap or a drag; `hold` while a press is going on; nothing else, not even the web (the page has no link out, B1).
 enum CanvasDecide {
-  /// `open` or `place` when [url] is `rapp-do:open…` or `rapp-do:place…` (up to the `?`); nil for anything else.
+  /// `open`, `place` or `hold` when [url] is `rapp-do:open…`, `rapp-do:place…` or `rapp-do:hold…` (up to the `?`); nil
+  /// for anything else (`holdx`, `Hold`).
   static func action(_ url: URL) -> String? {
     guard url.scheme?.lowercased() == "rapp-do" else { return nil }
     let rest = url.absoluteString.dropFirst("rapp-do:".count)
     let name = String(rest.prefix { $0 != "?" })
-    return name == "open" || name == "place" ? name : nil
+    return ["open", "place", "hold"].contains(name) ? name : nil
   }
 
-  /// [tapped]: the person tapped, clicked or dragged just now.
-  static func decide(_ url: URL, mainFrame: Bool, tapped: Bool) -> CanvasNav {
+  /// [tapped]: the person tapped, clicked or dragged just now (for `open` and `place`). [holding]: a press is going on in
+  /// the page that began less than 5 seconds ago and has given no hold yet (for `hold`, [CanvasPress.holding]).
+  static func decide(_ url: URL, mainFrame: Bool, tapped: Bool, holding: Bool) -> CanvasNav {
     guard mainFrame else { return .cancel }
     if CanvasPages.isPage(url) { return .allow }
-    if action(url) != nil && tapped { return .act(url) }
-    return .cancel
+    switch action(url) {
+    case "hold": return holding ? .act(url) : .cancel
+    case .some: return tapped ? .act(url) : .cancel
+    case nil: return .cancel
+    }
   }
+}
+
+/// "A press is going on" for `hold` (round-table spec §13), as [Taps] in gui/desktop/canvas_rules.h: a press began less than
+/// [holdFor] seconds ago and has not ended; once a hold is taken from it ([tookHold]), its end is told
+/// ([ended] true from [up] / [cancel]): the shell says `{"what":"up","x","y"}` or `{"what":"up","cancel":true}`. A press
+/// that gave no hold says nothing when it ends. Times are system uptime in seconds.
+struct CanvasPress {
+  static let holdFor: TimeInterval = 5
+  private var downAt: TimeInterval?
+  private var hold = false
+
+  /// A press began.
+  mutating func down(_ now: TimeInterval) {
+    downAt = now
+    hold = false
+  }
+
+  /// The press ended (let go). True: a hold was taken from it, and its end is told.
+  @discardableResult mutating func up() -> Bool { end() }
+
+  /// The system took the press away. True: a hold was taken from it, and Dart is told it was cancelled.
+  @discardableResult mutating func cancel() -> Bool { end() }
+
+  private mutating func end() -> Bool {
+    let told = downAt != nil && hold
+    downAt = nil
+    hold = false
+    return told
+  }
+
+  /// A press is going on, began less than [holdFor] ago, and gave no hold yet.
+  func holding(_ now: TimeInterval) -> Bool {
+    guard let downAt, !hold else { return false }
+    return now >= downAt && now - downAt < Self.holdFor
+  }
+
+  /// The shell acted on a `hold` during the press going on: one hold a press.
+  mutating func tookHold() { if downAt != nil { hold = true } }
+
+  /// A hold was taken from the press going on.
+  var holdTaken: Bool { downAt != nil && hold }
+
+  /// A press is going on.
+  var pressed: Bool { downAt != nil }
 }
 
 /// Answers `rapp-app://canvas/<name>` with the canvas page's own files (gui/assets/pages/canvas), and nothing else.
@@ -144,16 +193,24 @@ final class CanvasWeb: NSObject, WKNavigationDelegate {
   let id: String
   let web: WKWebView
   private let tapped: () -> Bool
+  private let holding: () -> Bool
+  private let tookHold: () -> Void
   private let tell: ([String: Any]) -> Void
   /// The page has loaded and has `window.rapp`: until then what Dart says is dropped (it sets the whole scene on `ready`).
   private var loaded = false
   private var rebuild = CanvasRebuild()
 
-  /// [tapped]: whether the person tapped, clicked or dragged just now. [tell]: `ready`, `do` (url), `failed`, as
-  /// `{"what": …}`.
-  init(id: String, root: URL?, tapped: @escaping () -> Bool, tell: @escaping ([String: Any]) -> Void) {
+  /// [tapped]: whether the person tapped, clicked or dragged just now. [holding]: whether a press is going on that a
+  /// `hold` may come from ([CanvasPress.holding]); [tookHold]: one was acted on, so the shell tells the end of that press.
+  /// [tell]: `ready`, `do` (url), `failed`, as `{"what": …}`.
+  init(
+    id: String, root: URL?, tapped: @escaping () -> Bool, holding: @escaping () -> Bool, tookHold: @escaping () -> Void,
+    tell: @escaping ([String: Any]) -> Void
+  ) {
     self.id = id
     self.tapped = tapped
+    self.holding = holding
+    self.tookHold = tookHold
     self.tell = tell
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
@@ -206,11 +263,14 @@ final class CanvasWeb: NSObject, WKNavigationDelegate {
     _ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
     guard let url = action.request.url else { return decisionHandler(.cancel) }
-    switch CanvasDecide.decide(url, mainFrame: action.targetFrame?.isMainFrame ?? true, tapped: tapped()) {
+    switch CanvasDecide.decide(
+      url, mainFrame: action.targetFrame?.isMainFrame ?? true, tapped: tapped(), holding: holding())
+    {
     // A new window is never made.
     case .allow: decisionHandler(action.targetFrame == nil ? .cancel : .allow)
     case .cancel: decisionHandler(.cancel)
     case .act(let url):
+      if CanvasDecide.action(url) == "hold" { tookHold() }
       tell(["what": "do", "url": url.absoluteString])
       decisionHandler(.cancel)
     }

@@ -17,7 +17,7 @@ pub const SKILLS: [&str; 4] = [
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 59] = [
+const SHIPPED: [&str; 60] = [
     "f842238ac1d89c9d",
     "58766ab5eb512982",
     "681597e70d2c37d1",
@@ -93,6 +93,9 @@ const SHIPPED: [&str; 59] = [
     "3bda3ba1f1af0e20",
     // The same, writing 「迷宫笔记已发」 only once the notes went (final review).
     "4d987d6003946e59",
+    // The dispatch skill with the group chat: `rapp chat log --all`, `rapp chat note`, what a Host does not call
+    // (round-table spec §7.3, §9 rule 5).
+    "f9ab6fea2a08780e",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.

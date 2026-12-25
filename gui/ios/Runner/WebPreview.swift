@@ -31,8 +31,8 @@ enum WebPreview {
   }
 
   /// What becomes of a navigation of a page of [kind] in the directory [dir] (none for the web) to [url]; [tapped]: the person
-  /// tapped just now.
-  static func decide(_ url: URL, kind: Kind, mainFrame: Bool, tapped: Bool, dir: URL) -> Decision {
+  /// tapped just now; [holding]: a press is going on that a canvas `hold` may come from (only the canvas reads it).
+  static func decide(_ url: URL, kind: Kind, mainFrame: Bool, tapped: Bool, holding: Bool = false, dir: URL) -> Decision {
     let scheme = url.scheme?.lowercased()
     let web = scheme == "https" || scheme == "http"
     switch kind {
@@ -60,7 +60,7 @@ enum WebPreview {
       return !mainFrame && ["about", "data", "blob"].contains(scheme ?? "") ? .allow : .cancel
     case .canvas:
       // The canvas's own table (gui/darwin/CanvasWeb.swift), which the Mac shares.
-      switch CanvasDecide.decide(url, mainFrame: mainFrame, tapped: tapped) {
+      switch CanvasDecide.decide(url, mainFrame: mainFrame, tapped: tapped, holding: holding) {
       case .allow: return .allow
       case .cancel: return .cancel
       case .act(let url): return .act(url)
@@ -312,18 +312,50 @@ extension WebPane: WKNavigationDelegate, WKUIDelegate {
   func webViewWebContentProcessDidTerminate(_ web: WKWebView) { state.ended(web) }
 }
 
-/// Knows when the person last tapped, and takes no touch from anybody.
+/// Knows when the person last tapped, and takes no touch from anybody. For the canvas it also knows the press going on
+/// ([press], round-table spec §13): once a `hold` is taken from it, [ended] hears how that press ended.
 final class Taps: UIGestureRecognizer {
   private var last: TimeInterval?
+  /// The press going on, for `hold`.
+  private(set) var press = CanvasPress()
+  /// The end of a press a hold was taken from: where it was let go (in this recognizer's view, points; nil when not
+  /// known), or [cancelled] when the system took the touch away (or a scroll or a second finger did).
+  var ended: ((_ at: CGPoint?, _ cancelled: Bool) -> Void)?
 
   var justNow: Bool { last.map { ProcessInfo.processInfo.systemUptime - $0 < 1 } ?? false }
 
+  /// A press is going on that a `hold` may come from.
+  var holding: Bool { press.holding(ProcessInfo.processInfo.systemUptime) }
+
+  /// The canvas acted on a `hold`: the end of this press is told.
+  func tookHold() { press.tookHold() }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    if !press.pressed {
+      press.down(ProcessInfo.processInfo.systemUptime)
+    } else if press.cancel() {
+      // A second finger: a pinch, not a hold.
+      ended?(nil, true)
+    }
+  }
+
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
     last = ProcessInfo.processInfo.systemUptime
+    if press.up() { ended?(touches.first.map { $0.location(in: view) }, false) }
     state = .failed
   }
 
-  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+    if press.cancel() { ended?(nil, true) }
+    state = .failed
+  }
+
+  /// After a scroll took the touch (this one failed and heard no more of it), at the latest when the touch ends: a hold
+  /// still open was cancelled, as far as the canvas knows.
+  override func reset() {
+    super.reset()
+    if press.cancel() { ended?(nil, true) }
+  }
 
   /// Scrolling is no tap.
   override func canBePrevented(by other: UIGestureRecognizer) -> Bool { other is UIPanGestureRecognizer }

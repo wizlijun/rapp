@@ -963,8 +963,9 @@ impl Worker {
     /// The record of the terminal `term`, alive or not, as another device is told of it ([`peer_row`]), with the page of its
     /// timeline of at most [`RECORD_PAGE`] bytes that begins at the byte `from` ([`peer_line`]), less the lines at its end that
     /// do not fit in [`PEER_LINE`] once masked: the next page begins at the first of them. Only its key or its id names it, never
-    /// a name. The error is the answer.
-    pub(super) async fn record_for_peer(&self, term: &str, from: u64) -> Value {
+    /// a name. The error is the answer. With `tail`, the page holds about the last that many bytes of the timeline instead
+    /// (chat: the latest turns), and the answer says `"tail":true` and the byte it begins at (`from`): an older one says neither.
+    pub(super) async fn record_for_peer(&self, term: &str, from: u64, tail: Option<u64>) -> Value {
         let Some(key) = key::named(term) else { return json!({ "error": code::NOT_FOUND }) };
         let st = self.by_id(&key).await;
         let (dir, boot) = (self.opts.pty_dir.clone(), self.boot_time());
@@ -973,8 +974,19 @@ impl Worker {
         let answer = id.clone();
         let risk = self.is_risk(&id);
         let read = move || {
+            let from = match tail {
+                Some(n) => match hist::tail_from(&dir, &key, n.min(RECORD_PAGE)) {
+                    Ok(at) => at,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+                    Err(_) => return Err(code::UNREADABLE),
+                },
+                None => from,
+            };
             let Record { live, snap, lines, next } = read_record(&dir, &key, boot, called, from, RECORD_PAGE)?;
             let mut v = json!({ "ok": true, "term": answer, "live": live, "row": peer_row(&snap, live) });
+            if tail.is_some() {
+                (v["tail"], v["from"]) = (json!(true), json!(from));
+            }
             if risk {
                 v["row"]["risk"] = json!(true);
             }

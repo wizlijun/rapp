@@ -296,6 +296,14 @@ pub fn page_within(term_dir: &Path, key: &str, from: u64, max: u64) -> std::io::
     Ok((lines.into_iter().map(|(_, l)| l).collect(), next))
 }
 
+/// Where a page that holds about the last `tail` bytes of the timeline of `key` begins: [`page_with_starts`] passes over
+/// the line that byte is in. None (no file) is an error, as for a page.
+pub(crate) fn tail_from(term_dir: &Path, key: &str, tail: u64) -> std::io::Result<u64> {
+    key_only(key)?;
+    let f = open_plain(std::fs::OpenOptions::new().read(true), &path(term_dir, key))?;
+    Ok(f.metadata()?.len().saturating_sub(tail))
+}
+
 /// The lines of a page, each with the byte it begins at, and where the next page begins.
 pub(crate) type Starts = (Vec<(u64, Value)>, Option<u64>);
 

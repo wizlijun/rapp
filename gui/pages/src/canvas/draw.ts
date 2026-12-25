@@ -6,10 +6,11 @@ import { drawDiagram } from './diagram'
 import { CARD_H, CARD_W, PAD, pos, timeSpan } from './layout'
 import { LOADING, picturePath, whyWords } from './images'
 import { drawLive } from './live'
+import { drawSeat } from './seat'
 import { localTime, ticks } from './time'
 import type { CanvasEdge, CanvasNode, Side } from './types'
 import { openUrl } from './urls'
-import { cornerText, isDiagramFrame, templateName } from './words'
+import { cornerText, isDiagramFrame, isRoundTable, templateName } from './words'
 
 export interface DrawCtx {
   document: Document
@@ -19,6 +20,8 @@ export interface DrawCtx {
   drag: boolean
   /** The page's colours now: what text diagrams are drawn in. */
   theme: CanvasTheme
+  /** A node of the scene by its id (a card's container). */
+  node?: (id: string) => CanvasNode | undefined
 }
 
 const SVG = 'http://www.w3.org/2000/svg'
@@ -62,6 +65,14 @@ export function drawFrame(frame: CanvasNode, lanes: CanvasNode[], diagram: Canva
   const { document } = ctx
   const e = make(document, 'div', 'node frame')
   place(e, frame)
+  // The round table: no box, no title bar (its template's name is not for people), no count, nothing to drag it by.
+  if (isRoundTable(frame)) {
+    e.classList.add('round')
+    e.append(drawDeco(frame, lanes, document))
+    const error = str(frame.rapp?.data?.error)
+    if (error) e.append(make(document, 'div', 'ferr', error))
+    return e
+  }
   const color = colorOf(frame.color)
   if (color) {
     e.style.borderColor = color
@@ -153,7 +164,8 @@ export const isMore = (n: CanvasNode): boolean => n.rapp?.role === 'card' && n.r
 export function drawNode(node: CanvasNode, ctx: DrawCtx): HTMLElement {
   const role = node.rapp?.role
   let e: HTMLElement
-  if (role === 'lane') e = drawLane(node, ctx.document)
+  if (node.rapp?.seat && typeof node.rapp.seat === 'object') e = drawSeat(node, ctx)
+  else if (role === 'lane') e = drawLane(node, ctx.document)
   else if (role === 'card') {
     if (isMore(node)) e = make(ctx.document, 'div', 'node card more', str(node.rapp!.data?.title) ?? '')
     else e = node.rapp!.live ? drawLive(node, ctx) : drawCard(node, ctx)
@@ -303,14 +315,16 @@ export function drawEdge(e: CanvasEdge, from: CanvasNode, to: CanvasNode, docume
   const c1 = [a.x + a.dx * OUT, a.y + a.dy * OUT]
   const c2 = [b.x + b.dx * OUT, b.y + b.dy * OUT]
   const g = document.createElementNS(SVG, 'g')
-  g.setAttribute('class', e.rapp?.role === 'link' ? 'edge derived' : 'edge')
+  // Host to Host (roundtable spec §5.7): a faint thin line, no arrows, nothing moving.
+  const says = e.rapp?.rel === 'says'
+  g.setAttribute('class', says ? 'edge says' : e.rapp?.role === 'link' ? 'edge derived' : 'edge')
   g.dataset.edge = e.id
   const color = colorOf(e.color)
-  if (color) g.style.color = color
+  if (color && !says) g.style.color = color
   const path = document.createElementNS(SVG, 'path')
   path.setAttribute('d', `M ${a.x} ${a.y} C ${c1[0]} ${c1[1]}, ${c2[0]} ${c2[1]}, ${b.x} ${b.y}`)
-  if (e.fromEnd === 'arrow') path.setAttribute('marker-start', 'url(#arrow-start)')
-  if (e.toEnd !== 'none') path.setAttribute('marker-end', 'url(#arrow)')
+  if (e.fromEnd === 'arrow' && !says) path.setAttribute('marker-start', 'url(#arrow-start)')
+  if (e.toEnd !== 'none' && !says) path.setAttribute('marker-end', 'url(#arrow)')
   g.append(path)
   if (e.label) {
     const text = document.createElementNS(SVG, 'text')

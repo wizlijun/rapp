@@ -10,11 +10,18 @@ const NAMES: Record<string, string> = {
   risk: '风险矩阵',
   metrics: '数值',
   mermaid: '文本图',
+  roundtable: '圆桌',
 }
 
 /** A template's name for people: the built-in ones in Chinese, a template file by its name without .yaml. */
 export function templateName(t: string): string {
   return NAMES[t] ?? (t.split('/').pop() ?? t).replace(/\.yaml$/, '')
+}
+
+/** The round table's container (template roundtable): drawn without its box, title bar or count; only the table and the
+ *  seats show. */
+export function isRoundTable(frame: CanvasNode): boolean {
+  return frame.rapp?.template === 'roundtable'
 }
 
 /** A container drawn from a text diagram file (rapp.source.file), whatever its template says. */

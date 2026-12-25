@@ -163,6 +163,36 @@ mod tests {
         assert_eq!(ev["scene"], direct.scene.to_value());
     }
 
+    /// The round table's default source, with the records the app feeds it, draws a seat for each Host, the owner, the
+    /// summary and the lines between them.
+    #[test]
+    fn derive_event_on_the_round_table() {
+        let b = Bundle {
+            source: SourceFile { path: "canvas/roundtable.canvas".into(), text: rapp_canvas::ROUNDTABLE_SOURCE.into() },
+            ..bundle()
+        };
+        let by = json!({"device": "250068177", "who": "program"});
+        let mut rs = vec![
+            json!({"id": "me", "kind": "seat", "key": "me", "title": "你", "fields": {"seat": -1}}),
+            json!({"id": "summary", "kind": "summary", "key": "summary", "title": "都没事"}),
+            json!({"id": "seat:a", "kind": "seat", "key": "seat:a", "title": "阿树", "text": "", "fields": {"seat": 0}}),
+            json!({"id": "seat:b", "kind": "seat", "key": "seat:b", "title": "小布", "text": "理好了。", "fields": {"seat": 1}}),
+            json!({"type": "link", "id": "line:a:b", "link": {"from": "seat:a", "to": "seat:b", "rel": "says"}}),
+        ];
+        for r in &mut rs {
+            for (k, v) in [("v", json!(1)), ("at", json!(1_797_163_000u64)), ("scope", json!("~roundtable")), ("layer", json!("personal")), ("by", by.clone())] {
+                r[k] = v;
+            }
+        }
+        let cmd = json!({"cmd": "canvas_derive", "bundle": b, "records": rs, "scope": "~roundtable", "now": 1_797_164_000u64});
+        let ev = derive_event(&cmd).unwrap();
+        assert_eq!(ev["problems"], json!([]));
+        let ids: Vec<&str> = ev["scene"]["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["rt", "rt/k/seat:a", "rt/k/seat:b", "rt/k/me", "rt/k/summary"]);
+        let edges: Vec<&str> = ev["scene"]["edges"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
+        assert_eq!(edges, ["rt/l/line:a:b"]);
+    }
+
     #[test]
     fn derive_event_refusals() {
         let e = derive_event(&json!({"cmd": "canvas_derive", "bundle": bundle(), "records": []})).unwrap_err();

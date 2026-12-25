@@ -165,6 +165,9 @@ async fn done_there(
 /// that device begins nothing for it.
 /// `risk`: it comes from the card marked 外部风险 of that name (external-risk card spec §6): the words go with the mark at their end,
 /// so that an older device shows it too, and the request says so, for that device to put it there if it is not.
+/// `queue`: it waits for the turn the Host is at; the answer says how it went (`how`), and `old_device` when that one
+/// says not.
+#[allow(clippy::too_many_arguments)]
 pub async fn host_send(
     state: &Arc<State>,
     id: &str,
@@ -172,10 +175,14 @@ pub async fn host_send(
     text: &str,
     again: bool,
     risk: Option<&str>,
+    queue: bool,
     left: impl Future<Output = ()>,
 ) -> Value {
     let caller = caller.map(|(term, name)| FarCaller { term, name, gone: None });
     let mut args = json!({"text": text});
+    if queue {
+        args["queue"] = json!(true);
+    }
     if let Some(card) = risk {
         (args["text"], args["risk"]) = (json!(format!("{text}{}", crate::host::send::risk_tag(card))), json!({"card": card}));
     }
@@ -207,7 +214,14 @@ pub async fn host_send(
         let (id, pos) = (r["id"].as_u64(), r["pos"].as_u64());
         return json!({"ok": true, "queued": true, "id": id, "pos": pos, "already": r["already"] == true, "term": term, "name": name});
     }
-    json!({"ok": true, "term": term, "name": name, "seq": r["seq"].as_u64()})
+    let seq = r["seq"].as_u64();
+    let mut v = json!({"ok": true, "term": term, "name": name, "seq": seq});
+    match r["how"].as_str().filter(|h| ["reply", "say", "queue"].contains(h)) {
+        Some(how) => v["how"] = json!(how),
+        // An older device says not how; it took no `queue`, so a line sent at work went as one said now.
+        None => (v["how"], v["old_device"]) = (json!(if seq.is_some() { "reply" } else { "say" }), json!(true)),
+    }
+    v
 }
 
 /// `rapp host queue --on`: what waits in the queue of the Host of the device `id`, and what left it lately. One that does
@@ -440,6 +454,7 @@ async fn host_send_here(state: &Arc<State>, mut s: Pipe, peer: &Peer, caller: Op
     let text = risk.and_then(|c| text.strip_suffix(&crate::host::send::risk_tag(c))).unwrap_or(text);
     // `--wait` asking once more: recorded only when it says something new.
     let again = args["again"] == true;
+    let queue = args["queue"] == true;
     let mut gone = false;
     let (r, noted) = match crate::term::allowed(state) {
         // Refused, and audited all the same (spec §7.12).
@@ -450,7 +465,7 @@ async fn host_send_here(state: &Arc<State>, mut s: Pipe, peer: &Peer, caller: Op
                 closed(&mut s).await;
                 gone = true;
             };
-            here_unless(state, from, None, peer.id.clone(), text, again, risk, left).await
+            here_unless(state, from, None, peer.id.clone(), text, again, risk, queue, left).await
         }
     };
     if noted {
@@ -1416,6 +1431,28 @@ pub(crate) mod tests {
         }
     }
 
+    /// `--queue` goes along; how it went comes back, as that device says it.
+    #[tokio::test]
+    async fn a_queue_goes_along_and_how_comes_back() {
+        let mut b = fake(|_| Some(json!({"ok": true, "term": CHILD, "name": "host", "seq": null, "how": "queue"})));
+        let a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        let r = host_send(&a, json!({"cmd": "host_send", "device": OTHER, "text": "x", "queue": true})).await;
+        assert_eq!((&r["ok"], &r["how"], &r["old_device"]), (&json!(true), &json!("queue"), &Value::Null), "{r}");
+        let asked = json!({"op": "term_cmd", "cmd": HOST_SEND, "args": {"text": "x", "queue": true}});
+        assert_eq!(all(&mut b.asked), [json!("ping"), asked]);
+    }
+
+    /// One from before `how` took no `queue`: a line it took at work went as one said now.
+    #[tokio::test]
+    async fn old_device_queue_is_reported_as_say() {
+        let b = fake(|_| Some(json!({"ok": true, "term": CHILD, "name": "host", "seq": null})));
+        let a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        let r = host_send(&a, json!({"cmd": "host_send", "device": OTHER, "text": "x", "queue": true})).await;
+        assert_eq!((&r["how"], &r["old_device"]), (&json!("say"), &json!(true)), "{r}");
+    }
+
     /// The terminal it was run in goes along, as this device has it; of the answer only what it says of the Host.
     #[tokio::test]
     async fn a_host_send_elsewhere_says_who_sends() {
@@ -1424,7 +1461,7 @@ pub(crate) mod tests {
         knows(&a, &b.key, b.port);
         for device in [OTHER, "mac-b"] {
             let r = host_send(&a, json!({"cmd": "host_send", "device": device, "caller": ME, "text": "x"})).await;
-            let want = json!({"ok": true, "term": CHILD, "name": "host", "seq": 3, "device": OTHER, "device_name": "Mac-B"});
+            let want = json!({"ok": true, "term": CHILD, "name": "host", "seq": 3, "how": "reply", "old_device": true, "device": OTHER, "device_name": "Mac-B"});
             assert_eq!(r, want, "{device}");
             let asked = json!({"op": "term_cmd", "cmd": HOST_SEND, "caller": {"term": ME, "name": "boss"}, "args": {"text": "x"}});
             assert_eq!(all(&mut b.asked), [json!("ping"), asked], "{device}");

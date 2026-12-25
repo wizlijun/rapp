@@ -19,6 +19,16 @@ void main() {
     } catch (_) {}
   });
 
+  test('chat_queue_busy: off by default and not written; on survives a save', () {
+    expect(UiPrefs().chatQueueBusy, isFalse);
+    UiPrefs().save(tmp.path);
+    expect(File('${tmp.path}/gui.json').readAsStringSync(), isNot(contains('chat_queue_busy')));
+    UiPrefs(chatQueueBusy: true).save(tmp.path);
+    expect(UiPrefs.load(tmp.path).chatQueueBusy, isTrue);
+    File('${tmp.path}/gui.json').writeAsStringSync('{"chat_queue_busy":"yes"}');
+    expect(UiPrefs.load(tmp.path).chatQueueBusy, isFalse, reason: 'bad means 说');
+  });
+
   test('quick area prefs: defaults', () {
     final p = UiPrefs();
     expect(p.quickHiddenTerm, false);

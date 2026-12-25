@@ -1,0 +1,589 @@
+//! `rapp chat` (round-table spec 2026-12-22, plan docs/superpowers/plans/2026-12-24-rapp-host-chat-roundtable.md): each
+//! device's Host as a chat, made of what rApp has already: its terminal's history, its program's status, `rapp host send`.
+//! The IPC `chat_ls`, `chat_log`, `chat_seen`, `chat_seat` (S1); the command line and the app use the same.
+
+pub mod deliver;
+pub mod everyone;
+pub mod fetch;
+pub mod notes;
+pub mod seats;
+pub mod status;
+pub mod turns;
+
+use crate::state::State;
+use fetch::Dev;
+use rapp_net::line::{err, ok};
+use seats::Seats;
+use serde_json::{json, Value};
+use status::{Ps, Status};
+use std::sync::Arc;
+use turns::{Row, Who};
+
+/// The most turns `chat_log` gives, and how many without `limit`.
+pub const LOG_MAX: usize = 200;
+pub const LOG_DEFAULT: usize = 20;
+
+fn now() -> u64 {
+    crate::state::unix_now()
+}
+
+pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
+    match cmd["cmd"].as_str() {
+        Some("chat_ls") => ls(state).await,
+        Some("chat_log") if cmd["all"] == true => everyone::log(state, cmd).await,
+        Some("chat_log") => log(state, cmd).await,
+        Some("chat_seen") => seen(state, cmd).await,
+        Some("chat_seat") => seat(state, cmd).await,
+        _ => err("unknown cmd"),
+    }
+}
+
+/// Where the seats were read from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Where {
+    Center,
+    Local,
+}
+
+impl Where {
+    fn as_str(self) -> &'static str {
+        match self {
+            Where::Center => "center",
+            Where::Local => "local",
+        }
+    }
+}
+
+fn seats_file(state: &State) -> std::path::PathBuf {
+    state.home.join(format!("{}.json", seats::DOC))
+}
+
+fn local_seats(state: &State) -> Seats {
+    std::fs::read(seats_file(state)).ok().and_then(|b| serde_json::from_slice(&b).ok()).map(|v: Value| Seats::from_json(&v)).unwrap_or_default()
+}
+
+fn save_local(state: &State, s: &Seats) {
+    let path = seats_file(state);
+    let tmp = path.with_extension("tmp");
+    if fetch::write_private(&tmp, s.to_json().to_string().as_bytes()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// The seats: the center service's document when there is one (and a copy here), else this device's file. The center
+/// service there but not answering: the copy, which is not written to.
+pub async fn load(state: &Arc<State>) -> (Seats, Where) {
+    match crate::center_doc::get_doc(state, seats::DOC).await {
+        Ok((_, data)) => {
+            let s = Seats::from_json(&data);
+            save_local(state, &s);
+            (s, Where::Center)
+        }
+        Err("no_center") => (local_seats(state), Where::Local),
+        Err(_) => (local_seats(state), Where::Center),
+    }
+}
+
+/// The seats changed by `change`, written where they are kept; what `change` refused, or why they could not be written.
+pub async fn edit(state: &Arc<State>, change: impl Fn(Seats) -> Result<Seats, &'static str> + Sync) -> Result<(Seats, Where), String> {
+    let (s, at) = load(state).await;
+    let new = change(s).map_err(String::from)?;
+    match at {
+        Where::Local => {
+            save_local(state, &new);
+            Ok((new, Where::Local))
+        }
+        Where::Center => {
+            let apply = |v: Value| change(Seats::from_json(&v)).map(|s| s.to_json()).unwrap_or(v);
+            crate::center_doc::edit_doc(state, seats::DOC, now() * 1000, &apply).await.map_err(String::from)?;
+            save_local(state, &new);
+            Ok((new, Where::Center))
+        }
+    }
+}
+
+/// One device as `chat_ls` found it.
+struct Found {
+    dev: Dev,
+    /// The Host's terminal row; none: no Host. The error: the device could not be asked.
+    row: Result<Option<Value>, String>,
+    rows: Vec<Row>,
+    old: bool,
+}
+
+async fn find(state: &Arc<State>, dev: Dev) -> Found {
+    let row = fetch::host_of(state, &dev).await;
+    let (mut rows, mut old) = (vec![], false);
+    if let Ok(Some(r)) = &row {
+        if let Some(id) = r["id"].as_str() {
+            match fetch::tail(state, &dev, id, fetch::TAIL).await {
+                Ok(t) => {
+                    old = t.old;
+                    rows = turns::rows(id.trim_start_matches("term:pty:"), &t.lines);
+                }
+                Err(e) => state.log.event(rapp_net::log::Lvl::Info, "chat_record_failed", json!({"device": dev.id, "error": e})),
+            }
+        }
+    }
+    Found { dev, row, rows, old }
+}
+
+fn last_turn(rows: &[Row]) -> Option<&turns::Turn> {
+    rows.iter().rev().find_map(|r| match r {
+        Row::Turn(t) => Some(&**t),
+        Row::New { .. } => None,
+    })
+}
+
+/// The latest line another rApp terminal (another Host, mostly) sent this one.
+fn from_host(rows: &[Row]) -> Value {
+    rows.iter()
+        .rev()
+        .find_map(|r| match r {
+            Row::Turn(t) => match &t.who {
+                Who::Term { device, label, num } => Some(json!({"device": device, "label": label, "num": num, "at": t.at})),
+                _ => None,
+            },
+            Row::New { .. } => None,
+        })
+        .unwrap_or(Value::Null)
+}
+
+fn last_of(t: Option<&turns::Turn>) -> Value {
+    let Some(t) = t else { return Value::Null };
+    match &t.answer {
+        Some(a) => json!({"at": a.at, "who": "host", "text": a.text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")}),
+        None => json!({"at": t.at, "who": t.who.to_json(), "text": t.text}),
+    }
+}
+
+/// One Host's line of `chat_ls`.
+fn entry(f: &Found, seat: Option<usize>, s: &Seats, roles: &Value) -> Value {
+    let seen = s.seen.get(&f.dev.id).copied();
+    let mut v = json!({"device": f.dev.id, "device_name": f.dev.name, "local": f.dev.local, "seat": seat,
+        "honor": s.honor() == Some(f.dev.id.as_str()), "lead": s.lead() == Some(f.dev.id.as_str()),
+        "roles": roles.get(&f.dev.id).cloned().unwrap_or(json!([])), "seen_at": seen, "old_device": f.old});
+    match &f.row {
+        Ok(Some(row)) => {
+            let ps = Ps::of(row);
+            let unseen = status::unseen(&f.rows, seen);
+            let st = status::status(true, ps.as_ref(), unseen);
+            v["name"] = row["name"].clone();
+            v["term"] = row["id"].clone();
+            v["status"] = json!(st.as_str());
+            v["since"] = json!(ps.as_ref().and_then(|p| p.since));
+            v["app"] = json!(ps.as_ref().and_then(|p| p.app.clone()));
+            v["unseen"] = json!(unseen);
+            v["ask"] = match ps.as_ref().filter(|_| st == Status::NeedsYou) {
+                Some(p) => json!({"msg": p.msg, "kind": p.kind, "seq": p.seq}),
+                None => Value::Null,
+            };
+            v["last"] = last_of(last_turn(&f.rows));
+            v["from_host"] = from_host(&f.rows);
+            v["stale_at"] = Value::Null;
+        }
+        Ok(None) => {
+            v["status"] = json!(Status::Offline.as_str());
+            v["error"] = json!("no host");
+        }
+        Err(e) => {
+            v["status"] = json!(Status::Offline.as_str());
+            v["error"] = json!(e);
+        }
+    }
+    v
+}
+
+/// The projects each device's Host is the project manager of, and whether it is the gardener, from the center service's
+/// `context` document: `{device: ["项目经理（…）", "畅想家"]}`. Empty without it.
+async fn roles(state: &Arc<State>, devs: &[Dev]) -> Value {
+    let Ok((_, context)) = crate::center_doc::get_doc(state, "context").await else { return json!({}) };
+    let names = Default::default();
+    let mut out = json!({});
+    for d in devs {
+        let r = crate::host::maze::run::roles_from(&context, &names, &d.id);
+        let mut list: Vec<Value> = r.pm.iter().map(|p| json!({"role": "pm", "project": p})).collect();
+        if r.gardener {
+            list.push(json!({"role": "gardener"}));
+        }
+        out[&d.id] = json!(list);
+    }
+    out
+}
+
+async fn ls(state: &Arc<State>) -> Value {
+    let devs = fetch::devices(state);
+    let asks: Vec<_> = devs.iter().cloned().map(|d| tokio::spawn({
+        let state = state.clone();
+        async move { find(&state, d).await }
+    })).collect();
+    let mut found = Vec::new();
+    for a in asks {
+        if let Ok(f) = a.await {
+            found.push(f);
+        }
+    }
+    let on_duty: Vec<String> = found.iter().filter(|f| matches!(f.row, Ok(Some(_)))).map(|f| f.dev.id.clone()).collect();
+    let (s, at) = load(state).await;
+    let (s, at) = match s.clone().with_hosts(&on_duty) {
+        (_, false) => (s, at),
+        (_, true) => match edit(state, |s| Ok(s.with_hosts(&on_duty).0)).await {
+            Ok(x) => x,
+            Err(_) => (s.with_hosts(&on_duty).0, at),
+        },
+    };
+    let roles = roles(state, &devs).await;
+    let t = now();
+    let mut hosts = Vec::new();
+    // Seated, nearest first; then a Host with no seat (taken away by hand).
+    for (n, id) in s.seats.iter().enumerate() {
+        if let Some(f) = found.iter().find(|f| &f.dev.id == id) {
+            let mut v = entry(f, Some(n), &s, &roles);
+            if matches!(f.row, Ok(Some(_))) {
+                fetch::keep(&state.home, id, v["name"].as_str().unwrap_or(&f.dev.name), &f.rows.iter().map(Row::to_json).collect::<Vec<_>>(), t);
+            } else if let Some(c) = fetch::cached(&state.home, id) {
+                v["name"] = json!(c.name);
+                v["stale_at"] = json!(c.at);
+                v["last"] = c.rows.iter().rev().find(|r| r["kind"] == "turn").map(|r| json!({"at": r["at"], "text": r["answer"]["text"].as_str().or(r["text"].as_str())})).unwrap_or(Value::Null);
+            }
+            if v["name"].is_null() {
+                v["name"] = json!(f.dev.name);
+            }
+            hosts.push(v);
+        }
+    }
+    for f in found.iter().filter(|f| matches!(f.row, Ok(Some(_))) && !s.seats.contains(&f.dev.id)) {
+        hosts.push(entry(f, None, &s, &roles));
+    }
+    ok(json!({"hosts": hosts, "honor": s.honor(), "lead": s.lead(), "where": at.as_str()}))
+}
+
+fn limit_of(cmd: &Value) -> usize {
+    cmd["limit"].as_u64().map_or(LOG_DEFAULT, |n| (n as usize).clamp(1, LOG_MAX))
+}
+
+/// The last `limit` of `rows` that are turns, with the conversation rows among them; whether there were more.
+pub fn last_turns(rows: Vec<Row>, limit: usize) -> (Vec<Row>, bool) {
+    let mut n = 0;
+    let mut start = rows.len();
+    for (i, r) in rows.iter().enumerate().rev() {
+        if matches!(r, Row::Turn(_)) {
+            if n == limit {
+                break;
+            }
+            n += 1;
+        }
+        start = i;
+    }
+    let more = rows[..start].iter().any(|r| matches!(r, Row::Turn(_)));
+    let mut out: Vec<Row> = rows.into_iter().skip(start).collect();
+    while matches!(out.first(), Some(Row::New { .. })) {
+        out.remove(0);
+    }
+    (out, more)
+}
+
+/// Joins the turns of the Host's earlier terminals (oldest first) and its terminal now, a conversation row between each.
+pub fn joined(parts: Vec<(u64, Vec<Row>)>) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::new();
+    for (began, rows) in parts {
+        if rows.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(Row::New { at: rows.first().map_or(began, Row::at), why: turns::NewWhy::Terminal });
+        }
+        out.extend(rows);
+    }
+    out
+}
+
+async fn log(state: &Arc<State>, cmd: &Value) -> Value {
+    let Some(word) = cmd["device"].as_str() else { return err("usage") };
+    let Some(dev) = fetch::device(state, word) else { return err("unknown device") };
+    let limit = limit_of(cmd);
+    let row = match fetch::host_of(state, &dev).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return err("no host"),
+        Err(e) => {
+            let Some(c) = fetch::cached(&state.home, &dev.id) else { return err(&e) };
+            return ok(json!({"device": dev.id, "device_name": dev.name, "name": c.name, "rows": c.rows, "more": false, "stale_at": c.at, "old_device": false, "error": e}));
+        }
+    };
+    let (Some(id), name) = (row["id"].as_str(), row["name"].as_str().unwrap_or_default()) else { return err("no host") };
+    let t = match fetch::tail(state, &dev, id, fetch::TAIL).await {
+        Ok(t) => t,
+        Err(e) => return err(&e),
+    };
+    let key = id.trim_start_matches("term:pty:");
+    let now_rows = turns::rows(key, &t.lines);
+    let mut parts = vec![];
+    if !t.old && now_rows.iter().filter(|r| matches!(r, Row::Turn(_))).count() < limit {
+        for k in fetch::ended_hosts(state, &dev, name).await.into_iter().rev() {
+            if let Ok(t) = fetch::tail(state, &dev, &k, fetch::TAIL).await {
+                parts.push((0, turns::rows(&k, &t.lines)));
+            }
+        }
+    }
+    parts.push((0, now_rows));
+    let (rows, more) = last_turns(joined(parts), limit);
+    let mut rows: Vec<Value> = rows.iter().map(Row::to_json).collect();
+    mark_read(&mut rows, &cmd["sent"]);
+    ok(json!({"device": dev.id, "device_name": dev.name, "name": name, "term": id, "rows": rows, "more": more, "stale_at": null,
+        "old_device": t.old, "no_history": rows.is_empty()}))
+}
+
+/// Marks the turns that lines the asker sent (`[{text, sent_at}]`) went in as: it read them.
+fn mark_read(rows: &mut [Value], sent: &Value) {
+    deliver::mark(rows, sent);
+}
+
+/// The device a line or a stop is for: the one named, else (`lead`) whoever takes up what is said to everyone.
+async fn target(state: &Arc<State>, word: Option<&str>, lead: bool) -> Result<Dev, Value> {
+    match word {
+        Some(w) => fetch::device(state, w).ok_or_else(|| err("unknown device")),
+        None if lead => {
+            let (s, _) = load(state).await;
+            let id = s.lead().ok_or_else(|| err("no lead"))?.to_string();
+            fetch::device(state, &id).ok_or_else(|| err("unknown device"))
+        }
+        None => Err(err("usage")),
+    }
+}
+
+/// The Host's terminal row on `dev`, or the answer why there is none.
+async fn host_row(state: &Arc<State>, dev: &Dev) -> Result<Value, Value> {
+    match fetch::host_of(state, dev).await {
+        Ok(Some(row)) => Ok(row),
+        Ok(None) => Err(err("no host")),
+        Err(e) => Err(err(&e)),
+    }
+}
+
+/// `chat_say` (round-table spec §9, §11): `{"device"?, "text", "queue"?, "caller"?}`, by `rapp host send`. A Host that waits
+/// for the owner takes nothing (`blocked`), and the answer has what it asks (`ask`), for the answer to go the way answers go.
+/// `queue` while it is at work needs a way of its program to put a line behind the turn (`plan::TOOLS`); none: `working`,
+/// nothing sent. Sent: `{"result": "sent", "when", "sent_at", …}`; `unsure`: it may have gone.
+/// `owner`: it is the owner's, from that paired device (by name): no source (`chat::request` only).
+pub async fn say(
+    state: &Arc<State>,
+    cmd: &Value,
+    peer_pid: Option<u32>,
+    card: Option<&(String, String)>,
+    owner: Option<&str>,
+    left: impl std::future::Future<Output = ()>,
+) -> Value {
+    let dev = match target(state, cmd["device"].as_str(), true).await {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    let row = match host_row(state, &dev).await {
+        Ok(r) => r,
+        Err(e) => return named(e, &dev),
+    };
+    let ps = Ps::of(&row);
+    if let Some(p) = ps.as_ref().filter(|p| p.state == "blocked") {
+        let mut v = err("blocked");
+        v["ask"] = json!({"msg": p.msg, "kind": p.kind, "seq": p.seq});
+        return named(v, &dev);
+    }
+    let queue = cmd["queue"] == true;
+    // A program with no way to wait for the turn is told here; one whose keys follow its own setting (agy) is the
+    // Host's device's to tell. An older device takes no `queue`: nothing it would send as said now goes to it.
+    if queue && ps.as_ref().is_some_and(|p| p.state == "working") && !may_queue(ps.as_ref().and_then(|p| p.app.as_deref())) {
+        return named(no_queue(), &dev);
+    }
+    let mut send = json!({"cmd": "host_send", "text": cmd["text"], "caller": cmd["caller"]});
+    if queue {
+        send["queue"] = json!(true);
+    }
+    if !dev.local {
+        send["device"] = json!(dev.id);
+    }
+    let sent_at = now();
+    let mut r = crate::host::send::ipc_from(state, &send, peer_pid, card, owner, left).await;
+    if r["ok"] == true {
+        r["result"] = json!("sent");
+        r["when"] = json!(deliver::when(&r));
+    } else if queue && r["error"] == "working" {
+        r = no_queue();
+    } else if r["error"] == crate::host::send::UNSURE {
+        r["result"] = json!("unsure");
+    } else {
+        r["result"] = json!("failed");
+    }
+    r["sent_at"] = json!(sent_at);
+    named(r, &dev)
+}
+
+/// `chat_stop` (spec §9 rule 1): `{"device", "caller"?}`. Only while the Host is at work, with the keys its program stops
+/// at (`plan::TOOLS`), as `rapp term send` sends keys: a question up by then is refused there (`asking`), never answered.
+pub async fn stop(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left: impl std::future::Future<Output = ()>) -> Value {
+    let dev = match target(state, cmd["device"].as_str(), false).await {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    let row = match host_row(state, &dev).await {
+        Ok(r) => r,
+        Err(e) => return named(e, &dev),
+    };
+    let ps = Ps::of(&row);
+    if !ps.as_ref().is_some_and(|p| p.state == "working") {
+        return named(err("not working"), &dev);
+    }
+    let Some(keys) = crate::host::plan::tool(ps.as_ref().and_then(|p| p.app.as_deref())).and_then(|t| t.stop) else {
+        return named(err("no stop"), &dev);
+    };
+    let mut send = json!({"cmd": "term_send", "term": row["id"], "text": "", "enter": keys.enter(), "keys": keys.keys(), "caller": cmd["caller"]});
+    if !dev.local {
+        send["device"] = json!(dev.id);
+    }
+    let r = crate::term_cmd::handle(state, &send, peer_pid, left).await;
+    let r = if r["ok"] == true { json!({"ok": true, "term": row["id"], "name": row["name"]}) } else { r };
+    named(r, &dev)
+}
+
+/// Whether a line may be asked to wait for the turn of the program `app` at work: it has a way for it, or its way follows
+/// its own setting, which the Host's device reads (`plan::tool_for`).
+fn may_queue(app: Option<&str>) -> bool {
+    crate::host::plan::tool(app).is_some_and(|t| t.queue.is_some() || t.app == crate::host::plan::AGY)
+}
+
+/// `working` for a line asked to wait for the turn of a program with no way for it.
+fn no_queue() -> Value {
+    let mut v = err("working");
+    v["no_queue"] = json!(true);
+    v
+}
+
+/// `chat` from another device (a phone or tablet, by the hub): the IPC's commands, a paired key-trusted device only. What it
+/// says is the owner's, so it goes to this device's Host only (`elsewhere` otherwise): the phone asks that device itself.
+/// Every answer names its `act`.
+pub async fn request(state: &Arc<State>, mut s: rapp_conn::Pipe, peer: &crate::state::Peer, op: rapp_net::msg::Op) -> anyhow::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let rapp_net::msg::Op::Chat { act, args } = op else { return Ok(()) };
+    let mut r = match crate::diag::admitted(peer) {
+        Ok(()) => answer(state, &act, &args, peer.name.as_deref().unwrap_or("?")).await,
+        Err(d) => {
+            state.log.event(rapp_net::log::Lvl::Warn, "chat_refused", crate::sharing::By::Remote(peer).fields(json!({"act": act, "reason": d})));
+            err(d)
+        }
+    };
+    r["act"] = json!(act);
+    rapp_net::line::write_json(&mut s, &r).await?;
+    s.shutdown().await?;
+    Ok(())
+}
+
+/// The answer to another device's `chat` `act` with `args`; `by`: that device's name.
+async fn answer(state: &Arc<State>, act: &str, args: &Value, by: &str) -> Value {
+    let mut cmd = match args {
+        Value::Object(_) => args.clone(),
+        Value::Null => json!({}),
+        _ => return err("usage"),
+    };
+    cmd["cmd"] = json!(format!("chat_{act}"));
+    // Never a terminal's name: only the IPC's caller has one.
+    if let Some(o) = cmd.as_object_mut() {
+        o.remove("caller");
+    }
+    match act {
+        "ls" | "log" | "seen" | "seat" => ipc(state, &cmd).await,
+        "say" | "stop" => {
+            let here = match cmd["device"].as_str() {
+                None => None,
+                Some(w) => fetch::device(state, w),
+            };
+            match here {
+                Some(d) if d.local => {}
+                Some(_) => return err("elsewhere"),
+                None => return err(if cmd["device"].is_null() { "usage" } else { "unknown device" }),
+            }
+            let stay = std::future::pending::<()>();
+            if act == "say" {
+                say(state, &cmd, None, None, Some(by), stay).await
+            } else {
+                stop(state, &cmd, None, stay).await
+            }
+        }
+        _ => err("unknown cmd"),
+    }
+}
+
+/// `v` with the device it is about.
+fn named(mut v: Value, dev: &Dev) -> Value {
+    (v["device"], v["device_name"]) = (json!(dev.id), json!(dev.name));
+    v
+}
+
+async fn seen(state: &Arc<State>, cmd: &Value) -> Value {
+    let Some(word) = cmd["device"].as_str() else { return err("usage") };
+    let Some(dev) = fetch::device(state, word) else { return err("unknown device") };
+    let at = now();
+    match edit(state, |s| Ok(s.see(&dev.id, at))).await {
+        Ok(_) => ok(json!({"device": dev.id, "at": at})),
+        Err(e) => err(&e),
+    }
+}
+
+async fn seat(state: &Arc<State>, cmd: &Value) -> Value {
+    let dev_of = |w: &Value| w.as_str().map(|w| fetch::device(state, w).map_or_else(|| w.to_string(), |d| d.id));
+    let r = match cmd["op"].as_str().unwrap_or("ls") {
+        "ls" => Ok(load(state).await),
+        "set" => {
+            let order: Vec<String> = cmd["order"].as_array().into_iter().flatten().filter_map(&dev_of).collect();
+            if order.is_empty() {
+                return err("usage");
+            }
+            edit(state, |s| s.set(&order)).await
+        }
+        op @ ("rm" | "honor" | "lead") => {
+            let Some(d) = dev_of(&cmd["device"]) else { return err("usage") };
+            edit(state, |s| match op {
+                "rm" => s.remove(&d),
+                "honor" => s.set_honor(&d),
+                _ => s.set_lead(&d),
+            })
+            .await
+        }
+        _ => return err("usage"),
+    };
+    match r {
+        Ok((s, at)) => {
+            let names: Vec<Value> = s.seats.iter().map(|id| json!({"device": id, "name": fetch::devices(state).into_iter().find(|d| &d.id == id).map(|d| d.name)})).collect();
+            ok(json!({"seats": names, "honor": s.honor(), "lead": s.lead(), "gone": s.gone, "where": at.as_str()}))
+        }
+        Err(e) => err(&e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turns::{NewWhy, Turn};
+    use super::*;
+
+    fn t(at: u64) -> Row {
+        Row::Turn(Box::new(Turn { at, who: Who::Me, text: Some(format!("{at}")), answer: None, asked: vec![], key: "k".into() }))
+    }
+
+    #[test]
+    fn only_a_tool_that_can_wait_for_the_turn_is_asked_to() {
+        assert!(may_queue(Some("codex")));
+        assert!(may_queue(Some(crate::host::plan::AGY)), "its device reads its setting");
+        assert!(!may_queue(Some("claude-code")));
+        assert!(!may_queue(Some("opencode")));
+        assert!(!may_queue(None));
+        assert_eq!((no_queue()["error"].clone(), no_queue()["no_queue"].clone()), (json!("working"), json!(true)));
+    }
+
+    #[test]
+    fn log_joins_ended_host_records() {
+        let rows = joined(vec![(0, vec![t(1), t(2)]), (0, vec![]), (0, vec![t(5)])]);
+        assert_eq!(rows, vec![t(1), t(2), Row::New { at: 5, why: NewWhy::Terminal }, t(5)]);
+        let (last, more) = last_turns(rows.clone(), 1);
+        assert_eq!((last, more), (vec![t(5)], true));
+        let (last, more) = last_turns(rows.clone(), 2);
+        assert_eq!((last, more), (vec![t(2), Row::New { at: 5, why: NewWhy::Terminal }, t(5)], true));
+        assert!(!last_turns(rows, 9).1);
+    }
+}

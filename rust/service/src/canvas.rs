@@ -1,7 +1,8 @@
 //! The canvas file channel (canvas spec §9, D27, D30, D31): the canvases of a project's repo on this device, the files
 //! one is drawn from in one package with its digest, one file of the repo by its path, and moving or resizing a
 //! container. Asked by another device with the four `Op`s, by this device's app and commands over the IPC; the repo is
-//! the project's directory in this device's `ctx.json`, and nothing outside it is read or written.
+//! the project's directory in this device's `ctx.json`, and nothing outside it is read or written. Over the IPC only, one
+//! more place counts as a project: `~roundtable`, the round table's canvas (round-table spec §13), in the data root.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -64,19 +65,69 @@ fn read_from(repo: &Path, b: &Bundle) -> Vec<PathBuf> {
     out
 }
 
+/// The project name of the round table's canvas: no project's, this device's app's only.
+pub const ROUNDTABLE: &str = "~roundtable";
+/// The round table's "repo" in the data root, and its source in it.
+const ROUNDTABLE_DIR: &str = "roundtable";
+pub const ROUNDTABLE_FILE: &str = "canvas/roundtable.canvas";
+
 /// What one of the four ops gets, read from (or, for `canvas_place`, written to) the repo of its project; `home` is the
-/// data root (`ctx.json` is in its `local/`). Plain file I/O: call it off the async threads.
+/// data root (`ctx.json` is in its `local/`). As asked by another device: `~roundtable` is a project like any other
+/// name, and this device has no such project. Plain file I/O: call it off the async threads.
 pub fn reply(home: &Path, op: &Op) -> Value {
+    serve(home, op, false)
+}
+
+/// `reply` as asked by this device's app and commands, for which `~roundtable` is the round table's canvas.
+pub fn reply_local(home: &Path, op: &Op) -> Value {
+    serve(home, op, true)
+}
+
+fn project_of(op: &Op) -> Option<&str> {
+    match op {
+        Op::CanvasList { project }
+        | Op::CanvasFiles { project, .. }
+        | Op::ProjectFile { project, .. }
+        | Op::CanvasPlace { project, .. } => Some(project),
+        _ => None,
+    }
+}
+
+fn serve(home: &Path, op: &Op, local: bool) -> Value {
+    let table = local && project_of(op) == Some(ROUNDTABLE);
+    let find = |project: &str| if table { roundtable(home) } else { repo(home, project) };
     let got = match op {
-        Op::CanvasList { project } => repo(home, project).and_then(|r| list(&r)),
-        Op::CanvasFiles { project, file, digest } => repo(home, project).and_then(|r| files(&r, file, digest.as_deref())),
-        Op::ProjectFile { project, path } => repo(home, project).and_then(|r| one_file(&r, path)),
+        Op::CanvasList { project } => find(project).and_then(|r| if table { Ok(table_list(&r)) } else { list(&r) }),
+        Op::CanvasFiles { project, file, digest } => find(project).and_then(|r| files(&r, file, digest.as_deref())),
+        Op::ProjectFile { project, path } => find(project).and_then(|r| one_file(&r, path)),
         Op::CanvasPlace { project, file, node, x, y, width, height } => {
-            repo(home, project).and_then(|r| place(&r, file, node, [*x, *y, *width, *height]))
+            find(project).and_then(|r| place(&r, file, node, [*x, *y, *width, *height]))
         }
         _ => Err("unknown op"),
     };
     got.unwrap_or_else(err)
+}
+
+/// The round table's directory, `<data root>/roundtable`. Its source is written there, from the default one, the first
+/// time it is asked for while it is not there; one that is there is never written over (a moved container stays).
+fn roundtable(home: &Path) -> Result<PathBuf, &'static str> {
+    let dir = home.join(ROUNDTABLE_DIR);
+    let _held = files_lock();
+    let source = dir.join(ROUNDTABLE_FILE);
+    if !source.exists() {
+        std::fs::create_dir_all(source.parent().unwrap_or(&dir)).map_err(|_| "io")?;
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&source) {
+            Ok(mut f) => f.write_all(rapp_canvas::ROUNDTABLE_SOURCE.as_bytes()).and_then(|_| f.sync_all()).map_err(|_| "io")?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err("io"),
+        }
+    }
+    Ok(dir)
+}
+
+/// The round table has no `CONTEXT.md`: its canvases are the ones in `canvas/`.
+fn table_list(dir: &Path) -> Value {
+    ok(json!({"canvas_dir": "canvas/", "canvases": fs::canvases(dir, "canvas/")}))
 }
 
 /// The project's directory on this device.
@@ -171,10 +222,11 @@ fn name(op: &Op) -> &'static str {
     }
 }
 
-/// `reply` on a thread of its own, from the service's data root; `slow` after `SLOW`.
-async fn answer(state: &State, op: Op) -> Value {
+/// `reply` (or, `local`, `reply_local`) on a thread of its own, from the service's data root; `slow` after `SLOW`.
+async fn answer(state: &State, op: Op, local: bool) -> Value {
     let Some(root) = state.own_name.data_root().map(Path::to_path_buf) else { return err("no_dir") };
-    match tokio::time::timeout(SLOW, tokio::task::spawn_blocking(move || reply(&root, &op))).await {
+    let work = move || if local { reply_local(&root, &op) } else { reply(&root, &op) };
+    match tokio::time::timeout(SLOW, tokio::task::spawn_blocking(work)).await {
         Ok(Ok(v)) => v,
         Ok(Err(_)) => err("io"),
         Err(_) => err("slow"),
@@ -200,7 +252,7 @@ pub(crate) async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op
     let r = match admit(&Caller { fp: peer.fp.as_ref(), server: false }, true) {
         Ok(_) => {
             let what = op.clone();
-            let r = answer(state, op).await;
+            let r = answer(state, op, false).await;
             note(state, By::Remote(peer), &what, &r);
             r
         }
@@ -215,7 +267,7 @@ pub(crate) async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op
 }
 
 /// IPC `canvas_list`, `canvas_files`, `project_file` and `canvas_place`, with the op's fields: for this device's app and
-/// commands, about this device's repos only.
+/// commands, about this device's repos and the round table (`~roundtable`) only.
 pub(crate) async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
     let mut v = cmd.clone();
     v["op"] = cmd["cmd"].clone();
@@ -224,7 +276,7 @@ pub(crate) async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
         _ => return err("bad_args"),
     };
     let what = op.clone();
-    let r = answer(state, op).await;
+    let r = answer(state, op, true).await;
     note(state, By::Local, &what, &r);
     r
 }
@@ -477,6 +529,59 @@ mod tests {
         assert!(r2.get("bundle").is_some() && r2["digest"] != d1.as_str(), "{r2}");
     }
 
+    /// The round table's canvas is made the first time this device's app asks for it, from the default source, and is
+    /// then a canvas like a project's: listed, packed, its container moved. It is never written over.
+    #[test]
+    fn roundtable_is_made_on_first_use() {
+        let home = tempfile::tempdir().unwrap();
+        let table = || ROUNDTABLE.to_string();
+        let ask = |op: Op| reply_local(home.path(), &op);
+        let source = home.path().join("roundtable").join(ROUNDTABLE_FILE);
+        assert!(!source.exists());
+        let r = ask(Op::CanvasList { project: table() });
+        assert_eq!(r, json!({"ok": true, "canvas_dir": "canvas/", "canvases": ["canvas/roundtable.canvas"]}));
+        assert_eq!(stdfs::read_to_string(&source).unwrap(), rapp_canvas::ROUNDTABLE_SOURCE);
+
+        let r = ask(Op::CanvasFiles { project: table(), file: ROUNDTABLE_FILE.into(), digest: None });
+        assert_eq!(r["ok"], true, "{r}");
+        let b: rapp_canvas::bundle::Bundle = serde_json::from_value(r["bundle"].clone()).unwrap();
+        assert_eq!((b.source.path.as_str(), b.source.text.as_str()), (ROUNDTABLE_FILE, rapp_canvas::ROUNDTABLE_SOURCE));
+        let d1 = r["digest"].as_str().unwrap().to_string();
+
+        let place = Op::CanvasPlace { project: table(), file: ROUNDTABLE_FILE.into(), node: "rt".into(), x: 10, y: 20, width: 1400, height: 1100 };
+        assert_eq!(ask(place)["ok"], true);
+        let moved = stdfs::read_to_string(&source).unwrap();
+        assert_eq!(moved, rapp_canvas::edit::place(rapp_canvas::ROUNDTABLE_SOURCE, "rt", 10, 20, 1400, 1100).unwrap());
+        // Asked again, what is there stays.
+        ask(Op::CanvasList { project: table() });
+        assert_eq!(stdfs::read_to_string(&source).unwrap(), moved);
+        assert_ne!(ask(Op::CanvasFiles { project: table(), file: ROUNDTABLE_FILE.into(), digest: Some(d1) })["digest"], json!(null));
+        // Taken away, it is made again.
+        stdfs::remove_file(&source).unwrap();
+        ask(Op::CanvasFiles { project: table(), file: ROUNDTABLE_FILE.into(), digest: None });
+        assert_eq!(stdfs::read_to_string(&source).unwrap(), rapp_canvas::ROUNDTABLE_SOURCE);
+        // Its files stay inside it.
+        assert_eq!(ask(Op::CanvasFiles { project: table(), file: "../local/ctx.json".into(), digest: None })["error"], "outside");
+    }
+
+    /// From another device `~roundtable` is a project this device does not have: nothing is made, nothing is read.
+    #[test]
+    fn roundtable_is_this_device_only() {
+        let home = tempfile::tempdir().unwrap();
+        let ops = [
+            Op::CanvasList { project: ROUNDTABLE.into() },
+            Op::CanvasFiles { project: ROUNDTABLE.into(), file: ROUNDTABLE_FILE.into(), digest: None },
+            Op::ProjectFile { project: ROUNDTABLE.into(), path: ROUNDTABLE_FILE.into() },
+            Op::CanvasPlace { project: ROUNDTABLE.into(), file: ROUNDTABLE_FILE.into(), node: "rt".into(), x: 0, y: 0, width: 1, height: 1 },
+        ];
+        for op in &ops {
+            assert_eq!(reply(home.path(), op)["error"], "no_dir", "{op:?}");
+        }
+        assert!(!home.path().join("roundtable").exists());
+        // A project of another name is looked up as ever, locally too.
+        assert_eq!(reply_local(home.path(), &Op::CanvasList { project: "p9".into() })["error"], "no_dir");
+    }
+
     /// The four ops reach this module from another device (not "unknown op"), past the same gate as the Host's settings,
     /// and the IPC commands read the projects of the service's data root.
     #[tokio::test]
@@ -489,6 +594,8 @@ mod tests {
             Op::ProjectFile { project: "p9".into(), path: "docs/a.md".into() },
             Op::CanvasPlace { project: "p9".into(), file: "canvas/a.canvas".into(), node: "c1".into(), x: 0, y: 0, width: 1, height: 1 },
         ];
+        let mut ops = ops.to_vec();
+        ops.push(Op::CanvasList { project: ROUNDTABLE.into() });
         for (fp, want) in [(None, "not supported"), (Some(rapp_wire::Fp([7; 32])), "no_dir")] {
             for op in &ops {
                 let peer = Peer { addr: String::new(), name: None, id: None, path: "lan", fp, guest: false };
@@ -515,5 +622,11 @@ mod tests {
         let place = json!({"cmd": "canvas_place", "project": "p1", "file": "canvas/progress.canvas", "node": "c1", "x": 0, "y": 0, "width": 1200, "height": 300});
         assert_eq!(ipc(state, &place).await["ok"], true);
         assert_eq!(ipc(state, &json!({"cmd": "canvas_list"})).await["error"], "bad_args");
+        // The round table, over the IPC only.
+        let r = ipc(state, &json!({"cmd": "canvas_list", "project": ROUNDTABLE})).await;
+        assert_eq!(r["canvases"], json!(["canvas/roundtable.canvas"]), "{r}");
+        let r = ipc(state, &json!({"cmd": "canvas_files", "project": ROUNDTABLE, "file": ROUNDTABLE_FILE})).await;
+        assert_eq!(r["bundle"]["source"]["text"], rapp_canvas::ROUNDTABLE_SOURCE, "{r}");
+        assert!(d.dir.path().join("roundtable").join(ROUNDTABLE_FILE).is_file());
     }
 }

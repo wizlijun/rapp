@@ -1,5 +1,5 @@
 //! Templates (canvas spec §8): how records become a picture, written in YAML, no code. Two axes,
-//! one structure, which fields go on a card, the colours and the limits. Six come built in (A2);
+//! one structure, which fields go on a card, the colours and the limits. Seven come built in (A2);
 //! a canvas directory's `templates/<id>.yaml` replaces the built-in one of the same id
 //! (A3), and a container's `params` is merged over the template (A4).
 
@@ -24,9 +24,16 @@ macro_rules! builtin {
     };
 }
 
-/// The six starter templates, compiled in from the schema directory (A2): `(id, YAML)`.
-pub const BUILTIN: [(&str, &str); 6] =
-    [builtin!("lanes"), builtin!("board"), builtin!("release"), builtin!("incident"), builtin!("risk"), builtin!("metrics")];
+/// The seven starter templates, compiled in from the schema directory (A2): `(id, YAML)`.
+pub const BUILTIN: [(&str, &str); 7] = [
+    builtin!("lanes"),
+    builtin!("board"),
+    builtin!("release"),
+    builtin!("incident"),
+    builtin!("risk"),
+    builtin!("metrics"),
+    builtin!("roundtable"),
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Template {
@@ -36,8 +43,8 @@ pub struct Template {
     pub needs: Needs,
     pub x: Axis,
     pub y: Axis,
-    /// `none`, `connected`, `nested`, `matrix` or `aggregate`; the list form (`[nested, connected]`)
-    /// is kept joined with commas.
+    /// `none`, `connected`, `nested`, `matrix`, `aggregate` or `ring`; the list form
+    /// (`[nested, connected]`) is kept joined with commas.
     pub structure: String,
     pub card: Slots,
     pub tone: Option<Tone>,
@@ -228,7 +235,7 @@ fn json_of(y: &Yaml) -> Result<Value, String> {
 
 const ID_RULE: &str = "要以小写字母开头，只用小写字母、数字和 -，最长 32 个字";
 const UNITS: &[&str] = &["record", "key"];
-const STRUCTURES: &[&str] = &["none", "connected", "nested", "matrix", "aggregate"];
+const STRUCTURES: &[&str] = &["none", "connected", "nested", "matrix", "aggregate", "ring"];
 const SLOTS: &[&str] = &["title", "sub", "badge", "value", "unit"];
 const TONES: &[&str] = &["ok", "warn", "bad", "idle"];
 const SCALES: &[&str] = &["day", "week", "month", "quarter", "auto"];
@@ -505,6 +512,12 @@ pub fn parse(file: &str, text: &str) -> Result<Template, TemplateErr> {
     from_value(&v).map_err(|why| TemplateErr { file: file.into(), line: None, why, missing: false })
 }
 
+/// Whether the derivation draws this template yet: lanes and cards (`none`) or a round table
+/// (`ring`), with no `cards` axis.
+pub fn drawable(t: &Template) -> bool {
+    matches!(t.structure.as_str(), "none" | "ring") && !matches!(t.x, Axis::Cards) && !matches!(t.y, Axis::Cards)
+}
+
 /// A container's `params` over its template (A4): objects merge key by key, all the way down;
 /// a list or a plain value replaces what was there.
 pub fn merge(base: &Value, params: &Map<String, Value>) -> Value {
@@ -634,10 +647,12 @@ mod tests {
 
     #[test]
     fn builtins_parse_and_pass() {
+        assert_eq!(BUILTIN.len(), 7);
         for (id, text) in BUILTIN {
             let t = parse(id, text).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(t.id, id);
-            assert_eq!(t.structure, "none", "{id}");
+            assert_eq!(t.structure, if id == "roundtable" { "ring" } else { "none" }, "{id}");
+            assert!(drawable(&t), "{id}");
             assert!(check_template(&yaml_to_json(text).unwrap()).is_empty(), "{id}");
         }
 
@@ -672,6 +687,14 @@ mod tests {
         assert_eq!(values, &[json!(1), json!(2), json!(3), json!(4), json!(5)]);
         assert_eq!(builtin("metrics").card.unit.as_deref(), Some("unit"));
         assert!(builtin("metrics").export.is_empty());
+
+        let rt = builtin("roundtable");
+        assert_eq!(rt.unit, Unit::Key);
+        assert_eq!(rt.needs.kind, ["seat", "summary"]);
+        assert_eq!(rt.x, Axis::Order { field: "fields.seat".into() });
+        assert_eq!(rt.limits.cards, 12);
+        assert_eq!(rt.edges.as_ref().unwrap().rel, ["says"]);
+        assert_eq!(rt.edges.as_ref().unwrap().label, None);
     }
 
     #[test]
@@ -706,6 +729,10 @@ mod tests {
             assert_eq!(e.file, "t.yaml");
             assert!(e.why.contains(word), "{text:?}: {}", e.why);
         }
+        // `ring` is a structure of its own, not one of the list form's.
+        assert_eq!(parse("t.yaml", "id: t\nv: 1\nlayout: {structure: ring}\n").unwrap().structure, "ring");
+        assert!(parse("t.yaml", "id: t\nv: 1\nlayout: {structure: [ring]}\n").unwrap_err().why.contains("layout.structure"));
+        assert!(!drawable(&parse("t.yaml", "id: t\nv: 1\nlayout: {structure: matrix}\n").unwrap()));
         // Keys the template does not use at the top are let through.
         assert!(parse("t.yaml", "id: t\nv: 1\nlayout: {structure: none}\nx-note: hi\n").is_ok());
 

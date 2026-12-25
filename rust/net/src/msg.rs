@@ -174,6 +174,10 @@ pub enum Op {
         term: String,
         #[serde(default, skip_serializing_if = "is_zero")]
         from: u64,
+        /// The page holds about the last this many bytes instead (chat); the answer says `"tail":true`. An older device
+        /// does not know it and answers the page from `from`, without `tail`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tail: Option<u64>,
     },
     /// Give terminal session `term` the name `name`.
     RenameTerm { term: String, name: String },
@@ -596,6 +600,15 @@ pub enum Op {
     /// `{"ok":true,"digest"}`, the package's digest after the write. A key-trusted device only. An older device
     /// answers "unknown op".
     CanvasPlace { project: String, file: String, node: String, x: i64, y: i64, width: i64, height: i64 },
+    /// `rapp chat` from a phone or tablet (round-table spec §7, §11): `act` is `ls`, `log`, `seen`, `seat`, `say` or `stop`, and
+    /// `args` the IPC command's own fields (`device`, `limit`, `text`, `queue`, `op`, `order`, `sent`). Every answer
+    /// names its `act`. What a paired device says is the owner's: no source at its end. A key-trusted device only, never a
+    /// guest. An older device answers "unknown op".
+    Chat {
+        act: String,
+        #[serde(default, skip_serializing_if = "Value::is_null")]
+        args: Value,
+    },
 }
 
 impl Op {
@@ -610,6 +623,8 @@ impl Op {
             Op::HostAct { .. } => true,
             // A second `start` opens a second terminal; a second `apply` is refused, but is recorded as a failure.
             Op::Diag { act, .. } => matches!(act.as_str(), "start" | "apply"),
+            // A line said twice, or a second Esc.
+            Op::Chat { act, .. } => matches!(act.as_str(), "say" | "stop"),
             _ => false,
         }
     }
@@ -1035,6 +1050,19 @@ mod tests {
     }
 
     #[test]
+    fn chat_roundtrip() {
+        let say = Op::Chat { act: "say".into(), args: json!({"device": "d", "text": "hi", "queue": true}) };
+        let j = json!({"op": "chat", "act": "say", "args": {"device": "d", "text": "hi", "queue": true}});
+        assert_eq!(serde_json::to_value(&say).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), say);
+        let ls = Op::Chat { act: "ls".into(), args: Value::Null };
+        assert_eq!(serde_json::to_value(&ls).unwrap(), json!({"op": "chat", "act": "ls"}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op": "chat", "act": "ls"})).unwrap(), ls);
+        assert!(say.once() && Op::Chat { act: "stop".into(), args: Value::Null }.once());
+        assert!(!ls.once() && !Op::Chat { act: "log".into(), args: Value::Null }.once());
+    }
+
+    #[test]
     fn host_act_roundtrip() {
         let apply = Op::HostAct { act: "apply".into(), parts: Some(vec!["patrol".into(), "call".into()]) };
         let j = json!({"op":"host_act","act":"apply","parts":["patrol","call"]});
@@ -1329,7 +1357,8 @@ mod tests {
             Op::ParkTerm { term: "t".into(), force: true },
             Op::ResumeTerm { term: "1796734500T00".into(), app: Some("Terminal".into()) },
             Op::EndedTerms { parked: true, from: 3 },
-            Op::TermRecord { term: "t".into(), from: 5 },
+            Op::TermRecord { term: "t".into(), from: 5, tail: None },
+            Op::TermRecord { term: "t".into(), from: 0, tail: Some(9) },
         ] {
             let v = serde_json::to_value(&op).unwrap();
             assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
@@ -1343,7 +1372,7 @@ mod tests {
         assert_eq!(ended, Op::EndedTerms { parked: false, from: 0 });
         assert_eq!(serde_json::to_value(&ended).unwrap(), json!({"op":"ended_terms"}));
         let record = serde_json::from_value::<Op>(json!({"op":"term_record","term":"t"})).unwrap();
-        assert_eq!(record, Op::TermRecord { term: "t".into(), from: 0 });
+        assert_eq!(record, Op::TermRecord { term: "t".into(), from: 0, tail: None });
         assert_eq!(serde_json::to_value(&record).unwrap(), json!({"op":"term_record","term":"t"}));
     }
 

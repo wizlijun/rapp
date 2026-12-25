@@ -115,8 +115,25 @@ class WebPreviewTest {
         for (s in listOf("https", "http", "content", "ftp", null)) assertEquals("$s", false, readerMayLoad(s, "$dir/c.png", dir))
     }
 
-    private fun canvas(url: String, scheme: String?, path: String?, mainFrame: Boolean = true, gesture: Boolean = true) =
-        decide(PageKind.CANVAS, url, scheme, path, mainFrame, gesture, dir)
+    private fun canvas(url: String, scheme: String?, path: String?, mainFrame: Boolean = true, gesture: Boolean = true, holding: Boolean = false) =
+        decide(PageKind.CANVAS, url, scheme, path, mainFrame, gesture, dir, holding)
+
+    /** `hold` (round-table spec §13) only while a press is going on; a tap just now is not one, and a press is no tap. */
+    @Test fun hold_without_a_recent_touch_is_ignored() {
+        val hold = "rapp-do:hold?node=rt%2Fk%2Fseat%3Aa&x=10&y=20&width=120&height=90"
+        assertEquals("hold", canvasAction(hold))
+        assertEquals("no press", Decision.Cancel, canvas(hold, "rapp-do", null, gesture = false))
+        assertEquals("a tap just now, no press going on", Decision.Cancel, canvas(hold, "rapp-do", null, gesture = true))
+        assertEquals("pressed now", Decision.Act(hold), canvas(hold, "rapp-do", null, gesture = false, holding = true))
+        assertEquals("not from a frame", Decision.Cancel, canvas(hold, "rapp-do", null, mainFrame = false, holding = true))
+        assertEquals("open needs a tap", Decision.Cancel, canvas("rapp-do:open?node=a", "rapp-do", null, gesture = false, holding = true))
+        for (u in listOf("rapp-do:holdx?node=a", "rapp-do:Hold?node=a", "rapp-do:HOLD?node=a", "rapp-do:hold/../x?node=a", "rapp-do:xhold")) {
+            assertEquals(u, Decision.Cancel, canvas(u, "rapp-do", null, holding = true))
+        }
+        for (kind in listOf(PageKind.READER, PageKind.COPY, PageKind.WEB)) {
+            assertEquals("$kind", Decision.Cancel, decide(kind, hold, "rapp-do", null, true, true, dir, holding = true))
+        }
+    }
 
     /** The canvas page (project canvas spec §10): itself; `open` and `place` right after a tap or a drag; nothing else. */
     @Test fun canvasTakesOnlyOpenAndPlaceAfterAGesture() {
@@ -147,7 +164,8 @@ class WebPreviewTest {
         assertEquals("open", canvasAction("rapp-do:open?node=a"))
         assertEquals("place", canvasAction("rapp-do:place?node=a&x=1"))
         assertEquals("open", canvasAction("rapp-do:open"))
-        for (u in listOf("rapp-do:openx", "rapp-do:", "https://open?x", "RAPP-DO:open?node=a", "rapp-do:/open?node=a")) {
+        assertEquals("hold", canvasAction("rapp-do:hold?node=a&x=1"))
+        for (u in listOf("rapp-do:openx", "rapp-do:", "https://open?x", "RAPP-DO:open?node=a", "rapp-do:/open?node=a", "rapp-do:holdx", "rapp-do:Hold?node=a")) {
             assertEquals(u, null, canvasAction(u))
         }
     }

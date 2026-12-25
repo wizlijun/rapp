@@ -468,6 +468,8 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         }
         // 主机资源诊断 (resource-diag spec §8): a key-trusted device only.
         Ok(op @ Op::Diag { .. }) => crate::diag::request(state, s, &peer, op).await,
+        // `rapp chat` from a phone or tablet (round-table spec §7): a paired key-trusted device only.
+        Ok(op @ Op::Chat { .. }) => crate::chat::request(state, s, &peer, op).await,
         _ => reply_and_finish(&mut s, err("unknown op")).await,
     }
 }

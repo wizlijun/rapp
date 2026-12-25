@@ -182,6 +182,19 @@ void main() {
     expect(s.tidyOf('assistant').would(_long), isFalse);
   });
 
+  testWidgets('the notes opened from the 聊天 list go back there; from the home, back home', (tester) async {
+    await boot(tester);
+    nav.open(PhoneView.chat);
+    nav.open(PhoneView.assistant, from: PhoneView.chat);
+    nav.back();
+    expect(nav.now, PhoneView.chat);
+    nav.back();
+    expect(nav.now, PhoneView.home);
+    nav.open(PhoneView.assistant);
+    nav.back();
+    expect(nav.now, PhoneView.home);
+  });
+
   testWidgets('编辑 opens the page with the words in the input; only 存下 adds a note', (tester) async {
     await boot(tester);
     await tester.pumpWidget(host(HomeScreen(state: s, nav: nav)));
@@ -230,7 +243,7 @@ void main() {
     expect(find.text('甲'), findsNothing);
   });
 
-  testWidgets('sheet lists 助理 first, 12 apart', (tester) async {
+  testWidgets('sheet lists 聊天 first (it was 助理), 12 apart', (tester) async {
     await boot(tester);
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -238,15 +251,15 @@ void main() {
     await tester.pumpWidget(host(Builder(builder: (c) => TextButton(onPressed: () => showPhoneSheet(c, nav), child: const Text('go')))));
     await tester.tap(find.text('go'));
     await tester.pumpAndSettle();
-    final ys = [for (final w in ['助理', '资源', '设备', '设置']) tester.getTopLeft(find.text(w)).dy];
+    final ys = [for (final w in ['聊天', '资源', '设备', '设置']) tester.getTopLeft(find.text(w)).dy];
     expect(ys, [...ys]..sort());
-    final row = find.ancestor(of: find.text('助理'), matching: find.byType(InkWell)).first;
+    final row = find.ancestor(of: find.text('聊天'), matching: find.byType(InkWell)).first;
     expect(tester.getSize(row).height, greaterThanOrEqualTo(56));
     final r2 = find.ancestor(of: find.text('资源'), matching: find.byType(InkWell)).first;
     expect(tester.getTopLeft(r2).dy - tester.getBottomLeft(row).dy, 12);
-    await tester.tap(find.text('助理'));
+    await tester.tap(find.text('聊天'));
     await tester.pumpAndSettle();
-    expect(nav.now, PhoneView.assistant);
+    expect(nav.now, PhoneView.chat);
   });
 
   testWidgets('no send button on the page', (tester) async {

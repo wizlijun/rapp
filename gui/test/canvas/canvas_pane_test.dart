@@ -45,6 +45,23 @@ void main() {
       expect(place.r, isA<CanvasRect>());
     });
 
+    test('hold_parses_with_node', () {
+      final hold = CanvasDo.parse('rapp-do:hold?node=${Uri.encodeComponent('rt/k/seat:250068177')}&x=10&y=-4&width=180&height=150');
+      expect(hold, isA<CanvasDoHold>());
+      hold as CanvasDoHold;
+      expect(hold.node, 'rt/k/seat:250068177');
+      expect([hold.r.x, hold.r.y, hold.r.width, hold.r.height], [10, -4, 180, 150]);
+      for (final url in [
+        'rapp-do:hold?node=a',
+        'rapp-do:hold?node=&x=1&y=2&width=3&height=4',
+        'rapp-do:hold?node=a&x=1.5&y=2&width=3&height=4',
+        'rapp-do:holdx?node=a&x=1&y=2&width=3&height=4',
+        'RAPP-DO:hold?node=a&x=1&y=2&width=3&height=4',
+      ]) {
+        expect(CanvasDo.parse(url), isNull, reason: url);
+      }
+    });
+
     test('bad urls are nothing', () {
       for (final url in [
         'rapp-do:run?node=a',
@@ -232,6 +249,8 @@ void main() {
 
     await fromNative({'id': a.id, 'what': 'ready'});
     await fromNative({'id': b.id, 'what': 'do', 'url': 'rapp-do:open?node=a'});
+    await fromNative({'id': a.id, 'what': 'up', 'x': 12, 'y': 30.5});
+    await fromNative({'id': a.id, 'what': 'up', 'cancel': true});
     await fromNative({'id': a.id, 'what': 'failed'});
     await fromNative({'id': b.id, 'what': 'detached'});
     await fromNative({'id': b.id, 'what': 'attached'});
@@ -240,7 +259,13 @@ void main() {
     await fromNative({'id': a.id, 'what': 'something new'});
     await pumpEventQueue();
 
-    expect(heardA, [isA<CanvasReady>(), isA<CanvasFailed>(), isA<CanvasWindowClosed>()]);
+    expect(heardA, [
+      isA<CanvasReady>(),
+      const CanvasHoldEnded(x: 12, y: 30.5),
+      const CanvasHoldEnded(cancelled: true),
+      isA<CanvasFailed>(),
+      isA<CanvasWindowClosed>(),
+    ]);
     expect(heardB, [const CanvasDoUrl('rapp-do:open?node=a'), const CanvasDetached(true), const CanvasDetached(false)]);
     await a.close();
     await b.close();

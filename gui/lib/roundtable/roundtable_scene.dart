@@ -1,0 +1,301 @@
+// What the round table's canvas is drawn from (round-table spec §5, §13; S4 contract §1, §3, §6): the source file kept in
+// the app, the records the app feeds the derivation (the hub's canvas_derive), and the rapp.seat the app puts on the seat,
+// owner and summary nodes after it. Pure functions; the controller asks and the page draws.
+import 'dart:convert';
+
+import 'package:flutter/widgets.dart' show StringCharacters;
+
+import '../chat/chat_model.dart';
+import '../chat/metric_bar.dart';
+import '../l10n/chat/chat_l10n.dart';
+
+/// The records' scope: the round table belongs to no project.
+const rtScope = '~roundtable';
+
+/// The round table's source among this computer's `~roundtable` files (rust/service/src/canvas.rs).
+const rtLocalFile = 'canvas/roundtable.canvas';
+
+/// The source's path in the package the derivation takes.
+const rtSourcePath = 'roundtable.canvas';
+
+/// The default source (contract §6), as docs/superpowers/specs/2026-12-13-rapp-project-canvas-schema/examples/roundtable.canvas
+/// has it (test/roundtable/roundtable_scene_test.dart compares the two).
+const rtSourceText = '''{
+  "rapp": { "v": 1, "kind": "source" },
+  "nodes": [
+    { "id": "rt", "type": "group", "x": 0, "y": 0, "width": 1480, "height": 1140, "label": "圆桌",
+      "rapp": { "v": 1, "role": "frame", "template": "roundtable",
+                "source": { "gather": { "layers": ["personal"], "kind": ["seat", "summary"] } } } }
+  ],
+  "edges": []
+}
+''';
+
+/// The package canvas_derive takes: the source, no templates of its own (roundtable is built in), no diagrams.
+Map<String, Object?> rtBundle([String text = rtSourceText]) => {
+      'source': {'path': rtSourcePath, 'text': text},
+      'templates': <String, Object?>{},
+      'files': <String, Object?>{},
+    };
+
+/// How long a line one Host sent another keeps the faint line between their seats (spec §5.7, §17: 10 minutes).
+const rtLineFor = Duration(minutes: 10);
+
+String rtSeatKey(String device) => 'seat:$device';
+const rtMeKey = 'me';
+const rtSummaryKey = 'summary';
+
+/// The seat's device of key [key] (`seat:<device>`); null for any other key.
+String? rtSeatDevice(String? key) => key != null && key.startsWith('seat:') && key.length > 5 ? key.substring(5) : null;
+
+/// The device [h]'s latest line came from, when it is another seated Host's and within [rtLineFor] of [now] (Unix
+/// seconds): the faint line runs from that seat to [h]'s. A line from a terminal on [h]'s own device (a crew) is none.
+String? rtLineFrom(ChatHost h, Set<String> seated, int now) {
+  final f = h.fromHost;
+  if (f == null) return null;
+  final dev = f['device'], at = f['at'];
+  if (dev is! String || dev.isEmpty || dev == h.device || !seated.contains(dev)) return null;
+  if (at is! num || now - at.toInt() > rtLineFor.inSeconds || now - at.toInt() < -60) return null;
+  return dev;
+}
+
+/// The Hosts with a seat, nearest first.
+List<ChatHost> rtSeated(ChatBoard b) {
+  final out = [for (final h in b.hosts) if (h.seat != null) h];
+  out.sort((a, c) => a.seat!.compareTo(c.seat!));
+  return out;
+}
+
+/// What the owner's seat says (spec §5.2): how the Host in the seat of honour calls the owner; it has none, the nearest
+/// Host on the other side; none either, [you]. [callOf] is each device's Host's profile.call.
+String rtCall(ChatBoard b, String? Function(String device) callOf, String you) {
+  final seated = rtSeated(b);
+  final honor = seated.where((h) => h.device == b.honor).firstOrNull ?? seated.firstOrNull;
+  String? of(ChatHost? h) {
+    final c = h == null ? null : callOf(h.device);
+    return c != null && c.trim().isNotEmpty ? c.trim() : null;
+  }
+
+  final own = of(honor);
+  if (own != null || honor == null) return own ?? you;
+  // Seats alternate: 0 left, 1 right, 2 left… The other side is the other parity.
+  final side = honor.seat! % 2;
+  final other = seated.where((h) => h.seat! % 2 != side).firstOrNull;
+  return of(other) ?? you;
+}
+
+/// The summary's words (spec §5.5): 「N 件等你 · M 位有话说」, or 「都没事」 (and it cannot be tapped). No 「›」: what draws a
+/// button that can be tapped adds it.
+({String text, bool enabled}) rtSummary(ChatL10n w, ChatBoard b) {
+  final n = b.hosts.where((h) => h.status == ChatStatus.needsYou).length;
+  final m = b.hosts.where((h) => h.status == ChatStatus.news).length;
+  if (n == 0 && m == 0) return (text: w.rtAllQuiet, enabled: false);
+  if (n == 0) return (text: w.rtSummaryNews(m), enabled: true);
+  if (m == 0) return (text: w.rtSummaryNeeds(n), enabled: true);
+  return (text: w.rtSummaryJoin(w.rtSummaryNeeds(n), w.rtSummaryNews(m)), enabled: true);
+}
+
+/// The records fed to the derivation (contract §1), all of the owner's [me] device at [now]: one seat per seated Host,
+/// the owner's seat titled [call], the summary titled [summary], and a link for each faint line.
+List<Map<String, Object?>> rtRecords({
+  required ChatBoard board,
+  required String me,
+  required String call,
+  required String summary,
+  required int now,
+}) {
+  var seq = 0;
+  Map<String, Object?> rec(Map<String, Object?> r) => {
+        ...r,
+        'seq': ++seq,
+        'at': now,
+        'scope': rtScope,
+        'layer': 'personal',
+        'by': {'device': me, 'who': 'program'},
+      };
+  final seated = rtSeated(board);
+  final ids = {for (final h in seated) h.device};
+  return [
+    for (final h in seated)
+      rec({
+        'id': rtSeatKey(h.device),
+        'kind': 'seat',
+        'key': rtSeatKey(h.device),
+        'title': h.name,
+        'text': h.last?.text ?? '',
+        'fields': {'seat': h.seat},
+      }),
+    rec({'id': rtMeKey, 'kind': 'seat', 'key': rtMeKey, 'title': call, 'fields': {'seat': -1}}),
+    rec({'id': rtSummaryKey, 'kind': 'summary', 'key': rtSummaryKey, 'title': summary}),
+    for (final h in seated)
+      if (rtLineFrom(h, ids, now) case final from?)
+        rec({
+          'type': 'link',
+          'id': 'line:$from:${h.device}',
+          'link': {'from': rtSeatKey(from), 'to': rtSeatKey(h.device), 'rel': 'says'},
+        }),
+  ];
+}
+
+/// The records as compared from one round to the next: their time left out, so the same seats derive once.
+String rtRecordsSig(List<Map<String, Object?>> records) =>
+    jsonEncode([for (final r in records) Map<String, Object?>.of(r)..remove('at')]);
+
+/// The first character of [name] (an avatar's letter), upper case for a Latin one.
+String rtInitial(String name) {
+  final t = name.trim();
+  if (t.isEmpty) return '?';
+  return t.characters.first.toUpperCase();
+}
+
+String rtStatusJson(ChatStatus s) => switch (s) {
+      ChatStatus.needsYou => 'needs_you',
+      ChatStatus.news => 'news',
+      ChatStatus.working => 'working',
+      ChatStatus.idle => 'idle',
+      ChatStatus.offline => 'offline',
+    };
+
+/// The two bars over [who]'s avatar, as rapp.seat has them (contract §3): value null while none is linked.
+List<Map<String, Object?>> rtBars(ChatL10n w, MetricBoard m, String who, DateTime now) => [
+      for (final s in m.slots(who))
+        {
+          'abbr': s.abbr,
+          'value': s.metric?.value.round(),
+          'level': (s.metric?.level ?? MetricLevel.ok).name,
+          if (s.metric?.stale ?? false) 'stale': true,
+          if (s.metric == null)
+            'words': w.metricNotLinked
+          else if (s.metric!.stale)
+            'words': metricAge(w, s.metric!.at, now),
+        },
+    ];
+
+/// The rapp.seat of the Host [h] (contract §3). [dim]: another seat is held.
+Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime now, {bool dim = false}) {
+  final offline = h.status == ChatStatus.offline;
+  final seen = h.staleAt ?? h.last?.at;
+  final line = h.last?.text;
+  return {
+    'kind': 'host',
+    'status': rtStatusJson(h.status),
+    'initial': rtInitial(h.name),
+    'name': h.name,
+    // The device by the name it is shown with everywhere.
+    'device': h.deviceName,
+    if (line != null && line.isNotEmpty) 'line': line,
+    if (h.status == ChatStatus.news) 'strong': true,
+    if (offline) 'note': seen == null ? w.chatStatusOffline : w.rtOfflineSince(metricAge(w, seen, now)),
+    'marks': [if (h.honor) w.rtHonor, if (h.lead) w.rtLead],
+    'bars': rtBars(w, m, h.device, now),
+    if (dim) 'dim': true,
+  };
+}
+
+/// [scene] with rapp.seat on the seat, owner and summary nodes (found by their rapp.key): what the page draws them with.
+/// [holding]: the device whose avatar is held; every other seat, and the owner's, is dimmed. [scene] is not changed.
+Map<String, Object?> rtWithSeats(
+  Map<String, Object?> scene, {
+  required ChatL10n w,
+  required ChatBoard board,
+  required MetricBoard metrics,
+  required String call,
+  required DateTime now,
+  String? holding,
+}) {
+  final nodes = scene['nodes'];
+  if (nodes is! List) return Map<String, Object?>.of(scene);
+  final hosts = {for (final h in board.hosts) h.device: h};
+  final sum = rtSummary(w, board);
+  final rings = rtRings(scene);
+  final out = <Object?>[];
+  for (final n in nodes) {
+    final rapp = n is Map ? n['rapp'] : null;
+    final key = rapp is Map ? rapp['key'] : null;
+    final dev = rtSeatDevice(key is String ? key : null);
+    Map<String, Object?>? seat;
+    if (key == rtMeKey) {
+      seat = {
+        'kind': 'me',
+        'initial': rtInitial(call),
+        'name': call,
+        'bars': rtBars(w, metrics, 'me', now),
+        if (holding != null) 'dim': true,
+      };
+    } else if (key == rtSummaryKey) {
+      seat = {'kind': 'summary', 'initial': '', 'name': '', 'text': sum.text, 'enabled': sum.enabled, 'rings': rings};
+    } else if (dev != null && hosts[dev] != null) {
+      seat = rtHostSeat(w, hosts[dev]!, metrics, now, dim: holding != null && holding != dev);
+    }
+    if (seat == null || n is! Map || rapp is! Map) {
+      out.add(n);
+      continue;
+    }
+    out.add({
+      ...Map<String, Object?>.from(n),
+      'rapp': {...Map<String, Object?>.from(rapp), 'seat': seat},
+    });
+  }
+  return {...scene, 'nodes': out};
+}
+
+/// How many rings the table is laid out in: the round-table container's `rapp.data.rings` (1 or 2); 1 when it says none.
+int rtRings(Map<String, Object?>? scene) {
+  final nodes = scene?['nodes'];
+  if (nodes is! List) return 1;
+  for (final n in nodes) {
+    if (n is! Map || n['type'] != 'group') continue;
+    final rapp = n['rapp'];
+    if (rapp is! Map || rapp['template'] != 'roundtable') continue;
+    final data = rapp['data'];
+    final r = data is Map ? data['rings'] : null;
+    return r is num && r.toInt() == 2 ? 2 : 1;
+  }
+  return 1;
+}
+
+/// What a tap on [id] is about: the rapp.key of that node of [scene], else what the id says after the container's
+/// `rt/k/` (a node) or `rt/l/` (a line), else the id itself.
+String rtKeyOf(Map<String, Object?>? scene, String id) {
+  final nodes = scene?['nodes'];
+  if (nodes is List) {
+    for (final n in nodes) {
+      if (n is Map && n['id'] == id) {
+        final rapp = n['rapp'];
+        final key = rapp is Map ? rapp['key'] : null;
+        if (key is String && key.isNotEmpty) return key;
+      }
+    }
+  }
+  for (final p in const ['/k/', '/l/']) {
+    final at = id.indexOf(p);
+    if (at > 0) return id.substring(at + 3);
+  }
+  return id;
+}
+
+/// Whether the node with rapp.key [key] sits right of the table's middle: its chat comes in from the left then (spec
+/// §5.6). The template says so (`rapp.data.ring.side`); without it, the node's middle against the container's. Null when
+/// it is not in [scene].
+bool? rtOnRight(Map<String, Object?>? scene, String key) {
+  final nodes = scene?['nodes'];
+  if (nodes is! List) return null;
+  num? mid;
+  num? centre;
+  for (final n in nodes) {
+    if (n is! Map) continue;
+    final rapp = n['rapp'];
+    if (rapp is Map && rapp['key'] == key) {
+      final data = rapp['data'];
+      final ring = data is Map ? data['ring'] : null;
+      final side = ring is Map ? ring['side'] : null;
+      if (side == 'right' || side == 'left') return side == 'right';
+    }
+    final x = n['x'], wd = n['width'];
+    if (x is! num || wd is! num) continue;
+    if (n['type'] == 'group' && rapp is Map && rapp['template'] == 'roundtable') mid ??= x + wd / 2;
+    if (rapp is Map && rapp['key'] == key) centre = x + wd / 2;
+  }
+  if (centre == null) return null;
+  return centre > (mid ?? 740);
+}
