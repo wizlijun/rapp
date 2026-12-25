@@ -464,3 +464,69 @@ async fn the_audit_command_reads_all_one_user_or_the_relays_own() {
     assert_eq!(admin(&r, json!({"cmd": "audit", "tenant": "x"})).await["error"], "bad tenant");
     assert_eq!(admin(&r, json!({"cmd": "audit", "since": "7x"})).await["error"], "bad since");
 }
+
+/// The next `Centers` push as `(seq, ids)`, skipping other pushes.
+async fn next_centers(d: &mut FakeDevice) -> (u64, Vec<String>) {
+    loop {
+        if let Push::Centers { seq, centers } = d.next_push().await {
+            return (seq, centers.into_iter().map(|c| c.id).collect());
+        }
+    }
+}
+
+/// No `Centers` push without `id` arrives within `within`. The newest list seen, if any.
+async fn no_list_without(d: &mut FakeDevice, id: &str, within: Duration) -> Option<Vec<String>> {
+    let until = Instant::now() + within;
+    let mut newest = None;
+    while let Ok(Some((p, _))) = tokio::time::timeout_at(until.into(), d.pushes.recv()).await {
+        if let Push::Centers { centers, .. } = p {
+            let ids: Vec<String> = centers.into_iter().map(|c| c.id).collect();
+            assert!(ids.iter().any(|i| i == id), "a list without {id}: {ids:?}");
+            newest = Some(ids);
+        }
+    }
+    newest
+}
+
+/// A device that serves the center service opens a new connection while the old one is still up (reliability
+/// step 1 spec §11.1 item 6): registering on it does not push a list that lacks it only because it has not said
+/// `center` there yet; once it has, the list still holds it.
+#[tokio::test]
+async fn a_reconnect_does_not_push_a_list_without_the_center() {
+    let r = start_relay(|_| {}).await;
+    const A: &str = "111111111";
+    let a = FakeDevice::enrolled(&r).await;
+    assert_eq!(a.register(A, &[]).await["ok"], true);
+    assert_eq!(a.req(&Req::Center { port: Some(8102) }).await["ok"], true);
+    let mut b = FakeDevice::enrolled(&r).await;
+    assert_eq!(b.register("222222222", &[]).await["ok"], true);
+    assert_eq!(b.req(&Req::Center { port: None }).await["ok"], true);
+    assert_eq!(next_centers(&mut b).await.1, [A]);
+    let mut a2 = FakeDevice::enrolled_as(&r, same_identity(&a.id)).await;
+    assert_eq!(a2.register(A, &[]).await["ok"], true);
+    no_list_without(&mut b, A, Duration::from_secs(2)).await;
+    assert_eq!(a2.req(&Req::Center { port: Some(8102) }).await["ok"], true);
+    assert_eq!(next_centers(&mut a2).await.1, [A], "the new connection hears of itself");
+    // The old connection going away takes nothing with it: the new one holds the ID and the port.
+    a.close().await;
+    no_list_without(&mut b, A, Duration::from_secs(1)).await;
+    assert_eq!(b.register("222222222", &[]).await["ok"], true);
+    assert_eq!(b.req(&Req::Center { port: None }).await["ok"], true);
+    assert_eq!(next_centers(&mut b).await.1, [A], "B, asking again, still sees A");
+}
+
+/// Saying `center` again on the same connection gets the list again, newer, even when nothing changed: a device
+/// that lost a push makes up for it so.
+#[tokio::test]
+async fn asking_again_gets_the_list_again() {
+    let r = start_relay(|_| {}).await;
+    let mut a = FakeDevice::enrolled(&r).await;
+    assert_eq!(a.register("111111111", &[]).await["ok"], true);
+    assert_eq!(a.req(&Req::Center { port: Some(8102) }).await["ok"], true);
+    let (s1, list) = next_centers(&mut a).await;
+    assert_eq!(list, ["111111111"]);
+    assert_eq!(a.req(&Req::Center { port: Some(8102) }).await["ok"], true);
+    let (s2, list) = next_centers(&mut a).await;
+    assert!(s2 > s1, "{s2} > {s1}");
+    assert_eq!(list, ["111111111"]);
+}

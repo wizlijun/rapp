@@ -578,8 +578,9 @@ impl Shared {
             Req::Connect { id } => self.connect(peer, &id).await,
             Req::Center { port: Some(0) } => err(BAD_REQUEST),
             Req::Center { port } => {
-                let first = self.online().centers.insert(peer.key(), port).is_none();
-                self.push_centers(&peer.tenant(), first.then(|| peer.clone()));
+                // Every time, not only the first: a device that lost a push asks again (reliability step 1 spec §4.3).
+                self.online().centers.insert(peer.key(), port);
+                self.push_centers(&peer.tenant(), Some(peer.clone()));
                 ok(json!({}))
             }
             // Enrolled `relay`s take over their stream in `stream`.
@@ -662,7 +663,7 @@ impl Shared {
 
     /// Sends the center list of `tenant` to every connection of it that asked for it (`center`), when it differs from
     /// the one sent last; to `new` alone (one that has just asked) when it does not. Like `push_revoked`, never waits
-    /// on a device.
+    /// on a device; a failed push is tried again ([`push_retrying`]).
     fn push_centers(&self, tenant: &str, new: Option<Arc<Peer>>) {
         let (push, peers) = {
             let mut on = self.online();
@@ -680,13 +681,7 @@ impl Shared {
             (Arc::new(Push::Centers { seq: on.centers_seq, centers: list }), peers)
         };
         for peer in peers {
-            let (push, log) = (push.clone(), self.log.clone());
-            tokio::spawn(async move {
-                if let Err(e) = push_uni(&peer.conn, &push).await {
-                    let error = format!("{e:#}");
-                    log.event(Lvl::Debug, "push_failed", json!({"fp": peer.fp.short(), "error": error}));
-                }
-            });
+            tokio::spawn(push_retrying(peer, push.clone(), self.log.clone()));
         }
     }
 
@@ -833,7 +828,11 @@ impl Shared {
             "id taken" => err(result),
             _ => {
                 // The device may serve the center service (it said so before registering), or have just moved IDs.
-                self.push_centers(&peer.tenant(), None);
+                // Not before it has said `center` on this connection: the list would lack it only because it has not
+                // said so yet, and it pushes when it does (reliability step 1 spec §4.3).
+                if self.online().centers.contains_key(&peer.key()) {
+                    self.push_centers(&peer.tenant(), None);
+                }
                 ok(json!({"id": id}))
             }
         }
@@ -855,6 +854,13 @@ impl Shared {
         } else {
             on.by_id.insert(id.to_string(), Registered { peer: peer.clone(), lan })
         };
+        // A new connection of a device that serves the center service takes over what its old one said until it says
+        // `center` itself, so the list does not lose the device meanwhile (reliability step 1 spec §4.3).
+        if let Some(o) = old.as_ref().filter(|o| o.peer.key() != peer.key() && o.peer.fp == peer.fp) {
+            if let Some(port) = on.centers.get(&o.peer.key()).copied() {
+                on.centers.entry(peer.key()).or_insert(port);
+            }
+        }
         drop(on);
         let replaced = old.is_some_and(|o| {
             let other = o.peer.key() != peer.key();
@@ -1226,6 +1232,39 @@ async fn introduce(target: &Peer, from: &Peer, max_line: usize) -> bool {
     matches!(tokio::time::timeout(INCOMING_WAIT, ask).await, Ok(Ok(v)) if v["ok"] == true)
 }
 
+/// The waits before trying a failed `centers` push again (reliability step 1 spec §4.3).
+const PUSH_RETRY: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(10)];
+
+/// How long to wait after the `try_no`th try (from 1) of a push failed; None: no more tries.
+fn retry_after(try_no: usize) -> Option<Duration> {
+    try_no.checked_sub(1).and_then(|i| PUSH_RETRY.get(i).copied())
+}
+
+/// Pushes `push` to `peer`, trying again after [`PUSH_RETRY`] while the connection is open. The same `push` each
+/// time: a device takes only a larger `seq`, so an old list arriving late is dropped by it. All tries failing is
+/// logged `Warn`; a connection that closed meanwhile only `Debug`, as before.
+async fn push_retrying(peer: Arc<Peer>, push: Arc<Push>, log: Log) {
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let Err(e) = push_uni(&peer.conn, &push).await else { return };
+        let fields = json!({"fp": peer.fp.short(), "error": format!("{e:#}"), "tries": tries});
+        if peer.conn.is_closed() {
+            log.event(Lvl::Debug, "push_failed", fields);
+            return;
+        }
+        let Some(wait) = retry_after(tries) else {
+            log.event(Lvl::Warn, "push_failed", fields);
+            return;
+        };
+        tokio::time::sleep(wait).await;
+        if peer.conn.is_closed() {
+            log.event(Lvl::Debug, "push_failed", fields);
+            return;
+        }
+    }
+}
+
 /// One push on a fresh unidirectional stream, finished; returned so the caller can wait for it
 /// to be acknowledged.
 async fn push_uni(conn: &Link, push: &Push) -> Result<SendStream> {
@@ -1465,6 +1504,16 @@ async fn stats_loop(s: Arc<Shared>) {
 mod tests {
     use super::*;
     use rapp_wire::Key;
+
+    #[test]
+    fn a_failed_push_is_tried_again_after_one_three_and_ten_seconds() {
+        let s = Duration::from_secs;
+        assert_eq!(retry_after(1), Some(s(1)));
+        assert_eq!(retry_after(2), Some(s(3)));
+        assert_eq!(retry_after(3), Some(s(10)));
+        assert_eq!(retry_after(4), None);
+        assert_eq!(retry_after(0), None);
+    }
 
     #[test]
     fn join_hash_of_decodes_only_a_whole_join() {
