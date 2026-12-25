@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.272",
+    "name": "rApp 0.15.272",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-25T18:59:40Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.272",
+    "body": "Reliability step 1: resilient center service discovery, autonomous updates, and stuck-Host alerts\n- Center service discovery now resists transient empty relay lists: an unlisted center is only removed after 3 consecutive failed checks (30s apart), and switching to a lower-ID center requires 5 minutes of continuous availability\n- Updates on Host devices are now downloaded and installed directly by the local rApp service without waking the Host, with multiple download sources, resumable downloads, system proxy support, and rapphub.com manifest fallback; failures (3x or 24h) or signature changes prompt a \"Needs you\" card\n- Added stuck-Host detection: if a Host stays busy on one turn for too long, rApp alerts you once (and clears the alert when the turn finishes), and rejected `host send` requests report how long the current turn has run and what triggered it\n- Compatible with 0.15.35 and later\n\n可靠性第 1 步：中心服务保活防抖、本机自动升级与 Host 卡住提醒\n- 中心服务名单不再被中继一次空名单清空：连续 3 次、间隔 30 秒探活不通才移除；切往编号更小的中心服务需连续稳定满 5 分钟\n- 升级改由本机服务自行完成，不再叫醒 Host：支持多下载源、断点续传、读取系统代理及优先查询官网更新清单；连续失败 3 次或 24 小时未装上、或遇到签名变化时会直接发出「需要你」提醒（签名变化确认前不安装）\n- 新增 Host 卡住提醒：单轮工作过久会提醒东家一次并在结束后收回，`host send` 被拒时附带本轮已耗时与起因\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Reliability step 1: resilient center service discovery, autonomous updates, and stuck-Host alerts\n- Center service discovery now resists transient empty relay lists: an unlisted center is only removed after 3 consecutive failed checks (30s apart), and switching to a lower-ID center requires 5 minutes of continuous availability\n- Updates on Host devices are now downloaded and installed directly by the local rApp service without waking the Host, with multiple download sources, resumable downloads, system proxy support, and rapphub.com manifest fallback; failures (3x or 24h) or signature changes prompt a \"Needs you\" card\n- Added stuck-Host detection: if a Host stays busy on one turn for too long, rApp alerts you once (and clears the alert when the turn finishes), and rejected `host send` requests report how long the current turn has run and what triggered it\n- Compatible with 0.15.35 and later",
+      "zh": "可靠性第 1 步：中心服务保活防抖、本机自动升级与 Host 卡住提醒\n- 中心服务名单不再被中继一次空名单清空：连续 3 次、间隔 30 秒探活不通才移除；切往编号更小的中心服务需连续稳定满 5 分钟\n- 升级改由本机服务自行完成，不再叫醒 Host：支持多下载源、断点续传、读取系统代理及优先查询官网更新清单；连续失败 3 次或 24 小时未装上、或遇到签名变化时会直接发出「需要你」提醒（签名变化确认前不安装）\n- 新增 Host 卡住提醒：单轮工作过久会提醒东家一次并在结束后收回，`host send` 被拒时附带本轮已耗时与起因\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2482,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.272/latest.json"
+      },
+      {
+        "name": "rapp-0.15.272-android-arm64.apk",
+        "size": 89858397,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.272/rapp-0.15.272-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.272-macos-arm64.pkg",
+        "size": 56025528,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.272/rapp-0.15.272-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.272-macos-arm64.zip",
+        "size": 56070065,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.272/rapp-0.15.272-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.272-macos-x86_64.pkg",
+        "size": 51791187,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.272/rapp-0.15.272-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.272-macos-x86_64.zip",
+        "size": 51851926,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.272/rapp-0.15.272-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.271",
     "name": "rApp 0.15.271",
     "draft": false,
