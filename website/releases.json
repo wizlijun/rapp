@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.265",
+    "name": "rApp 0.15.265",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-25T02:42:03Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.265",
+    "body": "Move desktop Roundtable entry into \"Needs you\" menu and standardize Roundtable theme\n- On desktop, moved the Roundtable entry to the first row (\"Roundtable\") of the top-right \"Needs you\" dropdown and removed the sidebar Roundtable tab\n- The \"Needs you\" button now stays visible in Project view even when there are no pending items, so Roundtable is always one click away\n- The Roundtable page now always uses the default Terminal theme regardless of your app theme or canvas look setting\n- Compatible with 0.15.35 and later\n\n电脑端圆桌入口移入「需要你」下拉菜单，圆桌页固定默认主题\n- 电脑端将圆桌入口移至右上角「需要你」下拉第一行「圆桌」，移除了侧栏中的圆桌标签\n- 项目视图下即使当前没有待处理事项，「需要你」按钮也会常驻显示，方便随时进入圆桌\n- 圆桌页固定使用默认主题（Terminal），不再随应用主题或画布外观设置切换\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Move desktop Roundtable entry into \"Needs you\" menu and standardize Roundtable theme\n- On desktop, moved the Roundtable entry to the first row (\"Roundtable\") of the top-right \"Needs you\" dropdown and removed the sidebar Roundtable tab\n- The \"Needs you\" button now stays visible in Project view even when there are no pending items, so Roundtable is always one click away\n- The Roundtable page now always uses the default Terminal theme regardless of your app theme or canvas look setting\n- Compatible with 0.15.35 and later",
+      "zh": "电脑端圆桌入口移入「需要你」下拉菜单，圆桌页固定默认主题\n- 电脑端将圆桌入口移至右上角「需要你」下拉第一行「圆桌」，移除了侧栏中的圆桌标签\n- 项目视图下即使当前没有待处理事项，「需要你」按钮也会常驻显示，方便随时进入圆桌\n- 圆桌页固定使用默认主题（Terminal），不再随应用主题或画布外观设置切换\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1839,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.265/latest.json"
+      },
+      {
+        "name": "rapp-0.15.265-android-arm64.apk",
+        "size": 89643629,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.265/rapp-0.15.265-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.265-macos-arm64.pkg",
+        "size": 55570481,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.265/rapp-0.15.265-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.265-macos-arm64.zip",
+        "size": 55619547,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.265/rapp-0.15.265-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.265-macos-x86_64.pkg",
+        "size": 51338592,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.265/rapp-0.15.265-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.265-macos-x86_64.zip",
+        "size": 51396288,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.265/rapp-0.15.265-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.264",
     "name": "rApp 0.15.264",
     "draft": false,
