@@ -851,6 +851,12 @@ impl Service {
 
     /// What 「实时文档」 is looking at (tests).
     #[doc(hidden)]
+    /// How long a smaller center service must be known before this device switches to it (`sink::SWITCH_AFTER` in the
+    /// real service); only the testkit sets less.
+    pub fn set_sink_switch_after(&self, after: Duration) {
+        self.state.sinks.set_switch_after(after);
+    }
+
     pub fn docs(&self) -> &docs::Docs {
         &self.state.docs
     }

@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
@@ -25,6 +25,10 @@ use tokio::task::{JoinHandle, JoinSet};
 /// While a sink is known (or an `on: false` is still to be told), the known devices are looked
 /// at this often: new ones, and ones not reached last time, are told then.
 pub const TELL_EVERY: Duration = Duration::from_secs(300);
+/// A sink with a smaller ID than the one in use is switched to once it has been known this long without a break
+/// (and, if only the relay told of it, been on two of its lists in a row): every device then ends on the same one,
+/// while one that comes and goes moves nobody (reliability spec §4.1, 森·太一 12-25).
+pub const SWITCH_AFTER: Duration = Duration::from_secs(300);
 /// A sink the relay no longer lists, and that nothing else vouches for, is tried this often (reliability spec §4.1).
 pub const PROBE_EVERY: Duration = Duration::from_secs(30);
 /// That many tries in a row without an answer drop it.
@@ -40,7 +44,7 @@ pub enum Dest {
 }
 
 /// Which sink, whatever its port: this device's own one, or another device's.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
     Local,
     Remote(String),
@@ -87,6 +91,9 @@ struct Inner {
     /// The sink in use (`dest`): kept while it is there, so that a list that comes and goes does not move every
     /// device from one to another (reliability spec §4.1).
     current: Option<Key>,
+    /// Since when each sink has been known without a break, and for one the relay lists, how many of its lists in a
+    /// row had it: a smaller one is switched to only after `SWITCH_AFTER` of that (`switch_check`).
+    known: HashMap<Key, (Instant, u8)>,
 }
 
 type Heard = (String, String, u16, bool);
@@ -103,6 +110,19 @@ pub struct Sinks {
     changed: watch::Sender<u64>,
     /// Where a switch to another sink is logged (`set_log`); none in tests and before it is set.
     log: std::sync::OnceLock<Log>,
+    /// `SWITCH_AFTER`, unless a test set a shorter one (`set_switch_after`).
+    switch_after: Mutex<Duration>,
+}
+
+/// What `Sinks::switch_check` found.
+#[derive(Debug, PartialEq)]
+pub enum Switch {
+    /// Nothing to switch to, or a smaller one that waits for another of the relay's lists (a change).
+    No,
+    /// From the one in use to the smaller one, now.
+    Now(Key, Key),
+    /// A smaller one, due in that long.
+    In(Duration),
 }
 
 impl Sinks {
@@ -133,8 +153,14 @@ impl Sinks {
         let other = saved.iter().filter(|s| s.other).map(|s| s.id.clone()).collect();
         let remote = saved.into_iter().map(|s| (s.id, s.port)).collect();
         let inner = Inner { remote, relayed, other, ..Default::default() };
-        let sinks = Sinks { path: (!readonly).then_some(path), inner: Mutex::new(inner), changed: watch::channel(0).0, log: Default::default() };
+        let sinks = Sinks { path: (!readonly).then_some(path), inner: Mutex::new(inner), changed: watch::channel(0).0, log: Default::default(), switch_after: Mutex::new(SWITCH_AFTER) };
         (sinks, why)
+    }
+
+    /// How long a smaller sink must be known before it is switched to (`SWITCH_AFTER`); only the testkit sets less.
+    pub fn set_switch_after(&self, after: Duration) {
+        *self.switch_after.lock().unwrap() = after;
+        self.bump();
     }
 
     /// Where to log a switch from the sink in use to another (`state_sink_switch`).
@@ -147,6 +173,15 @@ impl Sinks {
         let mut inner = self.inner.lock().unwrap();
         if inner.local == port {
             return false;
+        }
+        match (inner.local, port) {
+            (None, Some(_)) => {
+                inner.known.insert(Key::Local, (Instant::now(), 0));
+            }
+            (Some(_), None) => {
+                inner.known.remove(&Key::Local);
+            }
+            _ => {}
         }
         inner.local = port;
         drop(inner);
@@ -181,12 +216,14 @@ impl Sinks {
                     inner.relayed.remove(id);
                     marked = true;
                 }
+                inner.known.entry(Key::Remote(id.to_string())).or_insert((Instant::now(), 0));
                 (inner.remote.insert(id.to_string(), p), marked)
             }
             None => {
                 inner.relayed.remove(id);
                 inner.other.remove(id);
                 inner.unlisted.remove(id);
+                inner.known.remove(&Key::Remote(id.to_string()));
                 (inner.remote.remove(id), false)
             }
         };
@@ -219,9 +256,13 @@ impl Sinks {
     pub(crate) fn relay_list(&self, list: &[(String, u16)], listed_hosts: &[String]) -> Vec<Say> {
         let mut inner = self.inner.lock().unwrap();
         let mut changed = Vec::new();
-        let (mut marked, mut unlisted) = (false, false);
+        let (mut marked, mut unlisted, mut twice) = (false, false, false);
         let gone: Vec<String> = inner.relayed.iter().filter(|id| !list.iter().any(|(l, _)| l == *id)).cloned().collect();
         for id in gone {
+            // Off this list: its lists in a row start over.
+            if let Some(k) = inner.known.get_mut(&Key::Remote(id.clone())) {
+                k.1 = 0;
+            }
             if !inner.remote.contains_key(&id) {
                 marked |= inner.relayed.remove(&id);
             } else if inner.other.contains(&id) || listed_hosts.contains(&id) {
@@ -232,7 +273,12 @@ impl Sinks {
                 unlisted = true;
             }
         }
+        let now = Instant::now();
         for (id, port) in list {
+            let k = inner.known.entry(Key::Remote(id.clone())).or_insert((now, 0));
+            k.1 = k.1.saturating_add(1);
+            // A second list in a row may make a smaller one due (`switch_check`): the probe loop waits for a change.
+            twice |= k.1 == 2;
             inner.unlisted.remove(id);
             marked |= inner.relayed.insert(id.clone());
             if inner.remote.insert(id.clone(), *port) != Some(*port) {
@@ -244,7 +290,7 @@ impl Sinks {
         }
         drop(inner);
         // A sink to try is a change too: the probe loop waits for one.
-        if unlisted || !changed.is_empty() {
+        if unlisted || twice || !changed.is_empty() {
             self.bump();
         }
         changed
@@ -272,6 +318,7 @@ impl Sinks {
         inner.unlisted.remove(id);
         inner.relayed.remove(id);
         inner.other.remove(id);
+        inner.known.remove(&Key::Remote(id.to_string()));
         let port = inner.remote.remove(id)?;
         self.save(&inner);
         drop(inner);
@@ -327,6 +374,30 @@ impl Sinks {
         let all = candidates_of(&inner, own_id);
         let first = all.first()?.1.key();
         (first != cur && all.iter().any(|(_, d)| d.key() == cur)).then_some((cur, first))
+    }
+
+    /// Whether to switch from the one in use to the smallest one at `now`: `Now` once the smallest has been known
+    /// `SWITCH_AFTER` without a break and, when only the relay told of it, been on two of its lists in a row; `In`
+    /// how long until then; `No` when there is none to switch to or it waits for a list.
+    pub fn switch_check(&self, own_id: Option<&str>, now: Instant) -> Switch {
+        let after = *self.switch_after.lock().unwrap();
+        let inner = self.inner.lock().unwrap();
+        let Some(cur) = inner.current.clone() else { return Switch::No };
+        let all = candidates_of(&inner, own_id);
+        let Some(first) = all.first().map(|(_, d)| d.key()) else { return Switch::No };
+        if first == cur || !all.iter().any(|(_, d)| d.key() == cur) {
+            return Switch::No;
+        }
+        let (since, lists) = inner.known.get(&first).copied().unwrap_or((now, 0));
+        let age = now.saturating_duration_since(since);
+        if age < after {
+            return Switch::In(after - age);
+        }
+        let relay_only = matches!(&first, Key::Remote(id) if inner.relayed.contains(id) && !inner.other.contains(id));
+        if relay_only && lists < 2 {
+            return Switch::No;
+        }
+        Switch::Now(cur, first)
     }
 
     /// Makes `to` the one in use (a change, so the outbox follows). False when it is not known, or already in use.
@@ -559,20 +630,43 @@ fn remote_in_use_not_smallest(state: &State) -> Option<(Key, Key, String, u16)> 
 
 /// The probe loop (reliability spec §4.1): while a sink waits to be tried, or another device's sink is in use where a
 /// smaller one is known, a round every `PROBE_EVERY`: the ones waiting are tried and dropped after `PROBE_MISSES`
-/// (logged), and the one in use is asked once and given up for the smallest when it does not answer (logged). With
-/// neither, it only waits for a change.
+/// (logged), and the one in use is asked once and given up for the smallest when it does not answer (`unreachable`).
+/// A smaller one known long enough (`Sinks::switch_check`) is switched to when it is due (`smaller`). With none of
+/// these, it only waits for a change.
 pub fn spawn_probe(state: Arc<State>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut changes = state.sinks.subscribe();
+        // When the next round of tries is due, while there is something to try.
+        let mut probe_at: Option<tokio::time::Instant> = None;
         loop {
             changes.borrow_and_update();
-            if state.sinks.unlisted().is_empty() && remote_in_use_not_smallest(&state).is_none() {
-                if changes.changed().await.is_err() {
-                    return;
+            let own = own_id(&state);
+            let smaller_in = match state.sinks.switch_check(own.as_deref(), Instant::now()) {
+                Switch::Now(from, to) => {
+                    if state.sinks.switch_to(to.clone()) {
+                        state.sinks.log_switch(&from, &to, own.as_deref(), "smaller");
+                        continue;
+                    }
+                    None
                 }
-                continue;
+                Switch::In(d) => Some(d),
+                Switch::No => None,
+            };
+            let probing = !state.sinks.unlisted().is_empty() || remote_in_use_not_smallest(&state).is_some();
+            if !probing {
+                probe_at = None;
             }
-            tokio::time::sleep(PROBE_EVERY).await;
+            let at = *probe_at.get_or_insert_with(|| tokio::time::Instant::now() + PROBE_EVERY);
+            tokio::select! {
+                changed = changes.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                () = tokio::time::sleep(smaller_in.unwrap_or_default()), if smaller_in.is_some() => continue,
+                () = tokio::time::sleep_until(at), if probing => probe_at = None,
+            }
             let asking = state.clone();
             let ask = move |id: String, port: u16| {
                 let state = asking.clone();
@@ -983,6 +1077,7 @@ mod tests {
         assert!(sinks.learn("111111111", 8103));
         assert_eq!(sinks.dest(me), remote("222222222", 8102), "in use: kept");
         assert_eq!(sinks.would_switch(me), Some((Key::Remote("222222222".into()), Key::Remote("111111111".into()))));
+        assert!(matches!(sinks.switch_check(me, Instant::now()), Switch::In(_)), "not yet: it is new");
         // A new port of the one in use is still that one.
         assert!(sinks.learn("222222222", 9000));
         assert_eq!(sinks.dest(me), remote("222222222", 9000));
@@ -1001,6 +1096,75 @@ mod tests {
         assert!(sinks.learn("000000001", 4));
         assert_eq!(sinks.dest(Some("555555555")), Some(Dest::Local(3)));
         assert_eq!(sinks.would_switch(Some("555555555")), Some((Key::Local, Key::Remote("000000001".into()))));
+    }
+
+    #[test]
+    fn the_smaller_one_wins_after_five_minutes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        let me = Some("999999999");
+        let (old, new) = (Key::Remote("222222222".into()), Key::Remote("111111111".into()));
+        let mins = |m: u64, s: u64| Duration::from_secs(m * 60 + s);
+        assert!(sinks.learn("222222222", 8102));
+        assert!(sinks.dest(me).is_some());
+        assert_eq!(sinks.switch_check(me, Instant::now() + mins(10, 0)), Switch::No, "nothing smaller");
+        assert!(sinks.learn("111111111", 8103));
+        let t = Instant::now();
+        assert!(matches!(sinks.switch_check(me, t + mins(4, 59)), Switch::In(d) if d <= Duration::from_secs(1)));
+        assert_eq!(sinks.switch_check(me, t + mins(5, 0)), Switch::Now(old.clone(), new.clone()));
+        // Gone in between and back: the five minutes start over.
+        assert!(sinks.forget("111111111"));
+        assert!(sinks.learn("111111111", 8103));
+        let t = Instant::now();
+        assert!(matches!(sinks.switch_check(me, t + mins(4, 59)), Switch::In(_)));
+        assert_eq!(sinks.switch_check(me, t + mins(5, 0)), Switch::Now(old, new.clone()));
+        assert!(sinks.switch_to(new));
+        assert_eq!(sinks.dest(me), Some(Dest::Remote { id: "111111111".into(), port: 8103 }));
+        assert_eq!(sinks.switch_check(me, t + mins(10, 0)), Switch::No);
+        // This device's own one in use does not win for ever either.
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        sinks.set_local(Some(3));
+        assert_eq!(sinks.dest(Some("555555555")), Some(Dest::Local(3)));
+        assert!(sinks.learn("000000001", 4));
+        let t = Instant::now();
+        assert!(matches!(sinks.switch_check(Some("555555555"), t + mins(4, 59)), Switch::In(_)));
+        assert_eq!(sinks.switch_check(Some("555555555"), t + mins(5, 0)), Switch::Now(Key::Local, Key::Remote("000000001".into())));
+    }
+
+    #[test]
+    fn the_relays_smaller_one_needs_two_lists_in_a_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        let me = Some("999999999");
+        let later = || Instant::now() + SWITCH_AFTER;
+        assert!(sinks.learn("222222222", 8102));
+        assert!(sinks.dest(me).is_some());
+        // Told of once by the relay: five minutes are not enough.
+        sinks.relay_list(&[s("111111111", 8103)], &[]);
+        assert_eq!(sinks.switch_check(me, later()), Switch::No);
+        // On the next list too: switched to.
+        let mut rx = sinks.subscribe();
+        rx.borrow_and_update();
+        sinks.relay_list(&[s("111111111", 8103)], &[]);
+        assert!(rx.has_changed().unwrap(), "the probe loop hears of the second list");
+        let now = Switch::Now(Key::Remote("222222222".into()), Key::Remote("111111111".into()));
+        assert_eq!(sinks.switch_check(me, later()), now);
+        // Off a list in between: two more in a row are needed.
+        sinks.relay_list(&[], &[]);
+        sinks.relay_list(&[s("111111111", 8103)], &[]);
+        assert_eq!(sinks.switch_check(me, later()), Switch::No);
+        sinks.relay_list(&[s("111111111", 8103)], &[]);
+        assert_eq!(sinks.switch_check(me, later()), now);
+        // Heard of from the device itself as well: the five minutes are enough.
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        assert!(sinks.learn("222222222", 8102));
+        assert!(sinks.dest(me).is_some());
+        sinks.relay_list(&[s("111111111", 8103)], &[]);
+        // Its own notice (or share list): vouched for.
+        sinks.change("111111111", Some(8103), None, true);
+        assert!(matches!(sinks.switch_check(me, later()), Switch::Now(..)));
     }
 
     #[test]

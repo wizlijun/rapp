@@ -10,8 +10,13 @@ use std::path::Path;
 use std::time::Duration;
 
 /// A service on a fresh home, trusting `key`, after `prepare` ran on its home.
+/// A smaller center service is switched to after this here, not `SWITCH_AFTER` (`two_companions_pick_the_same_one`).
+const SWITCH_AFTER: Duration = Duration::from_secs(1);
+
 async fn start_on(first: u16, key: &rapp_wire::Key, prepare: impl FnOnce(&Path)) -> TestService {
-    start_sharing_opts(prepare, (first, 10), true, Some(key.to_string().parse().unwrap())).await.0
+    let s = start_sharing_opts(prepare, (first, 10), true, Some(key.to_string().parse().unwrap())).await.0;
+    s.svc.set_sink_switch_after(SWITCH_AFTER);
+    s
 }
 
 /// `a`'s `hosts.json` lists `others`, and `a` has logged in to each of them.
@@ -193,7 +198,7 @@ async fn state_on_runs_and_shares_it() {
     assert_eq!(s["local"], r["share"], "{s}");
     assert_eq!(health(p).await.unwrap()["name"], "rapp-state");
     let r = wait_state(&a, WAIT, |r| r["outbox"]["dest"] == json!({"local": p})).await;
-    assert_eq!(r["sinks"], json!([{"id": a.id, "port": p, "local": true, "chosen": true}]), "{r}");
+    assert_eq!(r["sinks"], json!([{"id": a.id, "port": p, "local": true, "chosen": true, "relay": false, "kept": false}]), "{r}");
     let l = wait_log(a.home.path(), "companion_start", |_| true).await;
     assert_eq!((l["name"].as_str(), l["port"].as_u64()), (Some("state"), Some(p as u64)), "{l}");
     assert!(l["pid"].as_u64().is_some(), "{l}");
@@ -301,7 +306,7 @@ async fn a_crashed_service_comes_back() {
     term_json(a.home.path(), "working", 0);
     wait_log(a.home.path(), "companion_exit", |v| v["name"] == "state").await;
     let r = ipc(&a, json!({"cmd":"state"})).await;
-    assert_eq!(r["sinks"], json!([{"id": a.id, "port": p, "local": true, "chosen": true}]), "the sink is kept: {r}");
+    assert_eq!(r["sinks"], json!([{"id": a.id, "port": p, "local": true, "chosen": true, "relay": false, "kept": false}]), "the sink is kept: {r}");
     let r = wait_state(&a, Duration::from_secs(10), |r| r["running"] == true).await;
     assert_eq!(r["share"], share, "the share stayed: {r}");
     let again = wait_log(a.home.path(), "companion_start", |v| v["pid"] != pid).await;
@@ -408,7 +413,7 @@ async fn state_on_tells_the_known_devices() {
     knows(&a, &[&b]).await;
     ipc(&a, json!({"cmd":"state","on":true})).await;
     let r = wait_state(&b, Duration::from_secs(10), |r| r["sinks"].as_array().is_some_and(|s| !s.is_empty())).await;
-    assert_eq!(r["sinks"], json!([{"id": a.id, "port": p, "local": false, "chosen": true}]), "{r}");
+    assert_eq!(r["sinks"], json!([{"id": a.id, "port": p, "local": false, "chosen": true, "relay": false, "kept": false}]), "{r}");
     assert_eq!((r["on"].clone(), r["running"].clone()), (json!(false), json!(false)), "{r}");
 }
 
@@ -837,7 +842,7 @@ async fn three_changes_while_stopped_arrive_later() {
     // (`Down`), never `Gone` (that would forget the sink and clear the cache).
     wait_log(b.home.path(), "outbox_down", |v| v["why"] == "refused").await;
     let r = ipc(&b, json!({"cmd":"state"})).await;
-    assert_eq!(r["sinks"], json!([{"id": a.id, "port": p, "local": false, "chosen": true}]), "{r}");
+    assert_eq!(r["sinks"], json!([{"id": a.id, "port": p, "local": false, "chosen": true, "relay": false, "kept": false}]), "{r}");
     let o = &r["outbox"];
     assert_eq!((o["dest"].clone(), o["active"].clone(), o["up"].clone(), o["cached"].clone()), (json!({"id": a.id, "port": p}), json!(true), json!(false), json!(3)), "{r}");
     assert!(log_events(b.home.path()).iter().all(|v| !(v["ev"] == "state_sink" && v["on"] == false)), "the sink is not forgotten");
