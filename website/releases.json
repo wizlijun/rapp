@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.271",
+    "name": "rApp 0.15.271",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-25T15:07:27Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.271",
+    "body": "Roundtable front-ring limit, back-row ordering, and cleaner chat status\n- Added a global \"Front ring seats\" setting (default 6, adjustable 3-8); additional Hosts sit in outer rows ordered by join time with compact cards, and unrecognized devices still appear with an unreachable status\n- Refined \"Has something to say\" so it only counts items waiting for your decision, and stopped Host-to-Host messages from being mistaken as owner messages (drawn as faint lines instead)\n- Narrowed terminal history masking so cross-device terminal references (`#device/term:pty:...`) are no longer masked out\n- Compatible with 0.15.35 and later\n\n圆桌第一圈人数上限、后排按入职排座与对话状态修正\n- 新增全局「第一圈坐几位」设置（默认 6 位，可调 3–8 位）；超出后按入职先后排入后排并收起最近一句，连不上的设备也保留座位并注明状态\n- 修正「有话说」仅统计等你定夺的事项，Host 之间的对话不再误认成东家发言（画布上仅画淡线）\n- 收窄终端记录脱敏规则，不再误伤跨设备终端地址（`#设备号/term:pty:...`）\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Roundtable front-ring limit, back-row ordering, and cleaner chat status\n- Added a global \"Front ring seats\" setting (default 6, adjustable 3-8); additional Hosts sit in outer rows ordered by join time with compact cards, and unrecognized devices still appear with an unreachable status\n- Refined \"Has something to say\" so it only counts items waiting for your decision, and stopped Host-to-Host messages from being mistaken as owner messages (drawn as faint lines instead)\n- Narrowed terminal history masking so cross-device terminal references (`#device/term:pty:...`) are no longer masked out\n- Compatible with 0.15.35 and later",
+      "zh": "圆桌第一圈人数上限、后排按入职排座与对话状态修正\n- 新增全局「第一圈坐几位」设置（默认 6 位，可调 3–8 位）；超出后按入职先后排入后排并收起最近一句，连不上的设备也保留座位并注明状态\n- 修正「有话说」仅统计等你定夺的事项，Host 之间的对话不再误认成东家发言（画布上仅画淡线）\n- 收窄终端记录脱敏规则，不再误伤跨设备终端地址（`#设备号/term:pty:...`）\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2013,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.271/latest.json"
+      },
+      {
+        "name": "rapp-0.15.271-android-arm64.apk",
+        "size": 89842013,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.271/rapp-0.15.271-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.271-macos-arm64.pkg",
+        "size": 55904043,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.271/rapp-0.15.271-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.271-macos-arm64.zip",
+        "size": 55955580,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.271/rapp-0.15.271-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.271-macos-x86_64.pkg",
+        "size": 51668206,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.271/rapp-0.15.271-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.271-macos-x86_64.zip",
+        "size": 51731425,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.271/rapp-0.15.271-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.270",
     "name": "rApp 0.15.270",
     "draft": false,
