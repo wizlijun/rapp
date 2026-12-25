@@ -119,6 +119,9 @@ class RtAvatars extends ChangeNotifier {
   String _sig;
   final _ready = <String, RtPicture>{};
   final _drawing = <String, String>{};
+
+  /// What could not be drawn, by device: not tried again every round, only once what it is drawn from changes.
+  final _failed = <String, String>{};
   bool _disposed = false;
 
   /// The app's theme changed: the mazes are drawn again in it (a Host's own picture stays as it is).
@@ -141,7 +144,7 @@ class RtAvatars extends ChangeNotifier {
     profiles.touch(device);
     final key = 'avatar:$device:${_from(device)}';
     final had = _ready[device];
-    if (had?.key != key && _drawing[device] != key) unawaited(_draw(device, name, key));
+    if (had?.key != key && _drawing[device] != key && _failed[device] != key) unawaited(_draw(device, name, key));
     return had;
   }
 
@@ -153,6 +156,7 @@ class RtAvatars extends ChangeNotifier {
       _ready[device] = (key: key, answer: r.answer, photo: r.photo);
       notifyListeners();
     } catch (e) {
+      _failed[device] = key;
       debugPrint('rapp: roundtable avatar: $e');
     } finally {
       if (_drawing[device] == key) _drawing.remove(device);

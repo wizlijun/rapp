@@ -131,6 +131,28 @@ void main() {
     profiles.dispose();
   });
 
+  test('RtAvatars: a picture that could not be drawn is not tried again every round', () async {
+    final profiles = HostProfiles((id, _) async => profile(tag: null));
+    var tries = 0;
+    final avatars = RtAvatars(profiles: profiles, tokens: t, themeSig: 'matrix', draw: (t, name, id, bytes) async {
+      tries++;
+      throw StateError('no gpu');
+    });
+    avatars.of('a', 'A');
+    await pumpEventQueue();
+    avatars.of('a', 'A');
+    await pumpEventQueue();
+    expect(tries, 1);
+    expect(avatars.of('a', 'A'), isNull);
+    // Another theme: tried again.
+    avatars.theme(t, 'paper');
+    avatars.of('a', 'A');
+    await pumpEventQueue();
+    expect(tries, 2);
+    avatars.dispose();
+    profiles.dispose();
+  });
+
   test('the seat names the avatar; the owner\'s seat keeps its initial', () {
     final b = ChatBoard.fromJson({
       'hosts': [hostJson('a', 0, name: '阿树'), hostJson('b', 1, name: '阿远')],

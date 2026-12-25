@@ -91,7 +91,7 @@ class RoundtableController extends ChangeNotifier {
   String? _sig;
 
   /// The avatars the seats shown name, by key, and the keys the page has been given (images, kept by the page across
-  /// patches and sets of the same canvas): each is sent once, again only to a page that loaded anew.
+  /// patches): each is sent once, and all again with every set.
   Map<String, RtPicture> _pictures = const {};
   final _sentPictures = <String>{};
   Future<void> _chain = Future.value();
@@ -257,7 +257,9 @@ class RoundtableController extends ChangeNotifier {
     final s = _shown;
     if (s == null || !_ready || _disposed) return;
     _painted = true;
-    // The pictures first: the page keeps them through the set, which draws the seats with them.
+    // The pictures first, all of them (a set of another canvas drops the page's): the page keeps them through the set,
+    // which draws the seats with them.
+    _sentPictures.clear();
     final images = _unsentPictures();
     if (images.isNotEmpty) {
       final seq = (s['rapp'] as Map?)?['seq'];
@@ -284,8 +286,6 @@ class RoundtableController extends ChangeNotifier {
       case CanvasReady():
         _ready = true;
         _painted = false;
-        // A page loaded anew has none of the pictures.
-        _sentPictures.clear();
         unawaited(_chain = _chain.then((_) => _set()));
       case CanvasDoUrl(:final url):
         switch (CanvasDo.parse(url)) {
