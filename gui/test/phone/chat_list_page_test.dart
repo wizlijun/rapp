@@ -41,6 +41,12 @@ class FakeSource implements ChatSource {
   Future<void> seat(List<String> order) async => seats.add(order);
   final honored = <String>[];
   @override
+  Future<int> first() async => 6;
+
+  @override
+  Future<void> setFirst(int n) async {}
+
+  @override
   Future<void> honor(String device) async {
     honored.add(device);
     hosts = [for (final h in hosts) {...h, 'honor': h['device'] == device}];
@@ -229,6 +235,15 @@ void main() {
     expect(line('b'), '来自 Hosta 这个点子帮我记一下', reason: 'its Host\'s name, from the list');
     expect(line('c'), '记好了');
     expect(line('d'), '来自 小弟甲 看一下', reason: 'not on the list: what the line calls the terminal');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('answers not seen: a small secondary number at the end, no news (东家 12-25)', (tester) async {
+    await show(tester, FakeSource([{...h('a', 0), 'unseen': 3}]));
+    final t = RappTokens.of(tester.element(find.byType(ChatListPage)));
+    final n = tester.widget<Text>(find.byKey(const Key('chat-unseen-a')));
+    expect((n.data, n.style?.color), ('3', t.muted));
+    expect(tester.widget<Text>(find.byKey(const Key('chat-line-a'))).style?.color, t.muted);
     await tester.pumpWidget(const SizedBox());
   });
 

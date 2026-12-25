@@ -27,6 +27,7 @@ String chatWhyWord(ChatL10n w, String code, {required String device}) => switch 
       'queue full' || 'expired' => w.chatWhyQueueFull,
       'old version' || 'unknown op' || 'unknown cmd' => w.chatWhyOld,
       'not working' => w.chatWhyNotWorking,
+      'unknown device' => w.chatWhyNotLinked(device),
       'no stop' => w.chatWhyNoStop,
       'offline' || 'no reply' || 'no link' || 'unreachable' || 'not connected' => w.chatWhyOffline(device),
       _ when code.contains('连不上') || code.contains('offline') => w.chatWhyOffline(device),

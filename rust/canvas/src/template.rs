@@ -692,7 +692,7 @@ mod tests {
         assert_eq!(rt.unit, Unit::Key);
         assert_eq!(rt.needs.kind, ["seat", "summary"]);
         assert_eq!(rt.x, Axis::Order { field: "fields.seat".into() });
-        assert_eq!(rt.limits.cards, 12);
+        assert_eq!(rt.limits.cards, 64);
         assert_eq!(rt.edges.as_ref().unwrap().rel, ["says"]);
         assert_eq!(rt.edges.as_ref().unwrap().label, None);
     }

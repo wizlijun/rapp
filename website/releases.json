@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.270",
+    "name": "rApp 0.15.270",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-25T13:25:05Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.270",
+    "body": "Mobile Host metrics via Hub and queued messages for Claude Code\n- Mobile Chat list and Roundtable now fetch live Host metrics (load and quota) through Hub\n- When sending a queued message to a busy Claude Code Host, rApp now holds it until the current turn finishes; the Chat page shows \"Queued, sending after this turn\" with a Cancel option\n- Compatible with 0.15.35 and later\n\n手机经 Hub 查看 Host 指标，Claude Code 支持「排到后面」\n- 手机端聊天列表与圆桌现在可通过 Hub 实时读取各 Host 的负载与额度指标条\n- Claude Code Host 在干活时，「排到后面」的消息改为由 Host 暂存并在当前一轮完成后自动发送；聊天页会显示「排着，这一轮完了送」并支持撤回\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Mobile Host metrics via Hub and queued messages for Claude Code\n- Mobile Chat list and Roundtable now fetch live Host metrics (load and quota) through Hub\n- When sending a queued message to a busy Claude Code Host, rApp now holds it until the current turn finishes; the Chat page shows \"Queued, sending after this turn\" with a Cancel option\n- Compatible with 0.15.35 and later",
+      "zh": "手机经 Hub 查看 Host 指标，Claude Code 支持「排到后面」\n- 手机端聊天列表与圆桌现在可通过 Hub 实时读取各 Host 的负载与额度指标条\n- Claude Code Host 在干活时，「排到后面」的消息改为由 Host 暂存并在当前一轮完成后自动发送；聊天页会显示「排着，这一轮完了送」并支持撤回\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1622,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.270/latest.json"
+      },
+      {
+        "name": "rapp-0.15.270-android-arm64.apk",
+        "size": 89776513,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.270/rapp-0.15.270-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.270-macos-arm64.pkg",
+        "size": 55815438,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.270/rapp-0.15.270-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.270-macos-arm64.zip",
+        "size": 55864560,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.270/rapp-0.15.270-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.270-macos-x86_64.pkg",
+        "size": 51572374,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.270/rapp-0.15.270-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.270-macos-x86_64.zip",
+        "size": 51620995,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.270/rapp-0.15.270-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.269",
     "name": "rApp 0.15.269",
     "draft": false,

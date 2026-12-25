@@ -118,6 +118,23 @@ describe('seats', () => {
     expect(el('rt/k/seat:nas1')!.classList.contains('dim')).toBe(true)
   })
 
+  it('behind the first ring: the avatar, the name, the roles and the mark; the line, device and bars when pointed at', () => {
+    const { api } = mountTable()
+    const folded = (id: string, extra: Partial<Seat> = {}) => seatNode(id, 40, 60, { ...HOSTS[id], roles: ['PM · rApp'], fold: true, ...extra })
+    api.patch({ v: 1, seq: 2, upsert: { nodes: [folded('rt/k/seat:mac2'), folded('rt/k/seat:mac3')] } })
+    const s = el('rt/k/seat:mac2')!
+    expect(s.classList.contains('fold')).toBe(true)
+    expect([q('rt/k/seat:mac2', '.nm')!.textContent, q('rt/k/seat:mac2', '.role')!.textContent]).toEqual(['森·太一', 'PM · rApp'])
+    expect(s.querySelector('.av .mark')).not.toBeNull()
+    expect([s.querySelector('.ln'), s.querySelector('.dv'), s.querySelector('.bars')]).toEqual([null, null, null])
+    expect(s.title).toBe('要发版吗？')
+    expect(s.classList.contains('st-needs_you')).toBe(true)
+    // An offline one keeps its note for the pointer.
+    expect([el('rt/k/seat:mac3')!.querySelector('.ln'), el('rt/k/seat:mac3')!.title]).toEqual([null, '离线 · 3 小时前'])
+    // The first ring's are as they were.
+    expect(q('rt/k/seat:win1', '.ln')!.textContent).toBe('周报写好了。')
+  })
+
   it('what a seat says is text, not markup', () => {
     const { api } = mountTable()
     api.patch({ v: 1, seq: 2, upsert: { nodes: [seatNode('rt/k/seat:nas1', 420, 60, {
@@ -243,40 +260,42 @@ describe('the table', () => {
     }
   })
 
-  it('two rings: a smaller table inside the inner ring; from the summary, else its container', () => {
-    const { api } = mountTable({ summary: { kind: 'summary', text: '都没事', enabled: false, rings: 2 } })
-    const t2 = () => el('rt/k/summary')!.querySelector<HTMLElement>('.table')!
-    expect(t2().className).toBe('table r2')
-    expect([t2().style.width, t2().style.height]).toEqual(['420px', '296px'])
-    // No rings on the summary: the container's data says.
+  it('one table whatever sits behind the first ring: the summary\'s rings do not change it', () => {
+    const { api } = mountTable({ summary: { kind: 'summary', text: '都没事', enabled: false, rings: 3 } })
+    const t = () => el('rt/k/summary')!.querySelector<HTMLElement>('.table')!
+    expect(t().className).toBe('table r1')
+    expect([t().style.width, t().style.height]).toEqual(['560px', '340px'])
     const scene = tableScene({ summary: { kind: 'summary', text: 'x' } })
     scene.nodes[0].rapp!.data = { rings: 2 }
     api.set(scene)
-    expect(t2().className).toBe('table r2')
-    scene.nodes[0].rapp!.data = {}
-    api.set(scene)
-    expect(t2().className).toBe('table r1')
+    expect([t().className, t().style.width]).toEqual(['table r1', '560px'])
   })
 
-  it('fits inside every seat of the ring layout without touching a card', () => {
-    // rust/canvas/src/derive/ring.rs: seat centres from the table's centre (left side; the right is the mirror), the owner's.
-    const layouts: Record<1 | 2, [number, number][]> = {
-      1: [[375, 200], [468, -71], [208, -288], [0, 320]],
-      2: [[274, 224], [341, -80], [152, -324], [265, 469], [595, 116], [477, -324], [0, 520]],
+  it('fits inside every seat of the first ring, 3 to 8 of them, without touching a card', () => {
+    // rust/canvas/src/derive/ring.rs: the first ring's seat centres from the table's centre (left side and the top one;
+    // the right is the mirror), and the owner's, for each size of the first ring.
+    const layouts: Record<number, [number, number][]> = {
+      3: [[480, 0], [0, -320], [0, 320]],
+      4: [[457, 99], [282, -259], [0, 320]],
+      5: [[416, 160], [416, -160], [0, -320], [0, 320]],
+      6: [[375, 200], [468, -71], [208, -288], [0, 320]],
+      7: [[348, 232], [492, 0], [348, -232], [0, -328], [0, 328]],
+      8: [[378, 300], [579, 68], [509, -196], [201, -368], [0, 392]],
     }
-    for (const rings of [1, 2] as const) {
-      const rx = TABLE[rings].width / 2, ry = TABLE[rings].height / 2
-      // The summary's button (at most its 400 px node) is on the table.
-      expect(rx).toBeGreaterThan(200)
-      for (const [cx, cy] of layouts[rings]) {
+    const rx = TABLE.width / 2, ry = TABLE.height / 2
+    // The summary's button (at most its 400 px node) is on the table.
+    expect(rx).toBeGreaterThan(200)
+    for (const [first, places] of Object.entries(layouts)) {
+      for (const [cx, cy] of places) {
         // The point of the card (220×216, 10 px round it) nearest the centre is outside the ellipse.
         const x = Math.min(Math.max(0, Math.abs(cx) - 110 - 10), Math.abs(cx) + 120)
         const y = Math.min(Math.max(0, cy - 108 - 10), cy + 118)
         const yy = cy < 0 ? Math.min(Math.max(0, -cy - 118), -cy + 118) : y
-        expect((x / rx) ** 2 + (yy / ry) ** 2, `${rings}: ${cx},${cy}`).toBeGreaterThanOrEqual(1)
+        expect((x / rx) ** 2 + (yy / ry) ** 2, `${first}: ${cx},${cy}`).toBeGreaterThanOrEqual(1)
       }
     }
   })
+
 })
 
 describe('the round table container', () => {

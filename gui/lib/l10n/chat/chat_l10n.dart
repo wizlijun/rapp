@@ -894,6 +894,30 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'Couldn\'t swap seats: {why}'**
   String rtSwapNot(String why);
+
+  /// 圆桌上一位 Host 的设备，这台设备从来没连过（座位表是别的设备排的）：说不了话、看不了记录，要先连上
+  ///
+  /// In en, this message translates to:
+  /// **'This device has never connected to {device}. Connect it to talk'**
+  String chatWhyNotLinked(String device);
+
+  /// 全局设置里的下拉框：圆桌第一圈坐几位（含上位），其余按入职先后坐后排
+  ///
+  /// In en, this message translates to:
+  /// **'First ring: {n} seats'**
+  String rtFirstIs(int n);
+
+  /// 第一圈坐几位的下拉选项
+  ///
+  /// In en, this message translates to:
+  /// **'{n} seats'**
+  String rtFirstSeats(int n);
+
+  /// 改第一圈坐几位没改成：为什么
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t change the first ring: {why}'**
+  String rtFirstNot(String why);
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

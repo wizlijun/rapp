@@ -129,7 +129,8 @@ List<Map<String, Object?>> rtRecords({
         'text': h.last?.text ?? '',
         'fields': {'seat': h.seat},
       }),
-    rec({'id': rtMeKey, 'kind': 'seat', 'key': rtMeKey, 'title': call, 'fields': {'seat': -1}}),
+    // The owner's record says how many the first ring holds (rt-ring; rust/canvas/src/derive/ring.rs).
+    rec({'id': rtMeKey, 'kind': 'seat', 'key': rtMeKey, 'title': call, 'fields': {'seat': -1, 'first': board.first}}),
     rec({'id': rtSummaryKey, 'kind': 'summary', 'key': rtSummaryKey, 'title': summary}),
     for (final h in seated)
       if (rtLineFrom(h, ids, now) case final from?)
@@ -245,9 +246,10 @@ ui.Offset? rtCardSpot(Map<String, Object?>? scene, String device, ui.Size size, 
 
 /// The rapp.seat of the Host [h] (contract §3). [dim]: another seat is held. [talk]: its avatar is held and listened to.
 /// [card]: where the card of what it asks is, in the page's window. [avatar]: its picture as the page was given it
-/// (rt_avatars.dart), by its key; without one yet the page draws the ring and the mark only.
+/// (rt_avatars.dart), by its key; without one yet the page draws the ring and the mark only. [behind]: it sits behind the
+/// first ring (rt-ring): the page shows its avatar, name, roles and mark only, the rest when pointed at or opened.
 Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime now,
-    {bool dim = false, bool talk = false, RtCardAt? card, RtPicture? avatar, List<String> roles = const []}) {
+    {bool dim = false, bool talk = false, RtCardAt? card, RtPicture? avatar, List<String> roles = const [], bool behind = false}) {
   final offline = h.status == ChatStatus.offline;
   final seen = h.staleAt ?? h.last?.at;
   final line = h.last?.text;
@@ -264,13 +266,27 @@ Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime 
     'device': h.deviceName,
     if (line != null && line.isNotEmpty) 'line': line,
     if (h.status == ChatStatus.news) 'strong': true,
-    if (offline) 'note': seen == null ? w.chatStatusOffline : w.rtOfflineSince(metricAge(w, seen, now)),
+    // A device the one that answered never connected to: nothing to be said or read from here (rt-ring).
+    if (h.unknownDevice)
+      'note': w.chatWhyNotLinked(h.deviceName)
+    else if (offline)
+      'note': seen == null ? w.chatStatusOffline : w.rtOfflineSince(metricAge(w, seen, now)),
     'marks': [if (h.honor) w.rtHonor, if (h.lead) w.rtLead],
     'bars': rtBars(w, m, h.device, now),
     if (dim) 'dim': true,
     if (talk) 'talk': true,
     if (card != null) 'card': {'x': card.x, 'y': card.y, 'width': card.width, 'height': card.height},
+    if (behind) 'fold': true,
   };
+}
+
+/// Whether node [n] sits behind the first ring: its `rapp.data.ring.ring` is 1 or more (rust/canvas/src/derive/ring.rs).
+bool rtBehind(Object? n) {
+  final rapp = n is Map ? n['rapp'] : null;
+  final data = rapp is Map ? rapp['data'] : null;
+  final ring = data is Map ? data['ring'] : null;
+  final k = ring is Map ? ring['ring'] : null;
+  return k is num && k >= 1;
 }
 
 /// [scene] with rapp.seat on the seat, owner and summary nodes (found by their rapp.key): what the page draws them with.
@@ -320,7 +336,8 @@ Map<String, Object?> rtWithSeats(
           talk: held,
           card: card != null && card.device == dev ? card : null,
           avatar: avatarOf?.call(hosts[dev]!),
-          roles: chatRoleWords(w, hosts[dev]!.roles, projectName: projectName));
+          roles: chatRoleWords(w, hosts[dev]!.roles, projectName: projectName),
+          behind: rtBehind(n));
     }
     if (seat == null || n is! Map || rapp is! Map) {
       out.add(n);
@@ -388,7 +405,7 @@ Map<String, Object?> rtMirrored(Map<String, Object?> scene) {
   };
 }
 
-/// How many rings the table is laid out in: the round-table container's `rapp.data.rings` (1 or 2); 1 when it says none.
+/// How many rings the table is laid out in: the round-table container's `rapp.data.rings` (1, 2, 3…); 1 when it says none.
 int rtRings(Map<String, Object?>? scene) {
   final nodes = scene?['nodes'];
   if (nodes is! List) return 1;
@@ -398,7 +415,7 @@ int rtRings(Map<String, Object?>? scene) {
     if (rapp is! Map || rapp['template'] != 'roundtable') continue;
     final data = rapp['data'];
     final r = data is Map ? data['rings'] : null;
-    return r is num && r.toInt() == 2 ? 2 : 1;
+    return r is num && r >= 1 ? r.toInt() : 1;
   }
   return 1;
 }

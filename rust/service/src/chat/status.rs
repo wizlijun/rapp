@@ -1,5 +1,6 @@
 //! The state of a Host as the round table shows it (round-table spec 2026-12-22 §8): its program's status (OSC 7501), and
-//! whether the owner has answers he has not seen. Pure.
+//! whether it waits for the owner to decide something (东家 12-25 定: 有话说 is the owner's to-do only, [`super::asks`]).
+//! Answers the owner has not seen are counted ([`unseen`]) but light nothing. Pure.
 
 use super::turns::Row;
 use serde_json::Value;
@@ -46,7 +47,8 @@ impl Ps {
 }
 
 /// How many of the owner's lines have an answer later than `seen_at` (when he last opened this Host's chat): those of
-/// other Hosts, or of nobody, do not count (spec §8, U15).
+/// other Hosts, or of nobody, do not count (spec §8, U15). Shown small on its chat and its row of the phone's list only: an
+/// answer is no news (东家 12-25).
 pub fn unseen(rows: &[Row], seen_at: Option<u64>) -> usize {
     let seen = seen_at.unwrap_or(0);
     rows.iter()
@@ -57,14 +59,15 @@ pub fn unseen(rows: &[Row], seen_at: Option<u64>) -> usize {
         .count()
 }
 
-/// The one state shown: the most pressing (spec §5.3).
-pub fn status(online: bool, ps: Option<&Ps>, unseen: usize) -> Status {
+/// The one state shown: the most pressing (spec §5.3). `asks`: what it waits for the owner to decide (open `emit ask`s);
+/// only they are 有话说, and blocked still comes first.
+pub fn status(online: bool, ps: Option<&Ps>, asks: usize) -> Status {
     if !online {
         return Status::Offline;
     }
     match ps.map(|p| p.state.as_str()) {
         Some("blocked") => Status::NeedsYou,
-        _ if unseen > 0 => Status::News,
+        _ if asks > 0 => Status::News,
         Some("working") => Status::Working,
         _ => Status::Idle,
     }
@@ -96,9 +99,10 @@ mod tests {
     }
 
     #[test]
-    fn news_beats_working() {
+    fn an_ask_beats_working() {
         assert_eq!(status(true, Some(&ps("working")), 1), Status::News);
         assert_eq!(status(true, Some(&ps("working")), 0), Status::Working);
+        assert_eq!(status(true, Some(&ps("idle")), 2), Status::News);
     }
 
     #[test]

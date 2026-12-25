@@ -482,4 +482,24 @@ class ChatL10nJa extends ChatL10n {
   String rtSwapNot(String why) {
     return '席を入れ替えられませんでした：$why';
   }
+
+  @override
+  String chatWhyNotLinked(String device) {
+    return 'このデバイスは $device につないだことがありません。つなぐと話せます';
+  }
+
+  @override
+  String rtFirstIs(int n) {
+    return '最初の輪：$n 席';
+  }
+
+  @override
+  String rtFirstSeats(int n) {
+    return '$n 席';
+  }
+
+  @override
+  String rtFirstNot(String why) {
+    return '最初の輪を変えられませんでした：$why';
+  }
 }

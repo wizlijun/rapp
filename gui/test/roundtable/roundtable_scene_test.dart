@@ -42,7 +42,8 @@ void main() {
     expect(me['kind'], 'seat');
     expect(me['key'], 'me');
     expect(me['title'], '东家');
-    expect(me['fields'], {'seat': -1});
+    // With how many the first ring holds (rt-ring): chat_ls said none, so 6.
+    expect(me['fields'], {'seat': -1, 'first': 6});
     final sum = rs.singleWhere((r) => r['id'] == 'summary');
     expect([sum['kind'], sum['key'], sum['title']], ['summary', 'summary', '都没事']);
     final links = [for (final r in rs) if (r['type'] == 'link') r];

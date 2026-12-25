@@ -249,6 +249,7 @@ void main() {
   testWidgets('start fullscreen switch saves', (tester) async {
     await tester.pumpWidget(wrap(panel()));
     expect(find.text('启动时全屏'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('start-fullscreen')));
     await tester.tap(find.byKey(const Key('start-fullscreen')));
     await tester.pump();
     expect(s.prefs.startFullscreen, true);
@@ -791,6 +792,7 @@ void main() {
     final bad = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs());
     addTearDown(bad.dispose);
     await tester.pumpWidget(wrap(SidePanel(state: bad, devicesTab: const SizedBox())));
+    await tester.ensureVisible(find.byKey(const Key('start-fullscreen')));
     await tester.tap(find.byKey(const Key('start-fullscreen')));
     await tester.pump();
     expect(bad.prefs.startFullscreen, true);
