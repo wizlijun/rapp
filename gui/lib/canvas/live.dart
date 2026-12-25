@@ -23,7 +23,8 @@ class CanvasLive {
   /// The overview card's title.
   final String name;
 
-  /// The program's last message.
+  /// The program's last message. Only sent to the page while it waits for you ([state] `blocked`): in any other state
+  /// the page shows none (canvas spec §10.1.1 behaviour 5). What a permission box would run is never in it.
   final String? msg;
 
   /// The overview card's status word (「等确认」「在干活 40%」).

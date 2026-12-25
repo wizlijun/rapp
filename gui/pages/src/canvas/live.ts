@@ -1,6 +1,8 @@
 // A card at work (§10.1, U19, R4): drawn as the overview's session card, in the card's own place and size. Three lines: the
-// record's title small, then the lamp, the status word, the session's name and where it runs, then what it said last.
+// record's title small with the record's time (when its state last changed, §10.1.1), then the lamp, the status word, the
+// session's name and where it runs, then, only while it waits for you, what the program asks (§10.1.1 behaviour 5).
 import { make, type DrawCtx } from './draw'
+import { localTime } from './time'
 import type { CanvasNode } from './types'
 import { openUrl } from './urls'
 import { lampOf, liveWord } from './words'
@@ -15,8 +17,10 @@ export function drawLive(card: CanvasNode, ctx: DrawCtx): HTMLAnchorElement {
   const title = str(ext.data?.title)
   const name = str(live.name) || title
   const word = liveWord(live)
-  const msg = str(live.msg).trim()
   const blocked = live.state === 'blocked'
+  // The program's sentence only while it waits for you; in any other state it is not shown (§10.1.1 behaviour 5).
+  const msg = blocked ? str(live.msg).trim() : ''
+  const at = ext.data?.at
 
   const e = make(document, 'a', 'node card live') as HTMLAnchorElement
   e.href = openUrl(card.id)
@@ -29,7 +33,10 @@ export function drawLive(card: CanvasNode, ctx: DrawCtx): HTMLAnchorElement {
     e.classList.add('personal')
     e.append(make(document, 'div', 'ear'), make(document, 'div', 'pc', '个人'))
   }
-  e.append(make(document, 'div', 'lt', title))
+  const lt = make(document, 'div', 'lt')
+  if (typeof at === 'number' && Number.isFinite(at)) lt.append(make(document, 'span', 'at', localTime(at, ctx.ref)))
+  lt.append(document.createTextNode(title))
+  e.append(lt)
 
   // The lamp and the status word first, never cut (§10.1); then the name, then >_ with the program and the device, those
   // there are; the name and the last part are what a narrow card cuts.

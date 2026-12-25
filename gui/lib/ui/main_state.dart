@@ -11222,7 +11222,8 @@ class MainState extends ChangeNotifier {
       kind: ps?.kind,
       name: entryFor('$device/$term')?.title ??
           (label != null && label.isNotEmpty ? label : termDisplayName(row.shown, row.host)),
-      msg: programMessage(ps),
+      // Only while it waits for you (canvas spec §10.1.1 behaviour 5); never what a permission box would run (ps.ask).
+      msg: ps?.state == 'blocked' ? programMessage(ps) : null,
       word: ps != null ? programPart(ps).text : lampWord(lamp),
       app: (row.fg?.isNotEmpty ?? false ? row.fg : null) ?? ps?.app,
       device: deviceName(device),

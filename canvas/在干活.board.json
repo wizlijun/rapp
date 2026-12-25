@@ -1,0 +1,102 @@
+{
+ "v": 1,
+ "//": "rapp 项目自己的「在干活」画布（RAPP-261216-01）。整张画布由 scripts/canvas-live-sessions.sh 生成；字段见画布规格 §10.1.1。",
+ "canvas": "在干活.canvas",
+ "scope": "rapp",
+ "group": {
+  "lanes": [
+   {
+    "key": "gui",
+    "name": "总览与界面",
+    "dirs": [
+     "gui/"
+    ],
+    "words": "总览|卡片|主题色|手机界面|平板"
+   },
+   {
+    "key": "term",
+    "name": "终端",
+    "dirs": [
+     "gui/lib/term/",
+     "rust/term/",
+     "rust/service/src/term_cmd",
+     "rust/cli/src/term"
+    ],
+    "words": "终端|Ghostty"
+   },
+   {
+    "key": "service",
+    "name": "本机服务与文件",
+    "dirs": [
+     "rust/service/",
+     "rust/hub",
+     "rust/svc-",
+     "rust/rapp-",
+     "services/",
+     "rust/cli/src/res"
+    ],
+    "words": "中心服务|本机服务|取文件"
+   },
+   {
+    "key": "stream",
+    "name": "串流与远程",
+    "dirs": [
+     "Sources/",
+     "rust/host-",
+     "rust/relay/",
+     "rust/client-gtk/"
+    ],
+    "words": "串流|被控端|中转|远程桌面"
+   },
+   {
+    "key": "host",
+    "name": "Host 与命令行",
+    "dirs": [
+     "rust/service/src/host",
+     "rust/patrol/",
+     "rust/cli/"
+    ],
+    "words": "巡检|Host 组件|rapp host"
+   },
+   {
+    "key": "canvas",
+    "name": "画布",
+    "dirs": [
+     "canvas/",
+     "rust/canvas/",
+     "rust/cli/src/canvas",
+     "gui/lib/canvas/",
+     "gui/pages/src/canvas/",
+     "gui/pages/static/canvas",
+     "scripts/canvas-"
+    ],
+    "words": "画布|\\.canvas\\b"
+   },
+   {
+    "key": "release",
+    "name": "发版与官网",
+    "dirs": [
+     "website/",
+     "rust/update/",
+     "scripts/package-",
+     "scripts/build-",
+     ".claude/skills/rapp-release/"
+    ],
+    "words": "门禁|发版|官网|TestFlight|试用队列|\\b[Rr]elease\\b"
+   },
+   {
+    "key": "unknown",
+    "name": "判断不出",
+    "dirs": [],
+    "words": null
+   }
+  ],
+  "none": "unknown",
+  "hosts": "host"
+ },
+ "fixes": {
+  "pattern": "SF-\\d{6}-\\d+",
+  "file": "tasks/small-fixes.md"
+ },
+ "days": "昨天今天接下来.canvas"
+}

@@ -68,6 +68,15 @@
 - [ ] §8 的 7、8 两条验收
 - [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
 
+## 会话运行看板：真机检查（RAPP-261224-02，规格 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md` §10.1.1，计划 `docs/superpowers/plans/2026-12-25-rapp-session-board.md`，分支 `feat/rt-board`）
+- [ ] 新版装好后，在 Mac 的 rApp 里打开项目 rapp 的画布「rt-board-test」（本机测试画布，配置 `canvas/rt-board-test.board.json`）：每分钟跑一次 `scripts/canvas-live-sessions.sh --config canvas/rt-board-test.board.json` 后，每个 agent 会话一张卡，组名在行头，「未分组」在最后
+- [ ] 让一个会话停在权限确认框上：卡片 3 秒内变「等确认」，第三行是程序那一句，不出现要跑的命令；点一下进终端
+- [ ] 它答完继续干活：第三行那一句没了；1 分钟内第一行右边的时间变成状态变化的时间
+- [ ] 关掉一个会话：1 分钟内卡片变灰、写「已结束」和结束时间；第二天不再出现
+- [ ] 关掉另一台设备的网：它的卡片不变灰（读不到不算结束）
+- [ ] 打开「在干活」画布：泳道、「在等」、底部那几行和以前一样；在干活的卡片不再显示最后一句，只有等确认的显示
+- [ ] iPhone、安卓上打开同一张画布：灰色卡片、时间、等确认那一句都看得清，点卡片能进终端
+
 ## 安卓阅读页选字菜单：rApp 的三项排最前：真机检查（coloros-menu，分支 `fix/coloros-menu`）
 
 高桥 12-23 在 OPPO PHZ110（ColorOS，安卓 16）上测 0.15.256：选中文字后前 4 格是复制 / 全选 / 搜索 / 分享，「批注」「高亮」「改这一段」折在 ⋮ 里。原因：WebView 的复制等设的是「总是显示」，rApp 的三项是「有空位才显示」，系统的选字工具条先排「总是显示」的，原生安卓也一样。现在三项也是「总是显示」，序号 0–2 排在 WebView 的（10 起）前面。自动测试：`gui/android/app/src/test/kotlin/com/rapphub/rapp/ReaderMenuTest.kt`（照 Chromium 的加法和安卓工具条的排法：三项在复制、分享、全选、搜索前面；WebView 重填菜单后还是一份、还在前面；旧代码三条都红）。ColorOS 自己的工具条没有源码，只能真机看。下面是真机（发出带这次改动的版本后）：
