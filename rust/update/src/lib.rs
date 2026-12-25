@@ -10,6 +10,7 @@ pub mod fetch;
 #[cfg(unix)]
 pub mod headless;
 pub mod runner;
+pub mod proxy;
 pub mod said;
 pub mod winpkg;
 
@@ -18,9 +19,10 @@ pub use apply::{
     verify_local, write_marker, InstallError, Marker, Verified, ASIDE, LEGACY_ASIDE, MARKER,
 };
 pub use fetch::{
-    download, download_with_proxy, fetch_manifest, fetch_manifest_for, fetch_manifest_for_with_proxy, free_bytes,
-    part_path, sha256_file, validate_proxy, zip_path, Failure, Stage,
+    download, download_with_proxy, fetch_manifest, fetch_manifest_any, fetch_manifest_for, fetch_manifest_for_with_proxy,
+    free_bytes, part_path, sha256_file, validate_proxy, zip_path, Failure, Stage,
 };
+pub use proxy::system_proxy;
 pub use runner::{Out, Runner, SystemRunner};
 
 /// The Mac app's bundle id up to the switch to the one App Store record shared with iOS.
@@ -44,6 +46,16 @@ pub const WINDOWS_URL: &str = "https://github.com/wizlijun/rapp/releases/downloa
 pub const DEFAULT_URL: &str = WINDOWS_URL;
 #[cfg(not(windows))]
 pub const DEFAULT_URL: &str = "https://github.com/wizlijun/rapp/releases/latest/download/latest.json";
+
+/// Where the manifest is asked for, in order (reliability step 1 §5.3): the website first, which every release
+/// deploys anyway, then GitHub. [`fetch_manifest_any`] goes on to the next when one is behind or cannot be reached.
+#[cfg(windows)]
+pub const MANIFEST_URLS: &[&str] = &["https://rapphub.com/update/windows/latest.json", WINDOWS_URL];
+#[cfg(not(windows))]
+pub const MANIFEST_URLS: &[&str] = &["https://rapphub.com/update/latest.json", DEFAULT_URL];
+
+/// The longest `host` line kept from a manifest, in characters.
+pub const MAX_HOST_CHARS: usize = 200;
 
 #[cfg(windows)]
 pub const PLATFORM: &str = WINDOWS_PLATFORM;
@@ -119,8 +131,22 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asset {
     pub url: String,
+    /// Where to download from, in order: `url` first, then the manifest's `urls` that are `https://` and not
+    /// already here. All of them are the same file; [`download_with_proxy`] goes to the next when one is too slow.
+    pub urls: Vec<String>,
     pub sha256: String,
     pub size: u64,
+}
+
+impl Asset {
+    /// [`Asset::urls`], or just `url` when it is empty (an `Asset` built by hand).
+    pub fn sources(&self) -> Vec<&str> {
+        if self.urls.is_empty() {
+            vec![self.url.as_str()]
+        } else {
+            self.urls.iter().map(String::as_str).collect()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +154,9 @@ pub struct Manifest {
     pub version: String,
     pub published_at: Option<String>,
     pub notes: Option<String>,
+    /// What the Host should do after this upgrade, in one line (reliability step 1 §5.2). Trimmed; an empty one
+    /// is none; at most [`MAX_HOST_CHARS`].
+    pub host: Option<String>,
     pub asset: Asset,
 }
 
@@ -137,14 +166,34 @@ struct RawManifest {
     published_at: Option<String>,
     notes: Option<String>,
     #[serde(default)]
+    host: Option<serde_json::Value>,
+    #[serde(default)]
     assets: std::collections::HashMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
 struct RawAsset {
     url: Option<String>,
+    #[serde(default)]
+    urls: Option<serde_json::Value>,
     sha256: Option<String>,
     size: Option<u64>,
+}
+
+fn host_line(v: Option<&serde_json::Value>) -> Option<String> {
+    let h = v?.as_str()?.trim();
+    (!h.is_empty()).then(|| h.chars().take(MAX_HOST_CHARS).collect::<String>().trim_end().to_string())
+}
+
+/// `url`, then the `https://` strings in `urls` not seen yet. Anything else in `urls` is dropped, not an error.
+fn asset_urls(url: &str, urls: Option<&serde_json::Value>) -> Vec<String> {
+    let mut out = vec![url.to_string()];
+    for u in urls.and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_str()) {
+        if u.starts_with("https://") && !out.iter().any(|o| o == u) {
+            out.push(u.to_string());
+        }
+    }
+    out
 }
 
 /// `Ok(None)` when the manifest has no asset for `platform`.
@@ -170,7 +219,14 @@ pub fn parse_manifest_for(bytes: &[u8], platform: &str) -> Result<Option<Manifes
     if size == 0 {
         return Err(say("upd_manifest_zero_size", "size 不能为 0"));
     }
-    Ok(Some(Manifest { version, published_at: raw.published_at, notes: raw.notes, asset: Asset { url, sha256, size } }))
+    let urls = asset_urls(&url, a.urls.as_ref());
+    Ok(Some(Manifest {
+        version,
+        published_at: raw.published_at,
+        notes: raw.notes,
+        host: host_line(raw.host.as_ref()),
+        asset: Asset { url, urls, sha256, size },
+    }))
 }
 
 /// `Ok(None)` when the manifest has no asset for this platform.
@@ -184,6 +240,18 @@ pub struct Cache {
     pub latest_version: Option<String>,
     pub last_checked_at: Option<u64>,
     pub dismissed_version: Option<String>,
+    /// The latest manifest's `host` line, and the version it came with (reliability step 1 §5.2): once that
+    /// version runs here, the Host is told this line.
+    pub host: Option<String>,
+    pub host_version: Option<String>,
+}
+
+impl Cache {
+    /// Keeps `m`'s `host` line with `m`'s version; a manifest without one clears it.
+    pub fn note_host(&mut self, m: &Manifest) {
+        self.host = m.host.clone();
+        self.host_version = Some(canonical_version(&m.version).unwrap_or_else(|| m.version.clone()));
+    }
 }
 
 /// Never fails: a missing or corrupt file is an empty cache.
@@ -428,6 +496,60 @@ mod tests {
     }
 
     #[test]
+    fn urls_are_tried_after_url_and_old_manifests_still_parse() {
+        let m = parse_manifest(manifest("").as_bytes()).unwrap().unwrap();
+        assert_eq!(m.asset.urls, vec![m.asset.url.clone()], "a manifest with only url");
+        let first = format!("https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-0.5.0-{PLATFORM}.zip");
+        let extra = format!(
+            r#","urls":["https://mirror.example/a.zip","http://plain.example/a.zip","{first}",7,"https://two.example/a.zip","https://mirror.example/a.zip"]"#
+        );
+        let m = parse_manifest(manifest(&extra).as_bytes()).unwrap().unwrap();
+        assert_eq!(m.asset.url, first);
+        assert_eq!(m.asset.urls, vec![first.clone(), "https://mirror.example/a.zip".into(), "https://two.example/a.zip".into()]);
+        // `urls` that is not a list is ignored, not an error.
+        let m = parse_manifest(manifest(r#","urls":"https://x/a.zip""#).as_bytes()).unwrap().unwrap();
+        assert_eq!(m.asset.urls, vec![first]);
+    }
+
+    #[test]
+    fn the_host_line_is_optional() {
+        let with = |host: &str| manifest("").replacen(r#"{"version""#, &format!(r#"{{"host":{host},"version""#), 1);
+        assert_eq!(parse_manifest(manifest("").as_bytes()).unwrap().unwrap().host, None);
+        let m = parse_manifest(with(r#""  重装巡检技能  ""#).as_bytes()).unwrap().unwrap();
+        assert_eq!(m.host.as_deref(), Some("重装巡检技能"));
+        for empty in [r#""""#, r#""   ""#, "5", "null"] {
+            assert_eq!(parse_manifest(with(empty).as_bytes()).unwrap().unwrap().host, None, "{empty}");
+        }
+        let long = format!("\"{}\"", "字".repeat(300));
+        let m = parse_manifest(with(&long).as_bytes()).unwrap().unwrap();
+        assert_eq!(m.host.as_deref().map(|h| h.chars().count()), Some(MAX_HOST_CHARS));
+    }
+
+    #[test]
+    fn the_host_line_is_kept_with_its_version() {
+        let with = manifest("").replacen(r#"{"version""#, r#"{"host":"重装巡检技能","version""#, 1);
+        let mut c = Cache::default();
+        c.note_host(&parse_manifest(with.as_bytes()).unwrap().unwrap());
+        assert_eq!((c.host.as_deref(), c.host_version.as_deref()), (Some("重装巡检技能"), Some("0.5.0")));
+        c.note_host(&parse_manifest(manifest("").as_bytes()).unwrap().unwrap());
+        assert_eq!((c.host.as_deref(), c.host_version.as_deref()), (None, Some("0.5.0")));
+        // An old cache file has neither.
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("update.json");
+        std::fs::write(&p, r#"{"latest_version":"0.5.0","last_checked_at":1}"#).unwrap();
+        let c = load_cache(&p);
+        assert_eq!((c.latest_version.as_deref(), c.host, c.host_version), (Some("0.5.0"), None, None));
+    }
+
+    #[test]
+    fn the_website_is_asked_first() {
+        assert_eq!(MANIFEST_URLS.len(), 2);
+        assert_eq!(MANIFEST_URLS[1], DEFAULT_URL);
+        let site = if cfg!(windows) { "https://rapphub.com/update/windows/latest.json" } else { "https://rapphub.com/update/latest.json" };
+        assert_eq!(MANIFEST_URLS[0], site);
+    }
+
+    #[test]
     fn cache_missing_or_corrupt_checks_now() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("update.json");
@@ -481,6 +603,8 @@ mod tests {
             latest_version: Some("0.5.0".into()),
             last_checked_at: Some(42),
             dismissed_version: Some("0.4.9".into()),
+            host: Some("重装巡检技能".into()),
+            host_version: Some("0.5.0".into()),
         };
         save_cache(&p, &c).unwrap();
         assert_eq!(load_cache(&p), c);
