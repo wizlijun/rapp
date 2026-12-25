@@ -292,6 +292,8 @@
   "svcUpdNoWindowsPkg": "清单里没有 Windows 版本",
   "svcUpdHostFailed": "这台没能升级到 {version}：{why}",
   "svcUpdHostNotYet": "一天了还没装上",
+  "svcUpdHostNewSignature": "新版本的签名和原来的不一样，所以没装。要装就在 rApp 的「版本与升级」里点「仍然安装」，或运行 rapp update --yes",
+  "svcUpdHostAutoOff": "有新版本 {version}，自动升级关着，要升就运行 rapp update",
   "svcGateSays": "{who} 要{act}",
   "svcGateSaysIn": "{who} 要在 {project} 里{act}",
   "svcGateSaysWhy": "{says}，{why}",

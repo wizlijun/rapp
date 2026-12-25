@@ -1833,19 +1833,32 @@ impl Host {
         }
     }
 
-    /// The owner hears once that this device could not upgrade to a version: 3 failures, or a day without it going in
-    /// (reliability step 1 §5.2); the row goes once that version is in. Sent again at each look until the center service
+    /// The owner hears once that this device could not upgrade to a version: 3 failures, a day without it going in
+    /// (reliability step 1 §5.2), or at once when its signature changed; the row goes once that version is in. With
+    /// automatic upgrades off, a plain notice once a version instead. Sent again at each look until the center service
     /// takes it.
     async fn update_notice(&mut self) {
         let state = self.state.clone();
         let Some(n) = off_thread(move || crate::update::owner_notice(&state, now())).await.flatten() else { return };
-        let (ev, body, told) = match n {
-            crate::update::OwnerNotice::Tell { version, body } => ("host_update_failed", body, Some(version)),
-            crate::update::OwnerNotice::Clear => ("host_update_failed_clear", clear_body(), None),
-        };
-        if emit(&self.state, ev, crate::update::UPDATE_FAILED_KEY, body) {
-            let state = self.state.clone();
-            off_thread(move || crate::update::told_owner(&state, told)).await;
+        use crate::update::OwnerNotice;
+        let state = self.state.clone();
+        match n {
+            // A plain notice, not 需要你; the Host is not woken for it.
+            OwnerNotice::Off { version, body } => {
+                if emit(&state, "host_update_off", crate::update::UPDATE_OFF_KEY, body) {
+                    off_thread(move || crate::update::told_auto_off(&state, version)).await;
+                }
+            }
+            OwnerNotice::Tell { version, body } => {
+                if emit(&state, "host_update_failed", crate::update::UPDATE_FAILED_KEY, body) {
+                    off_thread(move || crate::update::told_owner(&state, Some(version))).await;
+                }
+            }
+            OwnerNotice::Clear => {
+                if emit(&state, "host_update_failed_clear", crate::update::UPDATE_FAILED_KEY, clear_body()) {
+                    off_thread(move || crate::update::told_owner(&state, None)).await;
+                }
+            }
         }
     }
 

@@ -1849,6 +1849,18 @@ abstract class ServiceL10n {
   /// **'It is still not installed a day after it came out'**
   String get svcUpdHostNotYet;
 
+  /// code upd_host_new_signature (rust/service/src/update.rs NEW_SIGNATURE: why a Host device did not upgrade, said at once; the button and section names are pages_en updateApplyAnyway / updateTitle)
+  ///
+  /// In en, this message translates to:
+  /// **'The new version is signed differently from the one before, so it was not installed. To install it, tap 「Install anyway」 in 「Updates」 in rApp, or run rapp update --yes'**
+  String get svcUpdHostNewSignature;
+
+  /// code upd_host_auto_off (rust/service/src/update.rs auto_off_body(): a plain notice, once a version)
+  ///
+  /// In en, this message translates to:
+  /// **'Version {version} is out. 「Update automatically」 is off; to update, run rapp update'**
+  String svcUpdHostAutoOff(String version);
+
   /// code gate_says (rust/term/src/gate/words.rs headline(): who and act)
   ///
   /// In en, this message translates to:

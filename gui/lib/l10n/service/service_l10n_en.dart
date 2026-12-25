@@ -1113,6 +1113,14 @@ class ServiceL10nEn extends ServiceL10n {
   String get svcUpdHostNotYet => 'It is still not installed a day after it came out';
 
   @override
+  String get svcUpdHostNewSignature => 'The new version is signed differently from the one before, so it was not installed. To install it, tap 「Install anyway」 in 「Updates」 in rApp, or run rapp update --yes';
+
+  @override
+  String svcUpdHostAutoOff(String version) {
+    return 'Version $version is out. 「Update automatically」 is off; to update, run rapp update';
+  }
+
+  @override
   String svcGateSays(String who, String act) {
     return '$who wants to $act';
   }

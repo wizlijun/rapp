@@ -254,6 +254,9 @@ pub struct Cache {
     /// The version the owner was told this device could not upgrade to: once a version, taken back once it is in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_told: Option<String>,
+    /// The version the owner was told waits because automatic upgrades are off: once a version (森·太一 12-25).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub off_told: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -562,11 +565,11 @@ mod tests {
         let p = d.path().join("update.json");
         std::fs::write(&p, r#"{"latest_version":"0.5.0","last_checked_at":1}"#).unwrap();
         let c = load_cache(&p);
-        assert_eq!((c.first_seen, c.fails, c.failed_told), (None, 0, None));
+        assert_eq!((c.first_seen, c.fails, c.failed_told, c.off_told), (None, 0, None, None));
         // Nothing of it is written while there is none.
         save_cache(&p, &Cache::default()).unwrap();
         let raw = std::fs::read_to_string(&p).unwrap();
-        assert!(!raw.contains("fails") && !raw.contains("first_seen") && !raw.contains("failed_told"), "{raw}");
+        assert!(!raw.contains("fails") && !raw.contains("first_seen") && !raw.contains("_told"), "{raw}");
     }
 
     #[test]
@@ -636,6 +639,7 @@ mod tests {
             first_seen: Some(40),
             fails: 2,
             failed_told: Some("0.4.9".into()),
+            off_told: Some("0.4.8".into()),
         };
         save_cache(&p, &c).unwrap();
         assert_eq!(load_cache(&p), c);

@@ -63,6 +63,11 @@ void main() {
     expect(compNoticeOf(en, row), en.svcUpdHostFailed('0.5.0', en.svcStillOpen));
     final late = {...row, 'text_why_codes': [{'code': 'upd_host_not_yet', 'args': {}}]};
     expect(compNoticeOf(en, late), en.svcUpdHostFailed('0.5.0', en.svcUpdHostNotYet));
+    final signed = {...row, 'text_why_codes': [{'code': 'upd_host_new_signature', 'args': {}}]};
+    expect(compNoticeOf(en, signed), en.svcUpdHostFailed('0.5.0', en.svcUpdHostNewSignature));
+    final off = {'level': 'info', 'text': '有新版本 0.5.0，自动升级关着，要升就运行 rapp update', 'text_code': 'upd_host_auto_off',
+      'text_args': {'version': '0.5.0'}};
+    expect(compNoticeOf(en, off), en.svcUpdHostAutoOff('0.5.0'));
     // A reason this app does not know: the service's words.
     expect(compNoticeOf(en, {...row, 'text_why_codes': [{'code': 'zz_new', 'args': {}}]}), isNull);
   });

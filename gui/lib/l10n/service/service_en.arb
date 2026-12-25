@@ -1729,6 +1729,19 @@
   "@svcUpdHostNotYet": {
     "description": "code upd_host_not_yet (rust/service/src/update.rs not_installed_why(): why a Host device has not upgraded, when nothing failed)"
   },
+  "svcUpdHostNewSignature": "The new version is signed differently from the one before, so it was not installed. To install it, tap 「Install anyway」 in 「Updates」 in rApp, or run rapp update --yes",
+  "@svcUpdHostNewSignature": {
+    "description": "code upd_host_new_signature (rust/service/src/update.rs NEW_SIGNATURE: why a Host device did not upgrade, said at once; the button and section names are pages_en updateApplyAnyway / updateTitle)"
+  },
+  "svcUpdHostAutoOff": "Version {version} is out. 「Update automatically」 is off; to update, run rapp update",
+  "@svcUpdHostAutoOff": {
+    "description": "code upd_host_auto_off (rust/service/src/update.rs auto_off_body(): a plain notice, once a version)",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
   "svcGateSays": "{who} wants to {act}",
   "@svcGateSays": {
     "description": "code gate_says (rust/term/src/gate/words.rs headline(): who and act)",

@@ -1071,6 +1071,14 @@ class ServiceL10nZh extends ServiceL10n {
   String get svcUpdHostNotYet => '一天了还没装上';
 
   @override
+  String get svcUpdHostNewSignature => '新版本的签名和原来的不一样，所以没装。要装就在 rApp 的「版本与升级」里点「仍然安装」，或运行 rapp update --yes';
+
+  @override
+  String svcUpdHostAutoOff(String version) {
+    return '有新版本 $version，自动升级关着，要升就运行 rapp update';
+  }
+
+  @override
   String svcGateSays(String who, String act) {
     return '$who 要$act';
   }
