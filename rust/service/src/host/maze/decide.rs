@@ -33,6 +33,7 @@ pub struct MazeState {
     pub had_maze: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
 pub struct Roles {
     pub pm: Vec<String>,
     pub gardener: bool,

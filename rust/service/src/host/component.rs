@@ -960,7 +960,7 @@ impl Host {
         let mut save = m.roll(from);
         let program = self.cfg.start.first().map(|p| rapp_term::gate::split::prog_name(p).to_ascii_lowercase()).unwrap_or_default();
         let spans = m.spans_now(at);
-        let g = unless_stopped(ctx, maze::run::gather(&self.state, rules, &spans, &program, at, local)).await?;
+        let g = unless_stopped(ctx, maze::run::gather(&self.state, &dir, rules, &spans, &program, at, local)).await?;
         if let Some(o) = g.owner_last.filter(|_| g.owner_read) {
             save |= m.note_owner(local + chrono::Duration::seconds(o as i64 - at as i64));
         }

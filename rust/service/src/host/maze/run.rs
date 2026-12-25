@@ -349,9 +349,60 @@ pub fn roles_from(context: &Value, names: &BTreeMap<String, String>, device: &st
     super::decide::Roles { pm, gardener: rapp_ctx::pm::gardener_from(context).as_deref() == Some(device) }
 }
 
+/// How long the roles last read from the center service stand in while it cannot be read (reliability A6, spec §4.2).
+pub const ROLES_FRESH: u64 = 24 * 3600;
+
+/// `.rapp-host/maze-roles.json`: the roles as the last read of `context` gave them, and when (unix seconds). Nothing of
+/// the owner is kept: `owner-seen` not read is never taken from an old read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedRoles {
+    pub at: u64,
+    pub pm: Vec<String>,
+    pub dreamer: bool,
+}
+
+/// Where the roles of the Host in `dir` are kept.
+fn roles_path(dir: &Path) -> PathBuf {
+    dir.join(".rapp-host").join("maze-roles.json")
+}
+
+/// The saved roles while no more than `ROLES_FRESH` old at `now`; none when too old or never read.
+pub fn roles_fallback(saved: Option<SavedRoles>, now: u64) -> Option<Roles> {
+    saved.filter(|s| now.saturating_sub(s.at) <= ROLES_FRESH).map(|s| Roles { pm: s.pm, gardener: s.dreamer })
+}
+
+/// The roles the maze goes by: `read` (from `context`), written whole to `maze-roles.json` of the Host in `dir`; when
+/// the center service could not be read, the saved ones of the last 24 hours.
+pub fn settle_roles(dir: &Path, read: Option<Roles>, now: u64) -> Option<Roles> {
+    match read {
+        Some(r) => {
+            let saved = SavedRoles { at: now, pm: r.pm.clone(), dreamer: r.gardener };
+            // Not written is only a fallback lost: the read itself stands.
+            if let Ok(bytes) = serde_json::to_vec(&saved) {
+                let _ = rapp_patrol::store::write_atomic(&roles_path(dir), &bytes);
+            }
+            Some(r)
+        }
+        None => {
+            let saved = std::fs::read(roles_path(dir)).ok().and_then(|b| serde_json::from_slice::<SavedRoles>(&b).ok());
+            roles_fallback(saved, now)
+        }
+    }
+}
+
+/// The owner's last sign from a read of `owner-seen` and whether it was read: not readable is no sign either way
+/// (review 1), and no old read stands in for it (reliability A6).
+fn owner_of(seen: Result<(u64, Value), &'static str>) -> (Option<u64>, bool) {
+    match seen {
+        Ok((_, d)) => (super::seen::last_seen(&d), true),
+        Err(_) => (None, false),
+    }
+}
+
 /// What one minute's decision needs from outside: the center service, rapp-term, the load and the AI usage.
 pub struct Gathered {
-    /// None: the center service could not be read (or this device has no id).
+    /// None: the center service could not be read (or this device has no id) and no roles were saved in the last 24
+    /// hours (reliability A6).
     pub roles: Option<Roles>,
     pub awake: Awake,
     /// The owner's last sign; none when `owner-seen` could not be read (then `owner_read` is false).
@@ -365,7 +416,7 @@ pub struct Gathered {
 
 /// Gathers what the maze decides on at `now`; `spans` are this share's stretches in the maze, `program` the Host's.
 /// Without AI usage the budget is 0, and the maze never begins: what it uses could not be counted.
-pub(crate) async fn gather(state: &Arc<State>, rules: &MazeRules, spans: &[(u64, u64)], program: &str, now: u64, local: NaiveDateTime) -> Gathered {
+pub(crate) async fn gather(state: &Arc<State>, dir: &Path, rules: &MazeRules, spans: &[(u64, u64)], program: &str, now: u64, local: NaiveDateTime) -> Gathered {
     let device = crate::sink::own_id(state);
     // Side by side: a slow center service costs one wait, not three (review 7).
     let told = async {
@@ -386,11 +437,10 @@ pub(crate) async fn gather(state: &Arc<State>, rules: &MazeRules, spans: &[(u64,
         }
         _ => (None, false),
     };
+    // Not read: the roles saved in the last 24 hours stand in (reliability A6); `center` still says it was not read.
+    let roles = settle_roles(dir, roles, now);
     // Not readable: no sign of the owner either way (review 1).
-    let (owner_last, owner_read) = match seen {
-        Ok((_, d)) => (super::seen::last_seen(&d), true),
-        Err(_) => (None, false),
-    };
+    let (owner_last, owner_read) = owner_of(seen);
     let busy_terms = super::inputs::busy_terms(&looks, now);
     let headroom = state.load.as_ref().and_then(|l| l.hist.lock().unwrap_or_else(|e| e.into_inner()).headroom().map(|(h, _)| h));
     let (sub_left, budget, used) = match state.ai_usage.as_deref() {
@@ -413,7 +463,8 @@ pub(crate) async fn gather(state: &Arc<State>, rules: &MazeRules, spans: &[(u64,
 /// `host_get`'s `maze` (plan Task 9): the phase, why it stays awake (null: it may go in), the three checks, the budget,
 /// the owner's hours and whether the center service could be read.
 pub fn view(file: &MazeFile, g: &Gathered, today: NaiveDate) -> Value {
-    let awake = match g.center {
+    // Roles saved in the last 24 hours stand in for a center service not read (reliability A6): awake only without them.
+    let awake = match g.roles.is_some() {
         false => json!({"say": "读不到中心服务", "code": "maze_awake_center", "args": {}}),
         true => match super::decide::awake_why(&g.awake) {
             Some(w) => match w.say_codes.first() {
@@ -476,7 +527,7 @@ pub(crate) async fn view_now(state: &Arc<State>, dir: &Path, program: &str) -> V
     let file = Maze::load(dir).file;
     let rules = rapp_patrol::config::Config::load(dir).map(|c| c.maze).unwrap_or_default();
     let (from, local) = share_now(now);
-    let g = gather(state, &rules, &file.spans_at(from, now), program, now, local).await;
+    let g = gather(state, dir, &rules, &file.spans_at(from, now), program, now, local).await;
     view(&file, &g, local.date())
 }
 
@@ -717,7 +768,11 @@ mod tests {
                 "center": true,
             })
         );
-        let lost = Gathered { center: false, roles: None, ..g };
+        // Reliability A6: the center service not read, but roles saved: the view says what decides, and `center` is false.
+        let saved = Gathered { center: false, roles: Some(Roles { pm: vec![], gardener: true }), ..g };
+        let v = view(&file, &saved, NaiveDate::from_ymd_opt(2026, 12, 21).unwrap());
+        assert_eq!((&v["awake"]["code"], &v["center"]), (&json!("maze_awake_terms"), &json!(false)));
+        let lost = Gathered { center: false, roles: None, ..saved };
         let v = view(&MazeFile::default(), &lost, NaiveDate::from_ymd_opt(2026, 12, 21).unwrap());
         assert_eq!((&v["phase"], &v["awake"], &v["sleep"]), (&json!("standby"), &json!({"say": "读不到中心服务", "code": "maze_awake_center", "args": {}}), &Value::Null));
     }
@@ -838,4 +893,73 @@ mod tests {
         assert_eq!(fresh_view(Some(&(1_000, v)), 1_000 + 181), None);
         assert_eq!(fresh_view(None, 1_000), None);
     }
+
+    /// Reliability A6 (spec §11.1 item 7): roles read within a day stand in while the center service cannot be read.
+    #[test]
+    fn roles_are_kept_for_a_day() {
+        let now = ts("2026-12-21 12:00");
+        let saved = |hours: u64| Some(SavedRoles { at: now - hours * 3600, pm: vec!["rapp".into()], dreamer: true });
+        assert_eq!(roles_fallback(saved(23), now), Some(Roles { pm: vec!["rapp".into()], gardener: true }), "23 hours: used");
+        assert!(roles_fallback(saved(24), now).is_some(), "24 hours on the dot: still used");
+        assert_eq!(roles_fallback(saved(25), now), None, "25 hours: not");
+        assert_eq!(roles_fallback(None, now), None, "never read: not");
+        // Through the file: what was read once stands in for a center service that cannot be read.
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(settle_roles(d.path(), None, now), None, "nothing saved yet");
+        settle_roles(d.path(), Some(Roles { pm: vec!["hemory".into()], gardener: false }), now - 23 * 3600);
+        assert_eq!(settle_roles(d.path(), None, now), Some(Roles { pm: vec!["hemory".into()], gardener: false }));
+        assert_eq!(settle_roles(d.path(), None, now + 2 * 3600), None, "a day and an hour after the read");
+        // With the saved roles, the maze goes in as it would with the center service read.
+        let w = world();
+        let roles = settle_roles(d.path(), None, now).unwrap();
+        let mut m = Maze::load(d.path());
+        let mut i = at(&w, "2026-12-21 00:10", Some("2026-12-20 23:40"));
+        i.roles = Some(&roles);
+        assert!(matches!(m.tick(&i, None).first(), Some(Out::Line { key: "maze", .. })));
+    }
+
+    /// Reliability A6: every read of `context` writes the roles whole to `.rapp-host/maze-roles.json`.
+    #[test]
+    fn a_read_writes_the_roles() {
+        let d = tempfile::tempdir().unwrap();
+        let r = Roles { pm: vec!["hemory".into(), "rapp".into()], gardener: true };
+        assert_eq!(settle_roles(d.path(), Some(r.clone()), 1_000), Some(r));
+        let path = d.path().join(".rapp-host").join("maze-roles.json");
+        let v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(v, json!({"at": 1_000, "pm": ["hemory", "rapp"], "dreamer": true}));
+        // The next read writes it again, whole: no role left is no role saved.
+        settle_roles(d.path(), Some(Roles { pm: vec![], gardener: false }), 2_000);
+        let v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(v, json!({"at": 2_000, "pm": [], "dreamer": false}));
+        // A broken file is as good as none.
+        std::fs::write(&path, "{").unwrap();
+        assert_eq!(settle_roles(d.path(), None, 2_000), None);
+    }
+
+    /// Reliability A6 (spec §4.2): `owner-seen` not read is taken as now (no sign either way), never from an old read.
+    #[test]
+    fn owner_seen_is_never_taken_from_an_old_read() {
+        let d = tempfile::tempdir().unwrap();
+        let now = ts("2026-12-21 00:10");
+        settle_roles(d.path(), Some(Roles { pm: vec![], gardener: true }), now - 3600);
+        let v: Value = serde_json::from_slice(&std::fs::read(d.path().join(".rapp-host/maze-roles.json")).unwrap()).unwrap();
+        assert_eq!(v.as_object().unwrap().keys().collect::<Vec<_>>(), ["at", "dreamer", "pm"], "nothing of the owner is kept");
+        assert_eq!(owner_of(Err("timeout")), (None, false));
+        assert!(owner_of(Ok((1, json!({})))).1);
+        // Roles from the file, the owner not read: no dream on a guess.
+        let roles = settle_roles(d.path(), None, now).unwrap();
+        let w = world();
+        let mut i = at(&w, "2026-12-21 00:10", None);
+        let mut rules = MazeRules::default();
+        rules.nap.on = false;
+        i.rules = &rules;
+        i.roles = Some(&roles);
+        let (owner_last, owner_read) = owner_of(Err("timeout"));
+        i.owner_last = owner_last;
+        i.owner_read = owner_read;
+        let mut m = Maze::load(d.path());
+        assert!(!m.tick(&i, None).iter().any(|o| matches!(o, Out::Line { .. })), "nothing said");
+        assert!(!m.inside());
+    }
+
 }
