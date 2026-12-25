@@ -25,7 +25,12 @@ class ReplyActions extends StatelessWidget {
     this.voice,
     this.onGotIt,
     this.onGoLook,
+    this.words,
   });
+
+  /// The plain pair's words where the question is put as a chat (round-table spec §5.4, sketches 04, 06, 11): 「不要」
+  /// 「好」 instead of the card's 「拒绝」「允许」. A tool's own words (「允许一次」, its own buttons) stay: they say more.
+  final ({String no, String yes})? words;
   final HomeItem item;
   final CardReply reply;
   final PhoneReplies replies;
@@ -126,6 +131,7 @@ class ReplyActions extends StatelessWidget {
           final (allow, deny) = (reply.allow!, reply.deny!);
           children.add(_SaysNo(
             armKey: _arm,
+            denyWord: words?.no,
             allowWord: reply.allowWord ?? common.allowOnce,
             risky: reply.risk != null,
             onDeny: (said) => _keys(deny, w.replyDenied, text: said.trim().isEmpty ? null : said.trim()),
@@ -136,16 +142,16 @@ class ReplyActions extends StatelessWidget {
         final deny = reply.deny;
         final allow = reply.allow;
         if (allow == null && deny != null) {
-          final refuse = PhoneHoldButton(label: common.deny, armKey: _arm, onSend: () => _keys(deny, w.replyDenied));
+          final refuse = PhoneHoldButton(label: words?.no ?? common.deny, armKey: _arm, onSend: () => _keys(deny, w.replyDenied));
           children.add(onGoLook == null ? refuse : _pair(refuse, PhoneButton(label: w.replyGoIn, primary: true, tall: true, onPressed: onGoLook)));
           break;
         }
         children.add(_pair(
           deny == null
               ? null
-              : PhoneHoldButton(label: common.deny, armKey: _arm, onSend: () => _keys(deny, w.replyDenied)),
+              : PhoneHoldButton(label: words?.no ?? common.deny, armKey: _arm, onSend: () => _keys(deny, w.replyDenied)),
           PhoneHoldButton(
-            label: w.replyAllow,
+            label: words?.yes ?? w.replyAllow,
             armKey: _arm,
             primary: true,
             risky: reply.risk != null,
@@ -247,8 +253,9 @@ class ReplyActions extends StatelessWidget {
 /// (exec-permission spec §4.7).
 class _SaysNo extends StatefulWidget {
   const _SaysNo(
-      {required this.armKey, required this.allowWord, required this.risky, required this.onDeny, required this.onAllow});
+      {required this.armKey, required this.allowWord, required this.risky, required this.onDeny, required this.onAllow, this.denyWord});
   final Object armKey;
+  final String? denyWord;
   final String allowWord;
   final bool risky;
   final void Function(String said) onDeny;
@@ -281,7 +288,7 @@ class _SaysNoState extends State<_SaysNo> {
       const SizedBox(height: 12),
       IntrinsicHeight(
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Expanded(child: PhoneHoldButton(label: context.commonWords.deny, armKey: widget.armKey, onSend: () => widget.onDeny(_said.text))),
+          Expanded(child: PhoneHoldButton(label: widget.denyWord ?? context.commonWords.deny, armKey: widget.armKey, onSend: () => widget.onDeny(_said.text))),
           const SizedBox(width: 12),
           Expanded(
             child: PhoneHoldButton(label: widget.allowWord, armKey: widget.armKey, primary: true, risky: widget.risky, onSend: widget.onAllow),

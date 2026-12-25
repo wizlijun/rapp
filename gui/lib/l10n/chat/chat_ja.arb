@@ -110,5 +110,9 @@
   "chatBusyIs": "作業中の Host に送る言葉：{choice}",
   "chatBusyNote": "「送る」を長押しすると、もう一方を選べます。",
   "rtHere": "{n} 人在席",
-  "rtAway": "{n} 人オフライン"
+  "rtAway": "{n} 人オフライン",
+  "chatYou": "あなた",
+  "chatCloseToTable": "チャットを閉じて円卓に戻る",
+  "chatAskNo": "いいえ",
+  "chatAskYes": "はい"
 }

@@ -756,6 +756,30 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'{n} offline'**
   String rtAway(int n);
+
+  /// 聊天页里东家自己说的那一句上面：「你 · 10:12」
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get chatYou;
+
+  /// 圆桌上盖着的聊天页右上角 × 的提示字
+  ///
+  /// In en, this message translates to:
+  /// **'Close the chat and go back to the round table'**
+  String get chatCloseToTable;
+
+  /// 聊天页、圆桌卡片上回答等你那件事的左边按钮（草图「不要 / 好」）
+  ///
+  /// In en, this message translates to:
+  /// **'No'**
+  String get chatAskNo;
+
+  /// 聊天页、圆桌卡片上回答等你那件事的右边按钮（草图「不要 / 好」）
+  ///
+  /// In en, this message translates to:
+  /// **'OK'**
+  String get chatAskYes;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

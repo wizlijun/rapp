@@ -1,4 +1,6 @@
 // The chat's words for what the model holds: a state, who said a line, what came of a line (round-table spec §2, §6, §9).
+import 'package:clock/clock.dart';
+
 import '../l10n/chat/chat_l10n.dart';
 import 'chat_model.dart';
 
@@ -52,8 +54,20 @@ String? chatWhoWord(ChatL10n w, ChatWho who) => switch (who.kind) {
       ChatWhoKind.term => w.chatFrom([?who.device, who.label ?? '#${who.num ?? ''}'].join(' ')),
     };
 
-/// A Host's roles for the top bar: 「rapp 的项目经理 · 畅想家」.
-String chatRolesWord(ChatL10n w, List<ChatRole> roles) => [
+/// A Host's roles, one word each: 「rapp 的项目经理」「畅想家」 (the top bar's small tags).
+List<String> chatRoleWords(ChatL10n w, List<ChatRole> roles) => [
       for (final r in roles)
         if (r.role == 'pm' && r.project != null) w.chatRolePm(r.project!) else if (r.role == 'gardener') w.chatRoleGardener,
-    ].join(' · ');
+    ];
+
+/// A Host's roles on one line: 「rapp 的项目经理 · 畅想家」.
+String chatRolesWord(ChatL10n w, List<ChatRole> roles) => chatRoleWords(w, roles).join(' · ');
+
+/// When a line was said, [at] Unix seconds: 「10:12」 today, 「12-24 10:12」 another day (local time).
+String chatClock(int at, {DateTime? now}) {
+  final d = DateTime.fromMillisecondsSinceEpoch(at * 1000);
+  final n = now ?? clock.now();
+  String two(int v) => v.toString().padLeft(2, '0');
+  final hm = '${two(d.hour)}:${two(d.minute)}';
+  return d.year == n.year && d.month == n.month && d.day == n.day ? hm : '${two(d.month)}-${two(d.day)} $hm';
+}

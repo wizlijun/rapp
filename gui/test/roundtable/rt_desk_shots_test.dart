@@ -225,6 +225,7 @@ void main() {
                             reply: CardReply(ReplyKind.approve,
                                 target: ReplyTarget(asking.device, 't'), seq: asking.ask!.seq, allow: const ['y'], deny: const ['n']),
                             replies: replies,
+                            words: (no: w.chatAskNo, yes: w.chatAskYes),
                           ),
                         );
                   return Material(

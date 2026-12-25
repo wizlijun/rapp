@@ -62,6 +62,9 @@ Widget rtChatPage({
       metrics: metrics,
       queueFirst: queueFirst,
       hold: hold,
+      // Over the table the round table's bar has its own back on the left: the chat's close is the × on its right
+      // (sketch 06), so the two never sit one over the other.
+      closeAtEnd: true,
     );
 
 /// The bars by this computer's service (metric_ls), on a connection of its own for each ask.

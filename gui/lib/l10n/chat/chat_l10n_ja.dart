@@ -405,4 +405,16 @@ class ChatL10nJa extends ChatL10n {
   String rtAway(int n) {
     return '$n 人オフライン';
   }
+
+  @override
+  String get chatYou => 'あなた';
+
+  @override
+  String get chatCloseToTable => 'チャットを閉じて円卓に戻る';
+
+  @override
+  String get chatAskNo => 'いいえ';
+
+  @override
+  String get chatAskYes => 'はい';
 }

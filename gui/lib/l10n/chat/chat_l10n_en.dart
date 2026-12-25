@@ -447,4 +447,16 @@ class ChatL10nEn extends ChatL10n {
   String rtAway(int n) {
     return '$n offline';
   }
+
+  @override
+  String get chatYou => 'You';
+
+  @override
+  String get chatCloseToTable => 'Close the chat and go back to the round table';
+
+  @override
+  String get chatAskNo => 'No';
+
+  @override
+  String get chatAskYes => 'OK';
 }

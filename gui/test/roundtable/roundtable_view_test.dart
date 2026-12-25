@@ -341,9 +341,11 @@ void main() {
     expect(seatOf(r, rtSeatKey('a'))['card'],
         {'x': spot.dx.round(), 'y': spot.dy.round(), 'width': box.width.round(), 'height': box.height.round()});
     expect(seatOf(r, rtSeatKey('b')).containsKey('card'), isFalse);
-    // A chat over the table: no card, and the page is told.
+    // A chat over the table: no card, and the page is told. (The small avatar of the one waiting blinks: no settling.)
     r.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fk%2Fseat%3Ab'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
     expect(card, findsNothing);
     expect(seatOf(r, rtSeatKey('a')).containsKey('card'), isFalse);
     r.c.dispose();

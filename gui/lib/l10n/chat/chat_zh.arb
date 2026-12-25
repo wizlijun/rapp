@@ -109,5 +109,9 @@
   "chatBusyIs": "Host 在干活时发的话：{choice}",
   "chatBusyNote": "长按「说」能换另一种。",
   "rtHere": "{n} 位在",
-  "rtAway": "{n} 位离线"
+  "rtAway": "{n} 位离线",
+  "chatYou": "你",
+  "chatCloseToTable": "收起聊天记录，回到圆桌",
+  "chatAskNo": "不要",
+  "chatAskYes": "好"
 }
