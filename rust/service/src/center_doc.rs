@@ -37,6 +37,17 @@ pub(crate) async fn get_doc(state: &Arc<State>, name: &str) -> Result<(u64, Valu
     get_with(&mut open(&d).await?, name).await
 }
 
+/// `GET path` of the center service as JSON (at most `max` bytes); `no_center` without one.
+pub(crate) async fn get_json(state: &Arc<State>, path: &str, max: usize) -> Result<Value, &'static str> {
+    let d = dest(state).ok_or("no_center")?;
+    let mut c = open(&d).await?;
+    let (status, body) = timeout(WAIT, c.get(path, max)).await.map_err(|_| "timeout")??;
+    if status != 200 {
+        return Err("status");
+    }
+    serde_json::from_slice(&body).map_err(|_| "reply")
+}
+
 /// Reads document `name`, changes it with `change` and writes it back at `now_ms` (or just after the one read).
 pub(crate) async fn edit_doc(state: &Arc<State>, name: &str, now_ms: u64, change: &(dyn Fn(Value) -> Value + Sync)) -> Result<(), &'static str> {
     let d = dest(state).ok_or("no_center")?;

@@ -3,6 +3,7 @@
 //! The IPC `chat_ls`, `chat_log`, `chat_seen`, `chat_seat` (S1); the command line and the app use the same.
 
 pub mod deliver;
+pub mod asks;
 pub mod everyone;
 pub mod fetch;
 pub mod notes;
@@ -128,20 +129,24 @@ async fn find(state: &Arc<State>, dev: Dev) -> Found {
     Found { dev, row, rows, old }
 }
 
-fn last_turn(rows: &[Row]) -> Option<&turns::Turn> {
-    rows.iter().rev().find_map(|r| match r {
-        Row::Turn(t) => Some(&**t),
-        Row::New { .. } => None,
-    })
-}
-
-/// The latest line another rApp terminal (another Host, mostly) sent this one.
-fn from_host(rows: &[Row]) -> Value {
+/// The latest line another rApp terminal (another Host, mostly) sent this one: the round table draws it as a faint line
+/// between the two seats, and nothing else (东家 12-25). One whose address was masked names its device in its label
+/// (`<device name> <terminal name>`): the device is found by that name among `devs`; not found, it is left empty.
+fn from_host(rows: &[Row], devs: &[Dev]) -> Value {
     rows.iter()
         .rev()
         .find_map(|r| match r {
             Row::Turn(t) => match &t.who {
-                Who::Term { device, label, num } => Some(json!({"device": device, "label": label, "num": num, "at": t.at})),
+                Who::Term { device, label, num } => {
+                    let device = match device.as_deref() {
+                        Some("") => {
+                            let by_name = devs.iter().filter(|d| !d.local && label.starts_with(&format!("{} ", d.name))).max_by_key(|d| d.name.len());
+                            Some(by_name.map_or_else(String::new, |d| d.id.clone()))
+                        }
+                        d => d.map(String::from),
+                    };
+                    Some(json!({"device": device, "label": label, "num": num, "at": t.at}))
+                }
                 _ => None,
             },
             Row::New { .. } => None,
@@ -149,16 +154,21 @@ fn from_host(rows: &[Row]) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn last_of(t: Option<&turns::Turn>) -> Value {
-    let Some(t) = t else { return Value::Null };
-    match &t.answer {
-        Some(a) => json!({"at": a.at, "who": "host", "text": a.text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")}),
-        None => json!({"at": t.at, "who": t.who.to_json(), "text": t.text}),
-    }
+/// What the seat says: the Host's latest answer to the owner (东家 12-25: not a line between Hosts, nor its answer to
+/// one); none yet, nothing.
+fn last_to_owner(rows: &[Row]) -> Value {
+    rows.iter()
+        .rev()
+        .find_map(|r| match r {
+            Row::Turn(t) if t.who.is_me() => t.answer.as_ref(),
+            _ => None,
+        })
+        .map_or(Value::Null, |a| json!({"at": a.at, "who": "host", "text": a.text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")}))
 }
 
-/// One Host's line of `chat_ls`.
-fn entry(f: &Found, seat: Option<usize>, s: &Seats, roles: &Value) -> Value {
+/// One Host's line of `chat_ls`. `events`: the center service's latest, for what it waits for the owner to decide
+/// (`asks`, [`asks::open_asks`]); none: nothing is.
+fn entry(f: &Found, seat: Option<usize>, s: &Seats, roles: &Value, events: &[Value], devs: &[Dev]) -> Value {
     let seen = s.seen.get(&f.dev.id).copied();
     let mut v = json!({"device": f.dev.id, "device_name": f.dev.name, "local": f.dev.local, "seat": seat,
         "honor": s.honor() == Some(f.dev.id.as_str()), "lead": s.lead() == Some(f.dev.id.as_str()),
@@ -168,19 +178,21 @@ fn entry(f: &Found, seat: Option<usize>, s: &Seats, roles: &Value) -> Value {
         Ok(Some(row)) => {
             let ps = Ps::of(row);
             let unseen = status::unseen(&f.rows, seen);
-            let st = status::status(true, ps.as_ref(), unseen);
+            let asks = row["id"].as_str().map_or(0, |term| asks::open_asks(events, &f.dev.id, term).len());
+            let st = status::status(true, ps.as_ref(), asks);
             v["name"] = row["name"].clone();
             v["term"] = row["id"].clone();
             v["status"] = json!(st.as_str());
             v["since"] = json!(ps.as_ref().and_then(|p| p.since));
             v["app"] = json!(ps.as_ref().and_then(|p| p.app.clone()));
             v["unseen"] = json!(unseen);
+            v["asks"] = json!(asks);
             v["ask"] = match ps.as_ref().filter(|_| st == Status::NeedsYou) {
                 Some(p) => json!({"msg": p.msg, "kind": p.kind, "seq": p.seq}),
                 None => Value::Null,
             };
-            v["last"] = last_of(last_turn(&f.rows));
-            v["from_host"] = from_host(&f.rows);
+            v["last"] = last_to_owner(&f.rows);
+            v["from_host"] = from_host(&f.rows, devs);
             v["stale_at"] = Value::Null;
         }
         Ok(None) => {
@@ -281,6 +293,11 @@ fn learn_since(state: &Arc<State>, devs: Vec<String>) {
 
 async fn ls(state: &Arc<State>) -> Value {
     let devs = fetch::devices(state);
+    // What the Hosts wait for the owner to decide, read beside the devices.
+    let events = tokio::spawn({
+        let state = state.clone();
+        async move { asks::events(&state, now()).await }
+    });
     let asks: Vec<_> = devs.iter().cloned().map(|d| tokio::spawn({
         let state = state.clone();
         async move { find(&state, d).await }
@@ -317,6 +334,7 @@ async fn ls(state: &Arc<State>) -> Value {
     // The order as it is to be, even when the document was last written by an older version.
     let (s, _) = s.ordered();
     let roles = roles(state, &devs).await;
+    let events = events.await.ok().flatten().unwrap_or_default();
     let t = now();
     let mut hosts = Vec::new();
     // Seated, nearest first; then a Host with no seat (taken away by hand).
@@ -325,13 +343,15 @@ async fn ls(state: &Arc<State>) -> Value {
             hosts.push(unknown_entry(state, id, n, &s));
             continue;
         };
-        let mut v = entry(f, Some(n), &s, &roles);
+        let mut v = entry(f, Some(n), &s, &roles, &events, &devs);
         if matches!(f.row, Ok(Some(_))) {
             fetch::keep(&state.home, id, v["name"].as_str().unwrap_or(&f.dev.name), &f.rows.iter().map(Row::to_json).collect::<Vec<_>>(), t);
         } else if let Some(c) = fetch::cached(&state.home, id) {
             v["name"] = json!(c.name);
             v["stale_at"] = json!(c.at);
-            v["last"] = c.rows.iter().rev().find(|r| r["kind"] == "turn").map(|r| json!({"at": r["at"], "text": r["answer"]["text"].as_str().or(r["text"].as_str())})).unwrap_or(Value::Null);
+            // As [`last_to_owner`]: its latest answer to the owner.
+            let to_owner = |r: &&Value| r["kind"] == "turn" && matches!(r["who"]["kind"].as_str(), Some("me" | "keys")) && r["answer"]["text"].is_string();
+            v["last"] = c.rows.iter().rev().find(to_owner).map(|r| json!({"at": r["answer"]["at"], "text": r["answer"]["text"]})).unwrap_or(Value::Null);
         }
         if v["name"].is_null() {
             v["name"] = json!(s.names.get(id).map_or(f.dev.name.as_str(), |n| n.0.as_str()));
@@ -339,7 +359,7 @@ async fn ls(state: &Arc<State>) -> Value {
         hosts.push(v);
     }
     for f in found.iter().filter(|f| matches!(f.row, Ok(Some(_))) && !s.seats.contains(&f.dev.id)) {
-        hosts.push(entry(f, None, &s, &roles));
+        hosts.push(entry(f, None, &s, &roles, &events, &devs));
     }
     ok(json!({"hosts": hosts, "honor": s.honor(), "lead": s.lead(), "first": s.first(), "where": at.as_str()}))
 }
@@ -665,6 +685,40 @@ mod tests {
         assert!(!may_queue(Some("opencode")));
         assert!(!may_queue(None));
         assert_eq!((no_queue()["error"].clone(), no_queue()["no_queue"].clone()), (json!("working"), json!(true)));
+    }
+
+    fn said(at: u64, who: Who, answer: &str) -> Row {
+        let answer = Some(turns::Answer { at: at + 1, state: "done".into(), text: answer.into(), cut: false, seq: 1 });
+        Row::Turn(Box::new(Turn { at, who, text: Some("x".into()), answer, asked: vec![], key: "k".into() }))
+    }
+
+    fn found(rows: Vec<Row>) -> Found {
+        let row = json!({"id": "term:pty:h", "name": "森·太一", "ps": {"state": "idle", "seq": 1}});
+        Found { dev: Dev { id: "d1".into(), name: "Taichi".into(), local: true }, row: Ok(Some(row)), rows, old: false }
+    }
+
+    #[test]
+    fn only_what_waits_for_the_owner_is_news() {
+        // 东家 12-25: an answer is no news; another Host's line is a faint line only, its answer not the seat's line.
+        let xiaobu = Who::Term { device: Some(String::new()), label: "Xiaobu 小布".into(), num: String::new() };
+        let f = found(vec![said(10, Who::Me, "收到，在改。"), said(20, xiaobu, "文件在 Mac 上。")]);
+        let devs = vec![Dev { id: "d1".into(), name: "Taichi".into(), local: true }, Dev { id: "183996212".into(), name: "Xiaobu".into(), local: false }];
+        let s = Seats { seats: vec!["d1".into()], ..Default::default() };
+        let v = entry(&f, Some(0), &s, &json!({}), &[], &devs);
+        assert_eq!((v["status"].clone(), v["unseen"].clone(), v["asks"].clone()), (json!("idle"), json!(1), json!(0)), "{v}");
+        assert_eq!(v["last"]["text"], "收到，在改。");
+        assert_eq!((v["from_host"]["device"].clone(), v["from_host"]["label"].clone()), (json!("183996212"), json!("Xiaobu 小布")));
+        // What it waits for the owner to decide lights it.
+        let ask = json!({"t": "emit", "id": "d1", "session": "term:pty:h", "level": "ask", "key": "pr", "text": "合吗？"});
+        let v = entry(&f, Some(0), &s, &json!({}), std::slice::from_ref(&ask), &devs);
+        assert_eq!((v["status"].clone(), v["asks"].clone()), (json!("news"), json!(1)));
+        // Taken back: not.
+        let clear = json!({"t": "emit", "id": "d1", "session": "term:pty:h", "level": "clear", "key": "pr"});
+        assert_eq!(entry(&f, Some(0), &s, &json!({}), &[clear, ask], &devs)["status"], "idle");
+        // Only Hosts' lines: no seat line; a device not known by that name: no device for the faint line.
+        let f = found(vec![said(30, Who::Term { device: Some(String::new()), label: "Elsewhere 阿远".into(), num: String::new() }, "好")]);
+        let v = entry(&f, Some(0), &s, &json!({}), &[], &devs);
+        assert_eq!((v["last"].clone(), v["from_host"]["device"].clone(), v["unseen"].clone()), (Value::Null, json!(""), json!(0)));
     }
 
     #[test]

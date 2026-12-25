@@ -107,7 +107,7 @@ fn sin_cos(t: f64) -> (f64, f64) {
 /// The centres of a ring of `n` from the table's centre, by place (0 nearest the owner), on an ellipse `a`×`b`: with the
 /// owner's place at the bottom they are `n + 1` even steps round; left and right in turn, the last at the top when `n`
 /// is odd. Whether each is on the left (`Some(true)`), the right, or at the top (`None`).
-fn ring_places(n: usize, a: i64, b: i64) -> Vec<((i64, i64), Option<bool>)> {
+fn ring_places(n: usize, a: i64, b: i64) -> Vec<SeatAt> {
     let step = 2.0 * std::f64::consts::PI / (n + 1) as f64;
     (0..n)
         .map(|j| {
@@ -128,6 +128,9 @@ fn ring_places(n: usize, a: i64, b: i64) -> Vec<((i64, i64), Option<bool>)> {
 /// A box round a centre: left, top, right, bottom.
 type Box4 = (i64, i64, i64, i64);
 
+/// A seat's centre from the table's centre, and whether it is on the left (`Some(true)`), the right, or at the top.
+type SeatAt = ((i64, i64), Option<bool>);
+
 fn box_at((x, y): (i64, i64), w: i64, h: i64) -> Box4 {
     (x - w / 2, y - h / 2, x - w / 2 + w, y - h / 2 + h)
 }
@@ -143,7 +146,7 @@ fn all_apart(new: &[Box4], old: &[Box4]) -> bool {
 /// The table's places from its centre: each ring's centres (with their side), the owner's, and the box round all of
 /// them, for the rings 0…`rings` − 1 with the first holding `first`.
 struct Layout {
-    rings: Vec<Vec<((i64, i64), Option<bool>)>>,
+    rings: Vec<Vec<SeatAt>>,
     head: (i64, i64),
     /// Left, top, right, bottom of every place of every ring drawn (taken or not), the owner's and the summary's.
     bounds: Box4,

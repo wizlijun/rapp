@@ -62,8 +62,18 @@ fn named_values(s: &str) -> String {
     out
 }
 
+/// Whether `run` is the address of a rApp terminal on another device, as `rapp host send` writes where a line came from:
+/// `#<device id>/term:pty:<id>` (the `#` may be missing). It is long and has letters and digits, but it is no secret, and
+/// the round table needs it to tell one Host's lines from the owner's (rt-ring 12-25).
+fn term_addr(run: &str) -> bool {
+    let run = run.strip_prefix('#').unwrap_or(run);
+    let Some((dev, term)) = run.split_once('/') else { return false };
+    let Some(id) = term.strip_prefix("term:pty:") else { return false };
+    (1..=20).contains(&dev.len()) && dev.bytes().all(|c| c.is_ascii_digit()) && (1..=40).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric())
+}
+
 /// `s` with every run of [`LONG_RUN`] characters from `!` to `~` or more that has an ASCII letter and an ASCII digit in it
-/// replaced. A blank or any other character ends a run.
+/// replaced, but for a terminal's address ([`term_addr`]). A blank or any other character ends a run.
 fn long_runs(s: &str) -> String {
     let visible = |c: char| ('!'..='~').contains(&c);
     let mut out = String::with_capacity(s.len());
@@ -71,7 +81,7 @@ fn long_runs(s: &str) -> String {
     while let Some(from) = rest.find(visible) {
         let end = rest[from..].find(|c| !visible(c)).map_or(rest.len(), |n| from + n);
         let run = &rest[from..end];
-        let secret = run.len() >= LONG_RUN && run.bytes().any(|c| c.is_ascii_alphabetic()) && run.bytes().any(|c| c.is_ascii_digit());
+        let secret = run.len() >= LONG_RUN && run.bytes().any(|c| c.is_ascii_alphabetic()) && run.bytes().any(|c| c.is_ascii_digit()) && !term_addr(run);
         out.push_str(&rest[..from]);
         out.push_str(if secret { MASK } else { run });
         rest = &rest[end..];
@@ -352,6 +362,13 @@ mod tests {
             assert_eq!(outward(text), want, "{text}");
         }
         assert_eq!(outward("用 sk-abcdefghijklmnop 试"), "用 ‹密钥› 试");
+        // Where a line came from (rapp host send): another device's terminal is no secret; what only looks like one is.
+        let from = "核一下（来自 Xiaobu 小布 #183996212/term:pty:1797265223T00）";
+        assert_eq!(outward(from), from);
+        assert_eq!(outward("x #183996212/term:pty:1797265223T00/extra"), "x ‹密钥›");
+        assert_eq!(outward("x 183996212a/term:pty:1797265223T00"), "x ‹密钥›");
+        assert_eq!(outward("x #1/term:pty:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"), "x ‹密钥›");
+        assert!(term_addr("183996212/term:pty:1797265223T00") && !term_addr("#/term:pty:1") && !term_addr("#1/term:pty:a-b"));
     }
 
     #[test]

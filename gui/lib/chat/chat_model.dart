@@ -86,6 +86,7 @@ class ChatHost {
     this.ask,
     this.last,
     this.unseen = 0,
+    this.asks = 0,
     this.fromHost,
     this.staleAt,
     this.error,
@@ -123,8 +124,11 @@ class ChatHost {
   final ChatAsk? ask;
   final ChatLast? last;
 
-  /// Answers to the owner's lines not seen yet.
+  /// Answers to the owner's lines not seen yet: shown small, never news (东家 12-25).
   final int unseen;
+
+  /// What it waits for the owner to decide (open `emit ask`s): it has something to say (有话说) only while this is above 0.
+  final int asks;
 
   /// The latest line another terminal sent it: `{device, label, num, at}`.
   final Map<String, Object?>? fromHost;
@@ -169,6 +173,7 @@ class ChatHost {
       ask: ChatAsk.fromJson(v['ask']),
       last: ChatLast.fromJson(v['last']),
       unseen: _int(v['unseen']) ?? 0,
+      asks: _int(v['asks']) ?? 0,
       fromHost: fh is Map ? fh.cast<String, Object?>() : null,
       staleAt: _int(v['stale_at']),
       error: _str(v['error']),

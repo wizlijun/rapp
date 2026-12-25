@@ -236,6 +236,15 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('answers not seen: a small secondary number at the end, no news (东家 12-25)', (tester) async {
+    await show(tester, FakeSource([{...h('a', 0), 'unseen': 3}]));
+    final t = RappTokens.of(tester.element(find.byType(ChatListPage)));
+    final n = tester.widget<Text>(find.byKey(const Key('chat-unseen-a')));
+    expect((n.data, n.style?.color), ('3', t.muted));
+    expect(tester.widget<Text>(find.byKey(const Key('chat-line-a'))).style?.color, t.muted);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('有话说: its line in the body colour, the others secondary (spec §5.3)', (tester) async {
     await show(tester, FakeSource([h('a', 0, status: 'news'), h('b', 1)]));
     final t = RappTokens.of(tester.element(find.byType(ChatListPage)));
