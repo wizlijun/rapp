@@ -37,12 +37,27 @@ String chatWhyWord(ChatL10n w, String code, {required String device}) => switch 
 String chatSendWord(ChatL10n w, ChatSend s, {required String device}) => switch (s.result) {
       ChatResult.read => w.chatRead,
       ChatResult.unsure => w.chatUnsure,
+      ChatResult.held => w.chatHeld,
       ChatResult.failed => w.chatNotSent(chatWhyWord(w, s.reason ?? '', device: device)),
       ChatResult.sent => switch (s.when) {
           ChatWhen.step => w.chatSentStep,
           ChatWhen.round => w.chatSentRound,
           ChatWhen.typing => w.chatSentTyping,
           ChatWhen.now || null => w.chatSentNow,
+        },
+    };
+
+/// The line under a line held for the end of the turn: 「排着，这一轮完了送」 while it waits, else why it went nowhere; null
+/// once it went in (its turn shows).
+String? chatHeldWord(ChatL10n w, ChatHeld h) => switch (h.state) {
+      ChatHeldState.waiting => w.chatHeld,
+      ChatHeldState.sent => null,
+      ChatHeldState.gone => switch (h.why) {
+          'restarted' => w.chatHeldRestarted,
+          'host changed' => w.chatHeldMoved,
+          'expired' => w.chatHeldExpired,
+          'cancelled' => w.chatHeldCancelled,
+          _ => w.chatUnsure,
         },
     };
 

@@ -434,16 +434,6 @@ class ChatL10nEn extends ChatL10n {
   String get chatBusyNote => 'Press and hold \"Say\" to pick the other one.';
 
   @override
-  String rtHere(int n) {
-    return '$n here';
-  }
-
-  @override
-  String rtAway(int n) {
-    return '$n offline';
-  }
-
-  @override
   String get chatYou => 'You';
 
   @override
@@ -458,6 +448,37 @@ class ChatL10nEn extends ChatL10n {
   @override
   String chatListFrom(String who) {
     return 'From $who';
+  }
+
+  @override
+  String get chatHeld => 'Queued · goes in when this turn is done';
+
+  @override
+  String get chatUnsay => 'Take back';
+
+  @override
+  String get chatHeldRestarted => 'Not sent · the device restarted, so the queued line was dropped';
+
+  @override
+  String get chatHeldMoved => 'Not sent · the Host moved to another terminal, so the queued line was dropped';
+
+  @override
+  String get chatHeldExpired => 'Not sent · waited 4 hours and this turn still wasn\'t done';
+
+  @override
+  String get chatHeldCancelled => 'Taken back · not sent';
+
+  @override
+  String get chatUnsayFailed => 'Couldn\'t take it back · it may have gone in already';
+
+  @override
+  String rtHere(int n) {
+    return '$n here';
+  }
+
+  @override
+  String rtAway(int n) {
+    return '$n offline';
   }
 
   @override

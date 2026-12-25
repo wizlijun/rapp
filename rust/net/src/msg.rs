@@ -624,7 +624,7 @@ impl Op {
             // A second `start` opens a second terminal; a second `apply` is refused, but is recorded as a failure.
             Op::Diag { act, .. } => matches!(act.as_str(), "start" | "apply"),
             // A line said twice, or a second Esc.
-            Op::Chat { act, .. } => matches!(act.as_str(), "say" | "stop"),
+            Op::Chat { act, .. } => matches!(act.as_str(), "say" | "stop" | "unsay"),
             _ => false,
         }
     }

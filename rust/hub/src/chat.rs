@@ -1,7 +1,8 @@
 //! `rapp chat` for phones and tablets (round-table spec §7): `{"cmd":"chat","id",act,…}` asks device `id` once, with the
 //! command's other fields as the IPC command's, and answers a `chat` event with its reply. Every answer of a device that
 //! knows `chat` names its `act`; one that did not go through (`blocked` with what it asks, `working`, `no host`…) is an
-//! answer too, and keeps its `ok` and `error`.
+//! answer too, and keeps its `ok` and `error`. `metric_ls` is one of the acts (the bars over the avatars, spec §10: what
+//! `rapp metric ls` lists on that device); one that does not know it answers `unknown cmd`, with its `act`.
 
 use crate::link::Refused;
 use crate::Hub;
@@ -54,6 +55,12 @@ mod tests {
         assert_eq!(op_of(&v).unwrap(), Op::Chat { act: "say".into(), args: json!({"device": "d", "text": "发吧", "queue": true}) });
         assert_eq!(op_of(&json!({"cmd": "chat", "id": "d", "act": "ls"})).unwrap(), Op::Chat { act: "ls".into(), args: Value::Null });
         assert!(op_of(&json!({"id": "d"})).is_err());
+        let v = json!({"cmd": "chat", "id": "d", "act": "metric_ls"});
+        assert_eq!(op_of(&v).unwrap(), Op::Chat { act: "metric_ls".into(), args: Value::Null });
+        let v = json!({"cmd": "chat", "id": "d", "act": "unsay", "device": "d", "held_id": 3});
+        let op = op_of(&v).unwrap();
+        assert_eq!(op, Op::Chat { act: "unsay".into(), args: json!({"device": "d", "held_id": 3}) });
+        assert!(op.once(), "taking a line back is not asked twice");
     }
 
     #[test]
@@ -65,6 +72,10 @@ mod tests {
         assert!(r.reply["act"].is_string());
         assert_eq!(event("d", r.reply.clone())["ask"]["seq"], 4);
         assert_eq!(event("d", blocked)["event"], "chat");
+        // A device that does not know `metric_ls` yet: an answer, which the app shows as 「还没接入」.
+        let old = refused(json!({"ok": false, "act": "metric_ls", "error": "unknown cmd"}));
+        let old = old.downcast_ref::<Refused>().unwrap();
+        assert_eq!(event("d", old.reply.clone())["error"], "unknown cmd");
         let old = refused(rapp_net::line::err("unknown op"));
         assert!(!old.downcast_ref::<Refused>().is_some_and(|e| e.reply["act"].is_string()));
         assert_eq!(crate::host_profile::failure(&old), "old version");
