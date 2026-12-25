@@ -325,15 +325,6 @@
       }
     }
   },
-  "chatRolePm": "PM of {project}",
-  "@chatRolePm": {
-    "description": "聊天页顶栏的职责：管这个项目",
-    "placeholders": {
-      "project": {
-        "type": "String"
-      }
-    }
-  },
   "chatRoleGardener": "Gardener",
   "@chatRoleGardener": {
     "description": "聊天页顶栏的职责：照看自由区"
@@ -406,15 +397,6 @@
       }
     }
   },
-  "rtWaitsForYou": "{name} is waiting for you",
-  "@rtWaitsForYou": {
-    "description": "探出的等你卡片的标题：是哪位 Host 在问（名字取自应用自己的数据）",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "rtSeeAll": "See all",
   "@rtSeeAll": {
     "description": "等你卡片：问的那句太长装不下，只给这个按钮，打开它的聊天记录"
@@ -423,7 +405,7 @@
   "@rtOpenChat": {
     "description": "等你卡片：这台设备不能直接在卡片上回答时，给这个按钮去聊天记录"
   },
-  "rtTalkTo": "Talking to {name}",
+  "rtTalkTo": "Talking to {name}:",
   "@rtTalkTo": {
     "description": "按住头像说话时浮出的那一层：这句话是对谁说的（名字取自应用自己的数据）",
     "placeholders": {
@@ -432,7 +414,7 @@
       }
     }
   },
-  "rtHoldHint": "Let go to send. Move off to cancel",
+  "rtHoldHint": "Let go to send · Slide off to cancel",
   "@rtHoldHint": {
     "description": "按住头像说话的那一层下面的提示"
   },
@@ -619,6 +601,24 @@
   "@chatBusyNote": {
     "description": "这一项下面的小字：在聊天页长按「说」随时能选另一种"
   },
+  "rtHere": "{n} here",
+  "@rtHere": {
+    "description": "圆桌顶栏：有几位 Host 入座且在线（草图 03「5 位在」）",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "rtAway": "{n} offline",
+  "@rtAway": {
+    "description": "圆桌顶栏：入座的 Host 里有几位离线（草图 03「1 位离线」），没有离线的不出",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
   "chatYou": "You",
   "@chatYou": {
     "description": "聊天页里东家自己说的那一句上面：「你 · 10:12」"
@@ -640,6 +640,74 @@
     "description": "手机聊天列表一行的最近一句是别的 Host 送来的：句子前面标来源（草图 09）",
     "placeholders": {
       "who": {
+        "type": "String"
+      }
+    }
+  },
+  "chatSetHonor": "Seat of honor",
+  "@chatSetHonor": {
+    "description": "长按圆桌上的座位（头像以外）、窄窗口或手机聊天列表的一行，菜单里的一项：把这位 Host 设为上位；已是上位的打勾。上位见规格 §2 名字表"
+  },
+  "chatHonorNot": "Couldn't make it the seat of honor: {why}",
+  "@chatHonorNot": {
+    "description": "设为上位没成：为什么",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "rtHonorSide": "Seat of honor: {side}",
+  "@rtHonorSide": {
+    "description": "圆桌顶栏设置菜单、全局设置里的一项：上位在东家哪只手边（规格 §5.1，默认左手）；side 是 rtLeftHand 或 rtRightHand",
+    "placeholders": {
+      "side": {
+        "type": "String"
+      }
+    }
+  },
+  "rtLeftHand": "on your left",
+  "@rtLeftHand": {
+    "description": "上位在东家左手边（屏幕左边）"
+  },
+  "rtRightHand": "on your right",
+  "@rtRightHand": {
+    "description": "上位在东家右手边（屏幕右边），圆桌左右镜像"
+  },
+  "rtSettings": "Round table settings",
+  "@rtSettings": {
+    "description": "圆桌顶栏右边设置按钮的提示字"
+  },
+  "rtTidy": "Tidy up",
+  "@rtTidy": {
+    "description": "圆桌顶栏按钮（有座位被手动拖过时才有）：把大家按现在的远近和左右排回圈上，座位先后跟着改，清掉手动位置"
+  },
+  "rtTidyTip": "Put everyone back in the ring, nearest place first. The seat order changes to match",
+  "@rtTidyTip": {
+    "description": "排整齐按钮的提示字"
+  },
+  "rtUndo": "Undo",
+  "@rtUndo": {
+    "description": "排整齐以后顶栏短暂出现几秒：回到排之前的位置和座位先后"
+  },
+  "rtTidyNot": "Couldn't tidy up: {why}",
+  "@rtTidyNot": {
+    "description": "排整齐（或撤销）没成：为什么",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRolePmShort": "PM",
+  "@chatRolePmShort": {
+    "description": "职责标签的开头：项目经理。后面用 · 接它管的项目名（「PM · rApp · wiz」）。中英日都写 PM"
+  },
+  "rtSwapNot": "Couldn't swap seats: {why}",
+  "@rtSwapNot": {
+    "description": "从后排拖进已满的第一圈、和那里最近的一位换座位，没换成：为什么",
+    "placeholders": {
+      "why": {
         "type": "String"
       }
     }

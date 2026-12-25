@@ -24,6 +24,7 @@ import 'embed/session_port.dart';
 import 'embed/voice_input.dart';
 import 'embed/state_rules.dart';
 import 'model_tier.dart';
+import 'chat/chat_project_names.dart';
 import 'host_profile_model.dart';
 import 'hub_client.dart';
 import 'mobile_channel.dart';
@@ -372,7 +373,7 @@ class _MobileApp extends StatelessWidget {
                 if (state case final st?) {
                   app = HostProfilesScope(
                     profiles: st.hostProfiles,
-                    child: HostSettingsScope(link: MainStateHostLink(st), child: app),
+                    child: HostSettingsScope(link: MainStateHostLink(st), child: ChatProjectNames(nameOf: st.projectNameOf, child: app)),
                   );
                 }
                 if (lock case final l?) {

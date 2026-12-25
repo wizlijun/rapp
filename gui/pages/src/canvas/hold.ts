@@ -1,6 +1,7 @@
 // Holding a seat down (roundtable spec §5.6, §13; rt-s4 contract §4). A Host's seat or yours, pressed and held HOLD_MS without
 // moving further than a pan needs and without a second finger, tells the shell once with rapp-do:hold, where the seat is in
-// the window now. From there the app's own layer takes the press (talking, letting go, sliding off); the page only keeps the
+// the window now. On a Host's avatar it is to talk; on the rest of that seat (its name, its line) the hold says menu=1, and
+// the app offers what can be done with the seat (设为上位, rt-desk 12-25): the shells let a hold through, never a right click. From there the app's own layer takes the press (talking, letting go, sliding off); the page only keeps the
 // press from also being a tap (its click does not open) or a pan. A pan, a pinch and dragging a container are as before;
 // a mouse's other buttons never hold.
 import type { CanvasNode } from './types'
@@ -13,6 +14,8 @@ export interface HoldHost {
   stage: HTMLElement
   /** The seat the press is on that can be held, if any. */
   seat(target: Element | null): CanvasNode | undefined
+  /** Whether a hold of node n pressed at target is for the seat's menu (a Host's seat off its avatar), not to talk. */
+  menu?(n: CanvasNode, target: Element | null): boolean
   /** The seat again, from the scene as it is now (a patch may have redrawn or taken it away). */
   again(id: string): CanvasNode | undefined
   /** Where the node is in the page's window now, in CSS pixels. */
@@ -30,7 +33,7 @@ export interface Holder {
 export function wireHold(host: HoldHost): Holder {
   const { stage } = host
   /** A press on a seat, waiting for HOLD_MS. */
-  let press: { pointer: number; x: number; y: number; id: string; timer: number } | null = null
+  let press: { pointer: number; x: number; y: number; id: string; menu: boolean; timer: number } | null = null
   /** The pointer of the hold that went off, until it is up. */
   let held: number | null = null
   /** The click after a hold is not a tap. */
@@ -51,7 +54,7 @@ export function wireHold(host: HoldHost): Holder {
     if (!n) return
     held = p.pointer
     swallow = true
-    host.go(holdUrl(n.id, host.rect(n)))
+    host.go(holdUrl(n.id, host.rect(n), p.menu))
   }
 
   // In the capture phase: before the view pans and before the press reaches what it is on.
@@ -67,9 +70,11 @@ export function wireHold(host: HoldHost): Holder {
     held = null
     wait()
     if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return
-    const n = host.seat(e.target instanceof Element ? e.target : null)
+    const target = e.target instanceof Element ? e.target : null
+    const n = host.seat(target)
     if (!n) return
-    press = { pointer: e.pointerId, x: e.clientX, y: e.clientY, id: n.id, timer: setTimeout(fire, HOLD_MS) as unknown as number }
+    const menu = host.menu?.(n, target) ?? false
+    press = { pointer: e.pointerId, x: e.clientX, y: e.clientY, id: n.id, menu, timer: setTimeout(fire, HOLD_MS) as unknown as number }
   }, true)
 
   stage.addEventListener('pointermove', (e) => {

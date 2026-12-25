@@ -9,8 +9,9 @@ import 'package:flutter/material.dart';
 import '../canvas/canvas_link.dart' show CanvasRect;
 import '../canvas/canvas_pane.dart' show CanvasHoldEnded;
 import '../chat/chat_avatar.dart';
+import '../chat/chat_role_tags.dart';
 import '../chat/chat_model.dart';
-import '../chat/chat_pinned_ask.dart';
+import '../chat/chat_pinned_ask.dart' show chatAskSettle, chatTint;
 import '../chat/chat_words.dart';
 import '../embed/voice_input.dart';
 import '../l10n/chat/chat_l10n.dart';
@@ -106,6 +107,12 @@ class RtTalk extends ChangeNotifier {
 
   /// The device whose avatar is held; null when none is.
   String? get device => _device;
+
+  /// Where the held seat is in the page's view, as the page said; null when none is held.
+  CanvasRect? get at => _device == null ? null : _at;
+
+  /// The hold was on the owner's own seat (said to the group, [device] taking it up).
+  bool get everyone => _device != null && _everyone;
   RtVoice? get listening => _device == null ? null : _voice;
 
   /// The press on [device]'s avatar at [r] held; [everyone]: on the owner's seat, said to [device] as the one who takes up
@@ -188,26 +195,69 @@ class RtAvatar extends StatelessWidget {
   Widget build(BuildContext context) => ChatAvatar(key: Key('rt-avatar-${host.device}'), host: host, size: size);
 }
 
-/// The card that leans out of the seat of the Host waiting longest (spec §5.4): who it is, what it asks in large words, and
-/// its buttons ([actions], the phone card's) in S3's [ChatPinnedAsk] with only the question (answering: false: the person
-/// has not begun to answer), whose buttons cannot be pressed for [chatAskSettle] after the question came up. What does not
-/// fit in its lines gets only 「看全文」.
-class RtAskCard extends StatelessWidget {
-  const RtAskCard({super.key, required this.host, required this.actions, required this.onSeeAll});
+/// The card that leans out of the seat of the Host waiting longest (spec §5.4, sketch 04): one orange frame with whose
+/// question it is, the question in large words, and its buttons ([actions], the phone card's), which cannot be pressed for
+/// [chatAskSettle] after the question came up (a new status number waits again). What does not fit in its lines gets only
+/// 「看全文」. [attached]: it stands out of that Host's seat, joined to it by a line (the page's); otherwise (beside the
+/// canvas, or where the seat is not known) it says who and on which device with the Host's avatar.
+class RtAskCard extends StatefulWidget {
+  const RtAskCard({super.key, required this.host, required this.actions, required this.onSeeAll, this.attached = false});
   final ChatHost host;
 
   /// The buttons that answer it; null: only a way to its chat.
   final Widget? Function(BuildContext context) actions;
   final VoidCallback onSeeAll;
+  final bool attached;
 
   /// The question's lines on the card.
   static const lines = 3;
 
+  /// The question's words: large (spec §5.4).
+  static TextStyle questionStyle(BuildContext context) {
+    final t = RappTokens.of(context);
+    final base = Theme.of(context).textTheme.bodyMedium!;
+    return base.copyWith(color: t.text, fontSize: (base.fontSize ?? t.textSize) * 1.2, height: 1.4);
+  }
+
+  @override
+  State<RtAskCard> createState() => _RtAskCardState();
+}
+
+class _RtAskCardState extends State<RtAskCard> {
+  bool _armed = false;
+  Timer? _timer;
+
+  void _arm() {
+    _timer?.cancel();
+    _armed = false;
+    _timer = Timer(chatAskSettle, () {
+      if (mounted) setState(() => _armed = true);
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _arm();
+  }
+
+  @override
+  void didUpdateWidget(RtAskCard old) {
+    super.didUpdateWidget(old);
+    // Another question (a new status number), or another Host's: its buttons wait again.
+    if (old.host.ask != widget.host.ask || old.host.device != widget.host.device) _arm();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
   bool _fits(BuildContext context, String text, double width) {
     final p = TextPainter(
-      // ChatPinnedAsk's own style.
-      text: TextSpan(text: text, style: Theme.of(context).textTheme.bodyMedium),
-      maxLines: lines,
+      text: TextSpan(text: text, style: RtAskCard.questionStyle(context)),
+      maxLines: RtAskCard.lines,
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
     )..layout(maxWidth: width);
@@ -220,88 +270,103 @@ class RtAskCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final w = context.chatWords;
+    final host = widget.host;
     final ask = host.ask!;
     final style = Theme.of(context).textTheme.bodyMedium!;
+    final small = style.copyWith(fontSize: (style.fontSize ?? t.textSize) - 1.5);
+    // One frame: the accent's line round a faint wash of it over the window's own colour (none on Paper: the line says it).
     return Container(
       key: Key('rt-card-${host.device}'),
-      decoration: t.raiseBox(border: t.attention),
+      decoration: t.floatBox(border: t.attention),
       clipBehavior: Clip.antiAlias,
-      child: Material(
-        type: MaterialType.transparency,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-            child: Row(children: [
-              RtAvatar(host: host, size: 28),
-              const SizedBox(width: 8),
+      child: Container(
+        color: chatTint(t, t.attention, .13),
+        padding: const EdgeInsets.all(16),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              if (!widget.attached) ...[RtAvatar(host: host, size: 28), const SizedBox(width: 8)],
               Expanded(
-                child: Text(w.rtWaitsForYou(host.name),
+                child: Text(w.chatWaitsFor(host.name),
                     key: const Key('rt-card-who'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: style.copyWith(color: t.muted)),
+                    style: small.copyWith(color: t.attention, fontWeight: FontWeight.w600)),
               ),
-              const SizedBox(width: 8),
-              Text(host.deviceName, style: style.copyWith(color: t.muted, fontSize: (style.fontSize ?? 14) - 1)),
+              if (!widget.attached) ...[
+                const SizedBox(width: 8),
+                Text(host.deviceName, key: const Key('rt-card-device'), style: small.copyWith(color: t.muted)),
+              ],
             ]),
-          ),
-          LayoutBuilder(builder: (context, box) {
-            final fits = _fits(context, ask.msg, box.maxWidth - 24);
-            final buttons = fits ? actions(context) : null;
-            // A new question (a new status number) is a new card, its buttons waiting again.
-            return ChatPinnedAsk(
-              ask: ask,
-              answering: false,
-              child: buttons ??
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      key: Key(fits ? 'rt-card-open' : 'rt-card-see-all'),
-                      onPressed: onSeeAll,
-                      child: Text(fits ? w.rtOpenChat : w.rtSeeAll),
-                    ),
-                  ),
-            );
-          }),
-        ]),
+            const SizedBox(height: 8),
+            LayoutBuilder(builder: (context, box) {
+              final fits = _fits(context, ask.msg, box.maxWidth);
+              final buttons = fits ? widget.actions(context) : null;
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                Text(ask.msg,
+                    key: const Key('rt-card-ask'),
+                    maxLines: RtAskCard.lines,
+                    overflow: TextOverflow.ellipsis,
+                    style: RtAskCard.questionStyle(context)),
+                const SizedBox(height: 12),
+                IgnorePointer(
+                  key: const Key('rt-card-settle'),
+                  ignoring: !_armed,
+                  child: buttons ??
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          key: Key(fits ? 'rt-card-open' : 'rt-card-see-all'),
+                          onPressed: widget.onSeeAll,
+                          child: Text(fits ? w.rtOpenChat : w.rtSeeAll),
+                        ),
+                      ),
+                ),
+              ]);
+            }),
+          ]),
+        ),
       ),
     );
   }
 }
 
-/// The layer of a hold on [host]'s avatar: whom it is said to, what has been heard, how to send or not.
+/// The layer of a hold on [name]'s avatar (sketch 05): to whom it is said, what has been heard (large), how to send or
+/// not. It stands by the held avatar; the page draws the rings of sound round it.
 class RtTalkLayer extends StatelessWidget {
   const RtTalkLayer({super.key, required this.name, required this.voice});
   final String name;
   final RtVoice voice;
+
+  /// As wide as the card of a question.
+  static const width = 300.0;
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final w = context.chatWords;
     final style = Theme.of(context).textTheme.bodyMedium!;
+    final small = style.copyWith(color: t.muted, fontSize: (style.fontSize ?? t.textSize) - 1.5);
     return Container(
       key: const Key('rt-talk'),
-      constraints: const BoxConstraints(maxWidth: 480),
-      padding: const EdgeInsets.all(16),
-      decoration: t.floatBox(border: t.select),
+      width: width,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: t.floatBox(border: t.line),
       child: ListenableBuilder(
         listenable: voice,
         builder: (context, _) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Icon(Icons.mic, color: t.text),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(w.rtTalkTo(name),
-                  key: const Key('rt-talk-to'), style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
-            ),
-          ]),
+          Text(w.rtTalkTo(name), key: const Key('rt-talk-to'), style: small.copyWith(fontSize: (style.fontSize ?? t.textSize) - 1)),
           if (voice.text.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(voice.text, key: const Key('rt-talk-heard'), maxLines: 4, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text)),
+            const SizedBox(height: 2),
+            Text(voice.text,
+                key: const Key('rt-talk-heard'),
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: style.copyWith(color: t.text, fontSize: (style.fontSize ?? t.textSize) * 1.2, height: 1.4)),
           ],
-          const SizedBox(height: 8),
-          Text(w.rtHoldHint, style: style.copyWith(color: t.muted, fontSize: (style.fontSize ?? 14) - 1)),
+          const SizedBox(height: 4),
+          Text(w.rtHoldHint, style: small),
         ]),
       ),
     );
@@ -389,9 +454,12 @@ class RtSummaryButton extends StatelessWidget {
 
 /// A narrow window's table (spec §17: the phone's way): one row per Host, waiting first, then as they sit.
 class RtNarrowList extends StatelessWidget {
-  const RtNarrowList({super.key, required this.hosts, required this.onOpen});
+  const RtNarrowList({super.key, required this.hosts, required this.onOpen, this.onMenu});
   final List<ChatHost> hosts;
   final void Function(String device) onOpen;
+
+  /// A long press on a row: its seat's menu at that point (设为上位); null: none.
+  final void Function(String device, Offset global)? onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -400,37 +468,40 @@ class RtNarrowList extends StatelessWidget {
     final style = Theme.of(context).textTheme.bodyMedium!;
     return ListView(key: const Key('rt-narrow'), children: [
       for (final h in chatOrder(hosts))
-        InkWell(
-          key: Key('rt-row-${h.device}'),
-          onTap: () => onOpen(h.device),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 64),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            // chatTint: no wash on Paper (t.fade does not fade there and turns the row solid); a line there instead.
-            decoration: h.status == ChatStatus.needsYou
-                ? BoxDecoration(
-                    color: chatTint(t, t.attention, .10),
-                    border: t.eink ? Border(left: BorderSide(color: t.attention, width: 3)) : null,
-                  )
-                : null,
-            child: Row(children: [
-              RtAvatar(host: h, size: 40),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  Text('${h.name} · ${h.deviceName}',
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
-                  Text(
-                    h.status == ChatStatus.needsYou && h.ask != null ? h.ask!.msg : (h.last?.text ?? chatStatusWord(w, h.status)),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: style.copyWith(color: h.status == ChatStatus.news ? t.text : t.muted),
-                  ),
-                ]),
-              ),
-              const SizedBox(width: 8),
-              Text(chatStatusWord(w, h.status), style: style.copyWith(color: t.muted)),
-            ]),
+        GestureDetector(
+          onLongPressStart: onMenu == null ? null : (d) => onMenu!(h.device, d.globalPosition),
+          child: InkWell(
+            key: Key('rt-row-${h.device}'),
+            onTap: () => onOpen(h.device),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 64),
+              // Paper's line on the left takes its width off the padding: the avatar and the words stay where the other rows have them.
+              padding: EdgeInsets.fromLTRB(h.status == ChatStatus.needsYou && t.eink ? 13 : 16, 8, 16, 8),
+              // chatTint: no wash on Paper (t.fade does not fade there and turns the row solid); a line there instead.
+              decoration: h.status == ChatStatus.needsYou
+                  ? BoxDecoration(
+                      color: chatTint(t, t.attention, .10),
+                      border: t.eink ? Border(left: BorderSide(color: t.attention, width: 3)) : null,
+                    )
+                  : null,
+              child: Row(children: [
+                RtAvatar(host: h, size: 40),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    ChatNameLine(host: h, text: '${h.name} · ${h.deviceName}', style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+                    Text(
+                      h.status == ChatStatus.needsYou && h.ask != null ? h.ask!.msg : (h.last?.text ?? chatStatusWord(w, h.status)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: style.copyWith(color: h.status == ChatStatus.news ? t.text : t.muted),
+                    ),
+                  ]),
+                ),
+                const SizedBox(width: 8),
+                Text(chatStatusWord(w, h.status), style: style.copyWith(color: t.muted)),
+              ]),
+            ),
           ),
         ),
     ]);

@@ -51,6 +51,11 @@ void main() {
       hold as CanvasDoHold;
       expect(hold.node, 'rt/k/seat:250068177');
       expect([hold.r.x, hold.r.y, hold.r.width, hold.r.height], [10, -4, 180, 150]);
+      expect(hold.menu, isFalse);
+      // Held off the avatar: for the seat's menu (rt-desk); only menu=1 says so.
+      final menu = CanvasDo.parse('rapp-do:hold?node=a&x=1&y=2&width=3&height=4&menu=1') as CanvasDoHold;
+      expect((menu.node, menu.menu), ('a', true));
+      expect((CanvasDo.parse('rapp-do:hold?node=a&x=1&y=2&width=3&height=4&menu=yes') as CanvasDoHold).menu, isFalse);
       for (final url in [
         'rapp-do:hold?node=a',
         'rapp-do:hold?node=&x=1&y=2&width=3&height=4',

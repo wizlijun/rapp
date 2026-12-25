@@ -2523,4 +2523,7 @@ class RootL10nEn extends RootL10n {
 
   @override
   String get componentStatusOff => 'Off';
+
+  @override
+  String get rtSpotsDocLabel => 'Where seats sit at the round table';
 }

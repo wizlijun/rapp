@@ -23,6 +23,7 @@ import 'model_tier.dart';
 import 'embed/worker_session_port.dart';
 import 'embed/session_link.dart';
 import 'embed/linux_session_host.dart';
+import 'chat/chat_project_names.dart';
 import 'host_profile_model.dart';
 import 'hub_client.dart';
 import 'l10n/language.dart';
@@ -369,7 +370,8 @@ class _App extends StatelessWidget {
           }
           final app = HostProfilesScope(
             profiles: st.hostProfiles,
-            child: HostSettingsScope(link: MainStateHostLink(st), child: child!),
+            child: HostSettingsScope(
+                link: MainStateHostLink(st), child: ChatProjectNames(nameOf: st.projectNameOf, child: child!)),
           );
           final l = lock;
           final w = wipe;

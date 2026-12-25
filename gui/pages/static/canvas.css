@@ -73,6 +73,8 @@ a.node { text-decoration: none; color: inherit; }
 .frame.dragging::before { background: var(--bg); opacity: max(var(--veil), .95); }
 .frame.dragging .fh { cursor: grabbing; }
 .frame.dragging .handle { border-color: var(--text); }
+/* A Host's seat being dragged (rt-desk): over the others, a little lifted; the pointer says it moves. */
+.seat.dragging { z-index: 2; cursor: grabbing; filter: drop-shadow(0 14px 24px var(--lift)); }
 .ghost { position: absolute; box-sizing: border-box; border: calc(var(--stroke) + .5px) dashed var(--muted); border-radius: var(--r); pointer-events: none; }
 .ghost::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--ok); opacity: var(--ghost); }
 .tip {
@@ -253,11 +255,28 @@ a.node { text-decoration: none; color: inherit; }
 @media (prefers-reduced-motion: reduce) { .seat.st-needs_you .ring, .seat.st-needs_you .mark { animation: none; } }
 .seat .nm { font-size: 17px; line-height: 24px; margin-top: 2px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .seat .dv { margin-top: -4px; max-width: 100%; font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seat .roles { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 100%; margin-top: -2px; }
+.seat .role { max-width: 100%; box-sizing: border-box; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--bg); background: var(--on); border-radius: 9px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: none; }
+.seat.st-offline .role { opacity: .55; }
+/* A seat with roles: its line takes one row, so the bars stay in the seat. */
+.seat.roled .ln { -webkit-line-clamp: 1; line-clamp: 1; }
 .seat .tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 100%; }
 .seat .tag { font-size: 12px; line-height: 18px; color: var(--muted); border: var(--stroke) solid var(--line); border-radius: calc(var(--r) / 2); padding: 0 6px; white-space: nowrap; }
 /* The last line, two lines at most; the text colour when it has something to say, else the secondary one. */
 .seat .ln { max-width: 100%; font-size: 13.5px; line-height: 20px; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .seat.strong .ln { color: var(--text); }
+/* Held and listened to (§5.6, sketch 05): three thin rings of sound round the avatar, the farther the fainter; still (only
+   waiting for you moves). */
+.seat .waves { position: absolute; inset: 0; pointer-events: none; }
+.seat .waves i { position: absolute; border-radius: 50%; border: var(--stroke) solid var(--on); }
+.seat .waves i:nth-child(1) { inset: -6px; opacity: .7; }
+.seat .waves i:nth-child(2) { inset: -12px; opacity: .45; }
+.seat .waves i:nth-child(3) { inset: -18px; opacity: .25; }
+.flat .seat .waves i:nth-child(n) { opacity: 1; border-color: var(--line); }
+/* The line from a seat to the app's card of what that Host asks (§5.4, sketch 04). */
+.leash { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.leash line { stroke: var(--attention); stroke-width: var(--stroke); opacity: .85; }
+.flat .leash line { opacity: 1; }
 .flat .seat.strong .ln { font-weight: 700; }
 /* The summary in the middle of the table (§5.5): a button; with nothing to go to it looks as if it cannot be pressed. */
 .summary { display: flex; align-items: center; justify-content: center; color: var(--text); }

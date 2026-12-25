@@ -7,6 +7,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../chat/chat_avatar.dart';
+import '../chat/chat_honor_menu.dart';
+import '../chat/chat_role_tags.dart';
 import '../chat/chat_model.dart';
 import '../chat/chat_page.dart';
 import '../chat/chat_pinned_ask.dart' show chatTint;
@@ -270,6 +272,23 @@ class _ChatListPageState extends State<ChatListPage> {
         builder: (context, hold) => phoneVoiceSquare(hold, context.chatWords.chatHold, context.chatWords.chatHold, around: context),
       );
 
+  /// The row a long press began on, while it is held (the list's drag); each row's place, for the menu.
+  int? _pressed;
+  final _rowKeys = <String, GlobalKey>{};
+
+  /// The long press is let go at [to] (the list's insert index): where it began (or just under it, the list's way of
+  /// saying the same place) is no drag, so the seat's menu opens on that row.
+  void _letGo(List<ChatHost> shown, int to) {
+    final from = _pressed;
+    _pressed = null;
+    if (from == null || (to != from && to != from + 1) || from >= shown.length) return;
+    final h = shown[from];
+    final box = _rowKeys[h.device]?.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !mounted) return;
+    final at = box.localToGlobal(box.size.center(Offset.zero));
+    unawaited(chatSeatMenu(context, host: h, source: _source, at: chatMenuAt(context, at), tell: widget.state.say, done: _load));
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -292,12 +311,18 @@ class _ChatListPageState extends State<ChatListPage> {
         key: const Key('chat-hosts'),
         buildDefaultDragHandles: false,
         onReorderItem: (from, to) => _move(shown, from, to),
+        // A long press is a drag to sort (spec §12); one let go where it began is the seat's menu (设为上位, rt-desk).
+        onReorderStart: (i) => _pressed = i,
+        onReorderEnd: (to) => _letGo(shown, to),
         children: [
           for (final (i, h) in shown.indexed)
             ReorderableDelayedDragStartListener(
               key: ValueKey('chat-row-${h.device}'),
               index: i,
-              child: ChatListRow(host: h, onTap: () => _open(h), metrics: _metrics, nameOf: _nameOf),
+              child: KeyedSubtree(
+                key: _rowKeys.putIfAbsent(h.device, GlobalKey.new),
+                child: ChatListRow(host: h, onTap: () => _open(h), metrics: _metrics, nameOf: _nameOf),
+              ),
             ),
         ],
       );
@@ -408,7 +433,9 @@ class ChatListRow extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${h.name} · ${h.deviceName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text)),
+                // Its roles as tags after its name (PM · rApp, 畅想家).
+                ChatNameLine(host: h, text: '${h.name} · ${h.deviceName}', style: style.copyWith(color: t.text)),
+                // Has news: the line in the text's colour, as on the round table (spec §5.3); the others secondary.
                 if (line != null && line.isNotEmpty)
                   Text.rich(
                     TextSpan(children: [

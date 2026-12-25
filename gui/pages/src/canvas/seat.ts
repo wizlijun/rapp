@@ -68,9 +68,25 @@ function drawPlace(node: CanvasNode, seat: Seat, ctx: DrawCtx): HTMLElement {
     }
     if (status) av.append(drawMark(status, document))
   }
+  // Held and listened to: three rings of sound round the avatar (sketch 05).
+  if (seat.talk === true) {
+    e.classList.add('talk')
+    const waves = make(document, 'div', 'waves')
+    waves.setAttribute('aria-hidden', 'true')
+    waves.append(make(document, 'i', ''), make(document, 'i', ''), make(document, 'i', ''))
+    av.append(waves)
+  }
   e.append(av)
 
   e.append(make(document, 'div', 'nm', name))
+  // Its roles right under its name, filled (东家 12-25: 突出他们的角色); the marks (上位, 接话) stay outlined further down.
+  const roles = (Array.isArray(seat.roles) ? seat.roles : []).map(str).map((r) => r.trim()).filter(Boolean)
+  if (roles.length) {
+    e.classList.add('roled')
+    const rs = make(document, 'div', 'roles')
+    rs.append(...roles.map((r) => make(document, 'span', 'role', r)))
+    e.append(rs)
+  }
   const device = str(seat.device).trim()
   if (device) e.append(make(document, 'div', 'dv', device))
   const marks = (Array.isArray(seat.marks) ? seat.marks : []).map(str).filter(Boolean)
@@ -84,7 +100,7 @@ function drawPlace(node: CanvasNode, seat: Seat, ctx: DrawCtx): HTMLElement {
   else if (line) e.append(make(document, 'div', 'ln', line))
   if (note || line) e.title = note || line
 
-  e.setAttribute('aria-label', [name, device, status ? STATUS_WORDS[status] : '', marks.join('、'), note || line, bars.map(barWords).filter(Boolean).join('，')]
+  e.setAttribute('aria-label', [name, roles.join('、'), device, status ? STATUS_WORDS[status] : '', marks.join('、'), note || line, bars.map(barWords).filter(Boolean).join('，')]
     .filter(Boolean).join('，'))
   return e
 }
@@ -95,6 +111,37 @@ function drawMark(status: Status, document: Document): HTMLElement {
   const m = make(document, 'div', `mark ${status}`)
   if (status === 'news') m.append(make(document, 'i', ''), make(document, 'i', ''), make(document, 'i', ''))
   return m
+}
+
+interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** The seat's card as the app put it (seat.card): four finite numbers, a size above nothing; anything else is none. */
+export function cardOf(seat: Seat | undefined): Box | null {
+  const c = seat?.card
+  if (!c || typeof c !== 'object') return null
+  const { x, y, width, height } = c
+  if (![x, y, width, height].every((v) => typeof v === 'number' && Number.isFinite(v)) || !(width > 0) || !(height > 0)) return null
+  return { x, y, width, height }
+}
+
+/** How far in from a card's top and bottom the line may meet it. */
+const LEASH_INSET = 12
+
+/** The line from an avatar to the card that leans out of its seat (spec §5.4, sketch 04): level with the middle of the
+ *  avatar where the card is that high, else as near as the card goes; from the avatar's side that faces the card to the
+ *  card's edge. None when the two overlap side to side (nothing to draw between them). */
+export function leashLine(av: Box, card: Box): { x1: number; y1: number; x2: number; y2: number } | null {
+  const cy = av.y + av.height / 2
+  const inset = Math.min(LEASH_INSET, card.height / 2)
+  const y2 = Math.min(Math.max(cy, card.y + inset), card.y + card.height - inset)
+  if (card.x >= av.x + av.width) return { x1: av.x + av.width, y1: cy, x2: card.x, y2 }
+  if (card.x + card.width <= av.x) return { x1: av.x, y1: cy, x2: card.x + card.width, y2 }
+  return null
 }
 
 const clamp = (v: number) => Math.min(100, Math.max(0, v))

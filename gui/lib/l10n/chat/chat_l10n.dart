@@ -475,12 +475,6 @@ abstract class ChatL10n {
   /// **'something went wrong ({code})'**
   String chatWhyOther(String code);
 
-  /// 聊天页顶栏的职责：管这个项目
-  ///
-  /// In en, this message translates to:
-  /// **'PM of {project}'**
-  String chatRolePm(String project);
-
   /// 聊天页顶栏的职责：照看自由区
   ///
   /// In en, this message translates to:
@@ -547,12 +541,6 @@ abstract class ChatL10n {
   /// **'Offline · {ago}'**
   String rtOfflineSince(String ago);
 
-  /// 探出的等你卡片的标题：是哪位 Host 在问（名字取自应用自己的数据）
-  ///
-  /// In en, this message translates to:
-  /// **'{name} is waiting for you'**
-  String rtWaitsForYou(String name);
-
   /// 等你卡片：问的那句太长装不下，只给这个按钮，打开它的聊天记录
   ///
   /// In en, this message translates to:
@@ -568,13 +556,13 @@ abstract class ChatL10n {
   /// 按住头像说话时浮出的那一层：这句话是对谁说的（名字取自应用自己的数据）
   ///
   /// In en, this message translates to:
-  /// **'Talking to {name}'**
+  /// **'Talking to {name}:'**
   String rtTalkTo(String name);
 
   /// 按住头像说话的那一层下面的提示
   ///
   /// In en, this message translates to:
-  /// **'Let go to send. Move off to cancel'**
+  /// **'Let go to send · Slide off to cancel'**
   String get rtHoldHint;
 
   /// 按住了头像，但这台设备没有语音识别或「内置语音输入」关着
@@ -751,6 +739,18 @@ abstract class ChatL10n {
   /// **'Press and hold \"Say\" to pick the other one.'**
   String get chatBusyNote;
 
+  /// 圆桌顶栏：有几位 Host 入座且在线（草图 03「5 位在」）
+  ///
+  /// In en, this message translates to:
+  /// **'{n} here'**
+  String rtHere(int n);
+
+  /// 圆桌顶栏：入座的 Host 里有几位离线（草图 03「1 位离线」），没有离线的不出
+  ///
+  /// In en, this message translates to:
+  /// **'{n} offline'**
+  String rtAway(int n);
+
   /// 聊天页里东家自己说的那一句上面：「你 · 10:12」
   ///
   /// In en, this message translates to:
@@ -780,6 +780,78 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'From {who}'**
   String chatListFrom(String who);
+
+  /// 长按圆桌上的座位（头像以外）、窄窗口或手机聊天列表的一行，菜单里的一项：把这位 Host 设为上位；已是上位的打勾。上位见规格 §2 名字表
+  ///
+  /// In en, this message translates to:
+  /// **'Seat of honor'**
+  String get chatSetHonor;
+
+  /// 设为上位没成：为什么
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t make it the seat of honor: {why}'**
+  String chatHonorNot(String why);
+
+  /// 圆桌顶栏设置菜单、全局设置里的一项：上位在东家哪只手边（规格 §5.1，默认左手）；side 是 rtLeftHand 或 rtRightHand
+  ///
+  /// In en, this message translates to:
+  /// **'Seat of honor: {side}'**
+  String rtHonorSide(String side);
+
+  /// 上位在东家左手边（屏幕左边）
+  ///
+  /// In en, this message translates to:
+  /// **'on your left'**
+  String get rtLeftHand;
+
+  /// 上位在东家右手边（屏幕右边），圆桌左右镜像
+  ///
+  /// In en, this message translates to:
+  /// **'on your right'**
+  String get rtRightHand;
+
+  /// 圆桌顶栏右边设置按钮的提示字
+  ///
+  /// In en, this message translates to:
+  /// **'Round table settings'**
+  String get rtSettings;
+
+  /// 圆桌顶栏按钮（有座位被手动拖过时才有）：把大家按现在的远近和左右排回圈上，座位先后跟着改，清掉手动位置
+  ///
+  /// In en, this message translates to:
+  /// **'Tidy up'**
+  String get rtTidy;
+
+  /// 排整齐按钮的提示字
+  ///
+  /// In en, this message translates to:
+  /// **'Put everyone back in the ring, nearest place first. The seat order changes to match'**
+  String get rtTidyTip;
+
+  /// 排整齐以后顶栏短暂出现几秒：回到排之前的位置和座位先后
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get rtUndo;
+
+  /// 排整齐（或撤销）没成：为什么
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t tidy up: {why}'**
+  String rtTidyNot(String why);
+
+  /// 职责标签的开头：项目经理。后面用 · 接它管的项目名（「PM · rApp · wiz」）。中英日都写 PM
+  ///
+  /// In en, this message translates to:
+  /// **'PM'**
+  String get chatRolePmShort;
+
+  /// 从后排拖进已满的第一圈、和那里最近的一位换座位，没换成：为什么
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t swap seats: {why}'**
+  String rtSwapNot(String why);
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

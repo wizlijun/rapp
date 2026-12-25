@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/chat/chat_model.dart';
 import 'package:rapp/chat/chat_page.dart';
+import 'package:rapp/chat/chat_project_names.dart';
 import 'package:rapp/chat/chat_pinned_ask.dart';
 import 'package:rapp/chat/chat_source.dart';
 import 'package:rapp/chat/chat_words.dart';
@@ -35,6 +36,8 @@ class FakeSource implements ChatSource {
   Future<void> stop(String device) async => stops++;
   @override
   Future<void> seat(List<String> order) async {}
+  @override
+  Future<void> honor(String device) async {}
 }
 
 Map<String, Object?> host(String status, {Map<String, Object?>? ask}) =>
@@ -309,25 +312,34 @@ void main() {
   });
 
   testWidgets('top bar: its avatar, the device and each role as a small tag', (tester) async {
+    // The project by its id (a uuid): without the app's project list no name, and the id is never shown.
+    const uuid = '03a2e4b0-1111-2222-3333-444455556666';
     final s = FakeSource(host: {
       ...host('needs_you', ask: {'msg': '发吗？', 'seq': 1}),
       'roles': [
-        {'role': 'pm', 'project': 'rapp'},
+        {'role': 'pm', 'project': uuid},
         {'role': 'gardener'},
       ],
     });
     await open(tester, s);
     expect(find.byKey(const Key('chat-top-avatar')), findsOneWidget);
     expect(find.byKey(const Key('chat-mark-needs-you')), findsOneWidget);
-    expect(find.byKey(const Key('chat-role-rapp 的项目经理')), findsOneWidget);
+    expect(find.byKey(const Key('chat-role-PM')), findsOneWidget);
+    expect(find.textContaining('03a2e4b0'), findsNothing);
     expect(find.byKey(const Key('chat-role-畅想家')), findsOneWidget);
+    await tester.pumpWidget(app(ChatProjectNames(
+        nameOf: (p) => p == uuid ? 'rapp' : null,
+        child: ChatPage(key: const Key('named'), source: s, device: 'mac2', refresh: const Duration(hours: 1)))));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('chat-role-PM · rapp')), findsOneWidget);
     // A long device name: the tags go to the next line, not under 「进终端」.
     s.host = {...s.host, 'device_name': 'bruce-mac-studio-in-the-back-room'};
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await open(tester, s, key: const Key('long'), onTerminal: () => true);
     final term = tester.getRect(find.byKey(const Key('chat-terminal')));
-    for (final k in ['chat-role-rapp 的项目经理', 'chat-role-畅想家']) {
+    for (final k in ['chat-role-PM', 'chat-role-畅想家']) {
       expect(tester.getRect(find.byKey(Key(k))).right, lessThanOrEqualTo(term.left), reason: k);
     }
     await close(tester);

@@ -2,7 +2,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/l10n/chat/chat_l10n.dart';
 import 'package:rapp/chat/chat_model.dart';
+import 'package:rapp/chat/chat_project_names.dart';
 import 'package:rapp/chat/chat_source.dart';
 import 'package:rapp/chat/everyone_model.dart';
 import 'package:rapp/chat/everyone_page.dart' show EveryoneLoad;
@@ -23,7 +25,8 @@ class FakeSource implements ChatSource {
   final seats = <List<String>>[];
 
   @override
-  Future<ChatBoard> ls() async => ChatBoard.fromJson({'hosts': hosts});
+  Future<ChatBoard> ls() async =>
+      ChatBoard.fromJson({'hosts': hosts, 'honor': hosts.where((h) => h['honor'] == true).firstOrNull?['device']});
   @override
   Future<ChatLog> log(String device, {int limit = 20, List<ChatSend> sent = const []}) async => ChatLog(device: device);
   @override
@@ -34,6 +37,12 @@ class FakeSource implements ChatSource {
   Future<void> stop(String device) async {}
   @override
   Future<void> seat(List<String> order) async => seats.add(order);
+  final honored = <String>[];
+  @override
+  Future<void> honor(String device) async {
+    honored.add(device);
+    hosts = [for (final h in hosts) {...h, 'honor': h['device'] == device}];
+  }
 }
 
 Map<String, Object?> h(String d, int seat, {String status = 'idle', int? since}) =>
@@ -96,6 +105,52 @@ void main() {
     expect(src.seats, [
       ['b', 'c', 'a']
     ]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a long press let go where it began is the seat menu: 设为上位, ticked on the one that has it', (tester) async {
+    final src = FakeSource([h('a', 0), h('b', 1)]);
+    await show(tester, src);
+    final w = lookupChatL10n(const Locale('zh'));
+    Future<void> press(String d) async {
+      final g = await tester.startGesture(tester.getCenter(find.byKey(Key('chat-open-$d'))));
+      await tester.pump(const Duration(seconds: 1));
+      await g.up();
+      await tester.pumpAndSettle();
+    }
+
+    await press('b');
+    expect(src.seats, isEmpty, reason: 'no drag');
+    expect(find.text(w.chatSetHonor), findsOneWidget);
+    await tester.tap(find.byKey(const Key('chat-seat-honor-b')));
+    await tester.pumpAndSettle();
+    expect(src.honored, ['b']);
+    // Fetched again: the one in the seat of honour is ticked, and picking it again asks nothing.
+    await press('b');
+    expect(tester.widget<CheckedPopupMenuItem<String>>(find.byKey(const Key('chat-seat-honor-b'))).checked, isTrue);
+    await tester.tap(find.byKey(const Key('chat-seat-honor-b')));
+    await tester.pumpAndSettle();
+    expect(src.honored, ['b']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("a row: the Host's roles as tags after its name, projects by their names, never their ids", (tester) async {
+    final src = FakeSource([
+      {...h('a', 0), 'roles': [{'role': 'pm', 'project': 'uuid-1'}, {'role': 'pm', 'project': 'uuid-2'}, {'role': 'gardener'}]},
+      h('b', 1),
+    ]);
+    await tester.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: ChatProjectNames(
+          nameOf: (p) => {'uuid-1': 'rApp', 'uuid-2': 'wiz'}[p],
+          child: Scaffold(body: ChatListPage(state: s, nav: nav, source: src, refresh: const Duration(hours: 1))),
+        )));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('chat-role-tag-a-PM · rApp · wiz')), findsOneWidget);
+    expect(find.byKey(const Key('chat-role-tag-a-畅想家')), findsOneWidget);
+    expect(find.textContaining('uuid-'), findsNothing);
+    expect(find.byWidgetPredicate((w) => w.key is Key && '${w.key}'.contains('chat-role-tag-b')), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

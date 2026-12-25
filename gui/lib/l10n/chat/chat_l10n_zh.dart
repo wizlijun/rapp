@@ -226,11 +226,6 @@ class ChatL10nZh extends ChatL10n {
   }
 
   @override
-  String chatRolePm(String project) {
-    return '$project 的项目经理';
-  }
-
-  @override
   String get chatRoleGardener => '畅想家';
 
   @override
@@ -274,11 +269,6 @@ class ChatL10nZh extends ChatL10n {
   }
 
   @override
-  String rtWaitsForYou(String name) {
-    return '$name 在等你';
-  }
-
-  @override
   String get rtSeeAll => '看全文';
 
   @override
@@ -286,11 +276,11 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String rtTalkTo(String name) {
-    return '对 $name 说';
+    return '正在对 $name 说：';
   }
 
   @override
-  String get rtHoldHint => '松手就发，滑开取消';
+  String get rtHoldHint => '松手发送 · 滑开取消';
 
   @override
   String get rtNoVoice => '这台设备没开按住说话';
@@ -402,6 +392,16 @@ class ChatL10nZh extends ChatL10n {
   String get chatBusyNote => '长按「说」能换另一种。';
 
   @override
+  String rtHere(int n) {
+    return '$n 位在';
+  }
+
+  @override
+  String rtAway(int n) {
+    return '$n 位离线';
+  }
+
+  @override
   String get chatYou => '你';
 
   @override
@@ -416,5 +416,49 @@ class ChatL10nZh extends ChatL10n {
   @override
   String chatListFrom(String who) {
     return '来自 $who';
+  }
+
+  @override
+  String get chatSetHonor => '设为上位';
+
+  @override
+  String chatHonorNot(String why) {
+    return '没设成上位：$why';
+  }
+
+  @override
+  String rtHonorSide(String side) {
+    return '上位在：$side';
+  }
+
+  @override
+  String get rtLeftHand => '左手';
+
+  @override
+  String get rtRightHand => '右手';
+
+  @override
+  String get rtSettings => '圆桌设置';
+
+  @override
+  String get rtTidy => '排整齐';
+
+  @override
+  String get rtTidyTip => '按现在的远近和左右，把大家排回圈上，座位先后跟着变';
+
+  @override
+  String get rtUndo => '撤销';
+
+  @override
+  String rtTidyNot(String why) {
+    return '没排成：$why';
+  }
+
+  @override
+  String get chatRolePmShort => 'PM';
+
+  @override
+  String rtSwapNot(String why) {
+    return '没换成座位：$why';
   }
 }

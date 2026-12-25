@@ -29,6 +29,16 @@ void main() {
     expect(UiPrefs.load(tmp.path).chatQueueBusy, isFalse, reason: 'bad means 说');
   });
 
+  test('rt_honor_right: the left hand by default and not written; the right survives a save', () {
+    expect(UiPrefs().rtHonorRight, isFalse);
+    UiPrefs().save(tmp.path);
+    expect(File('${tmp.path}/gui.json').readAsStringSync(), isNot(contains('rt_honor_right')));
+    UiPrefs(rtHonorRight: true).save(tmp.path);
+    expect(UiPrefs.load(tmp.path).rtHonorRight, isTrue);
+    File('${tmp.path}/gui.json').writeAsStringSync('{"rt_honor_right":1}');
+    expect(UiPrefs.load(tmp.path).rtHonorRight, isFalse, reason: 'bad means the left');
+  });
+
   test('quick area prefs: defaults', () {
     final p = UiPrefs();
     expect(p.quickHiddenTerm, false);

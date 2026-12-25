@@ -25,7 +25,8 @@ export function placeUrl(id: string, r: Rect): string {
 }
 
 /** A seat held down (the round table): rapp-do:hold?node=<id>&x=&y=&width=&height=, where the seat is in the page's window
- *  now, in CSS pixels, whole. What the hold does from there on is the app's. */
-export function holdUrl(id: string, r: Rect): string {
-  return withRect('hold', id, r)
+ *  now, in CSS pixels, whole; [menu]: held off its avatar (its name, its line), `&menu=1` after them: the app offers what
+ *  can be done with the seat instead of listening. What the hold does from there on is the app's. */
+export function holdUrl(id: string, r: Rect, menu = false): string {
+  return withRect('hold', id, r) + (menu ? '&menu=1' : '')
 }
