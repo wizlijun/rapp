@@ -16,7 +16,10 @@ import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/needs_you.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/workspace_store.dart';
+import 'package:rapp/canvas/canvas_pane.dart';
+import 'package:rapp/roundtable/roundtable_page.dart';
 
+import '../canvas/fake_canvas.dart';
 import '../fakes.dart';
 import 'helpers.dart';
 import 'host_settings_page_test.dart' show FakeComps, FakeLink;
@@ -356,9 +359,10 @@ void main() {
       }
     });
 
-    testWidgets('a scope with nothing waiting shows no button; 全部 always does', (tt) async {
+    testWidgets('on a phone a scope with nothing waiting shows no button; 全部 always does', (tt) async {
       tester = tt;
       await setUpState(tt);
+      s.setPhone(form: true);
       await emit(tt, termsEv([('t1', false), ('t2', true)]));
       a = s.createProject('A')!;
       b = s.createProject('B')!;
@@ -380,9 +384,10 @@ void main() {
       expect(find.byKey(const Key('needs-count')), findsNothing);
     });
 
-    testWidgets('a popover left open does not come back with the scope', (tt) async {
+    testWidgets('on a phone a popover left open does not come back with the scope', (tt) async {
       tester = tt;
       await setUpState(tt);
+      s.setPhone(form: true);
       await emit(tt, termsEv([('t1', false), ('t2', true)]));
       a = s.createProject('A')!;
       b = s.createProject('B')!;
@@ -402,9 +407,10 @@ void main() {
       expect(find.byKey(const Key('need-row-term:pty:t2')), findsNothing);
     });
 
-    testWidgets('the last need of the scope resolving closes the popover; the next does not reopen it', (tt) async {
+    testWidgets('on a phone the last need of the scope resolving closes the popover; the next does not reopen it', (tt) async {
       tester = tt;
       await setUpState(tt);
+      s.setPhone(form: true);
       await emit(tt, termsEv([('t1', false), ('t2', true)]));
       a = s.createProject('A')!;
       b = s.createProject('B')!;
@@ -440,6 +446,47 @@ void main() {
       expect(find.textContaining('t2 @ mini'), findsNothing);
     });
 
+    // rt-entry (12-25): on a computer 「圆桌 ›」 lives in this list, so the button never hides.
+    testWidgets('on a computer the button stays in a scope with nothing waiting; the list says so under 圆桌', (tt) async {
+      tester = tt;
+      await setUpState(tt);
+      await emit(tt, termsEv([('t1', false), ('t2', true)]));
+      a = s.createProject('A')!;
+      b = s.createProject('B')!;
+      s.addMember(a.id, const AppRef('m1', 'term:pty:t1', 't1'));
+      s.addMember(b.id, const AppRef('m1', 'term:pty:t2', 't2'));
+      s.switchProject(a.id);
+      await tt.pump();
+      expect(find.byKey(const Key('needs-you')), findsOneWidget);
+      expect(find.byKey(const Key('needs-count')), findsNothing);
+      s.switchFreeZone();
+      await tt.pump();
+      expect(find.byKey(const Key('needs-you')), findsOneWidget);
+      await tt.tap(find.byKey(const Key('needs-you')));
+      await tt.pump();
+      expect(s.corner, Corner.needs);
+      expect(find.byKey(const Key('needs-roundtable')), findsOneWidget);
+      expect(find.text('没有需要你处理的事'), findsOneWidget);
+      expect(tt.getTopLeft(find.byKey(const Key('needs-roundtable'))).dy,
+          lessThan(tt.getTopLeft(find.text('没有需要你处理的事')).dy));
+    });
+
+    testWidgets('on a computer the list stays open when the scope\'s last need resolves', (tt) async {
+      tester = tt;
+      await setUpState(tt);
+      await emit(tt, termsEv([('t1', false), ('t2', true)]));
+      b = s.createProject('B')!;
+      s.addMember(b.id, const AppRef('m1', 'term:pty:t2', 't2'));
+      s.switchProject(b.id);
+      await tt.pump();
+      await openNeeds(tt);
+      await emit(tt, termsEv([('t1', false), ('t2', false)]));
+      expect(s.corner, Corner.needs);
+      expect(find.byKey(const Key('needs-you')), findsOneWidget);
+      expect(find.byKey(const Key('needs-roundtable')), findsOneWidget);
+      expect(find.text('没有需要你处理的事'), findsOneWidget);
+    });
+
     testWidgets('a row under 其他 goes to its own project', (tt) async {
       tester = tt;
       await setUpScoped(tt);
@@ -451,6 +498,62 @@ void main() {
       await tt.tap(find.byKey(const Key('need-row-term:pty:t2')));
       await tt.pump();
       expect(s.currentProject, b.id);
+    });
+  });
+
+  group('圆桌 ›, the list\'s first row (rt-entry)', () {
+    setUp(() {
+      final was = newCanvasPane;
+      newCanvasPane = () => FakePane(() => Duration.zero);
+      addTearDown(() => newCanvasPane = was);
+    });
+
+    testWidgets('is first, also with nothing waiting, and opens the round table as the list closes', (tester) async {
+      await setUpState(tester);
+      await openNeeds(tester);
+      final rt = find.byKey(const Key('needs-roundtable'));
+      expect(rt, findsOneWidget);
+      expect(find.descendant(of: rt, matching: find.text('圆桌 ›')), findsOneWidget);
+      expect(tester.getTopLeft(rt).dy, lessThan(tester.getTopLeft(find.text('没有需要你处理的事')).dy));
+      await tester.tap(rt);
+      await tester.pumpAndSettle();
+      expect(s.corner, isNull);
+      expect(find.byType(RoundtablePage), findsOneWidget);
+      await tester.tap(find.byKey(const Key('rt-back')));
+      await tester.pumpAndSettle();
+      expect(find.byType(RoundtablePage), findsNothing);
+    });
+
+    testWidgets('sits above what waits; the button only opens the list, handling nothing', (tester) async {
+      await setUpState(tester);
+      await emit(tester, {
+        'event': 'terms', 'id': 'm1', 'hosts': [],
+        'terms': [{'id': 'term:pty:t2', 'name': 't2', 'command': 'zsh', 'activity': 1, 'ps': {'state': 'blocked', 'seq': 3}}],
+      });
+      final sent = <Map<String, dynamic>>[];
+      final answer = t.onSend;
+      t.onSend = (m) {
+        sent.add(m);
+        answer?.call(m);
+      };
+      await tester.tap(find.byKey(const Key('needs-you')));
+      await tester.pump();
+      expect(s.corner, Corner.needs);
+      expect(sent, isEmpty);
+      expect(find.byType(RoundtablePage), findsNothing);
+      final rt = find.byKey(const Key('needs-roundtable'));
+      final row = find.byKey(const Key('need-row-term:pty:t2'));
+      expect(row, findsOneWidget);
+      expect(tester.getTopLeft(rt).dy, lessThan(tester.getTopLeft(row).dy));
+    });
+
+    testWidgets('is not on a phone, whose round table is in the chat list', (tester) async {
+      await setUpState(tester);
+      s.setPhone(form: true);
+      await tester.pump();
+      await openNeeds(tester);
+      expect(find.text('没有需要你处理的事'), findsOneWidget);
+      expect(find.byKey(const Key('needs-roundtable')), findsNothing);
     });
   });
 
