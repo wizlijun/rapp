@@ -196,6 +196,12 @@ abstract class MobileChannel {
   /// Reader [id] goes to the note [key]; false when that is nowhere on the page.
   Future<bool> readerGoTo(String id, String key);
 
+  /// The source of a section of the document in reader [id], without the signs of notes (`rapp.section`, live documents step
+  /// 3 spec §6.1): the one the selection is in, else the one under the heading nearest the top of the screen; [whole]: the
+  /// whole document. `{heading, old, before, after, long?}` as a paragraph that is picked has it (`long`: too long, and
+  /// `old` is not given); null when there is none, or the reader is gone.
+  Future<Map<String, dynamic>?> readerSection(String id, {bool whole = false});
+
   /// What the pages' shells tell.
   Stream<PageEvent> get pageEvents;
 

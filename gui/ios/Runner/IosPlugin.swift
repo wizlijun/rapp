@@ -80,16 +80,19 @@ final class IosPlugin: NSObject, FlutterPlugin {
   }
 
   /// A reader for Flutter (reader-toolbar spec §4.3): `id`, `path` (a copy in `files/from/`), `doc` and `theme` (JSON for
-  /// `rapp.show`). One that cannot be says `readerFailed` and is nothing.
+  /// `rapp.show`); or `compare` (JSON for `rapp.compare`, live documents step 3 spec §9.2) in place of `doc`. One that cannot
+  /// be says `readerFailed` and is nothing.
   private func reader(_ args: [String: Any]) -> FlutterPlatformView {
     guard let id = args["id"] as? String else { return NoReader() }
-    guard let doc = args["doc"] as? String, let theme = args["theme"] as? String, let path = args["path"] as? String,
+    let compare = args["compare"] as? String
+    guard let doc = args["doc"] as? String ?? compare.map({ _ in "{}" }), let theme = args["theme"] as? String,
+      let path = args["path"] as? String,
       let from = Self.fromOthers, let file = Self.fetched(path, in: from)
     else {
       DispatchQueue.main.async { [weak self] in self?.channel.invokeMethod("readerFailed", arguments: ["id": id]) }
       return NoReader()
     }
-    let pane = ReaderPane(file, doc: doc, theme: theme)
+    let pane = ReaderPane(file, doc: doc, theme: theme, compare: compare)
     pane.told = teller(id)
     readers.setObject(pane, forKey: id as NSString)
     return pane
@@ -211,6 +214,9 @@ final class IosPlugin: NSObject, FlutterPlugin {
       guard let id = args["id"] as? String, let key = args["key"] as? String, let reader = readers.object(forKey: id as NSString)
       else { return result(false) }
       reader.goTo(key) { result($0) }
+    case "readerSection":
+      guard let id = args["id"] as? String, let reader = readers.object(forKey: id as NSString) else { return result(nil) }
+      reader.section(whole: args["whole"] as? Bool ?? false) { result($0) }
     case "readerPanel":
       if let id = args["id"] as? String { readers.object(forKey: id as NSString)?.panel(args["panel"] as? String) }
       result(true)

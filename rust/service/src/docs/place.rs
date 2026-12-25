@@ -65,6 +65,13 @@ pub fn companion(doc: &Path) -> Option<PathBuf> {
     (!is_note(doc)).then(|| doc.with_file_name(format!("{}.note.md", &name[..stem])))
 }
 
+/// The document a `.note.md` is beside; None for what is none.
+pub fn doc_of(note: &Path) -> Option<PathBuf> {
+    let name = note.file_name()?.to_str()?;
+    let stem = name.len().checked_sub(8).filter(|n| *n > 0 && name.is_char_boundary(*n) && name[*n..].eq_ignore_ascii_case(".note.md"))?;
+    Some(note.with_file_name(format!("{}.md", &name[..stem])))
+}
+
 /// Whether `p` is the name of one.
 pub fn is_note(p: &Path) -> bool {
     p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().ends_with(".note.md"))

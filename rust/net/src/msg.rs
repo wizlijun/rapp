@@ -256,7 +256,8 @@ pub enum Op {
         path: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         have: String,
-        /// 2: the asker knows step 2 of live documents, and hears `more` too (step 2 spec §13.2); 0: it does not.
+        /// 2: the asker knows step 2 of live documents, and hears `more` too (step 2 spec §13.2); 3: step 3 too, and `more`
+        /// has `home`, `held`, `moved` and `merge` (step 3 spec §12.2); 0: it does not.
         #[serde(default, skip_serializing_if = "is_zero")]
         v: u64,
     },
@@ -264,7 +265,13 @@ pub enum Op {
     /// "items"}`. An older device answers `unknown op` to this and to every `doc_*` below.
     DocNotes { term: String, path: String },
     /// Its last versions, the newest first: `{"ok":true,"rows":[{"n","rev","at","how","by","bytes"}]}`.
-    DocLog { term: String, path: String },
+    DocLog {
+        term: String,
+        path: String,
+        /// 3: each row says too from which terminal and computer, and which parts changed (step 3 spec §8); 0: as in step 2.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        v: u64,
+    },
     /// One version of it, `rev` (empty: as it is now): `{"ok":true,"size","rev"}`, then its bytes.
     DocGet { term: String, path: String, rev: String },
     /// What waits for a person: `{"ok":true,"conflicts":[…],"covered":[…]}`.
@@ -274,12 +281,20 @@ pub enum Op {
     /// Change one paragraph, seen at version `base`: `{"ok":true,"n","rev"}`, or `conflict` with the id of the copy kept.
     /// `mid` is the change's own id, here and below: the same one again is answered the same, and nothing is done twice.
     /// `redo`: it brings back that change, which was overwritten.
+    /// Step 3 (spec §5.2, §12.1): `whole` instead of `edit` hands over the whole document, sent before in `doc_up` pieces, to
+    /// be merged on `base`; `exact`: not merged when `base` is not what it is now, `stale` then. Both or neither of `edit`
+    /// and `whole` is `bad_args`. A device of step 2 does not read one without `edit`.
     DocPut {
         term: String,
         path: String,
         mid: String,
         base: String,
-        edit: DocEdit,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edit: Option<DocEdit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whole: Option<DocWhole>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exact: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         redo: Option<String>,
     },
@@ -291,6 +306,36 @@ pub enum Op {
     DocRestore { term: String, path: String, mid: String, rev: String },
     /// Do not ask again about the change `of`, which was overwritten.
     DocSkip { term: String, path: String, mid: String, of: String },
+    /// One piece of a whole document for a `doc_put` with `whole` (step 3 spec §5.2): `text` from byte `at` on, cut where a
+    /// letter ends. `{"ok":true,"have":<bytes so far>}`; the same piece again is answered the same.
+    DocUp { term: String, path: String, up: String, at: u64, text: String },
+    /// Someone is changing `part` on a phone (§6.3), said again every 10 seconds; `off`: no more. `{"ok":true}`. Not a write.
+    DocHold {
+        term: String,
+        path: String,
+        part: DocPart,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        off: bool,
+    },
+    /// Where this device has the document that is `home` (§11.2): `{"ok":true,"path","rev","n","size","at"}` or `not here`.
+    DocFind { home: DocHome },
+    /// This device keeps `path` from now on, instead of `from` (§11.4): `{"ok":true,"addr","rev","n"}`. Writes no file.
+    DocTake { term: String, path: String, from: DocFrom },
+    /// The document `path` here is kept on `to` now (§11.5); null: here again. `{"ok":true}`.
+    DocMoved {
+        term: String,
+        path: String,
+        #[serde(default)]
+        to: Option<DocTo>,
+    },
+    /// A command on the asking computer asks `ask`, one of the `doc_*` above, as `by` (its AI tool or `--by`) in its terminal
+    /// `term` (by name) (step 3 spec §5.4). Which computer that is, the connection says. The reply is that of `ask`.
+    DocBy {
+        by: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        term: String,
+        ask: Box<Op>,
+    },
     /// The device's session labels now and whenever they change (the whole table each time), until the stream closes.
     WatchLabels,
     /// Label session `app` (a bundle id or a terminal id) with `title` and `note`; both empty clears it.
@@ -598,6 +643,12 @@ impl Op {
                 | Op::DocPick { .. }
                 | Op::DocRestore { .. }
                 | Op::DocSkip { .. }
+                | Op::DocUp { .. }
+                | Op::DocHold { .. }
+                | Op::DocFind { .. }
+                | Op::DocTake { .. }
+                | Op::DocMoved { .. }
+                | Op::DocBy { .. }
         )
     }
 }
@@ -614,6 +665,52 @@ pub struct DocEdit {
     pub before: String,
     #[serde(default)]
     pub after: String,
+}
+
+/// A whole document sent in `doc_up` pieces under the id `up` (step 3 spec §5.2): how long it is, and its `rev`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocWhole {
+    pub up: String,
+    pub size: u64,
+    pub rev: String,
+}
+
+/// The paragraph or section someone is changing on a phone, without the marks of notes, and the heading it is under.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocPart {
+    #[serde(default)]
+    pub heading: String,
+    pub old: String,
+}
+
+/// Which document it is on any device (step 3 spec §11.2): its path `rel` in the vault `vault` (its `.notemd/vault-id`), or
+/// in the Git repository whose `origin` is `git` (no user, no `.git`, small letters).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocHome {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<String>,
+    pub rel: String,
+}
+
+/// Where a document was kept before a `doc_take`: the device, its name, the path there and the last version seen of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocFrom {
+    pub device: String,
+    pub name: String,
+    pub path: String,
+    pub rev: String,
+    pub n: u64,
+}
+
+/// Where a document is kept since a `doc_moved`, and since when (Unix milliseconds).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocTo {
+    pub device: String,
+    pub name: String,
+    pub path: String,
+    pub at: u64,
 }
 
 /// The terminal a `term_cmd` comes from, as its own device knows it. Which device that is, the hello says.
@@ -1095,6 +1192,69 @@ mod tests {
         assert_eq!(serde_json::to_string(&watch(0)).unwrap(), r#"{"op":"doc_watch","term":"pty:k","path":"/a.md"}"#);
         assert_eq!(serde_json::to_value(watch(2)).unwrap(), json!({"op":"doc_watch","term":"pty:k","path":"/a.md","v":2}));
         assert!(!watch(2).is_doc() && !Op::Ping.is_doc());
+    }
+
+    /// Step 3 (spec §12.1): a `doc_put` of step 2 is read as it was, and written again to the byte.
+    #[test]
+    fn a_doc_put_of_step_2_is_as_it_was() {
+        let line = r#"{"op":"doc_put","term":"pty:k","path":"/a.md","mid":"m-2","base":"9f2c","edit":{"heading":"2. 上线步骤","old":"先换缓存。","new":"先换缓存，观察一天。","before":"…","after":"…"},"redo":"m-1"}"#;
+        let op: Op = serde_json::from_str(line).unwrap();
+        let edit = DocEdit { heading: "2. 上线步骤".into(), old: "先换缓存。".into(), new: "先换缓存，观察一天。".into(), before: "…".into(), after: "…".into() };
+        let want = Op::DocPut {
+            term: "pty:k".into(),
+            path: "/a.md".into(),
+            mid: "m-2".into(),
+            base: "9f2c".into(),
+            edit: Some(edit),
+            whole: None,
+            exact: false,
+            redo: Some("m-1".into()),
+        };
+        assert_eq!(op, want);
+        assert_eq!(serde_json::to_string(&op).unwrap(), line);
+        let line = r#"{"op":"doc_put","term":"","path":"/a.md","mid":"m","base":"","edit":{"heading":"","old":"a","new":"b","before":"","after":""}}"#;
+        assert_eq!(serde_json::to_string(&serde_json::from_str::<Op>(line).unwrap()).unwrap(), line);
+    }
+
+    /// The requests of step 3 (spec §12.1, §12.2).
+    #[test]
+    fn doc_requests_of_step_3_round_trip() {
+        let all = [
+            json!({"op":"doc_up","term":"","path":"/a.md","up":"u_3f","at":49152,"text":"……"}),
+            json!({"op":"doc_put","term":"","path":"/a.md","mid":"cli-1","base":"9f2c","whole":{"up":"u_3f","size":62301,"rev":"c07b"}}),
+            json!({"op":"doc_put","term":"","path":"/a.md","mid":"cli-2","base":"9f2c","whole":{"up":"u_3f","size":1,"rev":"c0"},"exact":true}),
+            json!({"op":"doc_hold","term":"pty:k","path":"/a.md","part":{"heading":"2. 上线步骤","old":"先换缓存。"}}),
+            json!({"op":"doc_hold","term":"pty:k","path":"/a.md","part":{"heading":"","old":"x"},"off":true}),
+            json!({"op":"doc_find","home":{"vault":"v-1","rel":"project/rapp/a.md"}}),
+            json!({"op":"doc_find","home":{"git":"github.com/x/y","rel":"docs/a.md"}}),
+            json!({"op":"doc_take","term":"","path":"/b/a.md","from":{"device":"d1","name":"Mac mini","path":"/a/a.md","rev":"9f","n":42}}),
+            json!({"op":"doc_moved","term":"","path":"/a/a.md","to":{"device":"d2","name":"MacBook Air","path":"/b/a.md","at":1766000000000u64}}),
+            json!({"op":"doc_moved","term":"","path":"/a/a.md","to":null}),
+        ];
+        for j in all {
+            let op = serde_json::from_value::<Op>(j.clone()).unwrap_or_else(|e| panic!("{j}: {e}"));
+            assert_eq!(serde_json::to_value(&op).unwrap(), j);
+            assert!(op.is_doc(), "{j}");
+            assert!(!op.once(), "{j}");
+        }
+        // Neither an edit nor the whole: read, and refused by the device.
+        let bare = serde_json::from_value::<Op>(json!({"op":"doc_put","term":"","path":"/a.md","mid":"m","base":""})).unwrap();
+        assert!(matches!(bare, Op::DocPut { edit: None, whole: None, exact: false, .. }));
+        let watch = Op::DocWatch { term: "pty:k".into(), path: "/a.md".into(), have: String::new(), v: 3 };
+        assert_eq!(serde_json::to_value(&watch).unwrap(), json!({"op":"doc_watch","term":"pty:k","path":"/a.md","v":3}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"doc_watch","term":"pty:k","path":"/a.md","v":3})).unwrap(), watch);
+    }
+
+    /// A command on another computer (step 3 spec §5.4): who it is, and what it asks.
+    #[test]
+    fn a_doc_request_as_a_command_of_another_computer() {
+        let j = json!({"op":"doc_by","by":"claude","term":"rapp-3","ask":{"op":"doc_put","term":"","path":"/a.md","mid":"cli-1","base":"9f","whole":{"up":"u_1","size":3,"rev":"c0"}}});
+        let op = serde_json::from_value::<Op>(j.clone()).unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(&op, Op::DocBy { by, ask, .. } if by == "claude" && matches!(**ask, Op::DocPut { .. })));
+        assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        assert!(op.is_doc() && !op.once());
+        let bare = json!({"op":"doc_by","by":"x","ask":{"op":"doc_list"}});
+        assert_eq!(serde_json::to_value(serde_json::from_value::<Op>(bare.clone()).unwrap()).unwrap(), bare);
     }
 
     #[test]

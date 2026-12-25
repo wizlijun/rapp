@@ -221,6 +221,7 @@ fn did(w: Wrote) -> Did {
         Wrote::No(no) => Did::Never(unwritable(no.as_str())),
         Wrote::Gone => Did::Never(err("gone")),
         Wrote::Conflict(_) | Wrote::Busy | Wrote::Full | Wrote::Off => Did::Later,
+        Wrote::Moved(to) => Did::Never(json!({"ok": false, "error": super::home::MOVED, "to": to})),
     }
 }
 
@@ -572,7 +573,7 @@ impl<'a> Desk<'a> {
 
     /// Writes the text of the document.
     fn write(&self, who: &Who, make: &mut dyn FnMut(&str) -> Option<String>) -> Wrote {
-        let job = Job { real: self.real, mid: None, who, companion: false };
+        let job = Job { real: self.real, mid: None, who, companion: false, later: false };
         self.docs.write(&job, &mut |b| match std::str::from_utf8(b).ok().and_then(&mut *make) {
             Some(t) => To::Write(t.into_bytes()),
             None => To::Conflict(Value::Null),
@@ -601,7 +602,7 @@ impl<'a> Desk<'a> {
                 None => Did::Never(why),
             };
         }
-        let job = Job { real: &at, mid: None, who, companion: true };
+        let job = Job { real: &at, mid: None, who, companion: true, later: false };
         let mut refused = false;
         let wrote = self.docs.write(&job, &mut |b| {
             let new = std::str::from_utf8(b).ok().and_then(&mut full);
@@ -796,7 +797,7 @@ impl<'a> Desk<'a> {
 
     /// Does `t`. It may have been done in part before the service ended.
     fn do_it(&mut self, t: &Todo) -> Did {
-        let who = Who { name: t.by.clone(), how: if t.cli { How::Cli } else { How::App }, cli: t.cli };
+        let who = Who { name: t.by.clone(), how: if t.cli { How::Cli } else { How::App }, cli: t.cli, term: None, from: None };
         let Some(k) = self.number(&t.key) else { return Did::Never(err("no_note")) };
         let r = self.book.notes[k].clone();
         let ask = r.asks.iter().position(|a| a.key == t.key);
@@ -1487,7 +1488,7 @@ fn fits(md: &str, r: &Rec) -> Result<(), Value> {
 
 /// rApp itself, which puts back what was lost.
 fn itself() -> Who {
-    Who { name: None, how: How::Merge, cli: false }
+    Who { name: None, how: How::Merge, cli: false, term: None, from: None }
 }
 
 /// One note for `doc_notes`; `node` is its own in `nodes`.
@@ -1618,7 +1619,7 @@ pub(super) async fn read(state: &Arc<State>, at: &At) -> Value {
 /// `doc_note`: does `act` (§9.3, §9.5), once for each `mid`.
 pub(super) async fn act(state: &Arc<State>, at: &At, mid: &str, act: &Value, who: &Who) -> Value {
     let (mid, act) = (mid.to_string(), act.clone());
-    let who = Who { name: who.name.clone(), how: who.how, cli: who.cli };
+    let who = Who { name: who.name.clone(), how: who.how, cli: who.cli, term: who.term.clone(), from: who.from.clone() };
     let r = aside(state, &at.real, move |docs, real| take(docs, real, &mid, &act, &who, PACE)).await;
     kick(state, &at.real);
     r.unwrap_or_else(|| err(super::serve::NOT_READY))
@@ -1713,11 +1714,11 @@ mod tests {
     }
 
     fn phone() -> Who {
-        Who { name: Some("phone".into()), how: How::App, cli: false }
+        Who { name: Some("phone".into()), how: How::App, cli: false, term: None, from: None }
     }
 
     fn agent() -> Who {
-        Who { name: Some("claude/1".into()), how: How::Cli, cli: true }
+        Who { name: Some("claude/1".into()), how: How::Cli, cli: true, term: None, from: None }
     }
 
     fn docs_at(home: &Path) -> Docs {

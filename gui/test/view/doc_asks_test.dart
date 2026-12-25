@@ -13,9 +13,9 @@ import 'fake_desk.dart';
 void main() {
   late FakeDesk desk;
   setUp(() => desk = FakeDesk());
-  Future<DocWork> asks(WidgetTester t, {List<Object?> conflicts = const [], List<Object?> covered = const []}) async {
-    desk.answers['asks'] = {'conflicts': conflicts, 'covered': covered};
-    final work = workOf(desk, more: DocMore(write: true, conflicts: conflicts.length, covered: covered.length));
+  Future<DocWork> asks(WidgetTester t, {List<Object?> conflicts = const [], List<Object?> covered = const [], List<Object?>? redone}) async {
+    desk.answers['asks'] = {'conflicts': conflicts, 'covered': covered, 'redone': ?redone};
+    final work = workOf(desk, more: DocMore(write: true, conflicts: conflicts.length, covered: covered.length, redone: redone?.length ?? 0));
     await openPage(t, (_) => DocAsksPage(work));
     return work;
   }
@@ -172,5 +172,82 @@ void main() {
     desk.bus.add(const DocMore(write: true));
     expect(work.lines(phoneWordsNow).single.id, 'saved');
     await t.pump(const Duration(seconds: 5));
+  });
+
+  group('step 3', () {
+    final sentence = <String, Object>{
+      ...one, 'mine': '我的一句。', 'now': '现在的一句。',
+      'para': {'was': '开头。原来的一句。结尾。', 'mine': '开头。我的一句。结尾。', 'now': '开头。现在的一句。结尾。'},
+    };
+
+    for (final take in ['mine', 'now', 'both', 'file']) {
+      testWidgets('one sentence: its paragraph around it, the two side by side ($take)', (t) async {
+        await asks(t, conflicts: [sentence]);
+        expect(find.text('这一句两边都改了'), findsOneWidget);
+        expect(find.text('开头。'), findsOneWidget);
+        expect(find.text('结尾。'), findsOneWidget);
+        final sides = find.byKey(const Key('doc-sides-c_1'));
+        expect(find.descendant(of: sides, matching: find.text('我的一句。')), findsOneWidget);
+        expect(find.descendant(of: sides, matching: find.text('现在的一句。')), findsOneWidget);
+        expect(t.getTopLeft(find.text('我的一句。')).dy, t.getTopLeft(find.text('现在的一句。')).dy, reason: 'side by side');
+        expect(find.text('两句都留'), findsOneWidget);
+        expect(find.text('两段都留'), findsNothing);
+        await t.tap(find.byKey(Key('doc-take-$take-c_1')));
+        await t.pumpAndSettle();
+        expect(desk.act, {'kind': 'pick', 'conflict': 'c_1', 'take': take});
+        expect(find.byKey(const Key('doc-conflict-c_1')), findsNothing);
+      });
+    }
+
+    testWidgets('one whose sentence is not in its paragraph is shown as in step 2', (t) async {
+      await asks(t, conflicts: [{...sentence, 'para': {'was': 'a', 'mine': 'b', 'now': 'c'}}]);
+      expect(find.text('这一句两边都改了'), findsNothing);
+      expect(find.text('两段都留'), findsOneWidget);
+    });
+
+    // What the computer put back by itself, as it lists it (step 3 spec §7): `redone`, of the change `of`.
+    const putBack = {'mid': 'redo-m1', 'of': 'm1', 'at': 1, 'n': 4, 'heading': '3. 回滚', 'old': '旧的', 'new': '新的', 'auto': 1700};
+
+    testWidgets('one that was put back by itself: undone, what was there goes in again, and the put-back is let be', (t) async {
+      await asks(t, redone: [putBack, {...putBack, 'mid': 'redo-m2', 'of': 'm2', 'old': '别的'}]);
+      expect(find.text('你改的那句被盖掉了，已经补回去了'), findsNWidgets(2));
+      expect(find.byKey(const Key('doc-redo-redo-m1')), findsNothing, reason: 'it is back already');
+      await t.tap(find.byKey(const Key('doc-undo-redo-m1')));
+      await t.pumpAndSettle();
+      expect([for (final s in desk.sent) s.$1], [
+        {'kind': 'edit', 'edit': {'heading': '3. 回滚', 'old': '新的', 'new': '旧的', 'before': '', 'after': ''}},
+        {'kind': 'skip', 'of': 'redo-m1'},
+      ]);
+      expect(find.byKey(const Key('doc-covered-redo-m1')), findsNothing);
+      await t.tap(find.byKey(const Key('doc-undo-redo-m2')));
+      await t.pumpAndSettle();
+      expect(desk.sent[2].$1, {'kind': 'edit', 'edit': {'heading': '3. 回滚', 'old': '新的', 'new': '别的', 'before': '', 'after': ''}});
+      expect(find.text('都处理好了'), findsOneWidget);
+    });
+
+    testWidgets('one that was put back can be let be', (t) async {
+      await asks(t, redone: [putBack]);
+      await t.tap(find.byKey(const Key('doc-keep-redo-m1')));
+      await t.pumpAndSettle();
+      expect(desk.act, {'kind': 'skip', 'of': 'redo-m1'});
+      expect(desk.sent, hasLength(1));
+    });
+
+    testWidgets('an undo that is not kept can be made again', (t) async {
+      await asks(t, redone: [putBack]);
+      desk.refuses = 'queue_full';
+      await t.tap(find.byKey(const Key('doc-undo-redo-m1')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('doc-covered-redo-m1')), findsOneWidget);
+      expect(find.text('没送出去的太多了，先连上网'), findsOneWidget);
+    });
+
+    testWidgets('a change that was written over and one that was put back are each shown once', (t) async {
+      const covered = {'mid': 'm3', 'at': 2, 'n': 5, 'heading': '3. 回滚', 'old': '盖的', 'new': '我的'};
+      await asks(t, covered: [covered], redone: [putBack]);
+      expect(find.text('你改的那句被盖掉了'), findsOneWidget);
+      expect(find.text('你改的那句被盖掉了，已经补回去了'), findsOneWidget);
+      expect(find.byKey(const Key('doc-redo-m3')), findsOneWidget);
+    });
   });
 }

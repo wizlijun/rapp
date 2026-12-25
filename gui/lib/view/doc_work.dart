@@ -3,8 +3,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 
+import '../canvas/canvas_controller.dart' show canvasTime;
 import '../hub_client.dart' show HubException;
 import '../l10n/phone/phone_l10n.dart';
 import '../l10n/words.dart';
@@ -126,7 +128,7 @@ class DocNote {
 
 /// What a person was writing when something else than they closed the sheet: a phone that is unfolded closes all of them.
 class DocDraft {
-  DocDraft({required this.act, required this.base, required this.quote, this.was, this.choose = false}) : text = was ?? '';
+  DocDraft({required this.act, required this.base, required this.quote, this.was, this.choose = false, this.title}) : text = was ?? '';
 
   /// What is to be sent, all but the words.
   final Map<String, dynamic> act;
@@ -142,6 +144,9 @@ class DocDraft {
 
   /// Whether an answer is wanted is asked.
   final bool choose;
+
+  /// What the sheet says it is for; null: as before, a paragraph or a note.
+  final String? title;
 
   String text;
   var question = false;
@@ -161,7 +166,7 @@ String notesFileWord(PhoneL10n w, String why) => why == 'fence' ? w.docNotesFenc
 String notKeptWord(PhoneL10n w, Object e) => e is HubException && e.message == 'queue_full' ? w.docFull : w.docNotSaved;
 
 /// What a tap on a line over the document opens.
-enum DocLineTo { none, asks, out, draft }
+enum DocLineTo { none, asks, out, draft, behind }
 
 typedef DocLine = ({String id, String text, bool calm, DocLineTo to});
 
@@ -257,6 +262,7 @@ class DocWork extends ChangeNotifier {
       });
     }
     if (m.waiting == 0) _picks = 0;
+    _watchHeld();
     if (_notes == null || was == null || was.noteRev != m.noteRev || m.waiting < was.waiting) unawaited(loadNotes());
     notifyListeners();
   }
@@ -308,6 +314,31 @@ class DocWork extends ChangeNotifier {
 
   Future<String> note(Map<String, dynamic> act) => send({'kind': 'note', 'act': act});
 
+  /// What is held now: its device is told so again every [holdEvery], until [letGo].
+  Map<String, String>? _holding;
+  Timer? _holdAgain, _heldFor;
+  static const holdEvery = Duration(seconds: 10);
+
+  /// Tells its device that the part of [edit] (`heading`, `old`) is being written here (step 3 spec §6.3); only one that puts
+  /// changes together knows of it.
+  void hold(Map<Object?, Object?> edit) {
+    if (_disposed || !(_more?.merge ?? false)) return;
+    letGo();
+    final part = {'heading': '${edit['heading'] ?? ''}', 'old': '${edit['old'] ?? ''}'};
+    _holding = part;
+    desk.hold(part);
+    _holdAgain = Timer.periodic(holdEvery, (_) => desk.hold(part));
+  }
+
+  /// Nothing is being written here any more.
+  void letGo() {
+    final part = _holding;
+    if (part == null) return;
+    _holding = null;
+    _holdAgain?.cancel();
+    desk.hold(part, off: true);
+  }
+
   /// Something got to the device, or was written for it, that is not of one document.
   void moved() {
     if (!_disposed) notifyListeners();
@@ -338,14 +369,57 @@ class DocWork extends ChangeNotifier {
       if (m.conflicts > 0)
         (id: 'conflicts', text: m.conflicts == 1 ? w.docConflictOne : w.docConflictMany(m.conflicts), calm: false, to: DocLineTo.asks),
       if (m.covered > 0) (id: 'covered', text: w.docCovered, calm: false, to: DocLineTo.asks),
+      if (m.redone > 0) (id: 'redone', text: w.docPutBack, calm: true, to: DocLineTo.asks),
+      ..._heldLines(w, m),
+      ..._movedLines(w, m),
       if (m.stuck > 0) (id: 'stuck', text: w.docStuck(m.stuck), calm: false, to: DocLineTo.out),
       if (m.waiting > 0)
         m.why == 'off'
             ? (id: 'waiting', text: w.docEditOff(device), calm: false, to: DocLineTo.out)
             : (id: 'waiting', text: w.docSavedHere(m.waiting), calm: true, to: DocLineTo.out)
       else if (_saved)
-        (id: 'saved', text: w.docSavedTo(device), calm: true, to: DocLineTo.none),
+        (id: 'saved', text: m.merged ? w.docSavedMerged(device) : w.docSavedTo(device), calm: true, to: DocLineTo.none),
       if (!m.write && whyNotWord(w, m.why) != null) (id: 'why', text: whyNotWord(w, m.why)!, calm: true, to: DocLineTo.none),
+    ];
+  }
+
+  /// One that is past is not said any more, whether or not its device says so.
+  void _watchHeld() {
+    _heldFor?.cancel();
+    final now = clock.now().millisecondsSinceEpoch;
+    final next = [for (final h in _more?.held ?? const <DocHeld>[]) if (h.until > now) h.until].fold<int?>(null, (a, b) => a == null || b < a ? b : a);
+    if (next == null) return;
+    _heldFor = Timer(Duration(milliseconds: next - now + 1), () {
+      if (_disposed) return;
+      notifyListeners();
+      _watchHeld();
+    });
+  }
+
+  /// What other devices are writing in now (step 3 spec §13.2): one line each, until its time is past.
+  List<DocLine> _heldLines(PhoneL10n w, DocMore m) {
+    final now = clock.now().millisecondsSinceEpoch, me = desk.me;
+    return [
+      for (final (i, h) in m.held.indexed)
+        if (h.until > now && h.by != me)
+          (
+            id: 'held-$i',
+            text: h.heading.isEmpty ? w.docHeldWhole(h.by) : w.docHeld(h.by, h.heading),
+            calm: true,
+            to: DocLineTo.none,
+          ),
+    ];
+  }
+
+  /// Where it is kept, when another computer is in it (step 3 spec §11.4, §11.5, §13.2): since when it is kept here, what was
+  /// changed on the first one afterwards, or that it is kept on another one now.
+  List<DocLine> _movedLines(PhoneL10n w, DocMore m) {
+    final s = m.switched, behind = s?.behind;
+    final to = behind == null ? DocLineTo.none : DocLineTo.behind;
+    return [
+      if (s != null) (id: 'switched', text: w.docSwitched(device, canvasTime(s.at ~/ 1000, clock.now())), calm: true, to: to),
+      if (s != null && behind != null && behind > 0) (id: 'behind', text: w.docBehind(s.name, behind), calm: false, to: to),
+      if (m.moved case final moved?) (id: 'moved', text: w.docMovedTo(moved.name), calm: true, to: DocLineTo.none),
     ];
   }
 
@@ -359,8 +433,10 @@ class DocWork extends ChangeNotifier {
 
   @override
   void dispose() {
+    letGo();
     _disposed = true;
     _savedFor?.cancel();
+    _heldFor?.cancel();
     unawaited(_sub.cancel());
     super.dispose();
   }

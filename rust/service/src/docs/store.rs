@@ -50,6 +50,15 @@ pub struct Kept {
     pub new: bool,
 }
 
+/// Who made a version, besides how: what its line in the log says of that. None: not known, and not written.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Sign<'a> {
+    pub by: Option<&'a str>,
+    pub mid: Option<&'a str>,
+    pub term: Option<&'a str>,
+    pub from: Option<&'a str>,
+}
+
 /// Why versions are not kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
@@ -132,15 +141,22 @@ impl Store {
     pub fn note(&self, path: &Path, bytes: &[u8], now_ms: u64, unseen_ms: Option<u64>) -> Kept {
         // Opening the document is no change of it.
         let came_ms = unseen_ms.map_or(now_ms, |c| c.min(now_ms));
-        self.put(path, bytes, now_ms, came_ms, (How::External, None, None))
+        self.put(path, bytes, now_ms, came_ms, (How::External, Sign::default()))
     }
 
     /// `bytes` were just written to the document at `path`: a new version, unless that is what it was.
+    #[cfg(test)]
     pub(super) fn add(&self, path: &Path, bytes: &[u8], now_ms: u64, how: How, by: Option<&str>, mid: Option<&str>) -> Kept {
-        self.put(path, bytes, now_ms, now_ms, (how, by, mid))
+        self.add_signed(path, bytes, now_ms, how, Sign { by, mid, ..Sign::default() })
     }
 
-    fn put(&self, path: &Path, bytes: &[u8], now_ms: u64, came_ms: u64, (how, by, mid): (How, Option<&str>, Option<&str>)) -> Kept {
+    /// The same, with who made it as far as that is known (step 3 spec §8.1).
+    pub(super) fn add_signed(&self, path: &Path, bytes: &[u8], now_ms: u64, how: How, sign: Sign) -> Kept {
+        self.put(path, bytes, now_ms, now_ms, (how, sign))
+    }
+
+    fn put(&self, path: &Path, bytes: &[u8], now_ms: u64, came_ms: u64, (how, sign): (How, Sign)) -> Kept {
+        let Sign { by, mid, term, from } = sign;
         let path = path.to_string_lossy();
         let (doc, rev) = (doc_id(&path), rapp_docs::rev(bytes));
         let mut guard = self.inner.lock().unwrap();
@@ -175,6 +191,8 @@ impl Store {
                 by: by.map(String::from),
                 mid: mid.map(String::from),
                 bytes: bytes.len() as u64,
+                term: term.map(String::from),
+                from: from.map(String::from),
             },
         };
         let stored = if d.rows.last().is_some_and(|l| l.n == row.n) {

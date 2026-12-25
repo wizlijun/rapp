@@ -551,6 +551,9 @@ final class ReaderPane: NSObject, FlutterPlatformView {
   /// JSON for `rapp.show`: the document as it is by now (a page that is loaded again gets this one), the app's colours.
   private var doc: String
   private let theme: String
+  /// JSON `{parts, who, words}` for `rapp.compare`: the page shows two versions in one instead of [doc] (live documents step 3
+  /// spec §9.2).
+  private let compare: String?
   private let taps = Taps()
   /// The latest state of its card and outline, and whether the page has the document.
   private var besideState: String?
@@ -566,10 +569,11 @@ final class ReaderPane: NSObject, FlutterPlatformView {
   var tapped: () -> Bool
 
   /// [file] has its links resolved (`IosPlugin.fetched`).
-  init(_ file: URL, doc: String, theme: String, pages: AppPages? = nil) {
+  init(_ file: URL, doc: String, theme: String, compare: String? = nil, pages: AppPages? = nil) {
     dir = file.deletingLastPathComponent()
     self.doc = doc
     self.theme = theme
+    self.compare = compare
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(PageFiles(dir, imagesOnly: true), forURLScheme: PageFiles.scheme)
@@ -642,6 +646,26 @@ final class ReaderPane: NSObject, FlutterPlatformView {
     }
   }
 
+  /// The section to edit, as the page says it (live documents step 3 spec §6.1; `rapp.section`); [whole]: the whole document.
+  /// [done] gets its JSON, or nil when there is none, the page is not up or cannot say.
+  func section(whole: Bool, _ done: @escaping (String?) -> Void) {
+    guard given else { return done(nil) }
+    web.callAsyncJavaScript(
+      "return JSON.stringify(rapp.section(w))", arguments: ["w": whole], in: nil, in: .page
+    ) { result in
+      if case .success(let json) = result { done(Self.section(json)) } else { done(nil) }
+    }
+  }
+
+  /// [json], what the page says of a section, when it is that: an object of what the app reads.
+  static func section(_ json: Any?) -> String? {
+    guard let text = json as? String,
+      let all = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+      ["heading", "old", "before", "after"].allSatisfy({ all[$0] is String })
+    else { return nil }
+    return text
+  }
+
   /// The person tapped [act] in the menu: only now is the page asked what is selected. It cannot say so by itself.
   private func pick(_ act: String) {
     guard given else { return }
@@ -666,7 +690,12 @@ final class ReaderPane: NSObject, FlutterPlatformView {
   private func give() {
     guard !given else { return }
     given = true
-    run("rapp.show(JSON.parse(d), b, JSON.parse(t))", ["d": doc, "b": PageFiles.url(of: "").absoluteString, "t": theme])
+    let base = PageFiles.url(of: "").absoluteString
+    if let compare {
+      run("const c = JSON.parse(x); rapp.compare(c.parts, c.who, c.words, JSON.parse(t), b)", ["x": compare, "b": base, "t": theme])
+    } else {
+      run("rapp.show(JSON.parse(d), b, JSON.parse(t))", ["d": doc, "b": base, "t": theme])
+    }
     if let besideState { run("rapp.beside(JSON.parse(s))", ["s": besideState]) }
     giveNotes()
     if let panelWanted { run("rapp.panel(p)", ["p": panelWanted]) }
