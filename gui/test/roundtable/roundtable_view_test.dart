@@ -20,6 +20,7 @@ class Rig {
   Rig(List<Map<String, Object?>> hosts, {String? Function(String device)? callOf}) : chat = FakeChat(hosts) {
     c = RoundtableController(
       callOf: callOf ?? (_) => null,
+      honorRight: () => honorRight,
       source: chat,
       metrics: () async => const MetricBoard(),
       link: link,
@@ -39,6 +40,9 @@ class Rig {
   final chats = <({String device, String? draft, String? why})>[];
   int taps = 0;
   bool queueFirst = false;
+
+  /// 上位在右手, as the view's bar menu sets it.
+  bool honorRight = false;
 
   /// The chat page's last answer slot, and what went the answer way (device, status number, words).
   Future<bool> Function(ChatHost host, String text)? chatAnswer;
@@ -89,6 +93,8 @@ class Rig {
           chatPage: chatPage,
           queueFirst: () => queueFirst,
           hold: hold,
+          honorRight: () => honorRight,
+          setHonorRight: (v) => honorRight = v,
         ),
       );
 
@@ -515,6 +521,29 @@ void main() {
     await tester.tap(find.byKey(const Key('chat-seat-honor-b')));
     await tester.pumpAndSettle();
     expect(r.chat.honored, ['b']);
+    r.c.dispose();
+  });
+
+  testWidgets("the bar's settings: 上位在右手 mirrors the ring, the nearest seat on the owner's right", (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树'), hostJson('b', 1, name: '阿远')]);
+    await r.pump(tester);
+    expect(r.c.onRight(rtSeatKey('a')), isFalse, reason: 'on the left by default');
+    final x0 = ((r.c.shown!['nodes'] as List).cast<Map>().firstWhere((n) => n['id'] == 'rt/k/seat:a'))['x'] as num;
+    await tester.tap(find.byKey(const Key('rt-settings')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckedPopupMenuItem<bool>>(find.byKey(const Key('rt-honor-left'))).checked, isTrue);
+    expect(find.text(w.rtHonorSide(w.rtRightHand)), findsOneWidget);
+    await tester.tap(find.byKey(const Key('rt-honor-right')));
+    await tester.pumpAndSettle();
+    expect(r.honorRight, isTrue);
+    expect(r.c.onRight(rtSeatKey('a')), isTrue);
+    expect(r.c.onRight(rtSeatKey('b')), isFalse);
+    final x1 = ((r.c.shown!['nodes'] as List).cast<Map>().firstWhere((n) => n['id'] == 'rt/k/seat:a'))['x'] as num;
+    expect(x1, 1480 - x0 - 220, reason: 'mirrored about the table');
+    // A seat on the right now opens its chat from the left.
+    r.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fk%2Fseat%3Aa'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byKey(const Key('rt-chat'))).dx, 0);
     r.c.dispose();
   });
 }

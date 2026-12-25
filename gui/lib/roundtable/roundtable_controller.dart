@@ -24,6 +24,8 @@ ChatL10n _wordsNow() => lookupChatL10n(currentLanguage.locale);
 
 String? _noCall(String _) => null;
 
+bool _no() => false;
+
 class RoundtableController extends ChangeNotifier {
   RoundtableController({
     required this.source,
@@ -35,6 +37,7 @@ class RoundtableController extends ChangeNotifier {
     this.touch = false,
     this.callOf = _noCall,
     this.avatarOf,
+    this.honorRight = _no,
     this.words = _wordsNow,
     this.clock = DateTime.now,
     this.poll = const Duration(seconds: 3),
@@ -60,6 +63,8 @@ class RoundtableController extends ChangeNotifier {
   /// Each Host's avatar (rt_avatars.dart), by its device and name; null while it is not drawn yet. Null: the seats have
   /// the ring and the mark only.
   final RtPicture? Function(String device, String name)? avatarOf;
+  /// 上位在右手 (prefs.rtHonorRight, spec §5.1), read every draw: the derived ring is mirrored ([rtMirrored]).
+  final bool Function() honorRight;
   final ChatL10n Function() words;
   final DateTime Function() clock;
   final Duration poll, timeout;
@@ -230,11 +235,12 @@ class RoundtableController extends ChangeNotifier {
         }
       }
     }
-    final base = _base;
-    if (base == null || _disposed) {
+    final derived = _base;
+    if (derived == null || _disposed) {
       _notify();
       return;
     }
+    final base = honorRight() ? rtMirrored(derived) : derived;
     final pictures = <String, RtPicture>{};
     final pick = avatarOf;
     final next = rtWithSeats(base, w: w, board: b, metrics: _metrics, call: call, now: clock(), holding: _holding,

@@ -430,4 +430,18 @@ class ChatL10nJa extends ChatL10n {
   String chatHonorNot(String why) {
     return '上座にできませんでした：$why';
   }
+
+  @override
+  String rtHonorSide(String side) {
+    return '上座：$side';
+  }
+
+  @override
+  String get rtLeftHand => '左手側';
+
+  @override
+  String get rtRightHand => '右手側';
+
+  @override
+  String get rtSettings => '円卓の設定';
 }

@@ -430,4 +430,18 @@ class ChatL10nZh extends ChatL10n {
   String chatHonorNot(String why) {
     return '没设成上位：$why';
   }
+
+  @override
+  String rtHonorSide(String side) {
+    return '上位在：$side';
+  }
+
+  @override
+  String get rtLeftHand => '左手';
+
+  @override
+  String get rtRightHand => '右手';
+
+  @override
+  String get rtSettings => '圆桌设置';
 }

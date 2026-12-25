@@ -665,5 +665,26 @@
         "type": "String"
       }
     }
+  },
+  "rtHonorSide": "Seat of honor: {side}",
+  "@rtHonorSide": {
+    "description": "圆桌顶栏设置菜单、全局设置里的一项：上位在东家哪只手边（规格 §5.1，默认左手）；side 是 rtLeftHand 或 rtRightHand",
+    "placeholders": {
+      "side": {
+        "type": "String"
+      }
+    }
+  },
+  "rtLeftHand": "on your left",
+  "@rtLeftHand": {
+    "description": "上位在东家左手边（屏幕左边）"
+  },
+  "rtRightHand": "on your right",
+  "@rtRightHand": {
+    "description": "上位在东家右手边（屏幕右边），圆桌左右镜像"
+  },
+  "rtSettings": "Round table settings",
+  "@rtSettings": {
+    "description": "圆桌顶栏右边设置按钮的提示字"
   }
 }

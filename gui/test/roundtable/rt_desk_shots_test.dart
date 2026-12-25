@@ -1,7 +1,8 @@
 // Pictures of the round table as sketches 03, 04 and 05 have it (rt-desk, 12-25), for a person to look at: not a check,
 // skipped unless asked for with
 //   flutter test test/roundtable/rt_desk_shots_test.dart --dart-define=RAPP_SHOTS_DIR=<a directory>
-// For each of idle (03), needs-you (04) and hold (05), in matrix and paper, it writes:
+// For each of idle (03), needs-you (04), hold (05) and right (03 with the seat of honour on the right), in matrix and
+// paper, it writes:
 // - canvas-<shot>-<theme>.json: what the canvas page is given ({images, scene, theme}), the seats laid out as
 //   rust/canvas/src/derive/ring.rs lays one ring out, the bars filled in;
 // - over-<shot>-<theme>.png: the app's own layer over a Pad's window (1194×834): the bar on top, the card of what a Host
@@ -162,7 +163,7 @@ void main() {
   HostProfiles profilesOf() => HostProfiles((id, _) async => {'name': id, 'ledger': false, 'at': 1, 'today': <String, dynamic>{}});
 
   for (final theme in [RappTheme.matrix, RappTheme.paper]) {
-    for (final name in ['idle', 'needs', 'hold']) {
+    for (final name in ['idle', 'needs', 'hold', 'right']) {
       testWidgets('sketch $name in ${theme.name}', skip: skip, (tester) async {
         final t = tokensFor(theme);
         final board = ChatBoard.fromJson({'hosts': _hosts(name), 'honor': 'mac1', 'lead': 'mac4'});
@@ -173,7 +174,8 @@ void main() {
             pics[h.device] = (key: 'avatar:${h.device}:shot', answer: r.answer, photo: r.photo);
           }
         });
-        final base = _scene(board);
+        // right: 上位在右手 (spec §5.1), the ring as the app mirrors it.
+        final base = name == 'right' ? rtMirrored(_scene(board)) : _scene(board);
         final asking = name == 'needs' ? rtCardHost(board) : null;
         final held = name == 'hold' ? rtOnScreen(base, rtSeatKey('mac2'), _canvas) : null;
 

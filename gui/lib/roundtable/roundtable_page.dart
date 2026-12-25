@@ -26,6 +26,7 @@ import '../phone/reply_card.dart';
 import '../phone/reply_model.dart';
 import '../platform_caps.dart';
 import '../ui/lamp.dart';
+import '../ui/popup_motion.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import 'roundtable_controller.dart';
@@ -92,6 +93,7 @@ class _RoundtablePageState extends State<RoundtablePage> {
       theme: () => _theme ?? const {},
       touch: defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android,
       callOf: (d) => _s.hostProfiles.profileOf(d)?.call,
+      honorRight: () => _s.prefs.rtHonorRight,
       avatarOf: (d, name) => _avatars?.of(d, name),
     );
     c.addListener(_askProfiles);
@@ -230,6 +232,8 @@ class _RoundtablePageState extends State<RoundtablePage> {
       onTerminal: _terminal,
       onBack: back,
       queueFirst: () => _s.prefs.chatQueueBusy,
+      honorRight: () => _s.prefs.rtHonorRight,
+      setHonorRight: _s.setRtHonorRight,
       // Hold to talk on a Host's chat page (spec §6, sketch 06): as the phone's chat has it; the words are said, or answer
       // what it waits on (the chat page decides). None without a recogniser.
       hold: _s.voice == null
@@ -306,7 +310,14 @@ class RoundtableView extends StatefulWidget {
     this.queueFirst,
     this.everyone,
     this.hold,
+    this.honorRight,
+    this.setHonorRight,
   });
+
+  /// 上位在 (spec §5.1, 全局设置): whether the seat of honour is on the owner's right, and how the bar's menu sets it;
+  /// null: no such menu.
+  final bool Function()? honorRight;
+  final void Function(bool right)? setHonorRight;
 
   /// Hold to talk on a Host's chat page, given its device and what to do with the words; null: none.
   final Widget Function(BuildContext context, String device, void Function(String text) say)? hold;
@@ -461,6 +472,32 @@ class _RoundtableViewState extends State<RoundtableView> {
 
   final _canvasKey = GlobalKey();
 
+  /// The round table's own settings, on its bar: 上位在 左手 / 右手 (spec §5.1). The ring turns at once; the owner's seat
+  /// takes the call of whoever sits nearest on that side when the seat of honour was never set (§5.2).
+  Widget? _settings(BuildContext context) {
+    final get = widget.honorRight, set = widget.setHonorRight;
+    if (get == null || set == null) return null;
+    final w = context.chatWords;
+    final t = RappTokens.of(context);
+    final right = get();
+    return PopupMenuButton<bool>(
+      key: const Key('rt-settings'),
+      tooltip: w.rtSettings,
+      icon: Icon(Icons.tune, color: t.muted),
+      popUpAnimationStyle: popupMotion(context),
+      onSelected: (v) {
+        if (v == get()) return;
+        set(v);
+        _c.refresh();
+        setState(() {});
+      },
+      itemBuilder: (context) => [
+        for (final (v, hand) in [(false, w.rtLeftHand), (true, w.rtRightHand)])
+          CheckedPopupMenuItem<bool>(key: Key('rt-honor-${v ? 'right' : 'left'}'), value: v, checked: v == right, child: Text(w.rtHonorSide(hand))),
+      ],
+    );
+  }
+
   void _next() {
     final b = _c.board;
     final h = b == null ? null : rtNext(b, after: _chat);
@@ -608,7 +645,7 @@ class _RoundtableViewState extends State<RoundtableView> {
             RtBar(
               onBack: widget.onBack,
               line: _line(w),
-              trailing: narrow ? RtSummaryButton(summary: rtSummary(w, b), onTap: _next) : null,
+              trailing: narrow ? RtSummaryButton(summary: rtSummary(w, b), onTap: _next) : _settings(context),
             ),
             Expanded(child: narrow ? _narrow(context, b, chat) : _wide(context, b, chat, box.maxWidth)),
           ]);

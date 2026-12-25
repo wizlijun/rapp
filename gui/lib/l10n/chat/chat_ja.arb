@@ -117,5 +117,9 @@
   "chatAskYes": "はい",
   "chatListFrom": "{who} から",
   "chatSetHonor": "上座にする",
-  "chatHonorNot": "上座にできませんでした：{why}"
+  "chatHonorNot": "上座にできませんでした：{why}",
+  "rtHonorSide": "上座：{side}",
+  "rtLeftHand": "左手側",
+  "rtRightHand": "右手側",
+  "rtSettings": "円卓の設定"
 }

@@ -253,4 +253,27 @@ void main() {
       expect(seat(none, k).keys.toSet().intersection({'talk', 'dim', 'card'}), isEmpty);
     }
   });
+
+  test('上位在右手: the ring mirrored about the table, the sides of seats and lines turned; twice is as before', () {
+    final s = {
+      ...table(),
+      'edges': [
+        {'id': 'rt/l/x', 'fromNode': 'rt/k/seat:a', 'toNode': 'rt/k/seat:b', 'fromSide': 'right', 'toSide': 'left', 'toEnd': 'none'},
+      ],
+    };
+    final m = rtMirrored(s);
+    final nodes = (m['nodes'] as List).cast<Map>();
+    final a = nodes.firstWhere((n) => n['id'] == 'rt/k/seat:a');
+    expect(a['x'], 1480 - 100 - 220);
+    expect(((a['rapp'] as Map)['data'] as Map)['ring'], {'side': 'right'});
+    expect(rtOnRight(m, 'seat:a'), isTrue);
+    expect(rtOnRight(m, 'seat:b'), isFalse);
+    expect(nodes.firstWhere((n) => n['id'] == 'rt').containsKey('x'), isTrue);
+    expect(nodes.firstWhere((n) => n['id'] == 'rt')['x'], 0, reason: 'the table itself stays');
+    final e = (m['edges'] as List).single as Map;
+    expect((e['fromSide'], e['toSide']), ('left', 'right'));
+    expect(jsonEncode(rtMirrored(m)), jsonEncode(s));
+    // The source untouched.
+    expect(((s['nodes'] as List).cast<Map>().firstWhere((n) => n['id'] == 'rt/k/seat:a'))['x'], 100);
+  });
 }

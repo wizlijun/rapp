@@ -116,5 +116,9 @@
   "chatAskYes": "好",
   "chatListFrom": "来自 {who}",
   "chatSetHonor": "设为上位",
-  "chatHonorNot": "没设成上位：{why}"
+  "chatHonorNot": "没设成上位：{why}",
+  "rtHonorSide": "上位在：{side}",
+  "rtLeftHand": "左手",
+  "rtRightHand": "右手",
+  "rtSettings": "圆桌设置"
 }

@@ -798,6 +798,30 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'Couldn\'t make it the seat of honor: {why}'**
   String chatHonorNot(String why);
+
+  /// 圆桌顶栏设置菜单、全局设置里的一项：上位在东家哪只手边（规格 §5.1，默认左手）；side 是 rtLeftHand 或 rtRightHand
+  ///
+  /// In en, this message translates to:
+  /// **'Seat of honor: {side}'**
+  String rtHonorSide(String side);
+
+  /// 上位在东家左手边（屏幕左边）
+  ///
+  /// In en, this message translates to:
+  /// **'on your left'**
+  String get rtLeftHand;
+
+  /// 上位在东家右手边（屏幕右边），圆桌左右镜像
+  ///
+  /// In en, this message translates to:
+  /// **'on your right'**
+  String get rtRightHand;
+
+  /// 圆桌顶栏右边设置按钮的提示字
+  ///
+  /// In en, this message translates to:
+  /// **'Round table settings'**
+  String get rtSettings;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

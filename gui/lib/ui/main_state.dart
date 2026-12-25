@@ -2597,6 +2597,12 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
+  /// 上位在 (round-table spec §5.1): true, the seat of honour on the owner's right hand; the round table mirrors. Saved.
+  void setRtHonorRight(bool v) {
+    prefs.rtHonorRight = v;
+    _save();
+  }
+
   /// 「记录终端历史」 of this machine; null where there is no local service, or one too old to know it.
   bool? get termHistory {
     final on = !caps.hasService ? null : monitor?.termHistory;

@@ -472,4 +472,18 @@ class ChatL10nEn extends ChatL10n {
   String chatHonorNot(String why) {
     return 'Couldn\'t make it the seat of honor: $why';
   }
+
+  @override
+  String rtHonorSide(String side) {
+    return 'Seat of honor: $side';
+  }
+
+  @override
+  String get rtLeftHand => 'on your left';
+
+  @override
+  String get rtRightHand => 'on your right';
+
+  @override
+  String get rtSettings => 'Round table settings';
 }

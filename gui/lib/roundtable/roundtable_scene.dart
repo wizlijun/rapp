@@ -329,6 +329,60 @@ Map<String, Object?> rtWithSeats(
   return {...scene, 'nodes': out};
 }
 
+/// [scene] mirrored left to right about the round table's middle (上位在右手, spec §5.1): every node's x, each seat's
+/// `rapp.data.ring.side`, and the sides a line leaves and meets its seats by. The derivation always lays the ring out
+/// with the seat of honour on the owner's left; this is the app's own turn of it. [scene] is not changed.
+Map<String, Object?> rtMirrored(Map<String, Object?> scene) {
+  final nodes = scene['nodes'];
+  if (nodes is! List) return scene;
+  num? mid;
+  for (final n in nodes) {
+    final rapp = n is Map ? n['rapp'] : null;
+    if (n is Map && n['type'] == 'group' && rapp is Map && rapp['template'] == 'roundtable' && n['x'] is num && n['width'] is num) {
+      mid = (n['x'] as num) + (n['width'] as num) / 2;
+      break;
+    }
+  }
+  if (mid == null) return scene;
+  String? other(Object? side) => switch (side) { 'left' => 'right', 'right' => 'left', _ => null };
+  Object? turn(Object? n) {
+    if (n is! Map) return n;
+    final out = Map<String, Object?>.from(n);
+    final x = n['x'], w = n['width'];
+    if (x is num && w is num) {
+      final v = 2 * mid! - x - w;
+      out['x'] = v == v.roundToDouble() ? v.round() : v;
+    }
+    final rapp = n['rapp'];
+    final data = rapp is Map ? rapp['data'] : null;
+    final ring = data is Map ? data['ring'] : null;
+    final s = ring is Map ? other(ring['side']) : null;
+    if (s != null) {
+      out['rapp'] = {
+        ...Map<String, Object?>.from(rapp as Map),
+        'data': {...Map<String, Object?>.from(data as Map), 'ring': {...Map<String, Object?>.from(ring), 'side': s}},
+      };
+    }
+    return out;
+  }
+
+  Object? turnEdge(Object? e) {
+    if (e is! Map) return e;
+    final out = Map<String, Object?>.from(e);
+    for (final k in ['fromSide', 'toSide']) {
+      if (other(e[k]) case final s?) out[k] = s;
+    }
+    return out;
+  }
+
+  final edges = scene['edges'];
+  return {
+    ...scene,
+    'nodes': [for (final n in nodes) turn(n)],
+    if (edges is List) 'edges': [for (final e in edges) turnEdge(e)],
+  };
+}
+
 /// How many rings the table is laid out in: the round-table container's `rapp.data.rings` (1 or 2); 1 when it says none.
 int rtRings(Map<String, Object?>? scene) {
   final nodes = scene?['nodes'];
