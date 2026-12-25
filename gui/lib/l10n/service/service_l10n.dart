@@ -1837,6 +1837,18 @@ abstract class ServiceL10n {
   /// **'The update list has no Windows version.'**
   String get svcUpdNoWindowsPkg;
 
+  /// code upd_host_failed (rust/service/src/update.rs failed_body(), a Host device's notice; why is filled in by the app from text_why_codes)
+  ///
+  /// In en, this message translates to:
+  /// **'This device could not upgrade to {version}: {why}'**
+  String svcUpdHostFailed(String version, String why);
+
+  /// code upd_host_not_yet (rust/service/src/update.rs not_installed_why(): why a Host device has not upgraded, when nothing failed)
+  ///
+  /// In en, this message translates to:
+  /// **'It is still not installed a day after it came out'**
+  String get svcUpdHostNotYet;
+
   /// code gate_says (rust/term/src/gate/words.rs headline(): who and act)
   ///
   /// In en, this message translates to:

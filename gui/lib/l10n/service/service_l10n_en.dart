@@ -1105,6 +1105,14 @@ class ServiceL10nEn extends ServiceL10n {
   String get svcUpdNoWindowsPkg => 'The update list has no Windows version.';
 
   @override
+  String svcUpdHostFailed(String version, String why) {
+    return 'This device could not upgrade to $version: $why';
+  }
+
+  @override
+  String get svcUpdHostNotYet => 'It is still not installed a day after it came out';
+
+  @override
   String svcGateSays(String who, String act) {
     return '$who wants to $act';
   }

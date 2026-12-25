@@ -119,5 +119,7 @@ String? updateWord(ServiceL10n w, String code, Map<String, Object?> args) => swi
     'upd_dir_writable' => w.svcUpdDirWritable(argText(args, 'path')),
     'upd_signature_mismatch' => w.svcUpdSignatureMismatch,
     'upd_no_windows_pkg' => w.svcUpdNoWindowsPkg,
+    'upd_host_failed' => w.svcUpdHostFailed(argText(args, 'version'), argText(args, 'why')),
+    'upd_host_not_yet' => w.svcUpdHostNotYet,
     _ => null,
   };

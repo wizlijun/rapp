@@ -1908,16 +1908,20 @@ async fn a_locked_app_does_not_stop_a_line_to_the_host() {
 // ---- a new version of rApp (update-notify, SF-261214-03) ----
 
 /// An updater whose source has 0.5.0 while 0.4.1 runs: `latest.json` comes, the download fails (nothing installs).
-fn new_version_source(root: &Path) -> (Arc<dyn rapp_service::Runner>, rapp_service::UpdateOpts) {
+/// An updater that finds `version` (0.4.1 runs), with `host` as the release's line for the Host; its downloads fail.
+fn new_version_source(root: &Path, version: &str, host: Option<&str>) -> (Arc<dyn rapp_service::Runner>, rapp_service::UpdateOpts) {
     use rapp_update::fake::{arg_after, FakeRunner};
     use rapp_update::runner::{Out, CODESIGN, PLUTIL};
     let bundle = root.join("Applications/rapp.app");
     std::fs::create_dir_all(bundle.join("Contents")).unwrap();
-    let manifest = json!({
-        "version": "0.5.0", "notes": "x",
-        "assets": {"macos-arm64": {"url": "https://example.invalid/releases/download/v0.5.0/rapp-0.5.0-macos-arm64.zip", "sha256": "0".repeat(64), "size": 10}},
-    })
-    .to_string();
+    let mut manifest = json!({
+        "version": version, "notes": "x",
+        "assets": {"macos-arm64": {"url": format!("https://example.invalid/releases/download/v{version}/rapp-{version}-macos-arm64.zip"), "sha256": "0".repeat(64), "size": 10}},
+    });
+    if let Some(h) = host {
+        manifest["host"] = json!(h);
+    }
+    let manifest = manifest.to_string();
     let runner = FakeRunner::new()
         .on(PLUTIL, |_| Out::ok("0.4.1\n"))
         .on(CODESIGN, |a| match a[0].as_str() {
@@ -1954,28 +1958,52 @@ fn updating_windows() -> Windows {
     Windows::of(ID, &more)
 }
 
-const NEW_VERSION: &str = "巡检：新版本 0.5.0 发布了（现在 0.4.1），运行 rapp update --yes 升级，完了说一句结果";
-
-/// The updater finds a newer version: the Host is woken once with it, and not again for the same version.
+/// The updater finds a newer version: this service puts it in itself (reliability step 1 §5.1), and the Host is woken
+/// for nothing, patrol or not (it used to be woken to run `rapp update --yes`).
 #[tokio::test]
-async fn a_new_version_wakes_the_host_once() {
+async fn a_new_version_wakes_nobody() {
     let windows = updating_windows();
-    let update = new_version_source(&windows.root);
+    let update = new_version_source(&windows.root, "0.5.0", None);
     let a = Rig::start_full(windows, host_opts(), None, Some(update), |root| {
         let dir = root.join("agent").join(ID);
         std::fs::write(dir.join("rapp-host.json"), r#"{"every_minutes": 2}"#).unwrap();
         saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol": true}));
     })
     .await;
-    let dir = a.root.join("agent").join(ID);
-    a.until("the Host is told of 0.5.0", |a| a.lines("got").iter().any(|l| l == NEW_VERSION)).await;
-    // More rounds and more checks of the updater: the same version is not told again.
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    let end = Instant::now() + LONG;
+    while a.ipc(json!({"cmd": "status"})).await["update"]["latest"] != "0.5.0" {
+        assert!(Instant::now() < end, "never checked: {}", a.ipc(json!({"cmd": "status"})).await["update"]);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // More rounds and more checks of the updater.
     tokio::time::sleep(Duration::from_secs(6)).await;
     let got = a.lines("got");
-    assert_eq!(got.iter().filter(|l| l.contains("新版本")).count(), 1, "{got:?}");
-    let told: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(".rapp-host/update.json")).unwrap()).unwrap();
-    assert_eq!(told["told"], "0.5.0");
-    let n = log_events(&a.home()).into_iter().filter(|e| e["ev"] == "host_new_version").count();
+    assert!(!got.iter().any(|l| l.contains("新版本") || l.contains("已升级")), "{got:?}");
+    assert!(!a.root.join("agent").join(ID).join(".rapp-host/update.json").exists());
+}
+
+/// Reliability step 1 §5.2 (§11.1 item 9): the version running here came with a line for the Host (`host` in
+/// `latest.json`): the Host is woken once with it, not again at the next rounds and checks.
+#[tokio::test]
+async fn the_release_line_wakes_the_host_once() {
+    const LINE: &str = "巡检：已升级到 0.4.1。要你做：重装巡检技能";
+    let windows = updating_windows();
+    let update = new_version_source(&windows.root, "0.4.1", Some("重装巡检技能"));
+    let a = Rig::start_full(windows, host_opts(), None, Some(update), |root| {
+        let dir = root.join("agent").join(ID);
+        std::fs::write(dir.join("rapp-host.json"), r#"{"every_minutes": 2}"#).unwrap();
+        saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol": true}));
+    })
+    .await;
+    a.until("the Host is told the release's line", |a| a.lines("got").iter().any(|l| l == LINE)).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let got = a.lines("got");
+    assert_eq!(got.iter().filter(|l| l.contains("已升级")).count(), 1, "{got:?}");
+    let told: Value =
+        serde_json::from_str(&std::fs::read_to_string(a.root.join("agent").join(ID).join(".rapp-host/update.json")).unwrap()).unwrap();
+    assert_eq!(told["upgraded"], "0.4.1");
+    let n = log_events(&a.home()).into_iter().filter(|e| e["ev"] == "host_upgraded").count();
     assert_eq!(n, 1);
 }
 
@@ -1983,7 +2011,7 @@ async fn a_new_version_wakes_the_host_once() {
 #[tokio::test]
 async fn a_new_version_wakes_nobody_without_the_patrol() {
     let windows = updating_windows();
-    let update = new_version_source(&windows.root);
+    let update = new_version_source(&windows.root, "0.5.0", None);
     let a = Rig::start_full(windows, host_opts(), None, Some(update), |root| {
         saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD]}));
     })

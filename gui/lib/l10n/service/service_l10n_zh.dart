@@ -1063,6 +1063,14 @@ class ServiceL10nZh extends ServiceL10n {
   String get svcUpdNoWindowsPkg => '清单里没有 Windows 版本';
 
   @override
+  String svcUpdHostFailed(String version, String why) {
+    return '这台没能升级到 $version：$why';
+  }
+
+  @override
+  String get svcUpdHostNotYet => '一天了还没装上';
+
+  @override
   String svcGateSays(String who, String act) {
     return '$who 要$act';
   }

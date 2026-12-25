@@ -802,11 +802,12 @@ impl Host {
         }
         if self.cfg.patrol && dir_ok {
             unless_stopped(ctx, self.patrol()).await?;
-            unless_stopped(ctx, self.new_version()).await?;
+            unless_stopped(ctx, self.after_upgrade()).await?;
             self.maze_tick(ctx, &terms).await?;
         } else if dir_ok {
             self.maze_off();
         }
+        unless_stopped(ctx, self.update_notice()).await?;
         if dir_ok {
             unless_stopped(ctx, self.cron(ctx)).await?;
             unless_stopped(ctx, self.look_models(ctx)).await?;
@@ -1808,25 +1809,43 @@ impl Host {
         }
     }
 
-    /// A version of rApp newer than this one is on offer (update-notify, SF-261214-03): the Host is woken once for it, to
-    /// run `rapp update --yes`. Only with the patrol on; nothing when `rapp update` could not install it here.
-    async fn new_version(&mut self) {
+    /// A new version of rApp is put in by this service, not the Host (reliability step 1 §5.1). Once it runs, the Host is
+    /// woken once with what the release says it is to do (`host` in `latest.json`, §5.2); a release without it wakes
+    /// nobody. Only with the patrol on.
+    async fn after_upgrade(&mut self) {
         let (state, dir) = (self.state.clone(), self.cfg.dir.clone());
         let r = off_thread(move || {
-            let (latest, current) = crate::update::offered(&state)?;
-            let told = round::tell_version(&dir, &latest, &current);
-            Some((latest, told.map(|t| t.then(|| round::wakes(&dir)))))
+            let c = crate::update::cache(&state);
+            let current = state.update.lock().unwrap().current.clone()?;
+            let (version, told) = upgraded_wake(&c, &current, &dir)?;
+            Some((version, told.map(|t| t.then(|| round::wakes(&dir)))))
         })
         .await
         .flatten();
         match r {
-            Some((latest, Ok(Some(queued)))) => {
-                self.state.log.event(Lvl::Info, "host_new_version", json!({"latest": latest}));
+            Some((version, Ok(Some(queued)))) => {
+                self.state.log.event(Lvl::Info, "host_upgraded", json!({"version": version}));
                 self.set_wake(queued);
             }
             // Its directory's disk may be gone: the next look tries again, and says so once.
-            Some((latest, Err(_))) => self.state.log.event(Lvl::Warn, "host_new_version", json!({"latest": latest, "ok": false})),
+            Some((version, Err(_))) => self.state.log.event(Lvl::Warn, "host_upgraded", json!({"version": version, "ok": false})),
             _ => {}
+        }
+    }
+
+    /// The owner hears once that this device could not upgrade to a version: 3 failures, or a day without it going in
+    /// (reliability step 1 §5.2); the row goes once that version is in. Sent again at each look until the center service
+    /// takes it.
+    async fn update_notice(&mut self) {
+        let state = self.state.clone();
+        let Some(n) = off_thread(move || crate::update::owner_notice(&state, now())).await.flatten() else { return };
+        let (ev, body, told) = match n {
+            crate::update::OwnerNotice::Tell { version, body } => ("host_update_failed", body, Some(version)),
+            crate::update::OwnerNotice::Clear => ("host_update_failed_clear", clear_body(), None),
+        };
+        if emit(&self.state, ev, crate::update::UPDATE_FAILED_KEY, body) {
+            let state = self.state.clone();
+            off_thread(move || crate::update::told_owner(&state, told)).await;
         }
     }
 
@@ -1886,6 +1905,14 @@ impl Host {
         self.state.log.event(Lvl::Warn, ev, json!({"ok": false, "err": e}));
         self.failed = Some((ev, e.into()));
     }
+}
+
+/// The release's line for the Host (`host` in `latest.json`) queued in `dir` once the version it came with is `current`:
+/// the version and whether it was queued now (once a version); None when there is no line for the running version.
+fn upgraded_wake(c: &rapp_update::Cache, current: &str, dir: &Path) -> Option<(String, Result<bool, String>)> {
+    let (version, line) = crate::update::upgraded_line(c, current)?;
+    let told = round::tell_upgraded(dir, &version, &line);
+    Some((version, told))
 }
 
 /// Tells the center service `body` under `key`, as `rapp emit` does; false when there is none.
@@ -2137,6 +2164,26 @@ mod tests {
             relogin: Arc::default(),
             last_dir: Arc::default(),
         }
+    }
+
+    /// Reliability step 1 §5.2 (§11.1 item 9): once the version a release's `host` line came with runs here, the Host is
+    /// woken with that line, once; another version running, or no line, wakes nobody.
+    #[test]
+    fn a_host_line_wakes_the_host_once() {
+        let d = tempfile::tempdir().unwrap();
+        let mut c = rapp_update::Cache { host: Some("重装巡检技能".into()), host_version: Some("0.5.0".into()), ..Default::default() };
+        assert_eq!(upgraded_wake(&c, "0.4.1", d.path()), None, "not running it yet");
+        assert!(round::wakes(d.path()).is_empty());
+        assert_eq!(upgraded_wake(&c, "0.5.0", d.path()), Some(("0.5.0".into(), Ok(true))));
+        assert_eq!(round::wakes(d.path()), ["已升级到 0.5.0。要你做：重装巡检技能"]);
+        let (line, n) = wake_line(&round::wakes(d.path()));
+        assert_eq!((line.as_str(), n), ("巡检：已升级到 0.5.0。要你做：重装巡检技能", 1));
+        round::take_wakes(d.path(), 1).unwrap();
+        assert_eq!(upgraded_wake(&c, "0.5.0", d.path()), Some(("0.5.0".into(), Ok(false))), "once a version");
+        assert!(round::wakes(d.path()).is_empty());
+        c = rapp_update::Cache { host_version: Some("0.5.1".into()), ..Default::default() };
+        assert_eq!(upgraded_wake(&c, "0.5.1", d.path()), None, "a release without a line");
+        assert!(round::wakes(d.path()).is_empty());
     }
 
     /// Notices carry the code of their text beside it (i18n spec §2.3): the app fills in `why`/`how` from the why's

@@ -291,6 +291,8 @@
   "svcUpdDirWritable": "{path} はほかのユーザーが書き込めるため、使いません。",
   "svcUpdSignatureMismatch": "署名が一致しません。",
   "svcUpdNoWindowsPkg": "アップデート一覧に Windows 版がありません。",
+  "svcUpdHostFailed": "このデバイスは {version} にアップグレードできませんでした：{why}",
+  "svcUpdHostNotYet": "公開から 1 日たっても、まだインストールされていません",
   "svcGateSays": "{who} が{act}をしようとしています",
   "svcGateSaysIn": "{who} が {project} で{act}をしようとしています",
   "svcGateSaysWhy": "{says}。{why}",

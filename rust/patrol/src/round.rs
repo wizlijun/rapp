@@ -631,6 +631,9 @@ pub const VERSION_TOLD: &str = "update.json";
 #[derive(Serialize, Deserialize, Default)]
 struct VersionTold {
     told: Option<String>,
+    /// The last version the Host was woken for once it ran here, with the release's line ([`tell_upgraded`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    upgraded: Option<String>,
 }
 
 /// Why the Host is woken for a new version of rApp (update-notify, SF-261214-03).
@@ -649,6 +652,26 @@ pub fn tell_version(dir: &Path, latest: &str, current: &str) -> Result<bool, Str
     }
     push_wakes(&s, &[version_reason(latest, current)])?;
     t.told = Some(latest.to_string());
+    s.save(VERSION_TOLD, &t)?;
+    Ok(true)
+}
+
+/// Why the Host is woken once `version` runs here: the release's `line` for it (reliability step 1 §5.2).
+pub fn upgraded_reason(version: &str, line: &str) -> String {
+    format!("已升级到 {version}。要你做：{line}")
+}
+
+/// `line`, the release's words for the Host, queued to wake it now that `version` runs here, unless it was for that version
+/// already: once a version, kept beside [`tell_version`]'s. True when it was queued now.
+pub fn tell_upgraded(dir: &Path, version: &str, line: &str) -> Result<bool, String> {
+    let s = Store::of(dir);
+    let _lock = s.lock_wait(LOCK_WAIT)?;
+    let mut t: VersionTold = s.load(VERSION_TOLD).unwrap_or_default();
+    if t.upgraded.as_deref() == Some(version) {
+        return Ok(false);
+    }
+    push_wakes(&s, &[upgraded_reason(version, line)])?;
+    t.upgraded = Some(version.to_string());
     s.save(VERSION_TOLD, &t)?;
     Ok(true)
 }
@@ -1418,5 +1441,22 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         assert_eq!(wakes(h.dir()).len(), 1);
         let (line, n) = crate::wake_line(&wakes(h.dir()));
         assert_eq!((line.as_str(), n), ("巡检：新版本 0.5.1 发布了（现在 0.4.1），运行 rapp update --yes 升级，完了说一句结果", 1));
+    }
+
+    /// Once a version runs here, the Host hears the release's line for it (reliability step 1 §5.2): once a version.
+    #[test]
+    fn an_upgrade_is_told_once() {
+        let h = Host::new();
+        assert_eq!(tell_upgraded(h.dir(), "0.5.0", "重装巡检技能"), Ok(true));
+        assert_eq!(wakes(h.dir()), ["已升级到 0.5.0。要你做：重装巡检技能"]);
+        take_wakes(h.dir(), 1).unwrap();
+        assert_eq!(tell_upgraded(h.dir(), "0.5.0", "重装巡检技能"), Ok(false), "the same version again");
+        assert!(wakes(h.dir()).is_empty());
+        // An older service woke the Host for 0.5.1 coming out: that is not the line for it running.
+        assert_eq!(tell_version(h.dir(), "0.5.1", "0.5.0"), Ok(true));
+        take_wakes(h.dir(), 1).unwrap();
+        assert_eq!(tell_upgraded(h.dir(), "0.5.1", "看一眼技能"), Ok(true));
+        let (line, n) = crate::wake_line(&wakes(h.dir()));
+        assert_eq!((line.as_str(), n), ("巡检：已升级到 0.5.1。要你做：看一眼技能", 1));
     }
 }

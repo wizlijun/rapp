@@ -1063,6 +1063,14 @@ class ServiceL10nJa extends ServiceL10n {
   String get svcUpdNoWindowsPkg => 'アップデート一覧に Windows 版がありません。';
 
   @override
+  String svcUpdHostFailed(String version, String why) {
+    return 'このデバイスは $version にアップグレードできませんでした：$why';
+  }
+
+  @override
+  String get svcUpdHostNotYet => '公開から 1 日たっても、まだインストールされていません';
+
+  @override
   String svcGateSays(String who, String act) {
     return '$who が$actをしようとしています';
   }

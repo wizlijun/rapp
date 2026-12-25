@@ -244,6 +244,20 @@ pub struct Cache {
     /// version runs here, the Host is told this line.
     pub host: Option<String>,
     pub host_version: Option<String>,
+    /// When `latest_version` was first fetched (reliability step 1 §5.2): a Host device that has not put it in 24 hours
+    /// later tells its owner. Starts again with each new `latest_version`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_seen: Option<u64>,
+    /// Failed downloads and installs of `latest_version` since it was first fetched; three tell a Host device's owner.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fails: u32,
+    /// The version the owner was told this device could not upgrade to: once a version, taken back once it is in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_told: Option<String>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl Cache {
@@ -541,6 +555,20 @@ mod tests {
         assert_eq!((c.latest_version.as_deref(), c.host, c.host_version), (Some("0.5.0"), None, None));
     }
 
+    /// A Host device's bookkeeping of a version that does not go in (reliability step 1 §5.2): an old cache file has none.
+    #[test]
+    fn an_old_cache_has_no_failures() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("update.json");
+        std::fs::write(&p, r#"{"latest_version":"0.5.0","last_checked_at":1}"#).unwrap();
+        let c = load_cache(&p);
+        assert_eq!((c.first_seen, c.fails, c.failed_told), (None, 0, None));
+        // Nothing of it is written while there is none.
+        save_cache(&p, &Cache::default()).unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(!raw.contains("fails") && !raw.contains("first_seen") && !raw.contains("failed_told"), "{raw}");
+    }
+
     #[test]
     fn the_website_is_asked_first() {
         assert_eq!(MANIFEST_URLS.len(), 2);
@@ -605,6 +633,9 @@ mod tests {
             dismissed_version: Some("0.4.9".into()),
             host: Some("重装巡检技能".into()),
             host_version: Some("0.5.0".into()),
+            first_seen: Some(40),
+            fails: 2,
+            failed_told: Some("0.4.9".into()),
         };
         save_cache(&p, &c).unwrap();
         assert_eq!(load_cache(&p), c);
