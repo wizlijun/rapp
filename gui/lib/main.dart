@@ -117,6 +117,7 @@ Future<void> main(List<String> args) async {
   MainState? mainState;
   final monitor = ServiceMonitor(
       readToken: tokenFileReader(() => (mainState?.data ?? data).localDir),
+      readOwner: ownerFileReader(() => (mainState?.data ?? data).localDir),
       readPort: ipcPortReader(() => (mainState?.data ?? data).localDir))
     ..start();
 

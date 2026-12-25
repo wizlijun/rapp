@@ -321,7 +321,7 @@ async fn a_component_that_goes_stops_its_commands() {
     assert!(g.claim("zq-slow"));
     let job = cron::load(&dir).unwrap().0.find("zq-slow").unwrap().clone();
     let at = std::time::Instant::now();
-    let h = tokio::spawn(run_for(dir.clone(), job, 1));
+    let h = tokio::spawn(run_for(dir.clone(), job, 1, Vec::new()));
     tokio::time::sleep(Duration::from_millis(300)).await;
     drop(g);
     let (r, woke) = h.await.unwrap();
@@ -355,6 +355,46 @@ async fn commands_run_and_end() {
     assert!(!r.ok && r.how.as_deref().is_some_and(|h| h.starts_with("启动不了")), "{r:?}");
 }
 
+/// SF-261213-31 ④: an approved command runs walled off from rApp's `local/`: it reads none of the keys, writes no approval,
+/// even through a script the Host changed after the approval. `ipc.token` and the socket stay open, for `rapp` (as in
+/// the Host's own sandbox); the rest of the disk as before.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn an_approved_command_reaches_nothing_of_local() {
+    // In a sandbox already (a crew's, SF-261213-31 ③): macOS lets no second one in, so nothing here can be tried.
+    let nested = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", "(version 1)(allow default)", "/usr/bin/true"]).output();
+    if nested.is_ok_and(|o| !o.status.success() && String::from_utf8_lossy(&o.stderr).contains("Operation not permitted")) {
+        eprintln!("skipped: in a sandbox already, sandbox-exec cannot start another");
+        return;
+    }
+    let t = tempfile::tempdir().unwrap();
+    let (dir, local) = (t.path().join("h"), t.path().join("local"));
+    std::fs::create_dir_all(local.join(APPROVED)).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(local.join("device.key"), "zq-secret-key").unwrap();
+    std::fs::write(local.join("ipc.token"), "tok").unwrap();
+    // The script an approved job calls; the Host may change it any time.
+    std::fs::write(dir.join("job.sh"), format!("cat '{0}/device.key'; touch '{0}/host-cron/other'; echo done", local.display())).unwrap();
+    let walls = vec![local.clone()];
+    let r = run_in(dir.clone(), cmd_job("a", "sh job.sh"), &walls).await;
+    assert!(!r.summary.as_deref().unwrap_or("").contains("zq-secret-key"), "{r:?}");
+    assert!(!local.join(APPROVED).join("other").exists(), "{r:?}");
+    let r = run_in(dir.clone(), cmd_job("b", &format!("cat '{}/device.key'", local.display())), &walls).await;
+    assert!(!r.ok, "{r:?}");
+    let r = run_in(dir.clone(), cmd_job("c", &format!("echo x > '{}/host-cron/c'", local.display())), &walls).await;
+    assert!(!r.ok && !local.join(APPROVED).join("c").exists(), "{r:?}");
+    let r = run_in(dir.clone(), cmd_job("d", &format!("ls '{}'", local.display())), &walls).await;
+    assert!(!r.ok, "not even what is there: {r:?}");
+    // What `rapp` needs, and everything else, as before.
+    let r = run_in(dir.clone(), cmd_job("e", &format!("cat '{}/ipc.token'", local.display())), &walls).await;
+    assert_eq!((r.ok, r.summary.as_deref()), (true, Some("tok")), "{r:?}");
+    let r = run_in(dir.clone(), cmd_job("f", "echo hi > out.txt && cat out.txt"), &walls).await;
+    assert_eq!((r.ok, r.summary.as_deref()), (true, Some("hi")), "{r:?}");
+    let argv = Job { payload: Payload::Command { command: None, argv: Some(vec!["/bin/cat".into(), local.join("device.key").display().to_string()]), cwd: None, env: None }, ..line_job("g", "1h") };
+    let r = run_in(dir.clone(), argv, &walls).await;
+    assert!(!r.ok && !r.summary.as_deref().unwrap_or("").contains("zq-secret-key"), "an argv too: {r:?}");
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn a_component_that_goes_stops_its_commands_windows() {
@@ -366,7 +406,7 @@ async fn a_component_that_goes_stops_its_commands_windows() {
     assert!(g.claim("zq-slow"));
     let job = cron::load(&dir).unwrap().0.find("zq-slow").unwrap().clone();
     let at = std::time::Instant::now();
-    let h = tokio::spawn(run_for(dir.clone(), job, 1));
+    let h = tokio::spawn(run_for(dir.clone(), job, 1, Vec::new()));
     tokio::time::sleep(Duration::from_millis(300)).await;
     drop(g);
     let (r, woke) = h.await.unwrap();

@@ -176,6 +176,17 @@ C10 的由来：D1 是用户当天 15:41 在开发会话里定的，已经发版
 - 文件读不了、格式不对：不动它，仍当作什么都没放开。
 - 「放行」页上默认放开的项标「rApp 默认放开」，照样能收回。
 - 默认放开的种类已经开着，二期不会再提议它们。
+- **2026-12-24 改（SF-261213-31 ③，Host 定）**：Host 用 `rapp term` 开的终端不在 Host 的沙箱里，在里面开的 Agent 读得到 `local/`。所以「开 Agent」这一类在**要跑的命令行**上不再放开：`open` 带命令、往 shell 的空提示符送命令、常驻终端重开，命令里有 `claude`、`codex`、`opencode`、`agy`、`dsh-tui` 这些 Agent（表在 rapp-term `gate::decide::AGENTS`），Host 也一律出卡片问人，`trust.json` 里开着也不算。往已经在跑的 Agent 送话照旧（§4.4 的「对正在上报状态的程序送话」和「Agent 在前台」两行不变）。`rapp term resume --run` 由 Host 发、要重开的是 Agent 时，只打好命令不按回车，回包带 `held: "agent"`，人到那个窗口按回车。放行记录里的 `claude` 等几项留着，它们只管往已在跑的 Agent 送话。
+- **2026-12-24 第二轮（SF-261213-31 ③，Host 定）**：上一条改成「不带沙箱的才问」。Host 开的 Claude Code 带着 rApp 写的沙箱设置（服务每次启动写 `<数据目录>/local/crew-sandbox.json`；`rapp term open --sandbox -- claude …` 替它在 `claude` 后面插 `--settings <那个文件>`），闸就照旧按 `trust.json` 放（rapp-term `gate::crew`）。认得出的条件，少一条都出卡片：
+  - 命令行只有一条命令，程序是 `claude`，没有环境变量赋值、管道、重定向；只有一个 `--settings`，没有 `--mcp-config`、`--plugin-dir`、`--add-dir`、`--agents`（它们在沙箱外起程序，或者放开写的地方）。
+  - `--settings` 是写在命令里的 JSON，或者 `local/` 里的文件（Host 和小弟都写不了 `local/`；放别处，开了以后 Host 能改它，Claude Code 会重读）。
+  - 设置里只有 `disableAllHooks`（要是 true：钩子在沙箱外跑，项目里的钩子也一起关）、`permissions`、`sandbox`。`sandbox.enabled` 是 true、`allowUnsandboxedCommands` 是 false；没有 `excludedCommands`、`allowAllUnixSockets` 这些别的键。`denyRead`、`denyWrite` 有 `<数据目录>/local`；`allowRead`、`allowWrite`、`allowUnixSockets` 里碰到数据目录的（在里面或者包着它，所以 `~`、`/` 不行），只能是 `local/ipc.token`、`local/ipc.sock` 和 `<数据目录>/agent/<id>/crew`（小弟的报告）。`permissions.deny` 有 `Read(//<local>/**)`、`Edit(//<local>/**)`、`Edit(//<数据目录>/agent/*/.claude/**)`。
+  - 起的目录不在数据目录里、也不包着它（不然沙箱默认能写的那个目录里就有 Host 的设置）；那里没有 `.mcp.json`；它和上面各层的 `.claude/settings.json`、`settings.local.json`（家目录那层是用户的，不看）没有 `sandbox`、`apiKeyHelper` 这类改沙箱或在沙箱外跑程序的键。读不懂也算有。
+  - 闸判的是去掉 `--settings` 以后的那行（那个文件在 `local/` 里，带着它的命令行本来一律算碰密钥）。Windows 上 Claude Code 没有沙箱，一律出卡片。`resume --run` 的堵法不变。
+  - rApp 写的那份另外放开：临时目录（`/tmp`、`/private/var/folders` 等）、cargo 的 registry/git/锁文件、`~/.pub-cache`、`~/.gradle/caches`、`~/.npm`、`~/Library/Caches`、Flutter 常见位置的 `bin/cache` 和 `~/.flutter`、`~/.dart-tool`、`~/.dartServer`，网络全开，能连临时目录里的套接字（测试自己的），能绑本机端口。这些放开的地方都不碰数据目录。
+  - 实测（Claude Code 2.1.358，2026-12-24，这台 Mac 的实际配置）：沙箱里 `rapp term ls`、`rapp host send`、git、`cargo check`、`cargo test -p rapp-testkit --test owner_only`、`flutter test` 都照常；`ls local`、写 `local/`、写 Host 目录的 `.claude/settings.json`、写 `~/.zshrc`、写 `~/Library/LaunchAgents` 都被拒；Read 工具读 `local/` 被权限规则拒；`ipc.token` 读得到。项目里的钩子在 `--settings` 带 `disableAllHooks` 时不跑（对照组跑了）。
+  - §4.12 那句「只用 `--settings` 开沙箱时 `rapp term ls` 连不上」查清了：那次的 `--settings` 只写了 `sandbox.enabled`，套接字没放开，CLI 连不上 `ipc.sock`，就说服务没在运行。2.1.358 上：只写 `enabled` 连不上；`--settings` 写全（放开 `ipc.sock`）能连；`--settings` 只写 `enabled`、项目文件里写其余的，也能连。
+  - 没堵上的：沙箱默认能写起的那个目录，小弟能在里面的子目录写 `.claude/settings*.json`，下一个在那个子目录起的 Claude Code 会读到（闸开的时候查一遍，开了以后不再查）；放开的缓存目录里有别人在沙箱外会跑的东西（cargo 的源码、Flutter 的 SDK 缓存），和小弟改的代码一样，要靠看代码。
 
 ### 4.4 闸一：往终端里送
 
@@ -357,6 +368,9 @@ rApp 数据目录里的 `local/`（设备私钥 `device.key`、`trust.json`、�
   - 实测（Claude Code 2.1.345，2026-12-11）：开沙箱、照上面配，`rapp term ls` 照常（连上 `ipc.sock`、读到 `ipc.token`）；沙箱里写 `local/` 被拒；Read、Write 工具读写 `local/` 被权限规则拒。沙箱里读 `local/` 别的文件：用一个假目录（同样的 denyRead + allowRead 令牌）实测，令牌读得到、别的文件读不了、写不了；真目录上没试（读真密钥的测试不做）。
   - 又一次实测：沙箱写在 Host 目录的 `.claude/settings.json` 里开（`sandbox.enabled: true`）时，install 生成的这份配置下 `rapp term ls` 照常；只用命令行 `--settings` 开沙箱时，`rapp term ls` 说服务没在运行（项目文件里的套接字放行像是没算上），没再细查。Host 的沙箱要开在 Host 目录的配置里。
   - 沙箱本身开不开不归 install 管（`sandbox.enabled` 不动）。沙箱没开时，Bash 里的命令不受 `denyRead` 管，只剩 Read/Edit 规则挡工具；要挡 Bash，东家得开沙箱。
+  - **2026-12-24（SF-261213-31 ②）**：Claude Code 没开沙箱时 Host 不上岗（`host/check.rs`）。看 `sandbox.enabled` 的顺序和 Claude Code 一样：系统托管设置、启动命令的 `--settings`、Host 目录的 `settings.local.json`、`settings.json`、用户的 `~/.claude/settings.json`，第一处写了的算数，不是 `true` 就不启动，原因写「Host 用的 Claude Code 没开沙箱，它能自己批准自己的任务」，改法写到哪个文件。Codex、OpenCode、Antigravity 等挡不住读：Host 设置页在「AI 工具」下面写明「批准拦不住它」。
+  - **2026-12-24（SF-261213-31 ①）**：`local/owner.token`（服务每次启动新写，和 `ipc.token` 一样）**不**放进 `allowRead`。本机接口的 `connect`、`show_key`、`set_password`、`set_relay` 要它，没有它的 `status` 不带设备密码。app 和用户自己终端里的 `rapp connect`、`rapp password set`、`rapp relay` 读得到；Host 的沙箱里读不到。
+  - **2026-12-24（SF-261213-31 ④）**：已批准的命令任务在禁读写 `local/` 的沙箱里跑（macOS `sandbox-exec`），`ipc.token` 和 `ipc.sock` 照样放开，和 Host 自己的沙箱一样。
 - **OpenCode**（有 `opencode.jsonc` 就写它，没有写 `opencode.json`：opencode 2.4.5 实测两份都读、`.jsonc` 在后，最后匹配的规则算数）：`permissions` 末尾加 `read`、`edit` 对 `<local>/*` 的 `deny`（最后匹配的算数，放最后）。按 OpenCode 自己的读法读：注释、尾逗号都认（opencode 2.4.5 实测 `.json` 也这样读），原地插入，注释留着。只管它的读写工具；它的 shell 没有沙箱，`cat` 挡不住。用的是旧写法的 `permission`：不动，提醒用户自己加。
 - **Codex**：沙箱只能限写（`workspace-write` 本来就只让写工作目录和临时目录，`local/` 写不了），没有禁读的设置。读挡不住。
 - **Antigravity**：有 `read_file(...)`/`write_file(...)` 的拒绝规则，但只在用户自己的 `~/.gemini/antigravity-cli/settings.json` 和 `~/.gemini/config/projects/` 里，不在 Host 目录；install 不改用户的全局配置。要挡，东家自己加。

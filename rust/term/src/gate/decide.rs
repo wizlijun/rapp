@@ -28,6 +28,27 @@ pub fn decide(v: &Verdict, trust: &Trust, host: bool) -> Decision {
     }
 }
 
+/// The programs of AI agents (SF-261213-31 ③): one the Host starts in a terminal of `rapp term` runs outside the Host's own
+/// sandbox, where it could read rApp's `local/`. The four harnesses opened by default, dsh-tui, and others like them.
+pub const AGENTS: [&str; 14] =
+    ["claude", "codex", "opencode", "agy", "dsh-tui", "gemini", "aider", "cursor-agent", "qwen", "crush", "goose", "amp", "droid", "kimi"];
+
+/// Whether the line `v` starts an AI agent: one of its commands is one of [`AGENTS`].
+pub fn starts_agent(v: &Verdict) -> bool {
+    matches!(v, Verdict::Kinds(ks) if ks.iter().any(|k| AGENTS.contains(&k.split(' ').next().unwrap_or(""))))
+}
+
+/// [`decide`] for a command line to be run (gate one at a shell's prompt, gate three, a kept terminal opened again): one that
+/// starts an AI agent is asked of a person, Host or not, whatever is open, unless it starts Claude Code in the crew's sandbox
+/// (`sandboxed`, [`super::crew::sandboxed`]): that goes as it would have (SF-261213-31 ③). A sentence to an agent that is
+/// running is no such line: that is [`decide`]'s.
+pub fn decide_line(v: &Verdict, trust: &Trust, host: bool, sandboxed: bool) -> Decision {
+    match decide(v, trust, host) {
+        Decision::Open if starts_agent(v) && !sandboxed => Decision::Ask,
+        d => d,
+    }
+}
+
 /// The items of `trust` that let `v` through, each once, in order: a kind open itself, else its group (`read-only`); a
 /// literal open, its key. None for what is not open, and for what is always asked.
 pub fn opened_by(v: &Verdict, trust: &Trust) -> Vec<String> {
@@ -79,6 +100,29 @@ mod tests {
         assert_eq!(d("echo hi > ~/.zshrc", &t, true), Decision::Ask, "a write through a redirection is not seen through");
         assert_eq!(d("cargo test", &t, true), Decision::Ask);
         assert_eq!(d("claude", &t, false), Decision::Ask, "only the Host");
+    }
+
+    /// SF-261213-31 ③: what starts an agent is a person's, though its program is open; what else is open is not.
+    #[test]
+    fn a_line_that_starts_an_agent_is_asked() {
+        let t = trust(&rapp_net::trust::DEFAULTS);
+        let line = |s: &str| decide_line(&classify_line(s, &at(), &none()), &t, true, false);
+        for s in ["claude", "codex", "cd /tmp/x && claude", "nice -n 5 codex -m x", "env A=1 opencode", "/usr/local/bin/agy", "echo hi; claude -p x"] {
+            assert_eq!(line(s), Decision::Ask, "{s}");
+        }
+        for s in ["echo hi; sleep 1", "git status | head", "cd /tmp"] {
+            assert_eq!(line(s), Decision::Open, "{s}");
+        }
+        assert!(matches!(line("claude --dangerously-skip-permissions"), Decision::Never(_)));
+        // In the crew's sandbox: as before, open when its program is.
+        let boxed = |s: &str| decide_line(&classify_line(s, &at(), &none()), &t, true, true);
+        assert_eq!(boxed("claude --settings x"), Decision::Open);
+        assert!(matches!(boxed("claude --dangerously-skip-permissions"), Decision::Never(_)));
+        assert_eq!(decide_line(&classify_line("claude", &at(), &none()), &trust(&[]), true, true), Decision::Ask, "not open: asked");
+        // A sentence to an agent that runs is [decide]'s, as before.
+        assert_eq!(decide(&Verdict::Kinds(vec!["claude".into()]), &t, true), Decision::Open);
+        assert!(starts_agent(&classify_line("dsh-tui", &at(), &none())));
+        assert!(!starts_agent(&classify_line("claudette", &at(), &none())));
     }
 
     #[test]

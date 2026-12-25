@@ -17,6 +17,23 @@ struct Entry {
     /// The device id the device gave in its hello (self-declared, for display only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
+    /// How it came in: [`BY_PASSWORD`] for a hello with the device password (SF-261213-31 ①); none from before, or
+    /// added otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    via: Option<String>,
+}
+
+/// [`Entry::via`] of a device let in on the device password.
+pub const BY_PASSWORD: &str = "password";
+
+/// A device let in on the password, for 「需要你」 (SF-261213-31 ①).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewByPassword {
+    pub fp: Fp,
+    pub name: String,
+    pub id: Option<String>,
+    /// `YYYY-MM-DDTHH:MM:SSZ`.
+    pub since: String,
 }
 
 pub struct Paired {
@@ -162,9 +179,20 @@ impl Paired {
     }
 
     /// `add`, unless the list has been cleared since `generation` was read: then nothing is added
-    /// and the answer is false. Checked under the same lock as `clear`.
+    /// and the answer is false. Checked under the same lock as `clear`. A device new here is marked [`BY_PASSWORD`]: this
+    /// is the hello that gave the password.
     pub fn add_since(&self, fp: &Fp, name: &str, id: Option<&str>, generation: u64) -> Result<bool> {
         self.add_inner(fp, name, id, Some(generation))
+    }
+
+    /// The devices let in on the password since `after` (Unix seconds), in the order of the file.
+    pub fn new_by_password(&self, after: u64) -> Vec<NewByPassword> {
+        let after = rfc3339(after);
+        let list = self.list.lock().unwrap();
+        list.iter()
+            .filter(|e| e.via.as_deref() == Some(BY_PASSWORD) && e.since >= after)
+            .map(|e| NewByPassword { fp: e.fp, name: e.name.clone(), id: e.id.clone(), since: e.since.clone() })
+            .collect()
     }
 
     fn add_inner(&self, fp: &Fp, name: &str, id: Option<&str>, generation: Option<u64>) -> Result<bool> {
@@ -181,7 +209,13 @@ impl Paired {
                     e.id = Some(id.to_string());
                 }
             }
-            None => next.push(Entry { fp: *fp, name: name.to_string(), since: now_rfc3339(), id: id.map(str::to_string) }),
+            None => next.push(Entry {
+                fp: *fp,
+                name: name.to_string(),
+                since: now_rfc3339(),
+                id: id.map(str::to_string),
+                via: generation.map(|_| BY_PASSWORD.to_string()),
+            }),
         }
         if self.persist {
             rapp_net::config::write_private(&self.path, &serde_json::to_vec_pretty(&next)?)?;
@@ -358,6 +392,28 @@ mod tests {
         assert!(!p.contains(&Fp([1; 32])));
         assert!(p.list().is_empty());
         assert_ne!(p.generation(), g, "a failed clear still ends the generation");
+    }
+
+    #[test]
+    fn a_device_let_in_on_the_password_is_told_and_others_are_not() {
+        let d = tempfile::tempdir().unwrap();
+        let p = Paired::load(d.path()).unwrap();
+        p.add(&Fp([1; 32]), "by-key").unwrap();
+        assert!(p.add_since(&Fp([2; 32]), "by-pw", Some("123456789"), p.generation()).unwrap());
+        let new = p.new_by_password(0);
+        assert_eq!(new.len(), 1);
+        assert_eq!((new[0].fp, new[0].name.as_str(), new[0].id.as_deref()), (Fp([2; 32]), "by-pw", Some("123456789")));
+        // Again on the password: still the first time it came in.
+        let since = new[0].since.clone();
+        assert!(p.add_since(&Fp([2; 32]), "renamed", None, p.generation()).unwrap());
+        assert_eq!(p.new_by_password(0)[0].since, since);
+        // Kept in the file, and only those since the time asked.
+        let again = Paired::load(d.path()).unwrap();
+        assert_eq!(again.new_by_password(0).len(), 1);
+        // The year 3000.
+        assert!(again.new_by_password(32_503_680_000).is_empty());
+        p.clear().unwrap();
+        assert!(p.new_by_password(0).is_empty());
     }
 
     #[test]

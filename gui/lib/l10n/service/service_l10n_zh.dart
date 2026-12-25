@@ -44,6 +44,22 @@ class ServiceL10nZh extends ServiceL10n {
   String get svcCompAllowAll => '启动的程序被设成什么都不问你就做，改回来再开';
 
   @override
+  String get svcCompClaudeNoSandbox => 'Host 用的 Claude Code 没开沙箱，它能自己批准自己的任务。开了沙箱再上岗';
+
+  @override
+  String svcCompFixClaudeSandbox(String file) {
+    return '在 $file 里把 sandbox.enabled 设成 true（没有就加上）';
+  }
+
+  @override
+  String svcCompFixClaudeSandboxOff(String file) {
+    return '$file 里的 sandbox.enabled 改成 true';
+  }
+
+  @override
+  String get svcCompFixClaudeSandboxInline => '启动命令的 --settings 里的 sandbox.enabled 改成 true';
+
+  @override
   String svcCompFixDropFlag(String flag) {
     return '启动命令里去掉 $flag';
   }

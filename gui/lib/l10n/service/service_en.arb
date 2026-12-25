@@ -49,6 +49,32 @@
   "@svcCompAllowAll": {
     "description": "code comp_allow_all (host/check.rs ALLOW_ALL_SAY)"
   },
+  "svcCompClaudeNoSandbox": "Claude Code for the Host has its sandbox off, so it could approve its own jobs. Turn the sandbox on, then start it.",
+  "@svcCompClaudeNoSandbox": {
+    "description": "code comp_claude_no_sandbox (host/check.rs NO_SANDBOX_SAY)"
+  },
+  "svcCompFixClaudeSandbox": "In {file}, set sandbox.enabled to true (add it if it is not there).",
+  "@svcCompFixClaudeSandbox": {
+    "description": "code comp_fix_claude_sandbox (host/check.rs: no file turns the sandbox on)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixClaudeSandboxOff": "In {file}, set sandbox.enabled to true.",
+  "@svcCompFixClaudeSandboxOff": {
+    "description": "code comp_fix_claude_sandbox_off (host/check.rs: a file turns it off)",
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixClaudeSandboxInline": "In the start command's --settings, set sandbox.enabled to true.",
+  "@svcCompFixClaudeSandboxInline": {
+    "description": "code comp_fix_claude_sandbox_inline (host/check.rs)"
+  },
   "svcCompFixDropFlag": "Remove {flag} from the start command.",
   "@svcCompFixDropFlag": {
     "description": "code comp_fix_drop_flag (host/check.rs: a flag in the start command)",

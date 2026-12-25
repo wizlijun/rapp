@@ -488,6 +488,17 @@ impl Gate {
         rules::classify_line(line, &Where { cwd, home: &self.home, data_root: &data_root }, &rules::Disk)
     }
 
+    /// What `line`, run in `cwd`, is, and whether it starts Claude Code in the crew's sandbox (SF-261213-31 ③,
+    /// [`crate::gate::crew`]): then what it is, is what it is without its `--settings`.
+    pub fn verdict_crew(&self, line: &str, cwd: &Path) -> (Verdict, bool) {
+        let data_root = self.root.clone().unwrap_or_else(|| self.home.join("rapp"));
+        if crate::gate::crew::sandboxed(line, cwd, &data_root, &self.home) {
+            (self.verdict_line(&crate::gate::crew::judged(line), cwd), true)
+        } else {
+            (self.verdict_line(line, cwd), false)
+        }
+    }
+
     /// What the question `ps` of a terminal in `cwd` is.
     pub fn verdict_prompt(&self, ps: &Ps, cwd: &Path) -> Verdict {
         let data_root = self.root.clone().unwrap_or_else(|| self.home.join("rapp"));

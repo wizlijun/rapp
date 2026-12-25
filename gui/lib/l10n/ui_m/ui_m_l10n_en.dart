@@ -30,6 +30,11 @@ class UiML10nEn extends UiML10n {
   }
 
   @override
+  String msPairedNew(String name, String when) {
+    return '\"$name\" signed in to this computer with its device password ($when). If you didn\'t add it, change the password.';
+  }
+
+  @override
   String get msComponentsUnreadable => 'Couldn\'t read the component settings, so the defaults are in use';
 
   @override
@@ -1671,6 +1676,9 @@ class UiML10nEn extends UiML10n {
 
   @override
   String get needsYouOpenHostSettings => 'Open Host settings';
+
+  @override
+  String get needsYouChangePassword => 'Change password';
 
   @override
   String get needsYouGoToSession => 'Go to this session';

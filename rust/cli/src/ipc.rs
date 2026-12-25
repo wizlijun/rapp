@@ -27,6 +27,28 @@ pub(crate) fn local_dir() -> PathBuf {
     }
 }
 
+/// The token the owner's commands (`connect`, `show_key`, `set_password`, `set_relay`) want beside `ipc.token`'s (SF-261213-31 ①): `cmd` with it, or why it cannot be had.
+/// The Host's sandbox does not open `owner.token`: there the answer is that only the person does this.
+pub(crate) fn with_owner(mut cmd: Value) -> Result<Value, String> {
+    let local = local_dir();
+    match std::fs::read_to_string(local.join("owner.token")) {
+        Ok(t) if !t.trim().is_empty() => {
+            cmd["owner"] = json!(t.trim());
+            Ok(cmd)
+        }
+        Ok(_) => Err(OWNER_ONLY_LINE.into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(OWNER_OLD_SERVICE.into()),
+        Err(_) => Err(OWNER_ONLY_LINE.into()),
+    }
+}
+
+/// [with_owner] or the service said no: in the Host, or what it started.
+pub(crate) const OWNER_ONLY_LINE: &str = "这件事只能你自己在 rApp 里或自己的终端里做：它给得出设备密码和钥匙，Host 和它开的程序不能碰";
+/// No `owner.token` at all: a service from before it.
+const OWNER_OLD_SERVICE: &str = "先升级本机的 rApp 服务";
+/// The service's answer to a command only the owner may give, without the owner's token.
+pub(crate) const OWNER_REFUSED: &str = "owner only";
+
 /// The local IPC's port: `ports.json` (where the service is now: macOS moves it when it is
 /// taken), then `service.json`, then 22029. A stale `ports.json` finds nobody, or a service whose
 /// token is not ours: both read as the service not running.

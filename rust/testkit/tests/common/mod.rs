@@ -278,17 +278,31 @@ pub struct Ipc {
     w: tokio::net::tcp::OwnedWriteHalf,
 }
 
+/// The commands that want the owner's token (`rapp_service::ipc::OWNER_ONLY`, SF-261213-31 ①).
+pub const OWNER_ONLY: [&str; 4] = ["connect", "show_key", "set_password", "set_relay"];
+
 impl Ipc {
     pub async fn open(svc: &Service, home: &Path) -> Ipc {
         let token = std::fs::read_to_string(home.join("ipc.token")).unwrap();
-        Ipc::open_with(svc, token.trim()).await
+        // As the app: the owner's token too, for the whole connection (SF-261213-31 ①).
+        let owner = std::fs::read_to_string(home.join("owner.token")).ok();
+        Ipc::open_as(svc, token.trim(), owner.as_deref().map(str::trim)).await
     }
 
+    /// As a program that reads only `ipc.token` (the Host, in its sandbox).
     pub async fn open_with(svc: &Service, token: &str) -> Ipc {
+        Ipc::open_as(svc, token, None).await
+    }
+
+    pub async fn open_as(svc: &Service, token: &str, owner: Option<&str>) -> Ipc {
         let tcp = TcpStream::connect(("127.0.0.1", svc.ipc_port)).await.unwrap();
         let (r, w) = tcp.into_split();
         let mut ipc = Ipc { lines: BufReader::new(r).lines(), w };
-        ipc.send(json!({"token": token})).await;
+        let mut first = json!({"token": token});
+        if let Some(o) = owner {
+            first["owner"] = json!(o);
+        }
+        ipc.send(first).await;
         ipc
     }
 

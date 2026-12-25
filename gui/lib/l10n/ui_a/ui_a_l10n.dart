@@ -613,6 +613,12 @@ abstract class UiAL10n {
   /// **'AI tool'**
   String get hostSettingsTool;
 
+  /// No description provided for @hostSettingsToolUnguarded.
+  ///
+  /// In en, this message translates to:
+  /// **'With {tool}, the Host can read rApp\'s data on this computer, so approving cannot hold it back. To hold it back, use Claude Code with its sandbox on.'**
+  String hostSettingsToolUnguarded(String tool);
+
   /// No description provided for @hostSettingsStart.
   ///
   /// In en, this message translates to:

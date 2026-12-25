@@ -1452,6 +1452,13 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           padding: const EdgeInsets.only(bottom: 4),
           child: Text(hostAgentsMdText, key: const Key('host-tool-agents'), style: _base(context).copyWith(color: t.muted)),
         ),
+      // Only Claude Code's sandbox keeps the Host out of rApp's data, its approvals among it (SF-261213-31 ②).
+      if (hostToolUnguarded(d.tool))
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Text(w.hostSettingsToolUnguarded(hostToolName(d.tool, _got)),
+              key: const Key('host-tool-unguarded'), style: _base(context).copyWith(color: t.accent)),
+        ),
       _ListRow(
         id: 'start',
         label: w.hostSettingsStart,

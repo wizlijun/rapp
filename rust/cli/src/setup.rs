@@ -14,6 +14,16 @@ fn fail(msg: &str) -> ! {
     std::process::exit(1)
 }
 
+/// `cmd`, one of the commands only the owner may give (`connect`, `set_password`, `set_relay`): with the owner's token.
+async fn owner_call(cmd: Value) -> Value {
+    let cmd = ipc::with_owner(cmd).unwrap_or_else(|e| fail(&e));
+    let r = call(cmd).await;
+    if r["error"] == ipc::OWNER_REFUSED {
+        fail(ipc::OWNER_ONLY_LINE);
+    }
+    r
+}
+
 async fn call(cmd: Value) -> Value {
     match ipc::call(cmd, CALL).await {
         Ok(v) => v,
@@ -65,7 +75,7 @@ pub fn new_password(stdin: bool) -> Result<String, String> {
 
 pub async fn password_set(stdin: bool) {
     let p = new_password(stdin).unwrap_or_else(|e| fail(&e));
-    let r = call(json!({"cmd": "set_password", "password": p})).await;
+    let r = owner_call(json!({"cmd": "set_password", "password": p})).await;
     done(&r, "改密码");
     println!("密码改好了。已经登录的设备要用新密码重新连。");
 }
@@ -91,7 +101,7 @@ pub async fn relay(set: Option<Option<(String, String)>>) {
         return;
     };
     let (relay, key) = set.unwrap_or_default();
-    let r = call(json!({"cmd": "set_relay", "relay": relay, "key": key})).await;
+    let r = owner_call(json!({"cmd": "set_relay", "relay": relay, "key": key})).await;
     if r["error"] == "bad key" {
         fail("key 不对：要用 rApp「中继」设置里那一串");
     }

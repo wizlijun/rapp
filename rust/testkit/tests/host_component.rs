@@ -727,6 +727,10 @@ async fn a_host_without_the_osascript_deny_gets_it_and_still_starts() {
         let v = json!({"state": {"on": true, "port": port, "store": "memory"}});
         std::fs::write(root.join("l/services.json"), v.to_string()).unwrap();
         script(&root.join("claude"), "exec /bin/bash \"$(dirname \"$0\")/host.sh\"\n");
+        // Its sandbox on, and nothing else: without it the Host is not started (SF-261213-31 ②).
+        let f = root.join("agent").join(ID).join(".claude/settings.json");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, r#"{"sandbox": {"enabled": true}}"#).unwrap();
         saved(root, json!({"start": [root.join("claude")], "say": {"every_minutes": 2, "text": "巡检"}}));
     })
     .await;
@@ -1244,11 +1248,12 @@ async fn restart_opens_a_new_conversation_when_the_old_one_is_gone() {
 /// The rules that ask before every `notemd share` (`rapp_patrol::install::ASK_SHARE`).
 const ASK_SHARE: [&str; 2] = ["Bash(notemd share *)", "Bash(notemd * share *)"];
 
-/// A Claude Code Host's settings with `ask` as given; osascript is denied already, so nothing else is written.
+/// A Claude Code Host's settings with `ask` as given; osascript is denied already, so nothing else is written. Its sandbox
+/// on: without it the Host is not started (SF-261213-31 ②).
 fn share_settings(root: &Path, ask: &[&str]) {
     let f = root.join("agent").join(ID).join(".claude/settings.json");
     std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-    let v = json!({"model": "x", "permissions": {"allow": ["Bash(notemd share *)"], "ask": ask, "deny": ["Bash(osascript *)"]}});
+    let v = json!({"model": "x", "permissions": {"allow": ["Bash(notemd share *)"], "ask": ask, "deny": ["Bash(osascript *)"]}, "sandbox": {"enabled": true}});
     std::fs::write(f, serde_json::to_string_pretty(&v).unwrap()).unwrap();
 }
 
@@ -1295,6 +1300,25 @@ async fn share_rig(port: u16, ask: &'static [&'static str], patrol: bool) -> Rig
         saved(root, json!({"start": [root.join("claude")], "patrol": patrol}));
     })
     .await
+}
+
+/// SF-261213-31 ③: the service writes the crew's sandbox (`claude --settings`, `rapp term open --sandbox`) in the data root's
+/// `local/` when it starts: its own `local/` and the data root's kept out but for `ipc.token` and `ipc.sock`, hooks off,
+/// nothing run outside it.
+#[tokio::test]
+async fn the_service_writes_the_crews_sandbox() {
+    let port = free_port();
+    let a = share_rig(port, &ASK_SHARE, false).await;
+    let f = a.root.join("local/crew-sandbox.json");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+    let sb = &v["sandbox"];
+    assert_eq!((&v["disableAllHooks"], &sb["enabled"], &sb["allowUnsandboxedCommands"]), (&json!(true), &json!(true), &json!(false)), "{v}");
+    for l in [a.home(), a.root.join("local")] {
+        let has = |key: &str, p: &Path| sb["filesystem"][key].as_array().unwrap().contains(&json!(p.display().to_string()));
+        assert!(has("denyRead", &l) && has("denyWrite", &l) && has("allowRead", &l.join("ipc.token")), "{}: {v}", l.display());
+        assert!(sb["network"]["allowUnixSockets"].as_array().unwrap().contains(&json!(l.join("ipc.sock").display().to_string())), "{v}");
+        assert!(v["permissions"]["deny"].as_array().unwrap().contains(&json!(format!("Read(/{}/**)", l.display()))), "{v}");
+    }
 }
 
 /// One of the rules taken out: put back when the component starts and when the Host is started again (重新上岗); one

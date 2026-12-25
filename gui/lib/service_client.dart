@@ -115,6 +115,7 @@ class ServiceStatus {
     this.capabilities,
     this.port = 22028,
     this.pairedUnreadable = false,
+    this.pairedNew = const [],
     this.componentsUnreadable = false,
     this.systemChecks,
   });
@@ -173,6 +174,10 @@ class ServiceStatus {
   /// The logged-in devices' record could not be read: for now any device with the key gets in.
   final bool pairedUnreadable;
 
+  /// The devices let in on the device password this past week, oldest first (SF-261213-31 ①): `fp`, `name`, `since`.
+  /// For 「需要你」: a device the person did not add means the password got out.
+  final List<({String fp, String name, String since})> pairedNew;
+
   /// `components.json` could not be read: every component runs as its default until it is saved again.
   final bool componentsUnreadable;
 
@@ -216,6 +221,10 @@ class ServiceStatus {
       capabilities: m['capabilities'] is Map ? Map<String, dynamic>.from(m['capabilities']) : null,
       port: _serviceUdpPort(m),
       pairedUnreadable: m['paired_unreadable'] == true,
+      pairedNew: [
+        for (final p in m['paired_new'] is List ? m['paired_new'] as List : const [])
+          if (p is Map && p['fp'] is String) (fp: p['fp'] as String, name: '${p['name'] ?? ''}', since: '${p['since'] ?? ''}'),
+      ],
       componentsUnreadable: m['components_unreadable'] == true,
       systemChecks: m['system_checks'] is Map
           ? {
@@ -273,8 +282,11 @@ class ServiceConnection {
   /// Completes when the service closes the connection.
   Future<void> get done => _done.future;
 
+  /// [owner]: `owner.token`'s, for what only the owner may ask on this connection (the device password, the shared key,
+  /// the relay: SF-261213-31 ①); without it the service leaves the password out of `status`.
   static Future<ServiceConnection> connect({
     required String token,
+    String? owner,
     String host = '127.0.0.1',
     int port = defaultIpcPort,
     Duration timeout = const Duration(seconds: 2),
@@ -282,7 +294,7 @@ class ServiceConnection {
     final s = await Socket.connect(host, port, timeout: timeout);
     s.setOption(SocketOption.tcpNoDelay, true);
     final c = ServiceConnection._(s);
-    s.write('${jsonEncode({'token': token})}\n');
+    s.write('${jsonEncode({'token': token, 'owner': ?owner})}\n');
     return c;
   }
 
@@ -415,6 +427,7 @@ class ServiceConnection {
 class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchApi {
   ServiceMonitor({
     required this.readToken,
+    this.readOwner,
     this.port,
     this.readPort,
     this.retry = const Duration(seconds: 2),
@@ -423,6 +436,17 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
 
   /// Reads `ipc.token`; null when the file is missing.
   final Future<String?> Function() readToken;
+
+  /// Reads `owner.token` ([ownerFileReader]): said on the command connection and on [ownConnection], not on the watches.
+  final Future<String?> Function()? readOwner;
+
+  Future<String?> _owner() async {
+    try {
+      return await readOwner?.call();
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// A fixed IPC port (tests); null: [readPort], then [defaultIpcPort].
   final int? port;
@@ -521,7 +545,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
       final token = await readToken();
       if (token == null || token.isEmpty) throw ServiceException('no ipc.token');
       final at = _ipcPort();
-      final cmd = await ServiceConnection.connect(token: token, port: at);
+      final cmd = await ServiceConnection.connect(token: token, owner: await _owner(), port: at);
       final sub = await ServiceConnection.connect(token: token, port: at);
       _at = at;
       _cmd = cmd;
@@ -1143,7 +1167,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     final token = await readToken();
     if (token == null || token.isEmpty) throw ServiceException('service not running');
     try {
-      return await ServiceConnection.connect(token: token, port: _at ?? _ipcPort());
+      return await ServiceConnection.connect(token: token, owner: await _owner(), port: _at ?? _ipcPort());
     } on SocketException {
       throw ServiceException('service not running');
     }
@@ -1203,6 +1227,15 @@ int Function() ipcPortReader(String Function() localDir) => () {
         if (p is int && p > 0 && p <= 65535) return p;
       } catch (_) {}
       return defaultIpcPort;
+    };
+
+/// The owner's token reader (`owner.token`, SF-261213-31 ①), as [tokenFileReader]; null when the file is missing (an older
+/// service).
+Future<String?> Function() ownerFileReader(String Function() localDir) => () async {
+      final f = File('${localDir()}${Platform.pathSeparator}owner.token');
+      if (!await f.exists()) return null;
+      final t = (await f.readAsString()).trim();
+      return t.isEmpty ? null : t;
     };
 
 /// Token reader; [localDir] is asked on every read, so a moved data root is followed.

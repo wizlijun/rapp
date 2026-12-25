@@ -1078,6 +1078,21 @@ void main() {
     expect(link.hostSets.single['install'], 'codex');
   });
 
+  // SF-261213-31 ②: Codex and OpenCode cannot keep the Host out of rApp's data (its approvals among it): the page says so.
+  testWidgets('Codex says that approving cannot keep the Host out; Claude Code does not', (tester) async {
+    final link = FakeLink();
+    await show(tester, link);
+    await tester.tap(tab('岗位'));
+    await tester.pump();
+    expect(find.byKey(const Key('host-tool-unguarded')), findsNothing, reason: 'Claude Code, with its sandbox');
+    await tester.tap(find.byKey(const Key('host-row-tool')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Codex').last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('host-tool-unguarded')), findsOneWidget);
+    expect(find.textContaining('批准拦不住它'), findsOneWidget);
+  });
+
   testWidgets('其他…: a program the user names, its skills into AGENTS.md', (tester) async {
     final link = FakeLink();
     await show(tester, link);

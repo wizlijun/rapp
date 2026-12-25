@@ -87,6 +87,7 @@
   "hostSettingsDir": "ホストのフォルダー",
   "hostSettingsDirHint": "フルパス",
   "hostSettingsTool": "AI ツール",
+  "hostSettingsToolUnguarded": "{tool} では、ホストがこのコンピュータの rApp のデータを読めるため、承認では止められません。止めるには、サンドボックスをオンにした Claude Code を使ってください",
   "hostSettingsStart": "起動コマンド",
   "hostSettingsTermName": "ターミナル名",
   "hostSettingsPostNote": "フォルダーや AI ツールを変えると、ホストのターミナルを一度開き直します",

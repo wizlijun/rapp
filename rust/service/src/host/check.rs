@@ -5,7 +5,7 @@
 use crate::components::Why;
 use rapp_term::gate::split::prog_name;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What the start command and the files say.
 #[derive(Debug, PartialEq)]
@@ -37,6 +37,9 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
                     let fix = format!("{file} 里的 permissions.defaultMode 不要用 bypassPermissions");
                     return allow_all("comp_fix_claude_bypass", json!({"file": file}), fix);
                 }
+            }
+            if let Some(stop) = claude_sandbox(start, dir, home) {
+                return stop;
             }
             // osascript is a Mac's: nothing to say elsewhere.
             if !cfg!(target_os = "macos") || claude_denies_osascript(dir, home) {
@@ -136,6 +139,75 @@ fn agy(start: &[String], dir: &Path, home: &Path) -> Check {
     }
 }
 
+/// None when Claude Code runs the Host in its sandbox, else why it is not started (SF-261213-31 ②). What counts is the
+/// first that says `sandbox.enabled`, as Claude Code takes them: the system's managed settings, the start command's
+/// `--settings` (inline, or a file from the Host directory), the Host directory's `settings.local.json`, its
+/// `settings.json`, the user's `~/.claude/settings.json`. One that cannot be read says nothing. Nothing else of them is
+/// read.
+fn claude_sandbox(start: &[String], dir: &Path, home: &Path) -> Option<Check> {
+    let read = |f: &Path| std::fs::read_to_string(f).ok().and_then(|t| parse_jsonc(&t));
+    let says = |v: &Value| v["sandbox"]["enabled"].as_bool();
+    let mut places: Vec<(Option<PathBuf>, Option<Value>)> = MANAGED.iter().map(|f| (Some(PathBuf::from(f)), read(Path::new(f)))).collect();
+    if let Some(arg) = settings_arg(start) {
+        places.push(match arg.trim_start().starts_with('{') {
+            true => (None, parse_jsonc(&arg)),
+            false => (Some(dir.join(&arg)), read(&dir.join(&arg))),
+        });
+    }
+    for f in [dir.join(".claude/settings.local.json"), dir.join(".claude/settings.json"), home.join(".claude/settings.json")] {
+        let v = read(&f);
+        places.push((Some(f), v));
+    }
+    let decided = places.iter().find_map(|(f, v)| v.as_ref().and_then(says).map(|on| (on, f.clone())));
+    let (fix_code, args, fix) = match decided {
+        Some((true, _)) => return None,
+        Some((false, Some(f))) => {
+            let file = shown(&f, home);
+            ("comp_fix_claude_sandbox_off", json!({"file": file}), format!("{file} 里的 sandbox.enabled 改成 true"))
+        }
+        Some((false, None)) => ("comp_fix_claude_sandbox_inline", json!({}), "启动命令的 --settings 里的 sandbox.enabled 改成 true".into()),
+        None => {
+            let file = shown(&dir.join(".claude/settings.json"), home);
+            ("comp_fix_claude_sandbox", json!({"file": file}), format!("在 {file} 里把 sandbox.enabled 设成 true（没有就加上）"))
+        }
+    };
+    Some(Check::AllowAll(Why::coded(NO_SANDBOX_CODE, json!({}), NO_SANDBOX_SAY).fixed(fix_code, args, fix)))
+}
+
+/// The system's settings for Claude Code, above all others; none in tests.
+#[cfg(all(target_os = "macos", not(test)))]
+const MANAGED: &[&str] = &["/Library/Application Support/ClaudeCode/managed-settings.json"];
+#[cfg(all(target_os = "linux", not(test)))]
+const MANAGED: &[&str] = &["/etc/claude-code/managed-settings.json"];
+#[cfg(all(windows, not(test)))]
+const MANAGED: &[&str] = &["C:\\Program Files\\ClaudeCode\\managed-settings.json"];
+#[cfg(any(test, not(any(target_os = "macos", target_os = "linux", windows))))]
+const MANAGED: &[&str] = &[];
+
+/// Claude Code's `--settings` in the start command: its value.
+fn settings_arg(start: &[String]) -> Option<String> {
+    let mut it = start.iter().skip(1);
+    while let Some(a) = it.next() {
+        if a == "--settings" {
+            return it.next().cloned();
+        }
+        if let Some(v) = a.strip_prefix("--settings=") {
+            return Some(v.to_string());
+        }
+    }
+    None
+}
+
+/// Settings as Claude Code reads them: comments taken, a byte order mark too.
+fn parse_jsonc(text: &str) -> Option<Value> {
+    rapp_patrol::jsonc::parse(text.trim_start_matches('\u{feff}')).ok().map(|n| rapp_patrol::jsonc::value(&n))
+}
+
+/// Claude Code without its sandbox (SF-261213-31 ②): its Bash reaches `local/`, so the Host could approve its own jobs.
+pub const NO_SANDBOX_SAY: &str = "Host 用的 Claude Code 没开沙箱，它能自己批准自己的任务。开了沙箱再上岗";
+/// [`NO_SANDBOX_SAY`]'s code.
+pub const NO_SANDBOX_CODE: &str = "comp_claude_no_sandbox";
+
 /// Antigravity's `queuedMessages` for the Host started with `start` in `dir`: the session's settings (`--settings`, as
 /// [`agy`] reads them) laid over the user's (round-table spec §9 rule 2). What cannot be read cannot be told.
 pub fn agy_queued(start: &[String], dir: &Path, home: &Path) -> super::plan::AgyQueued {
@@ -228,6 +300,9 @@ fn codex_full_access(f: &Path) -> bool {
 mod tests {
     use super::*;
 
+    /// Claude Code's sandbox on, for the checks after it (SF-261213-31 ②).
+    const ON: &str = r#"{"sandbox":{"enabled":true}}"#;
+
     fn argv(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
     }
@@ -283,7 +358,7 @@ mod tests {
         std::fs::create_dir_all(dir.join(".claude")).unwrap();
         let deny = |e: &str| {
             std::fs::write(dir.join(".claude/settings.json"), format!(r#"{{"permissions":{{"deny":["{e}"]}}}}"#)).unwrap();
-            check(&argv(&["claude"]), &dir, &home)
+            check(&argv(&["claude", "--settings", ON]), &dir, &home)
         };
         for e in ["Bash(osascript *)", "Bash(osascript:*)", "Bash(osascript)"] {
             assert_eq!(deny(e), Check::Fine, "{e}");
@@ -309,9 +384,70 @@ mod tests {
             let file = if at_home { home.join(f) } else { dir.join(f) };
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(&file, r#"{"permissions":{"deny":["Bash(osascript *)"]}}"#).unwrap();
-            let got = check(&argv(&["claude"]), &dir, &home);
+            let got = check(&argv(&["claude", "--settings", ON]), &dir, &home);
             assert_eq!(got == Check::Fine, counts, "{}: {got:?}", file.display());
         }
+    }
+
+    /// SF-261213-31 ②: without its sandbox, Claude Code's Bash reads and writes `local/` (only the Read and Edit tools are
+    /// kept out): the Host could write its own approval. Not started then. The setting that counts is the one Claude Code
+    /// takes: the start command's `--settings`, then the Host directory's `settings.local.json`, its `settings.json`, the
+    /// user's.
+    #[test]
+    fn claude_without_its_sandbox_is_not_started() {
+        let t = tempfile::tempdir().unwrap();
+        let (home, dir) = (t.path().join("home"), t.path().join("host"));
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let deny = r#""permissions":{"deny":["Bash(osascript *)"]}"#;
+        let put = |f: &Path, sandbox: Option<bool>| {
+            let s = sandbox.map_or(String::new(), |on| format!(r#","sandbox":{{"enabled":{on}}}"#));
+            std::fs::write(f, format!("{{{deny}{s}}}")).unwrap();
+        };
+        let (project, local, user) = (dir.join(".claude/settings.json"), dir.join(".claude/settings.local.json"), home.join(".claude/settings.json"));
+        let c = |a: &[&str]| check(&argv(a), &dir, &home);
+        let stopped = |got: Check| match got {
+            Check::AllowAll(w) => w.say_codes.first().map(|c| c.code.clone()) == Some(NO_SANDBOX_CODE.into()),
+            _ => false,
+        };
+        // No file says: not started, and the fix says where to turn it on.
+        put(&project, None);
+        let Check::AllowAll(why) = c(&["claude"]) else { panic!("{:?}", c(&["claude"])) };
+        assert_eq!(why.say, NO_SANDBOX_SAY);
+        assert!(why.fix.as_deref().unwrap_or("").contains(".claude/settings.json"), "{why:?}");
+        assert_eq!(crate::components::Coded::list(&why.fix_codes)[0]["code"], "comp_fix_claude_sandbox");
+        // On in any of them, and none above it says off.
+        put(&project, Some(true));
+        assert_eq!(c(&["claude"]), Check::Fine);
+        put(&project, None);
+        put(&user, Some(true));
+        assert_eq!(c(&["claude"]), Check::Fine, "the user's");
+        put(&local, Some(true));
+        assert_eq!(c(&["claude"]), Check::Fine);
+        // Off above wins.
+        put(&project, Some(false));
+        assert_eq!(c(&["claude"]), Check::Fine, "settings.local.json is above settings.json");
+        put(&local, Some(false));
+        put(&project, Some(true));
+        let got = c(&["claude"]);
+        assert!(stopped(c(&["claude"])), "{got:?}");
+        let Check::AllowAll(why) = got else { panic!() };
+        assert!(why.fix.as_deref().unwrap_or("").contains("settings.local.json"), "{why:?}");
+        std::fs::remove_file(&local).unwrap();
+        // The start command's own settings, inline or a file from the Host directory, above all of them.
+        assert!(stopped(c(&["claude", "--settings", r#"{"sandbox":{"enabled":false}}"#])));
+        std::fs::write(dir.join("s.json"), r#"{"sandbox":{"enabled":false}}"#).unwrap();
+        assert!(stopped(c(&["claude", "--settings", "s.json"])));
+        assert!(stopped(c(&["claude", "--settings=s.json"])));
+        assert_eq!(c(&["claude", "--settings", r#"{"model":"x"}"#]), Check::Fine, "one that says nothing of it");
+        // A file that cannot be read says nothing; a comment does not keep it from being read.
+        std::fs::write(&project, "{not json").unwrap();
+        put(&user, None);
+        assert!(stopped(c(&["claude"])));
+        std::fs::write(&project, format!("// mine\n{{{deny},\"sandbox\":{{\"enabled\":true}}}}")).unwrap();
+        assert_eq!(c(&["claude"]), Check::Fine);
+        // Other harnesses have no such switch here (the settings page says what they cannot keep out).
+        assert_eq!(c(&["opencode"]), Check::Fine);
     }
 
     #[test]
@@ -323,18 +459,18 @@ mod tests {
         std::fs::create_dir_all(home.join(".codex")).unwrap();
         let c = |a: &[&str]| check(&argv(a), &dir, &home);
         if cfg!(target_os = "macos") {
-            assert_eq!(c(&["claude"]), Check::Warn(osascript_warn()), "no deny list: a warning, not a stop");
+            assert_eq!(c(&["claude", "--settings", ON]), Check::Warn(osascript_warn()), "no deny list: a warning, not a stop");
         } else {
-            assert_eq!(c(&["claude"]), Check::Fine, "osascript is a Mac's");
+            assert_eq!(c(&["claude", "--settings", ON]), Check::Fine, "osascript is a Mac's");
         }
         std::fs::write(dir.join(".claude/settings.json"), r#"{"permissions":{"deny":["Bash(osascript *)"]}}"#).unwrap();
-        assert_eq!(c(&["claude"]), Check::Fine);
+        assert_eq!(c(&["claude", "--settings", ON]), Check::Fine);
         std::fs::write(dir.join(".claude/settings.json"), r#"{"permissions":{"deny":["Bash(osascript *)"]}}"#).unwrap();
         assert_eq!(c(&["codex"]), Check::Fine, "other harnesses: no warning");
         assert_eq!(c(&["opencode"]), Check::Fine);
         assert!(matches!(c(&["claude", "--dangerously-skip-permissions"]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("--dangerously-skip-permissions")));
         assert!(matches!(c(&["claude", "--permission-mode", "bypassPermissions"]), Check::AllowAll(_)));
-        assert_eq!(c(&["claude", "--permission-mode", "plan"]), Check::Fine);
+        assert_eq!(c(&["claude", "--permission-mode", "plan", "--settings", ON]), Check::Fine);
         assert!(matches!(c(&["codex", "--dangerously-bypass-approvals-and-sandbox"]), Check::AllowAll(_)));
         assert!(matches!(c(&["codex", "-s", "danger-full-access"]), Check::AllowAll(_)));
         assert_eq!(c(&["codex", "-s", "workspace-write"]), Check::Fine);
@@ -345,21 +481,21 @@ mod tests {
         assert!(matches!(c(&["agy", "--settings", r#"{"toolPermission":"always-proceed"}"#]), Check::AllowAll(_)));
         assert_eq!(c(&["agy", "--mode", "auto"]), Check::Fine, "auto mode still asks before leaving its sandbox");
         assert_eq!(c(&["agy"]), Check::Fine);
-        assert_eq!(c(&["/usr/local/bin/claude"]), Check::Fine);
+        assert_eq!(c(&["/usr/local/bin/claude", "--settings", ON]), Check::Fine);
         // The files: the setting itself, or another one beside it.
         let local = dir.join(".claude/settings.local.json");
         std::fs::write(&local, r#"{"permissions":{"defaultMode":"acceptEdits"},"env":{"zqsecret":"1"}}"#).unwrap();
-        assert_eq!(c(&["claude"]), Check::Fine);
+        assert_eq!(c(&["claude", "--settings", ON]), Check::Fine);
         std::fs::write(&local, r#"{"permissions":{"defaultMode":"bypassPermissions"},"env":{"zqsecret":"1"}}"#).unwrap();
-        let Check::AllowAll(why) = c(&["claude"]) else { panic!() };
+        let Check::AllowAll(why) = c(&["claude", "--settings", ON]) else { panic!() };
         let why = why.fix.unwrap();
         assert!(why.contains("settings.local.json") && !why.contains("zqsecret"), "{why}");
         std::fs::write(&local, "{not json").unwrap();
-        assert_eq!(c(&["claude"]), Check::Fine, "one that cannot be read does not stop it");
+        assert_eq!(c(&["claude", "--settings", ON]), Check::Fine, "one that cannot be read does not stop it");
         std::fs::write(home.join(".claude/settings.json"), r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#).unwrap();
-        assert!(matches!(c(&["claude"]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("~/.claude/settings.json")));
+        assert!(matches!(c(&["claude", "--settings", ON]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("~/.claude/settings.json")));
         // With codes for the app's language (i18n spec §2.3): the file is what is filled in.
-        let Check::AllowAll(why) = c(&["claude"]) else { panic!() };
+        let Check::AllowAll(why) = c(&["claude", "--settings", ON]) else { panic!() };
         assert_eq!(crate::components::Coded::list(&why.say_codes), json!([{"code": "comp_allow_all", "args": {}}]));
         assert_eq!(crate::components::Coded::list(&why.fix_codes), json!([{"code": "comp_fix_claude_bypass", "args": {"file": "~/.claude/settings.json"}}]));
         let toml = home.join(".codex/config.toml");

@@ -44,6 +44,22 @@ class ServiceL10nJa extends ServiceL10n {
   String get svcCompAllowAll => '起動するプログラムが、何も確認せずに実行する設定になっています。元に戻してから起動してください。';
 
   @override
+  String get svcCompClaudeNoSandbox => 'ホストの Claude Code はサンドボックスがオフで、自分のタスクを自分で承認できてしまいます。サンドボックスをオンにしてから起動してください';
+
+  @override
+  String svcCompFixClaudeSandbox(String file) {
+    return '$file で sandbox.enabled を true にしてください（なければ追加）';
+  }
+
+  @override
+  String svcCompFixClaudeSandboxOff(String file) {
+    return '$file の sandbox.enabled を true にしてください';
+  }
+
+  @override
+  String get svcCompFixClaudeSandboxInline => '起動コマンドの --settings で sandbox.enabled を true にしてください';
+
+  @override
   String svcCompFixDropFlag(String flag) {
     return '起動コマンドから $flag を外してください。';
   }

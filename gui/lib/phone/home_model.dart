@@ -563,8 +563,8 @@ HomeModel buildHome({
           ),
           5,
         );
-      case NeedKind.component:
-        // Only this machine's service reports it; the phone has none.
+      case NeedKind.component || NeedKind.pairedNew:
+        // Only this machine's service reports them; the phone has none.
         break;
     }
   }

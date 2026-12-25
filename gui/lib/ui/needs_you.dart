@@ -254,6 +254,7 @@ class _NeedsList extends StatelessWidget {
       NeedKind.aiUsage => w.needsYouSeeOverview,
       NeedKind.hostSuggest => hostSetUpWord,
       NeedKind.hostCron => w.needsYouOpenHostSettings,
+      NeedKind.pairedNew => w.needsYouChangePassword,
       _ => w.needsYouGoToSession,
     };
     final go = switch (n.kind) {
@@ -333,6 +334,9 @@ class _NeedsList extends StatelessWidget {
         ]);
       case NeedKind.component:
         return RappButton.secondary(key: const Key('need-components'), label: w.needsYouTakeLook, onPressed: act('components', go));
+      // A device let in on the password (SF-261213-31 ①): 「改密码」 opens 「本机」; ✕ when it is one the person added.
+      case NeedKind.pairedNew:
+        return RappButton.secondary(key: Key('need-password-${n.target}'), label: w.needsYouChangePassword, onPressed: act('password', go));
       // A terminal whose AI CLI did not start (model tier spec §3): going there is where the model is named.
       case NeedKind.terminal || NeedKind.modelStop:
         return RappButton.accent(

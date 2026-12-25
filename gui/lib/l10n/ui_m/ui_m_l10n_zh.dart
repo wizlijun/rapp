@@ -24,6 +24,11 @@ class UiML10nZh extends UiML10n {
   }
 
   @override
+  String msPairedNew(String name, String when) {
+    return '「$name」用设备密码连上了这台电脑（$when）。不是你加的，就改设备密码';
+  }
+
+  @override
   String get msComponentsUnreadable => '组件设置读不出来，已按默认运行';
 
   @override
@@ -1605,6 +1610,9 @@ class UiML10nZh extends UiML10n {
 
   @override
   String get needsYouOpenHostSettings => '打开 Host 设置';
+
+  @override
+  String get needsYouChangePassword => '改密码';
 
   @override
   String get needsYouGoToSession => '切到这个会话';
