@@ -100,6 +100,7 @@ class _RoundtablePageState extends State<RoundtablePage> {
       callOf: (d) => _s.hostProfiles.profileOf(d)?.call,
       honorRight: () => _s.prefs.rtHonorRight,
       spotsOf: () => _s.rtSpots.spots,
+      projectName: _s.projectNameOf,
       avatarOf: (d, name) => _avatars?.of(d, name),
     );
     c.addListener(_askProfiles);

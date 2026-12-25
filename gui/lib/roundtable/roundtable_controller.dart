@@ -29,6 +29,8 @@ bool _no() => false;
 
 Map<String, RtSpot> _noSpots() => const {};
 
+String? _noName(String _) => null;
+
 class RoundtableController extends ChangeNotifier {
   RoundtableController({
     required this.source,
@@ -42,6 +44,7 @@ class RoundtableController extends ChangeNotifier {
     this.avatarOf,
     this.honorRight = _no,
     this.spotsOf = _noSpots,
+    this.projectName = _noName,
     this.words = _wordsNow,
     this.clock = DateTime.now,
     this.poll = const Duration(seconds: 3),
@@ -73,6 +76,9 @@ class RoundtableController extends ChangeNotifier {
   /// Where the owner put seats by hand (rt-spots), read every draw: those seats are moved there ([rtPlaced]) before the
   /// right hand mirrors the table.
   final Map<String, RtSpot> Function() spotsOf;
+
+  /// A project's name by its id: what a PM's tag on its seat says (PM · rApp); none named, 「PM」.
+  final String? Function(String project) projectName;
 
   /// The scene as derived, before any spot or the right hand: where each seat number sits (排整齐).
   Map<String, Object?>? get laidOut => _base;
@@ -261,6 +267,7 @@ class RoundtableController extends ChangeNotifier {
     final next = rtWithSeats(base, w: w, board: b, metrics: _metrics, call: call, now: clock(), holding: _holding,
         holdingMe: _holdingMe,
         card: _card,
+        projectName: projectName,
         avatarOf: pick == null
             ? null
             : (h) {

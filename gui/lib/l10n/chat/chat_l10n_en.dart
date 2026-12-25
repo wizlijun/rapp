@@ -244,11 +244,6 @@ class ChatL10nEn extends ChatL10n {
   }
 
   @override
-  String chatRolePm(String project) {
-    return 'PM of $project';
-  }
-
-  @override
   String get chatRoleGardener => 'Gardener';
 
   @override
@@ -500,4 +495,7 @@ class ChatL10nEn extends ChatL10n {
   String rtTidyNot(String why) {
     return 'Couldn\'t tidy up: $why';
   }
+
+  @override
+  String get chatRolePmShort => 'PM';
 }

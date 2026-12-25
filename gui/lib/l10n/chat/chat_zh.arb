@@ -63,7 +63,6 @@
   "chatWhyOffline": "连不上 {device}",
   "chatWhyOld": "那台设备的 rApp 太旧，还不能这样做",
   "chatWhyOther": "出了点问题（{code}）",
-  "chatRolePm": "{project} 的项目经理",
   "chatRoleGardener": "畅想家",
   "chatUnseen": "{n} 句没看过",
   "rtTitle": "圆桌",
@@ -124,5 +123,6 @@
   "rtTidy": "排整齐",
   "rtTidyTip": "按现在的远近和左右，把大家排回圈上，座位先后跟着变",
   "rtUndo": "撤销",
-  "rtTidyNot": "没排成：{why}"
+  "rtTidyNot": "没排成：{why}",
+  "chatRolePmShort": "PM"
 }

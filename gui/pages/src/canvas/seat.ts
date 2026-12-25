@@ -79,6 +79,14 @@ function drawPlace(node: CanvasNode, seat: Seat, ctx: DrawCtx): HTMLElement {
   e.append(av)
 
   e.append(make(document, 'div', 'nm', name))
+  // Its roles right under its name, filled (东家 12-25: 突出他们的角色); the marks (上位, 接话) stay outlined further down.
+  const roles = (Array.isArray(seat.roles) ? seat.roles : []).map(str).map((r) => r.trim()).filter(Boolean)
+  if (roles.length) {
+    e.classList.add('roled')
+    const rs = make(document, 'div', 'roles')
+    rs.append(...roles.map((r) => make(document, 'span', 'role', r)))
+    e.append(rs)
+  }
   const device = str(seat.device).trim()
   if (device) e.append(make(document, 'div', 'dv', device))
   const marks = (Array.isArray(seat.marks) ? seat.marks : []).map(str).filter(Boolean)
@@ -92,7 +100,7 @@ function drawPlace(node: CanvasNode, seat: Seat, ctx: DrawCtx): HTMLElement {
   else if (line) e.append(make(document, 'div', 'ln', line))
   if (note || line) e.title = note || line
 
-  e.setAttribute('aria-label', [name, device, status ? STATUS_WORDS[status] : '', marks.join('、'), note || line, bars.map(barWords).filter(Boolean).join('，')]
+  e.setAttribute('aria-label', [name, roles.join('、'), device, status ? STATUS_WORDS[status] : '', marks.join('、'), note || line, bars.map(barWords).filter(Boolean).join('，')]
     .filter(Boolean).join('，'))
   return e
 }

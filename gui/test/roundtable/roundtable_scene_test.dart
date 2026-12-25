@@ -276,4 +276,22 @@ void main() {
     // The source untouched.
     expect(((s['nodes'] as List).cast<Map>().firstWhere((n) => n['id'] == 'rt/k/seat:a'))['x'], 100);
   });
+
+  test("a seat's roles: one PM tag with the projects by their names, then 畅想家; never a project's id", () {
+    const uuid = '03a2e4b0-1111-2222-3333-444455556666';
+    final b = ChatBoard.fromJson({
+      'hosts': [
+        {...hostJson('a', 0), 'roles': [{'role': 'pm', 'project': uuid}, {'role': 'pm', 'project': 'x'}, {'role': 'gardener'}]},
+        hostJson('b', 1),
+      ],
+    });
+    Map seatData(Map<String, Object?> s, String d) =>
+        ((s['nodes'] as List).cast<Map>().firstWhere((n) => n['id'] == 'rt/k/seat:$d')['rapp'] as Map)['seat'] as Map;
+    final named = rtWithSeats(table(), w: w, board: b, metrics: const MetricBoard(), call: '东家', now: DateTime(2026),
+        projectName: (p) => p == uuid ? 'rApp' : null);
+    expect(seatData(named, 'a')['roles'], ['PM · rApp', '畅想家']);
+    expect(seatData(named, 'b').containsKey('roles'), isFalse);
+    final bare = rtWithSeats(table(), w: w, board: b, metrics: const MetricBoard(), call: '东家', now: DateTime(2026));
+    expect(seatData(bare, 'a')['roles'], ['PM', '畅想家']);
+  });
 }

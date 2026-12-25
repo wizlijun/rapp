@@ -696,3 +696,24 @@ describe("dragging a Host's seat (rt-desk)", () => {
     expect(go).not.toHaveBeenCalled()
   })
 })
+
+describe("a Host's roles on its seat (东家 12-25)", () => {
+  it('a filled tag each right under its name, before the device and the marks; its line one row', () => {
+    const { api } = mountTable()
+    const id = 'rt/k/seat:mac2'
+    const n = tableScene().nodes.find((n) => n.id === id)!
+    const scene = tableScene()
+    const seat = { ...n.rapp!.seat!, roles: ['PM · rApp · wiz', '畅想家', ' '] }
+    scene.nodes = scene.nodes.map((x) => (x.id === id ? { ...x, rapp: { ...x.rapp!, seat } } : x))
+    api.set(scene, {})
+    const e = el(id)!
+    const tags = [...e.querySelectorAll('.roles .role')].map((r) => r.textContent)
+    expect(tags).toEqual(['PM · rApp · wiz', '畅想家'])
+    const kids = [...e.children].map((c) => c.className)
+    expect(kids.indexOf('roles')).toBe(kids.indexOf('nm') + 1)
+    expect(e.classList.contains('roled')).toBe(true)
+    expect(e.getAttribute('aria-label')).toContain('PM · rApp · wiz、畅想家')
+    // None: no row.
+    expect(el('rt/k/seat:win1')!.querySelector('.roles')).toBeNull()
+  })
+})

@@ -226,11 +226,6 @@ class ChatL10nZh extends ChatL10n {
   }
 
   @override
-  String chatRolePm(String project) {
-    return '$project 的项目经理';
-  }
-
-  @override
   String get chatRoleGardener => '畅想家';
 
   @override
@@ -458,4 +453,7 @@ class ChatL10nZh extends ChatL10n {
   String rtTidyNot(String why) {
     return '没排成：$why';
   }
+
+  @override
+  String get chatRolePmShort => 'PM';
 }

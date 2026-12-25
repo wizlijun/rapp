@@ -41,6 +41,8 @@ export interface Seat {
   /** The avatar is the Host's own picture (not the maze): a small well goes under the mark so it reads on any picture. */
   photo?: boolean
   name?: string
+  /** What the Host is for (PM · rApp · wiz, 畅想家), the app's words: a tag each under its name, plainer than the marks. */
+  roles?: string[]
   line?: string
   strong?: boolean
   note?: string

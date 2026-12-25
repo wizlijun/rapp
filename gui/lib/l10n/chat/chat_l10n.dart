@@ -475,12 +475,6 @@ abstract class ChatL10n {
   /// **'something went wrong ({code})'**
   String chatWhyOther(String code);
 
-  /// 聊天页顶栏的职责：管这个项目
-  ///
-  /// In en, this message translates to:
-  /// **'PM of {project}'**
-  String chatRolePm(String project);
-
   /// 聊天页顶栏的职责：照看自由区
   ///
   /// In en, this message translates to:
@@ -846,6 +840,12 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'Couldn\'t tidy up: {why}'**
   String rtTidyNot(String why);
+
+  /// 职责标签的开头：项目经理。后面用 · 接它管的项目名（「PM · rApp · wiz」）。中英日都写 PM
+  ///
+  /// In en, this message translates to:
+  /// **'PM'**
+  String get chatRolePmShort;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

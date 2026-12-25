@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../chat/chat_model.dart';
+import '../chat/chat_words.dart' show chatRoleWords;
 import '../chat/metric_bar.dart';
 import '../l10n/chat/chat_l10n.dart';
 import 'rt_avatars.dart' show RtPicture;
@@ -246,7 +247,7 @@ ui.Offset? rtCardSpot(Map<String, Object?>? scene, String device, ui.Size size, 
 /// [card]: where the card of what it asks is, in the page's window. [avatar]: its picture as the page was given it
 /// (rt_avatars.dart), by its key; without one yet the page draws the ring and the mark only.
 Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime now,
-    {bool dim = false, bool talk = false, RtCardAt? card, RtPicture? avatar}) {
+    {bool dim = false, bool talk = false, RtCardAt? card, RtPicture? avatar, List<String> roles = const []}) {
   final offline = h.status == ChatStatus.offline;
   final seen = h.staleAt ?? h.last?.at;
   final line = h.last?.text;
@@ -257,6 +258,8 @@ Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime 
     if (avatar != null) 'avatar': avatar.key,
     if (avatar != null && avatar.photo) 'photo': true,
     'name': h.name,
+    // What it is for (PM · rApp, 畅想家): a tag under its name, plainer to see than the marks (东家 12-25).
+    if (roles.isNotEmpty) 'roles': roles,
     // The device by the name it is shown with everywhere.
     'device': h.deviceName,
     if (line != null && line.isNotEmpty) 'line': line,
@@ -286,6 +289,7 @@ Map<String, Object?> rtWithSeats(
   bool holdingMe = false,
   RtCardAt? card,
   RtPicture? Function(ChatHost h)? avatarOf,
+  String? Function(String project)? projectName,
 }) {
   final nodes = scene['nodes'];
   if (nodes is! List) return Map<String, Object?>.of(scene);
@@ -315,7 +319,8 @@ Map<String, Object?> rtWithSeats(
           dim: holding != null && !held,
           talk: held,
           card: card != null && card.device == dev ? card : null,
-          avatar: avatarOf?.call(hosts[dev]!));
+          avatar: avatarOf?.call(hosts[dev]!),
+          roles: chatRoleWords(w, hosts[dev]!.roles, projectName: projectName));
     }
     if (seat == null || n is! Map || rapp is! Map) {
       out.add(n);

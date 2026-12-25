@@ -255,6 +255,11 @@ a.node { text-decoration: none; color: inherit; }
 @media (prefers-reduced-motion: reduce) { .seat.st-needs_you .ring, .seat.st-needs_you .mark { animation: none; } }
 .seat .nm { font-size: 17px; line-height: 24px; margin-top: 2px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .seat .dv { margin-top: -4px; max-width: 100%; font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seat .roles { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 100%; margin-top: -2px; }
+.seat .role { max-width: 100%; box-sizing: border-box; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--bg); background: var(--on); border-radius: 9px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: none; }
+.seat.st-offline .role { opacity: .55; }
+/* A seat with roles: its line takes one row, so the bars stay in the seat. */
+.seat.roled .ln { -webkit-line-clamp: 1; line-clamp: 1; }
 .seat .tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 100%; }
 .seat .tag { font-size: 12px; line-height: 18px; color: var(--muted); border: var(--stroke) solid var(--line); border-radius: calc(var(--r) / 2); padding: 0 6px; white-space: nowrap; }
 /* The last line, two lines at most; the text colour when it has something to say, else the secondary one. */

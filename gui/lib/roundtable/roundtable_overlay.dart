@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import '../canvas/canvas_link.dart' show CanvasRect;
 import '../canvas/canvas_pane.dart' show CanvasHoldEnded;
 import '../chat/chat_avatar.dart';
+import '../chat/chat_role_tags.dart';
 import '../chat/chat_model.dart';
 import '../chat/chat_pinned_ask.dart' show chatAskSettle, chatTint;
 import '../chat/chat_words.dart';
@@ -488,8 +489,7 @@ class RtNarrowList extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                    Text('${h.name} · ${h.deviceName}',
-                        maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+                    ChatNameLine(host: h, text: '${h.name} · ${h.deviceName}', style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
                     Text(
                       h.status == ChatStatus.needsYou && h.ask != null ? h.ask!.msg : (h.last?.text ?? chatStatusWord(w, h.status)),
                       maxLines: 1,

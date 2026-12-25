@@ -52,11 +52,15 @@ final _canvas = Size(_window.width, _window.height - _bar);
 List<Map<String, Object?>> _hosts(String shot) {
   final needs = shot == 'needs';
   return [
-    hostJson('mac1', 0, name: '小布', status: needs ? 'idle' : 'news', honor: true,
+    {
+      ...hostJson('mac1', 0, name: '小布', status: needs ? 'idle' : 'news', honor: true,
         last: {'at': 980, 'text': '理好了。另外想到：周报也能从这儿出，要不要试一版？', 'who': 'host'}),
-    hostJson('mac4', 1, name: '老布', status: needs ? 'needs_you' : 'working', lead: true, since: 700,
+      // Roles (东家 12-25): PM of two projects by their ids; 老布 is the gardener.
+      'roles': [{'role': 'pm', 'project': _rappId}, {'role': 'pm', 'project': _wizId}],
+    },
+    {...hostJson('mac4', 1, name: '老布', status: needs ? 'needs_you' : 'working', lead: true, since: 700,
         ask: needs ? {'msg': '登录页的改动要合进 main 吗？', 'kind': 'permission', 'seq': 5} : null,
-        last: {'at': 970, 'text': '结论：先修登录，再合并。风险低。', 'who': 'host'}),
+        last: {'at': 970, 'text': '结论：先修登录，再合并。风险低。', 'who': 'host'}), 'roles': [{'role': 'gardener'}]},
     hostJson('mac2', 2, name: '森·太一', status: needs ? 'needs_you' : 'working', since: 300,
         ask: needs ? {'msg': '发 0.15.240？', 'kind': 'permission', 'seq': 3} : null,
         last: {'at': 990, 'text': needs ? '门禁是绿的，可以发 0.15.240。' : '门禁在跑，还要 4 分钟。', 'who': 'host'}),
@@ -133,6 +137,9 @@ Map<String, Object?> _scene(ChatBoard b) {
     'rapp': {'v': 1, 'kind': 'scene', 'from': 'roundtable.canvas', 'at': 1000, 'seq': 1},
   };
 }
+
+/// Projects by their ids, as chat_ls gives them (uuids); the app shows them by these names.
+const _rappId = '03a2e4b0-5f1c-4e21-9a77-1c0ffee00001', _wizId = '7b1d9c42-0e3a-4f55-8d10-1c0ffee00002';
 
 void main() {
   final skip = _dir.isEmpty;
@@ -299,7 +306,8 @@ void main() {
             card: asking == null || spot == null
                 ? null
                 : (device: asking.device, x: spot.dx.round(), y: spot.dy.round(), width: rtCardWidth.round(), height: cardH.round()),
-            avatarOf: (h) => pics[h.device]);
+            avatarOf: (h) => pics[h.device],
+            projectName: (p) => {_rappId: 'rApp', _wizId: 'wiz'}[p]);
         File('$_dir/canvas-$name-${theme.name}.json').writeAsStringSync(jsonEncode({
           'images': {for (final p in pics.values) p.key: p.answer},
           'scene': scene,

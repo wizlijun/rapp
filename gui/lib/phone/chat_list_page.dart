@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../chat/chat_avatar.dart';
 import '../chat/chat_honor_menu.dart';
+import '../chat/chat_role_tags.dart';
 import '../chat/chat_model.dart';
 import '../chat/chat_page.dart';
 import '../chat/chat_pinned_ask.dart' show chatTint;
@@ -432,7 +433,8 @@ class ChatListRow extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${h.name} · ${h.deviceName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text)),
+                // Its roles as tags after its name (PM · rApp, 畅想家).
+                ChatNameLine(host: h, text: '${h.name} · ${h.deviceName}', style: style.copyWith(color: t.text)),
                 // Has news: the line in the text's colour, as on the round table (spec §5.3); the others secondary.
                 if (line != null && line.isNotEmpty)
                   Text.rich(

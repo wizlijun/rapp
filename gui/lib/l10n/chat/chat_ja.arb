@@ -64,7 +64,6 @@
   "chatWhyOffline": "{device} に接続できません",
   "chatWhyOld": "そのデバイスの rApp は古く、まだこれができません",
   "chatWhyOther": "問題が起きました（{code}）",
-  "chatRolePm": "{project} の PM",
   "chatRoleGardener": "ガーデナー",
   "chatUnseen": "未読 {n} 件",
   "rtTitle": "円卓",
@@ -125,5 +124,6 @@
   "rtTidy": "整列",
   "rtTidyTip": "今の近さと左右のまま、みんなを輪に戻します。席順もそれに合わせて変わります",
   "rtUndo": "元に戻す",
-  "rtTidyNot": "整列できませんでした：{why}"
+  "rtTidyNot": "整列できませんでした：{why}",
+  "chatRolePmShort": "PM"
 }

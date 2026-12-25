@@ -2221,6 +2221,14 @@ class MainState extends ChangeNotifier {
   /// 它叫你 as the owner gave it last, on any device (spec §7: synced through the center service like 常用语).
   late final HostCallDoc hostCallDoc;
 
+  /// A project's name by its id (a Host's role names the project by its id); null: not in the project list.
+  String? projectNameOf(String id) {
+    for (final p in workspace.projects) {
+      if (p.id == id) return p.name;
+    }
+    return null;
+  }
+
   /// Where the owner put seats at the round table by hand (rt-desk, synced like 它叫你).
   late final RtSpotsDoc rtSpots;
   late final ShareLinkDoc shareLinkDoc;

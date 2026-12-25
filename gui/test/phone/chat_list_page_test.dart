@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/l10n/chat/chat_l10n.dart';
 import 'package:rapp/chat/chat_model.dart';
+import 'package:rapp/chat/chat_project_names.dart';
 import 'package:rapp/chat/chat_source.dart';
 import 'package:rapp/chat/everyone_model.dart';
 import 'package:rapp/chat/everyone_page.dart' show EveryoneLoad;
@@ -130,6 +131,26 @@ void main() {
     await tester.tap(find.byKey(const Key('chat-seat-honor-b')));
     await tester.pumpAndSettle();
     expect(src.honored, ['b']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("a row: the Host's roles as tags after its name, projects by their names, never their ids", (tester) async {
+    final src = FakeSource([
+      {...h('a', 0), 'roles': [{'role': 'pm', 'project': 'uuid-1'}, {'role': 'pm', 'project': 'uuid-2'}, {'role': 'gardener'}]},
+      h('b', 1),
+    ]);
+    await tester.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: ChatProjectNames(
+          nameOf: (p) => {'uuid-1': 'rApp', 'uuid-2': 'wiz'}[p],
+          child: Scaffold(body: ChatListPage(state: s, nav: nav, source: src, refresh: const Duration(hours: 1))),
+        )));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('chat-role-tag-a-PM · rApp · wiz')), findsOneWidget);
+    expect(find.byKey(const Key('chat-role-tag-a-畅想家')), findsOneWidget);
+    expect(find.textContaining('uuid-'), findsNothing);
+    expect(find.byWidgetPredicate((w) => w.key is Key && '${w.key}'.contains('chat-role-tag-b')), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

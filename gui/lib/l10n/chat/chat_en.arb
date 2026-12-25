@@ -325,15 +325,6 @@
       }
     }
   },
-  "chatRolePm": "PM of {project}",
-  "@chatRolePm": {
-    "description": "聊天页顶栏的职责：管这个项目",
-    "placeholders": {
-      "project": {
-        "type": "String"
-      }
-    }
-  },
   "chatRoleGardener": "Gardener",
   "@chatRoleGardener": {
     "description": "聊天页顶栏的职责：照看自由区"
@@ -707,5 +698,9 @@
         "type": "String"
       }
     }
+  },
+  "chatRolePmShort": "PM",
+  "@chatRolePmShort": {
+    "description": "职责标签的开头：项目经理。后面用 · 接它管的项目名（「PM · rApp · wiz」）。中英日都写 PM"
   }
 }

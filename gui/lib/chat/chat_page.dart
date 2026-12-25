@@ -11,6 +11,7 @@ import '../l10n/words.dart';
 import '../ui/lamp.dart';
 import '../ui/tokens.dart';
 import 'chat_avatar.dart';
+import 'chat_project_names.dart';
 import 'chat_model.dart';
 import 'chat_pinned_ask.dart';
 import 'chat_reply_bar.dart';
@@ -408,7 +409,7 @@ class _ChatPageState extends State<ChatPage> {
     final w = context.chatWords;
     final style = Theme.of(context).textTheme.bodyMedium!;
     final small = Theme.of(context).textTheme.bodySmall!.copyWith(color: t.muted);
-    final roles = chatRoleWords(w, _host?.roles ?? const []);
+    final roles = chatRoleWords(w, _host?.roles ?? const [], projectName: ChatProjectNames.of(context));
     final slots = (widget.metrics ?? const MetricBoard()).slots(widget.device);
     final host = _host;
     final close = widget.onClose;
