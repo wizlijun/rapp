@@ -343,5 +343,46 @@ List<String> rtTidyOrder(Map<String, Object?> laidOut, List<String> seated, Map<
   return [for (var j = 0; j < seated.length; j++) placeOf[j]!];
 }
 
+/// [device]'s seat sits behind (an outer ring, so the first is full) and is let go at ([x], [y]) (its top left) inside
+/// the first ring — nearer one of the first ring's places than any place behind: the Host of the first ring nearest to
+/// where it was let go (where it sits now, its spot or its place), to swap seats with (东家 12-25). Else null.
+String? rtSwapInto(Map<String, Object?> laidOut, Map<String, RtSpot> spots, String device, int x, int y) {
+  final nodes = laidOut['nodes'];
+  if (nodes is! List) return null;
+  final first = <String, ({num x, num y, num w, num h})>{}, behind = <({num x, num y})>[];
+  int? mine;
+  num? w0, h0;
+  for (final n in nodes) {
+    final dev = n is Map ? rtSeatDevice(_keyOf(n)) : null;
+    if (dev == null) continue;
+    final m = n as Map;
+    final data = (m['rapp'] as Map?)?['data'];
+    final spot = data is Map ? data['ring'] : null;
+    final ring = spot is Map ? spot['ring'] : null;
+    final (nx, ny, nw, nh) = (m['x'], m['y'], m['width'], m['height']);
+    if (ring is! int || nx is! num || ny is! num || nw is! num || nh is! num) continue;
+    if (dev == device) (mine, w0, h0) = (ring, nw, nh);
+    if (ring == 0) {
+      first[dev] = (x: nx, y: ny, w: nw, h: nh);
+    } else {
+      behind.add((x: nx + nw / 2, y: ny + nh / 2));
+    }
+  }
+  if (mine == null || mine == 0 || first.isEmpty) return null;
+  final cx = x + w0! / 2, cy = y + h0! / 2;
+  num d2(num ax, num ay) => math.pow(ax - cx, 2) + math.pow(ay - cy, 2);
+  final toFirst = first.values.map((p) => d2(p.x + p.w / 2, p.y + p.h / 2)).reduce(math.min);
+  final toBehind = behind.map((p) => d2(p.x, p.y)).fold<num>(double.infinity, math.min);
+  if (toFirst >= toBehind) return null;
+  String? best;
+  num bestD = double.infinity;
+  for (final MapEntry(key: who, value: p) in first.entries) {
+    final s = spots[who];
+    final dist = s == null ? d2(p.x + p.w / 2, p.y + p.h / 2) : d2(s.x + p.w / 2, s.y + p.h / 2);
+    if (dist < bestD) (best, bestD) = (who, dist);
+  }
+  return best;
+}
+
 num _left(List nodes, String d) => (nodes.firstWhere((n) => n is Map && _keyOf(n) == rtSeatKey(d)) as Map)['x'] as num;
 num _top(List nodes, String d) => (nodes.firstWhere((n) => n is Map && _keyOf(n) == rtSeatKey(d)) as Map)['y'] as num;

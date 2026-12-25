@@ -125,5 +125,6 @@
   "rtTidyTip": "今の近さと左右のまま、みんなを輪に戻します。席順もそれに合わせて変わります",
   "rtUndo": "元に戻す",
   "rtTidyNot": "整列できませんでした：{why}",
-  "chatRolePmShort": "PM"
+  "chatRolePmShort": "PM",
+  "rtSwapNot": "席を入れ替えられませんでした：{why}"
 }

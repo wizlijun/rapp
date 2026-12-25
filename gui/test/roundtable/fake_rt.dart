@@ -158,7 +158,8 @@ class FakeRtLink implements CanvasLink {
           'frame': 'rt',
           'record': r['id'],
           'key': key,
-          if (host) 'data': {'ring': {'spot': 'seat', 'slot': seat, 'ring': 0, 'side': seat.isEven ? 'left' : 'right'}},
+          // Six to the first ring, as ring.rs has it; the rest behind.
+          if (host) 'data': {'ring': {'spot': 'seat', 'slot': seat, 'ring': seat >= 6 ? 1 : 0, 'side': seat.isEven ? 'left' : 'right'}},
         },
       });
     }

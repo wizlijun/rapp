@@ -4,9 +4,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/roundtable/rt_spots.dart';
 
-Map<String, Object?> seat(String d, num x, num y, {String side = 'left'}) => {
+Map<String, Object?> seat(String d, num x, num y, {String side = 'left', int ring = 0}) => {
       'id': 'rt/k/seat:$d', 'type': 'text', 'x': x, 'y': y, 'width': 220, 'height': 216,
-      'rapp': {'v': 1, 'role': 'card', 'key': 'seat:$d', 'data': {'ring': {'side': side}}},
+      'rapp': {'v': 1, 'role': 'card', 'key': 'seat:$d', 'data': {'ring': {'side': side, 'ring': ring}}},
     };
 
 Map<String, Object?> table(List<Map<String, Object?>> seats) => {
@@ -68,7 +68,7 @@ void main() {
     final s = table([seat('a', 100, 400), seat('b', 1160, 400, side: 'right')]);
     final p = rtPlaced(s, {'a': (x: 1000, y: 100)});
     expect([node(p, 'a')['x'], node(p, 'a')['y']], [1000, 100]);
-    expect(((node(p, 'a')['rapp'] as Map)['data'] as Map)['ring'], {'side': 'right'});
+    expect(((node(p, 'a')['rapp'] as Map)['data'] as Map)['ring'], {'side': 'right', 'ring': 0});
     expect(node(p, 'b'), node(s, 'b'));
     expect(node(s, 'a')['x'], 100, reason: 'the scene given is not changed');
     expect(identical(rtPlaced(s, const {}), s), isTrue);
@@ -103,5 +103,22 @@ void main() {
     expect(rtTidyOrder(s, ['a', 'b', 'c'], {'a': (x: 1150, y: 420), 'b': (x: 110, y: 390)}), ['b', 'a', 'c']);
     // c dragged next to a's place, a to c's: the nearest pairs first.
     expect(rtTidyOrder(s, ['a', 'b', 'c'], {'c': (x: 120, y: 380), 'a': (x: 210, y: 110)}), ['c', 'b', 'a']);
+  });
+
+  test('from behind into a full first ring: swaps with the one there nearest where it was let go', () {
+    final s = table([
+      seat('a', 300, 400),
+      seat('b', 960, 400, side: 'right'),
+      seat('z', 40, 40, ring: 1),
+    ]);
+    // Let go by b (nearer the first ring's places than z's own): b.
+    expect(rtSwapInto(s, const {}, 'z', 900, 380), 'b');
+    expect(rtSwapInto(s, const {}, 'z', 330, 420), 'a');
+    // By its own place behind: no swap.
+    expect(rtSwapInto(s, const {}, 'z', 60, 50), isNull);
+    // One of the first ring dragged within it: no swap (only from behind).
+    expect(rtSwapInto(s, const {}, 'a', 900, 380), isNull);
+    // Where they sit now counts: a was put over by b's place.
+    expect(rtSwapInto(s, {'a': (x: 1000, y: 420)}, 'z', 1000, 420), 'a');
   });
 }

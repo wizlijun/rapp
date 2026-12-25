@@ -124,5 +124,6 @@
   "rtTidyTip": "按现在的远近和左右，把大家排回圈上，座位先后跟着变",
   "rtUndo": "撤销",
   "rtTidyNot": "没排成：{why}",
-  "chatRolePmShort": "PM"
+  "chatRolePmShort": "PM",
+  "rtSwapNot": "没换成座位：{why}"
 }

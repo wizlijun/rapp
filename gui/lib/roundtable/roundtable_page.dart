@@ -498,10 +498,49 @@ class _RoundtableViewState extends State<RoundtableView> {
     final box = rtTableBox(base);
     var x = r.x;
     if ((widget.honorRight?.call() ?? false) && box != null) x = (2 * box.x + box.width - r.x - r.width).round();
+    // Into a full first ring from behind: swaps seats with the one there nearest where it was let go.
+    final b = _c.board;
+    final swap = b == null ? null : rtSwapInto(base, store.spots, dev, x, r.y);
+    if (swap != null) {
+      unawaited(_swap(b!, store, dev, swap, key, x, r.y));
+      return;
+    }
+    _keepAt(store, base, dev, key, x, r.y);
+  }
+
+  void _keepAt(RtSpotStore store, Map<String, Object?> base, String dev, String key, int x, int y) {
     final others = Map.of(store.spots)..remove(dev);
-    store.put(dev, rtFreeSpot(rtPlaced(base, others), key, x, r.y));
+    store.put(dev, rtFreeSpot(rtPlaced(base, others), key, x, y));
     _c.refresh();
-    setState(() {});
+    if (mounted) setState(() {});
+  }
+
+  /// [dev] and [other] change seats (chat_seat set; the service sorts those behind by when they joined); both sit in
+  /// their new places, not where they were dragged. Refused: says why, and [dev] stays where it was let go.
+  Future<void> _swap(ChatBoard b, RtSpotStore store, String dev, String other, String key, int x, int y) async {
+    final order = [for (final h in rtSeated(b)) h.device];
+    final i = order.indexOf(dev), j = order.indexOf(other);
+    if (i < 0 || j < 0) return _keepAt(store, _c.laidOut!, dev, key, x, y);
+    order
+      ..[i] = other
+      ..[j] = dev;
+    try {
+      await widget.source.seat(order);
+    } catch (e) {
+      if (!mounted) return;
+      final w = context.chatWords;
+      widget.tell(w.rtSwapNot(chatWhyWord(w, e is ChatException ? e.code : '$e', device: '')));
+      final base = _c.laidOut;
+      if (base != null) _keepAt(store, base, dev, key, x, y);
+      return;
+    }
+    if (store.spots.containsKey(dev) || store.spots.containsKey(other)) {
+      store.restore(Map.of(store.spots)
+        ..remove(dev)
+        ..remove(other));
+    }
+    await _c.round();
+    if (mounted) setState(() {});
   }
 
   /// 排整齐 just now: the order and spots before it, while 撤销 is offered ([rtUndoFor]).

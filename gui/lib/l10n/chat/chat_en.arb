@@ -702,5 +702,14 @@
   "chatRolePmShort": "PM",
   "@chatRolePmShort": {
     "description": "职责标签的开头：项目经理。后面用 · 接它管的项目名（「PM · rApp · wiz」）。中英日都写 PM"
+  },
+  "rtSwapNot": "Couldn't swap seats: {why}",
+  "@rtSwapNot": {
+    "description": "从后排拖进已满的第一圈、和那里最近的一位换座位，没换成：为什么",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
   }
 }

@@ -498,4 +498,9 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get chatRolePmShort => 'PM';
+
+  @override
+  String rtSwapNot(String why) {
+    return 'Couldn\'t swap seats: $why';
+  }
 }

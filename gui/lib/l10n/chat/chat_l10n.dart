@@ -846,6 +846,12 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'PM'**
   String get chatRolePmShort;
+
+  /// 从后排拖进已满的第一圈、和那里最近的一位换座位，没换成：为什么
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t swap seats: {why}'**
+  String rtSwapNot(String why);
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

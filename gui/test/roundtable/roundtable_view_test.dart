@@ -631,4 +631,22 @@ void main() {
     expect(r.spots.spots, isNotEmpty);
     r.c.dispose();
   });
+
+  testWidgets('dragged from behind into the full first ring: the two change seats, neither kept where it was dragged', (tester) async {
+    final r = Rig([for (var i = 0; i < 7; i++) hostJson('h$i', i, name: 'H$i')]);
+    await r.pump(tester);
+    // h6 sits behind; let go by h1's place (x 1000, y 300).
+    r.pane.emit(CanvasDoUrl(placeOf('h6', 990, 310)));
+    await tester.pumpAndSettle();
+    expect(r.chat.orders.last, ['h0', 'h6', 'h2', 'h3', 'h4', 'h5', 'h1']);
+    expect(r.spots.spots, isEmpty);
+    expect(r.c.board!.hosts.firstWhere((h) => h.device == 'h6').seat, 1);
+    // Refused: says why; kept where it was let go instead.
+    r.chat.seatFails = 'offline';
+    r.pane.emit(CanvasDoUrl(placeOf('h1', 300, 310)));
+    await tester.pumpAndSettle();
+    expect(r.told.last, contains(w.rtSwapNot('').substring(0, 3)));
+    expect(r.spots.spots.keys, ['h1']);
+    r.c.dispose();
+  });
 }
