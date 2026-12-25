@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=2468">
+<title>0 · 三层怎么连：圆桌 → 聊天记录 → 终端（用现有的）</title>
+<!--
+草图 第 9 版（2026-12-22）。全部是示例数据。
+这一屏：说明带：圆桌、聊天记录、终端三层各回答什么，怎么从一层到下一层。
+对应规格：docs/superpowers/specs/2026-12-22-rapp-host-chat-roundtable-design.md 第 4 节。
+在哪一层：说明。
+画板大小：2468×420。同名的 PNG 是这一页的截图。
+虚线框里的字是给看图的人的标注，不是界面上的字。
+草图和规格要一起改；不一样时以规格为准。
+-->
+<style>
+html{background:#0C1418}
+body{margin:0;background:#0C1418}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
+a{color:#93C9DD;text-decoration:none}a:hover{color:#E9FAFF}
+</style>
+</head>
+<body>
+<div style="position: relative; width: 2468px; height: 420px; overflow: hidden; box-sizing: border-box; padding: 36px 48px; display: flex; flex-direction: column; gap: 18px; font-family: Inter, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC', sans-serif; color: #E9FAFF; background: repeating-linear-gradient(90deg, rgba(150,225,255,.035) 0 1px, transparent 1px 96px), radial-gradient(700px 300px at 15% 0%, rgba(111,227,255,.10), transparent 70%), radial-gradient(800px 320px at 85% 100%, rgba(60,140,200,.11), transparent 70%), #0C1418">
+<div style="display: flex; align-items: stretch">
+<div style="flex: 1 1 0; min-width: 0; position: relative; box-sizing: border-box; padding: 26px 32px 28px; border: 1px solid rgba(150,225,255,.45); border-radius: 4px; background: linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,.01)); display: flex; flex-direction: column; gap: 8px">
+<div aria-hidden="true" style="position: absolute; left: 32px; top: -1px; width: 72px; height: 1px; background: #E9FAFF; opacity: .75"></div>
+<div style="font-size: 22px; line-height: 30px; color: #93C9DD">第 1 层</div>
+<h2 style="margin: 0; font-size: 46px; font-weight: 400; line-height: 58px">圆桌</h2>
+<div style="font-size: 20px; line-height: 30px; color: #93C9DD">画布页加盖在上面的原生层。手机上是聊天列表。</div>
+<div style="font-size: 30px; line-height: 40px; color: #6FE3FF">谁在、谁要我</div>
+</div>
+<div style="flex: 0 0 330px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px">
+<div style="font-size: 24px; line-height: 32px; color: #93C9DD; white-space: nowrap">点一下某个人</div>
+<svg width="250" height="20" viewBox="0 0 250 20" aria-hidden="true"><path d="M2 10H244M232 2L246 10L232 18" fill="none" stroke="#6FE3FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+<div style="flex: 1 1 0; min-width: 0; position: relative; box-sizing: border-box; padding: 26px 32px 28px; border: 1px solid rgba(150,225,255,.45); border-radius: 4px; background: linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,.01)); display: flex; flex-direction: column; gap: 8px">
+<div aria-hidden="true" style="position: absolute; left: 32px; top: -1px; width: 72px; height: 1px; background: #E9FAFF; opacity: .75"></div>
+<div style="font-size: 22px; line-height: 30px; color: #93C9DD">第 2 层</div>
+<h2 style="margin: 0; font-size: 46px; font-weight: 400; line-height: 58px">聊天记录</h2>
+<div style="font-size: 20px; line-height: 30px; color: #93C9DD">一页从上到下的一问一答。</div>
+<div style="font-size: 30px; line-height: 40px; color: #6FE3FF">说过什么、定过什么</div>
+</div>
+<div style="flex: 0 0 330px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px">
+<div style="font-size: 24px; line-height: 32px; color: #93C9DD; white-space: nowrap">点“过程”或“进终端”</div>
+<svg width="250" height="20" viewBox="0 0 250 20" aria-hidden="true"><path d="M2 10H244M232 2L246 10L232 18" fill="none" stroke="#6FE3FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+<div style="flex: 1 1 0; min-width: 0; position: relative; box-sizing: border-box; padding: 26px 32px 28px; border: 1px solid rgba(150,225,255,.45); border-radius: 4px; background: linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,.01)); display: flex; flex-direction: column; gap: 8px">
+<div aria-hidden="true" style="position: absolute; left: 32px; top: -1px; width: 72px; height: 1px; background: #E9FAFF; opacity: .75"></div>
+<div style="font-size: 22px; line-height: 30px; color: #93C9DD">第 3 层</div>
+<h2 style="margin: 0; font-size: 46px; font-weight: 400; line-height: 58px">终端</h2>
+<div style="font-size: 20px; line-height: 30px; color: #93C9DD">用现有的终端界面，原样切过去。</div>
+<div style="font-size: 30px; line-height: 40px; color: #6FE3FF">它现在到底在干什么</div>
+</div>
+</div>
+<div style="font-size: 26px; line-height: 36px">三层是同一个会话的三种看法。在哪一层说的话，另外两层都看得到。</div>
+<div style="font-size: 22px; line-height: 30px; color: #93C9DD">图里的小布、老布、“发散模式”“专注模式”都是示例：是用户自己起的名字和标签，不是产品自带的。全部数据都是示例。</div>
+</div>
+</body>
+</html>

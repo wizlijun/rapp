@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=624">
+<title>4a · 局部图 · 点“进终端”找不到时</title>
+<!--
+草图 第 9 版（2026-12-22）。全部是示例数据。
+这一屏：局部图：点“进终端”找不到时，聊天页顶上出一条提示和“再试一次”。
+对应规格：docs/superpowers/specs/2026-12-22-rapp-host-chat-roundtable-design.md 第 6 节。
+在哪一层：原生层。
+画板大小：624×348。同名的 PNG 是这一页的截图。
+虚线框里的字是给看图的人的标注，不是界面上的字。
+草图和规格要一起改；不一样时以规格为准。
+-->
+<style>
+html{background:#0C1418}
+body{margin:0;background:#0C1418}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
+a{color:#93C9DD;text-decoration:none}a:hover{color:#E9FAFF}
+</style>
+</head>
+<body>
+<div style="position: relative; width: 624px; height: 348px; overflow: hidden; box-sizing: border-box; padding: 28px 40px; display: flex; flex-direction: column; gap: 16px; font-family: Inter, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC', sans-serif; font-size: 15px; color: #E9FAFF; background: repeating-linear-gradient(90deg, rgba(150,225,255,.035) 0 1px, transparent 1px 96px), radial-gradient(420px 260px at 20% 0%, rgba(111,227,255,.09), transparent 70%), #0C1418">
+<div style="display: flex; align-items: center; gap: 10px"><span style="font-size: 12.5px; line-height: 22px; color: #93C9DD; border: 1px dashed rgba(150,225,255,.45); border-radius: 4px; padding: 0 8px; white-space: nowrap;">局部图：点“进终端”找不到时</span><span style="flex-grow: 1"></span><span style="font-size: 12.5px; line-height: 22px; color: #93C9DD; border: 1px dashed rgba(150,225,255,.45); border-radius: 4px; padding: 0 8px; white-space: nowrap;">示例数据</span></div>
+<div style="position: relative; width: 544px; box-sizing: border-box; border: 1px solid rgba(150,225,255,.45); border-radius: 4px; background: linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,.01)), #0C1418; display: flex; flex-direction: column; -webkit-mask-image: linear-gradient(#000 0%, #000 78%, transparent 100%); mask-image: linear-gradient(#000 0%, #000 78%, transparent 100%); border-bottom: 0; border-radius: 4px 4px 0 0">
+<div style="display: flex; flex-direction: column; padding: 8px 8px 6px 20px; border-bottom: 1px solid rgba(150,225,255,.18)">
+<div style="display: flex; align-items: center; gap: 12px; height: 48px">
+<span style="position: relative; display: block; flex-shrink: 0; width: 44px; height: 44px; border-radius: 50%; background: radial-gradient(circle at 50% 38%, rgba(111,227,255,.13), rgba(111,227,255,.02) 72%);"><svg viewBox="0 0 100 100" width="44" height="44" aria-hidden="true" style="display: block; overflow: visible"><path d="M93.1 34.0L84.2 37.3M19.9 15.2L26.1 22.4M95.0 59.4L85.7 57.5M41.4 85.5A36.5 36.5 0 1 1 62.3 84.4M85.5 41.6L76.3 43.8M19.5 70.1L27.5 64.9M58.7 75.5A27 27 0 1 1 73.7 63.0M23.0 48.6L32.0 49.1M23.0 49.2L32.0 49.5M63.3 37.9A18 18 0 1 1 48.8 32.0" fill="none" stroke="#6FE3FF" stroke-width="2.8" stroke-opacity=".8" stroke-linecap="round"></path><path d="M93.2 65.8A46 46 0 1 1 95.9 46.8" fill="none" stroke="#FF9A3D" stroke-width="3.64" stroke-linecap="round" style="filter: drop-shadow(0 0 2px rgba(255,154,61,.6))"></path></svg><span aria-hidden="true" style="position: absolute; left: 50%; top: 50%; display: block; width: 6px; height: 6px; background: #FF9A3D; transform: translate(-50%, -50%) rotate(45deg); box-shadow: 0 0 6px rgba(255,154,61,.55)"></span></span>
+<div style="flex-grow: 1; min-width: 0; display: flex; align-items: center; gap: 10px">
+<h2 style="margin: 0; font-size: 18px; font-weight: 400; line-height: 24px; white-space: nowrap">森·太一</h2>
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; line-height: 20px; color: #93C9DD"><span style="font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Noto Sans Mono', monospace">mac2</span><span style="border: 1px solid rgba(150,225,255,.3); border-radius: 4px; padding: 0 6px; white-space: nowrap">项目经理 · rapp</span></div>
+</div>
+<button style="flex-shrink: 0; height: 48px; box-sizing: border-box; display: flex; align-items: center; padding: 0 14px; border: 1px solid rgba(150,225,255,.45); border-radius: 4px; color: #E9FAFF">进终端 ›</button>
+<button aria-label="收起聊天记录，回到圆桌" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #93C9DD"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4L16 16M16 4L4 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path></svg></button>
+</div>
+<div style="height: 24px; padding-left: 56px; display: flex; align-items: center"><div role="img" aria-label="LD 负载剩 20%，TK 额度剩 45%，3 小时后重置" style="display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 20px; color: #93C9DD; white-space: nowrap"><span style="font-size: 10.5px; font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Noto Sans Mono', monospace">LD</span><span style="display: block; width: 64px; flex-shrink: 0"><span style="display: block; height: 6px; border-radius: 3px; background: rgba(150,225,255,.25)"><span style="display: block; width: 20%; min-width: 6px; height: 6px; border-radius: 3px; background: #6FE3FF; box-shadow: 0 0 6px rgba(111,227,255,.45)"></span></span></span><span style="color: #E9FAFF"><span style="font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Noto Sans Mono', monospace">20%</span></span><span>·</span><span style="font-size: 10.5px; font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Noto Sans Mono', monospace">TK</span><span style="display: block; width: 64px; flex-shrink: 0"><span style="display: block; height: 6px; border-radius: 3px; background: rgba(150,225,255,.25)"><span style="display: block; width: 45%; min-width: 6px; height: 6px; border-radius: 3px; background: #6FE3FF; box-shadow: 0 0 6px rgba(111,227,255,.45)"></span></span></span><span style="color: #E9FAFF"><span style="font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Noto Sans Mono', monospace">45%</span></span><span>·</span><span><span style="font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Noto Sans Mono', monospace">3</span> 小时后重置</span></div></div>
+</div>
+<div role="alert" style="display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 20px; border: 1px solid #FF9A3D; background: rgba(255,154,61,.13)">
+<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" style="flex-shrink: 0"><path d="M5 1L9.5 9H0.5Z" fill="#FF9A3D"></path></svg>
+<span style="flex-grow: 1; line-height: 22px; white-space: nowrap">找不到 森·太一 的终端。</span>
+<button style="flex-shrink: 0; height: 48px; padding: 0 16px; border: 1px solid rgba(255,154,61,.7); border-radius: 4px; color: #E9FAFF; white-space: nowrap">再试一次</button>
+</div>
+<div style="padding: 4px 20px 24px"><div style="display: flex; flex-direction: column; gap: 4px; padding: 6px 0 2px;">
+<div style="display: flex; flex-direction: column; align-items: flex-end; gap: 2px">
+<div style="display: flex; align-items: center; gap: 8px"><span style="font-size: 12px; color: #93C9DD">你 · <span style="font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Noto Sans Mono', monospace">10:12</span></span><span style="padding: 5px 12px; border: 1px solid rgba(150,225,255,.3); border-radius: 4px; background: rgba(111,227,255,.09); line-height: 22px">rapp 那个合并今天能进吗？</span></div>
+</div>
+<div style="line-height: 22px">能。登录那两个测试修好了，全过。</div>
+</div>
+</div>
+</div>
+</div>
+</body>
+</html>
