@@ -28,9 +28,11 @@ json_escape() {
 
 # write_manifest <out> <version> <url> <sha256> <size> <notes> [<platform>] <published_at> [<apk_url> <apk_sha256> <apk_size>]
 # The three apk arguments come together or not at all.
+# RAPP_HOST_NOTE (reliability step 1 §5.2): one line for the Host to act on once it is on this version, written as
+# "host"; unset or empty, the manifest has no "host" and is byte for byte what it was.
 write_manifest() {
     local out=$1 version=$2 url=$3 sha=$4 size=$5 notes=$6 platform at
-    local apk_url="" apk_sha="" apk_size="" apk_item=""
+    local apk_url="" apk_sha="" apk_size="" apk_item="" host_item=""
     case "${7-}" in
     [0-9][0-9][0-9][0-9]-*)
         platform="macos-arm64"
@@ -59,11 +61,14 @@ write_manifest() {
         fi
         apk_item=$',\n    "android-arm64": {\n      "url": "'"$(json_escape "$apk_url")"$'",\n      "sha256": "'"$(json_escape "$apk_sha")"$'",\n      "size": '"$apk_size"$'\n    }'
     fi
+    if [ -n "${RAPP_HOST_NOTE-}" ]; then
+        host_item=$'\n  "host": "'"$(json_escape "$RAPP_HOST_NOTE")"'",'
+    fi
     cat >"$out" <<JSON
 {
   "version": "$(json_escape "$version")",
   "published_at": "$(json_escape "$at")",
-  "notes": "$(json_escape "$notes")",
+  "notes": "$(json_escape "$notes")",$host_item
   "assets": {
     "$(json_escape "$platform")": {
       "url": "$(json_escape "$url")",

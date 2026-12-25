@@ -6,13 +6,16 @@
 #   BUILD-INFO.json                       versions, commit, protocol, ConPTY, Inno Setup, signed
 #
 # Never tags, pushes, or uploads.
-# Usage: scripts\package-windows.ps1 -Version <v> [-Notes <text>] [-Out .build\windows-dist]
+# Usage: scripts\package-windows.ps1 -Version <v> [-Notes <text>] [-HostNote <text>] [-Out .build\windows-dist]
+# -HostNote (default: env RAPP_HOST_NOTE): one line for the Host once its device is on this version, written into
+# latest.json as "host" (reliability step 1 section 5.2); empty, latest.json has no "host".
 # Windows PowerShell 5.1; ASCII only.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
     [string]$Notes = '',
+    [string]$HostNote = $env:RAPP_HOST_NOTE,
     [string]$Out = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -216,11 +219,12 @@ $releaseBase = if ($env:RAPP_RELEASE_BASE) {
     "https://github.com/wizlijun/rapp/releases/download/v$Version"
 }
 $assetUrl = "$releaseBase/$zipName"
+$hostItem = if ($HostNote) { "`n  `"host`": `"$(Escape-JsonString $HostNote)`"," } else { '' }
 $latestJson = @"
 {
   "version": "$(Escape-JsonString $Version)",
   "published_at": "$(Escape-JsonString $publishedAt)",
-  "notes": "$(Escape-JsonString $Notes)",
+  "notes": "$(Escape-JsonString $Notes)",$hostItem
   "assets": {
     "windows-x64": {
       "url": "$(Escape-JsonString $assetUrl)",

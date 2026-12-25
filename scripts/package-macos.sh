@@ -26,6 +26,8 @@
 # RAPP_PKG_SYSTEM=1 builds only a test pkg, dist/rapp-<version>-macos-<arch>-system-test.pkg, whose postinstall has SYSTEM_MODE=1
 # (macOS system service design §9): no zip or latest.json, so nothing advertises it to auto-update. No APK then.
 # RAPP_ARCH=arm64 (default) or x86_64 selects the macOS CPU architecture.
+# RAPP_RELEASE_NOTES goes into latest.json as "notes". RAPP_HOST_NOTE (optional, one line): what a Host does once its
+# device is on this version, written as "host"; the device wakes its Host with it once (reliability step 1 §5.2).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -267,6 +269,7 @@ if [ "$SYSTEM_PKG" != 1 ]; then
         HEADLESS_OUT="\"$H\" \"${H%.tar.gz}-SHA256SUMS\""
     fi
     plutil -convert xml1 -o /dev/null "$DIST/latest.json"
+    if [ -n "${RAPP_HOST_NOTE-}" ]; then echo "latest.json host: $RAPP_HOST_NOTE"; else echo "latest.json host: (none)"; fi
     echo "publish: gh release upload v$VERSION --repo wizlijun/rapp \"$ZIP\" \"$DIST/latest.json\" \"$PKG\" $APK_OUT $HEADLESS_OUT  (or gh release create v$VERSION … if the release does not exist yet)"
     rm -rf "$DIST/stage"
 else
