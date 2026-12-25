@@ -14,7 +14,7 @@ import '../chat/chat_words.dart';
 import '../embed/voice_input.dart';
 import '../l10n/chat/chat_l10n.dart';
 import '../l10n/words.dart';
-import '../ui/host_avatar.dart' show ProfileHostAvatar;
+import '../ui/host_avatar.dart' show ProfileHostAvatar, hostCardAvatarSize;
 import '../ui/tokens.dart';
 
 /// How far outside the held avatar a press may be let go of and still send (contract §4: the hold's r, 24 wider).
@@ -183,8 +183,9 @@ Color _ring(RappTokens t, ChatStatus s) => switch (s) {
       _ => t.line,
     };
 
-/// How far in from a small avatar's edge its picture sits: room for the ring at its thickest (2.5) and a gap.
-const rtAvatarInset = 4.0;
+/// How far in from a small avatar's edge its picture sits: room for the ring at its thickest (2.5). The 28 px avatars (the
+/// row over a chat, the card) get the 22 px maze of the Host card ([hostCardAvatarSize]), whose walls still show that small.
+const rtAvatarInset = 3.0;
 
 /// A small avatar: the Host's own picture, or its maze, as everywhere else ([ProfileHostAvatar]), in a ring that says its
 /// state; dimmed while offline.
