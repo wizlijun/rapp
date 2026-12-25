@@ -41,40 +41,17 @@ const rtChatMinWidth = 380.0;
 Future<void> openRoundtable(BuildContext context, MainState state) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RoundtablePage(state: state)));
 
-/// [child] in [defaultTheme] whatever the person picked for the app (rt-entry, 12-25): the round table is drawn for
-/// it. Only under [child]: the rest of the app keeps its theme, and the person's setting is neither changed nor saved.
-/// Paper's bold words and stillness ([paperMedia]) are Paper's: under [child] the screen's own come back.
-Widget rtDefaultTheme(BuildContext context, Widget child) {
-  final outer = Theme.of(context);
-  final t = RappTokens.of(context);
-  final themed = Theme(data: themeDataFor(defaultTheme, textSize: t.textSize, platform: outer.platform), child: child);
-  if (!t.eink) return themed;
-  final view = MediaQueryData.fromView(View.of(context));
-  return MediaQuery(
-    data: MediaQuery.of(context).copyWith(boldText: view.boldText, disableAnimations: view.disableAnimations),
-    child: themed,
-  );
-}
-
-/// The table with what it needs from the app: its data by this computer's service, else by the hub (a tablet). Always
-/// in [defaultTheme] ([rtDefaultTheme]).
-class RoundtablePage extends StatelessWidget {
+/// The table with what it needs from the app: its data by this computer's service, else by the hub (a tablet). In the
+/// app's own theme, whatever it is (rt-theme, 12-25); its canvas takes that theme's look, never 画布's 浅色/深色.
+class RoundtablePage extends StatefulWidget {
   const RoundtablePage({super.key, required this.state});
   final MainState state;
 
   @override
-  Widget build(BuildContext context) => rtDefaultTheme(context, _RoundtableBody(state: state));
+  State<RoundtablePage> createState() => _RoundtablePageState();
 }
 
-class _RoundtableBody extends StatefulWidget {
-  const _RoundtableBody({required this.state});
-  final MainState state;
-
-  @override
-  State<_RoundtableBody> createState() => _RoundtablePageState();
-}
-
-class _RoundtablePageState extends State<_RoundtableBody> {
+class _RoundtablePageState extends State<RoundtablePage> {
   MainState get _s => widget.state;
   ChatSource? _source;
   RoundtableController? _c;
@@ -129,7 +106,7 @@ class _RoundtablePageState extends State<_RoundtableBody> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // The default theme's own look ([rtDefaultTheme]), whatever 画布 is set to elsewhere.
+    // The app theme's own look ([CanvasLook.rapp]), whatever 画布 is set to (prefs.canvasLook): that is the project canvas's.
     final t = canvasTheme(RappTokens.of(context));
     final was = _theme;
     _theme = t;
