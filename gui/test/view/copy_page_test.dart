@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/state/share_link_doc.dart';
 import 'package:rapp/term/link_api.dart';
 import 'package:rapp/ui/tokens.dart';
@@ -270,7 +271,10 @@ void main() {
     }
   });
 
-  testWidgets('where there is no browser, the system opens it', (t) async {
+  testWidgets('where a phone has no browser, its system opens it', (t) async {
+    final saved = caps;
+    caps = PlatformCaps.forOs('ios');
+    addTearDown(() => caps = saved);
     readerHere = false;
     await open(t, page());
     expect(find.byType(CopyPage), findsNothing);

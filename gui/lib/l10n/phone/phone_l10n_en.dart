@@ -505,6 +505,9 @@ class PhoneL10nEn extends PhoneL10n {
   String get viewDocBrowser => 'Open in browser';
 
   @override
+  String get viewDocOutside => 'Open with another app';
+
+  @override
   String get viewDocFit => 'Fit to window';
 
   @override

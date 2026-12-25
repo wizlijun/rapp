@@ -14,6 +14,7 @@ import '../files/came.dart';
 import '../l10n/phone/phone_now.dart';
 import '../l10n/words.dart';
 import '../mobile_channel.dart';
+import '../platform_caps.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import 'beside.dart' show NoteHands, isCard;
@@ -62,7 +63,12 @@ String _extOf(String name) {
 Future<void> openView(BuildContext context, ViewFile f, {MobileChannel? channel}) async {
   final kind = shownKindOf(f.path);
   if (kind == ViewKind.html) {
-    if (!readerHere) return openBySystem(f.path, channel: channel);
+    if (!readerHere) {
+      // A computer has no web view of the app's: its browser has it.
+      if (caps.systemOpen) return openBySystem(f.path, channel: channel);
+      await openOutside(f.path);
+      return;
+    }
     return openInBrowser(context, (_) => CopyPage(f, channel: channel ?? mobileChannel));
   }
   if (readerHere && (kind == ViewKind.markdown || kind == ViewKind.text)) {

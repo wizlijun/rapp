@@ -60,6 +60,7 @@ void main() {
       DocAction.more: '更多',
       DocAction.forward: '前进',
       DocAction.browser: '在浏览器打开',
+      DocAction.outside: '用外部程序打开',
       DocAction.fit: '适合窗口',
       DocAction.look: '外观',
       DocAction.done: '完成',

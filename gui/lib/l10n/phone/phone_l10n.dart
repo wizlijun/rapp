@@ -1009,6 +1009,12 @@ abstract class PhoneL10n {
   /// **'Open in browser'**
   String get viewDocBrowser;
 
+  /// 电脑上文档页顶栏：用电脑上能打开它的程序打开这个文件
+  ///
+  /// In en, this message translates to:
+  /// **'Open with another app'**
+  String get viewDocOutside;
+
   /// 画布顶栏
   ///
   /// In en, this message translates to:
