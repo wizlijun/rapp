@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.269",
+    "name": "rApp 0.15.269",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-25T11:57:10Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.269",
+    "body": "Polish desktop Roundtable with free seat dragging, top-seat controls, and role tags\n- Refined desktop and iPad Roundtable: waiting-for-you cards peek out from seats, hold-to-talk overlay attaches to seats with voice wave animation, top bar shows online/offline counts, and chat drawer has a top-right close button\n- Added \"Set as top seat\" (long-press a seat or list row) and a \"Top seat on: Left / Right\" option that mirrors the Roundtable layout\n- Added free drag-and-drop seat arrangement with remembered positions, swap-on-drop into a full front ring, plus Tidy up and Undo actions\n- Added prominent role tags on Host seats (such as PM / project tags and Dreamer)\n- Compatible with 0.15.35 and later\n\n完善电脑与 iPad 圆桌：自由拖拽座位、上位设置与职责标签\n- 优化电脑与 iPad 圆桌界面：等你卡片从座位旁探出、长按说话浮层贴靠座位并带声波动画、顶栏显示在线与离线人数、聊天抽屉补齐右上角关闭按钮\n- 支持长按座位或列表项「设为上位」，并在设置中支持「上位在：左手 / 右手」镜像排布\n- 支持自由拖拽调整座位位置并持久记住（后排拖入已满第一圈可自动互换），附带「排整齐」与撤销\n- 座位上以醒目标签展示 Host 职责（如 PM 与项目名、畅想家）\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Polish desktop Roundtable with free seat dragging, top-seat controls, and role tags\n- Refined desktop and iPad Roundtable: waiting-for-you cards peek out from seats, hold-to-talk overlay attaches to seats with voice wave animation, top bar shows online/offline counts, and chat drawer has a top-right close button\n- Added \"Set as top seat\" (long-press a seat or list row) and a \"Top seat on: Left / Right\" option that mirrors the Roundtable layout\n- Added free drag-and-drop seat arrangement with remembered positions, swap-on-drop into a full front ring, plus Tidy up and Undo actions\n- Added prominent role tags on Host seats (such as PM / project tags and Dreamer)\n- Compatible with 0.15.35 and later",
+      "zh": "完善电脑与 iPad 圆桌：自由拖拽座位、上位设置与职责标签\n- 优化电脑与 iPad 圆桌界面：等你卡片从座位旁探出、长按说话浮层贴靠座位并带声波动画、顶栏显示在线与离线人数、聊天抽屉补齐右上角关闭按钮\n- 支持长按座位或列表项「设为上位」，并在设置中支持「上位在：左手 / 右手」镜像排布\n- 支持自由拖拽调整座位位置并持久记住（后排拖入已满第一圈可自动互换），附带「排整齐」与撤销\n- 座位上以醒目标签展示 Host 职责（如 PM 与项目名、畅想家）\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2205,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.269/latest.json"
+      },
+      {
+        "name": "rapp-0.15.269-android-arm64.apk",
+        "size": 89776513,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.269/rapp-0.15.269-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.269-macos-arm64.pkg",
+        "size": 55705639,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.269/rapp-0.15.269-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.269-macos-arm64.zip",
+        "size": 55755495,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.269/rapp-0.15.269-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.269-macos-x86_64.pkg",
+        "size": 51454297,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.269/rapp-0.15.269-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.269-macos-x86_64.zip",
+        "size": 51503110,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.269/rapp-0.15.269-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.268",
     "name": "rApp 0.15.268",
     "draft": false,
