@@ -136,11 +136,11 @@ rapp host cron runs [<id>] [--limit N] [--json] | status   运行记录；调度
                                       \"profile\": {\"name\": \"Taichi Mori\", \"since\": \"2026-12-04\", \"avatar\": \"头像.png\", \"versions\": [{\"since\": \"2026-12-07\", \"note\": \"换成 Fable 5.2\"}]}
                                       头像是 Host 目录里的 PNG 或 JPEG，不超过 512 KB；写完不用重启）
 （Host 目录：--dir，没写就看环境变量 RAPP_HOST_DIR，再没有就是当前目录）
-rapp chat ls [--json]                          所有在岗的 Host：座位、状态、最近一句、没看过几句
+rapp chat ls [--json]                          所有在岗的 Host：座位、状态、回你的最近一句、没看过几句（有话说 = 它有等你定的事；只是回话、Host 之间说的话不算）
 rapp chat log <设备> [--limit N] [--json]       一位 Host 的聊天记录，一问一答
 rapp chat log --all [--pair <设备> <设备>] [--limit N] [--json]   大群：所有在岗 Host 的话按时间合在一起，加建议；--pair 只看这两位之间说的
 rapp chat seen <设备>                          标成看过
-rapp chat seat [ls]|set <设备>…|rm <设备>|honor <设备>|lead <设备>   看座位、由近到远摆座位、撤座位、定上位、定接话的人
+rapp chat seat [ls]|set <设备>…|rm <设备>|honor <设备>|lead <设备>|first <3-8>   看座位、由近到远摆座位、撤座位、定上位、定接话的人、第一圈坐几位（后面的按入职先后）
 rapp chat say [--on 设备] [--queue] [--json] [--] <一句话>   说一句；它在干活时这一步做完就读到，--queue 是这一轮做完再读（工具没有这个键时 rApp 替它排着）；不写 --on 就给接话的人
 rapp chat unsay --on <设备> <号> [--json]        撤回排着、还没送进去的一句（号是 say --queue 给的）
 rapp chat stop --on <设备> [--json]             让它停下手上这一轮（只在它干活时）

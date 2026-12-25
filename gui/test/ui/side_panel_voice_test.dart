@@ -40,8 +40,9 @@ void main() {
 
   Future<void> mount(WidgetTester tester, TargetPlatform p) async {
     debugDefaultTargetPlatformOverride = p;
-    // The 常用语 row, the record switches and 干活时发的话 sit above the voice row on the desktop too: room for all.
-    await tester.binding.setSurfaceSize(const Size(800, 1600));
+    // The 常用语 row, the record switches, 干活时发的话, 上位在 and 第一圈坐几位 sit above the voice row on the desktop too:
+    // room for all.
+    await tester.binding.setSurfaceSize(const Size(800, 1700));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(wrap(SidePanel(state: s, devicesTab: const Text('d'))));
   }

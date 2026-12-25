@@ -482,4 +482,24 @@ class ChatL10nZh extends ChatL10n {
   String rtSwapNot(String why) {
     return '没换成座位：$why';
   }
+
+  @override
+  String chatWhyNotLinked(String device) {
+    return '这台设备没连过 $device，连上才能说话';
+  }
+
+  @override
+  String rtFirstIs(int n) {
+    return '第一圈坐 $n 位';
+  }
+
+  @override
+  String rtFirstSeats(int n) {
+    return '$n 位';
+  }
+
+  @override
+  String rtFirstNot(String why) {
+    return '第一圈没改成：$why';
+  }
 }

@@ -61,6 +61,11 @@ class ChatLast {
   }
 }
 
+/// How many seats the round table's first ring holds when nothing says otherwise, and the fewest and most it can be set to
+/// (rt-ring 12-25; rust/canvas/src/derive/ring.rs RING_FIRST, RING_FIRST_MIN, RING_FIRST_MAX). The rings behind it hold
+/// 8, 10, 12…, the Hosts in them by when each started.
+const rtFirstDefault = 6, rtFirstMin = 3, rtFirstMax = 8;
+
 /// One Host as `chat_ls` lists it.
 @immutable
 class ChatHost {
@@ -77,9 +82,11 @@ class ChatHost {
     this.term,
     this.app,
     this.since,
+    this.joined,
     this.ask,
     this.last,
     this.unseen = 0,
+    this.asks = 0,
     this.fromHost,
     this.staleAt,
     this.error,
@@ -111,11 +118,17 @@ class ChatHost {
   /// The program in it (`claude-code`…), and since when (Unix seconds) it is as it is.
   final String? app;
   final int? since;
+
+  /// When it started (its profile's 入职日, `YYYY-MM-DD`); null: not known. The rows behind the first ring go by it.
+  final String? joined;
   final ChatAsk? ask;
   final ChatLast? last;
 
-  /// Answers to the owner's lines not seen yet.
+  /// Answers to the owner's lines not seen yet: shown small, never news (东家 12-25).
   final int unseen;
+
+  /// What it waits for the owner to decide (open `emit ask`s): it has something to say (有话说) only while this is above 0.
+  final int asks;
 
   /// The latest line another terminal sent it: `{device, label, num, at}`.
   final Map<String, Object?>? fromHost;
@@ -128,6 +141,10 @@ class ChatHost {
 
   /// An older device: what came back may be the first turns, not the latest.
   final bool oldDevice;
+
+  /// Its seat is one another device gave it, on a device the one that answered has never connected to: nothing can be
+  /// said to it or read from it from here (rt-ring).
+  bool get unknownDevice => error == 'unknown device';
 
   static ChatHost? fromJson(Object? v) {
     if (v is! Map) return null;
@@ -152,9 +169,11 @@ class ChatHost {
       term: _str(v['term']),
       app: _str(v['app']),
       since: _int(v['since']),
+      joined: _str(v['joined']),
       ask: ChatAsk.fromJson(v['ask']),
       last: ChatLast.fromJson(v['last']),
       unseen: _int(v['unseen']) ?? 0,
+      asks: _int(v['asks']) ?? 0,
       fromHost: fh is Map ? fh.cast<String, Object?>() : null,
       staleAt: _int(v['stale_at']),
       error: _str(v['error']),
@@ -167,9 +186,12 @@ class ChatHost {
 /// `chat_ls`'s reply: the Hosts in the order they sit, and who has the seat of honour and takes up what is said to everyone.
 @immutable
 class ChatBoard {
-  const ChatBoard({this.hosts = const [], this.honor, this.lead, this.local = false});
+  const ChatBoard({this.hosts = const [], this.honor, this.lead, this.local = false, this.first = rtFirstDefault});
   final List<ChatHost> hosts;
   final String? honor, lead;
+
+  /// How many seats the round table's first ring holds ([rtFirstMin]…[rtFirstMax]); an older service says none: 6.
+  final int first;
 
   /// The seats are this device's own (no center service): another device may have another order.
   final bool local;
@@ -181,6 +203,7 @@ class ChatBoard {
       honor: _str(v['honor']),
       lead: _str(v['lead']),
       local: v['where'] == 'local',
+      first: (_int(v['first']) ?? rtFirstDefault).clamp(rtFirstMin, rtFirstMax),
     );
   }
 }

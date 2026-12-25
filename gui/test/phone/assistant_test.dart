@@ -63,6 +63,12 @@ class _Group implements ChatSource {
   @override
   Future<void> seat(List<String> order) async {}
   @override
+  Future<int> first() async => 6;
+
+  @override
+  Future<void> setFirst(int n) async {}
+
+  @override
   Future<void> honor(String device) async {}
 }
 

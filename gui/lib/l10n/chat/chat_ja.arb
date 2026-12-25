@@ -133,5 +133,9 @@
   "rtUndo": "元に戻す",
   "rtTidyNot": "整列できませんでした：{why}",
   "chatRolePmShort": "PM",
-  "rtSwapNot": "席を入れ替えられませんでした：{why}"
+  "rtSwapNot": "席を入れ替えられませんでした：{why}",
+  "chatWhyNotLinked": "このデバイスは {device} につないだことがありません。つなぐと話せます",
+  "rtFirstIs": "最初の輪：{n} 席",
+  "rtFirstSeats": "{n} 席",
+  "rtFirstNot": "最初の輪を変えられませんでした：{why}"
 }

@@ -82,6 +82,21 @@ class FakeChat implements ChatSource {
   /// The devices put in the seat of honour, in order; [honorFails]: the next one is refused with this code.
   final honored = <String>[];
   String? honorFails;
+  /// What the first ring holds (chat_seat op first), and what was set.
+  int firstIs = 6;
+  final firstSet = <int>[];
+  Object? firstFails;
+
+  @override
+  Future<int> first() async => firstIs;
+
+  @override
+  Future<void> setFirst(int n) async {
+    if (firstFails != null) throw firstFails!;
+    firstSet.add(n);
+    firstIs = n;
+  }
+
   @override
   Future<void> honor(String device) async {
     if (honorFails case final f?) throw ChatException(f);

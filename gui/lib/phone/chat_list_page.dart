@@ -412,9 +412,10 @@ class ChatListRow extends StatelessWidget {
     final offline = h.status == ChatStatus.offline;
     // Offline: says so first (sketch 09), the last line seen after it.
     final line = waits ? h.ask?.msg : (offline ? [w.chatStatusOffline, ?h.last?.text].join(' · ') : h.last?.text);
-    // The latest line is one another Host sent it: say from whom (sketch 09, spec §5.7: no faint line on the phone).
-    final from = waits || offline ? null : chatListFrom(h, nameOf: nameOf);
     // 有话说: its line in the body colour (spec §5.3), as on the round table.
+    // The latest line is one another Host sent it (an older service: a newer one gives the Host's latest answer to the
+    // owner only, 东家 12-25): say from whom (sketch 09, spec §5.7: no faint line on the phone).
+    final from = waits || offline ? null : chatListFrom(h, nameOf: nameOf);
     final lineInk = h.status == ChatStatus.news ? t.text : t.muted;
     final tint = waits ? chatTint(t, t.attention, .12) : null;
     return Material(
@@ -455,17 +456,14 @@ class ChatListRow extends StatelessWidget {
                   Text(chatStatusWord(w, h.status), maxLines: 1, style: style.copyWith(color: t.muted)),
               ]),
             ),
+            // Answers not seen yet: small and secondary at the end, never news (东家 12-25: only what waits for the owner is).
             if (h.unseen > 0) ...[
               const SizedBox(width: 8),
               Semantics(
                 label: w.chatUnseen(h.unseen),
                 excludeSemantics: true,
-                child: Container(
-                  key: Key('chat-unseen-${h.device}'),
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(color: t.on, borderRadius: BorderRadius.circular(t.r)),
-                  child: Text('${h.unseen}', style: style.copyWith(color: t.bg, fontSize: t.textSize * .8)),
-                ),
+                child: Text('${h.unseen}',
+                    key: Key('chat-unseen-${h.device}'), style: style.copyWith(color: t.muted, fontSize: t.textSize * .8)),
               ),
             ],
           ]),

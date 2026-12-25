@@ -54,8 +54,11 @@ export interface Seat {
   /** The summary's words and whether it can be tapped. */
   text?: string
   enabled?: boolean
-  /** The summary: how many rings of seats are round the table (its size). */
-  rings?: 1 | 2
+  /** The summary: how many rings of seats are round the table (the table is drawn one size whatever it says). */
+  rings?: number
+  /** It sits behind the first ring (rt-ring): avatar, name, roles and mark only; its line, note, device and bars are left
+   *  out (its title keeps the line). */
+  fold?: boolean
   /** The avatar is held and listened to (roundtable spec §5.6): rings of sound round it. */
   talk?: boolean
   /** Where the app put the card of what this Host asks (spec §5.4), in the page's window, CSS pixels: a line runs from the

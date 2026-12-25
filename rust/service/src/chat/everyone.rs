@@ -120,6 +120,9 @@ pub async fn log(state: &Arc<State>, cmd: &Value) -> Value {
         }
     }
     let (s, _) = super::load(state).await;
+    // What each waits for the owner to decide (有话说, as chat_ls has it).
+    let events = super::asks::events(state, super::now()).await.unwrap_or_default();
+    let devs = fetch::devices(state);
     // Seated first, nearest first; then the rest as found.
     found.sort_by_key(|f| s.seats.iter().position(|id| id == &f.dev.id).unwrap_or(usize::MAX));
     let (mut parts, mut hosts, mut offline) = (vec![], vec![], vec![]);
@@ -129,7 +132,7 @@ pub async fn log(state: &Arc<State>, cmd: &Value) -> Value {
                 let mut rows: Vec<Value> = f.rows.iter().map(super::turns::Row::to_json).collect();
                 super::deliver::mark(&mut rows, &sent_to(&cmd["sent"], &f.dev.id));
                 let seat = s.seats.iter().position(|id| id == &f.dev.id);
-                let e = super::entry(f, seat, &s, &json!({}));
+                let e = super::entry(f, seat, &s, &json!({}), &events, &devs);
                 hosts.push(json!({"device": e["device"], "device_name": e["device_name"], "name": e["name"], "term": e["term"], "status": e["status"],
                     "ask": e["ask"], "seat": e["seat"], "honor": e["honor"], "lead": e["lead"], "old_device": e["old_device"]}));
                 parts.push(Part {
