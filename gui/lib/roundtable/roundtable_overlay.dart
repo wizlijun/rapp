@@ -153,7 +153,8 @@ class RtTalk extends ChangeNotifier {
     final name = host?.deviceName ?? d;
     final s = await say(d, text, everyone: _everyone);
     switch (s.result) {
-      case ChatResult.sent || ChatResult.read || ChatResult.unsure:
+      // Held for the end of its turn (排到后面 for Claude Code): 「排着，这一轮完了送」; the chat has 「撤」.
+      case ChatResult.sent || ChatResult.read || ChatResult.unsure || ChatResult.held:
         tell(chatSendWord(w, s, device: name));
       case ChatResult.failed when s.reason == 'blocked':
         final ask = s.ask ?? host?.ask;

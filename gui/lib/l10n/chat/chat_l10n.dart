@@ -750,6 +750,48 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'Press and hold \"Say\" to pick the other one.'**
   String get chatBusyNote;
+
+  /// 聊天记录里东家选了「排到后面」的一句：它用的工具（Claude Code）没有排到后面的键，rApp 替它排着，等这一轮做完（空着）再送进去（圆桌规格 §9）
+  ///
+  /// In en, this message translates to:
+  /// **'Queued · goes in when this turn is done'**
+  String get chatHeld;
+
+  /// 排着的那一句旁边的按钮：撤回，不送了，字放回输入框
+  ///
+  /// In en, this message translates to:
+  /// **'Take back'**
+  String get chatUnsay;
+
+  /// 排着的一句没送：Host 那台设备的 rApp 重启了，排着的作废，不悄悄送
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent · the device restarted, so the queued line was dropped'**
+  String get chatHeldRestarted;
+
+  /// 排着的一句没送：Host 换了终端（重新上岗等），排着的作废，不送进新终端
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent · the Host moved to another terminal, so the queued line was dropped'**
+  String get chatHeldMoved;
+
+  /// 排着的一句没送：等了 4 小时这一轮还没做完，丢掉了
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent · waited 4 hours and this turn still wasn\'t done'**
+  String get chatHeldExpired;
+
+  /// 排着的一句被东家撤回了
+  ///
+  /// In en, this message translates to:
+  /// **'Taken back · not sent'**
+  String get chatHeldCancelled;
+
+  /// 点了「撤」没成功：这一句可能刚好送进去了，或者那台设备连不上、版本太旧
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t take it back · it may have gone in already'**
+  String get chatUnsayFailed;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

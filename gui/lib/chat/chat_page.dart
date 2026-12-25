@@ -116,6 +116,10 @@ class _ChatPageState extends State<ChatPage> {
   /// Words on their way: shown while 「说」 waits for its answer.
   String? _saying;
 
+  /// Held lines being taken back (「撤」), by number; the last take-back did not go.
+  final Set<int> _unsaying = {};
+  bool _unsayNot = false;
+
   final Set<int> _open = {};
 
   @override
@@ -208,6 +212,7 @@ class _ChatPageState extends State<ChatPage> {
         _failed = null;
         _why = null;
         _stopNot = null;
+        _unsayNot = false;
         _input.clear();
       });
     }
@@ -304,6 +309,29 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  /// 「撤」: the line held for the end of the turn, number [id], is not sent; its words come back to an empty input. Gone in
+  /// meanwhile (or the device cannot be asked): said under the input, and the chat shows where it is.
+  Future<void> _unsay(int id, String text) async {
+    if (!_unsaying.add(id)) return;
+    setState(() => _unsayNot = false);
+    try {
+      await widget.source.unsay(widget.device, id);
+      if (!mounted) return;
+      setState(() {
+        _sends.removeWhere((s) => s.heldId == id);
+        if (_input.text.trim().isEmpty) {
+          _input.text = text;
+          _input.selection = TextSelection.collapsed(offset: _input.text.length);
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _unsayNot = true);
+    } finally {
+      _unsaying.remove(id);
+      unawaited(_load());
+    }
+  }
+
   void _terminal() {
     final go = widget.onTerminal;
     if (go == null) return;
@@ -360,7 +388,7 @@ class _ChatPageState extends State<ChatPage> {
           ),
         ],
         if (!_offline && !waits) ...[
-          if (_failed != null || _why != null || _waiting != null || _stopNot != null) _barLine(context),
+          if (_failed != null || _why != null || _waiting != null || _stopNot != null || _unsayNot) _barLine(context),
           Padding(
             key: const Key('chat-reply-bar'),
             padding: EdgeInsets.fromLTRB(12, 8, 12, 8 + MediaQuery.viewInsetsOf(context).bottom),
@@ -456,6 +484,8 @@ class _ChatPageState extends State<ChatPage> {
         Expanded(child: Text(chatSendWord(w, f, device: _deviceName), key: const Key('chat-failed'), style: style)),
         if (f.reason == 'working') TextButton(key: const Key('chat-wait-free'), onPressed: _waitFree, child: Text(w.chatWaitFree)),
       ]);
+    } else if (_unsayNot) {
+      line = Text(w.chatUnsayFailed, key: const Key('chat-unsay-not'), style: style);
     } else if (stopNot != null) {
       line = Text(w.chatStopNot(chatWhyWord(w, stopNot, device: _deviceName)), key: const Key('chat-stop-not'), style: style);
     } else {
@@ -470,9 +500,19 @@ class _ChatPageState extends State<ChatPage> {
     final style = Theme.of(context).textTheme.bodyMedium!;
     if (log == null) return const SizedBox.shrink();
     final land = log.landing(_host?.seenAt);
+    // Held for the end of the turn: as the Host's device has it, once it says; one that went nowhere until a newer turn.
+    final heldIds = {for (final h in log.held) h.id};
+    final lastAt = log.rows.isEmpty ? 0 : log.rows.last.at;
+    (String, VoidCallback)? undo(int id, String text) => (w.chatUnsay, () => unawaited(_unsay(id, text)));
     final items = <Widget>[
       for (final (i, r) in log.rows.indexed) KeyedSubtree(key: i == land ? _landing : null, child: _row(context, w, r)),
-      for (final s in _sends) _said(context, s.text, chatSendWord(w, s, device: _deviceName)),
+      for (final s in _sends)
+        if (s.result != ChatResult.held || !heldIds.contains(s.heldId))
+          _said(context, s.text, chatSendWord(w, s, device: _deviceName),
+              action: s.result == ChatResult.held && s.heldId != null ? undo(s.heldId!, s.text) : null),
+      for (final h in log.held)
+        if ((h.waiting || (h.ended ?? h.at) >= lastAt) && chatHeldWord(w, h) != null)
+          _said(context, h.text, chatHeldWord(w, h), key: Key('chat-held-${h.id}'), action: h.waiting ? undo(h.id, h.text) : null),
       if (_saying case final s?) _said(context, s, null),
     ];
     if (items.isEmpty) {
@@ -513,7 +553,7 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   /// A line said by the owner: on the right, with what came of it under it.
-  Widget _said(BuildContext context, String text, String? outcome, {Key? key}) {
+  Widget _said(BuildContext context, String text, String? outcome, {Key? key, (String, VoidCallback)? action}) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium!;
     return Padding(
@@ -528,8 +568,17 @@ class _ChatPageState extends State<ChatPage> {
         ),
         if (outcome != null)
           Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(outcome, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: t.muted))),
+            padding: const EdgeInsets.only(top: 2),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(child: Text(outcome, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: t.muted))),
+              if (action != null)
+                TextButton(
+                    key: const Key('chat-unsay'),
+                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                    onPressed: action.$2,
+                    child: Text(action.$1)),
+            ]),
+          ),
       ]),
     );
   }

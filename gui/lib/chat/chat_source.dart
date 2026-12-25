@@ -33,6 +33,10 @@ abstract class ChatSource {
   /// Stops [device]'s Host while it works (Esc for Claude Code). Throws [ChatException] (`not working`, `no stop`…).
   Future<void> stop(String device);
 
+  /// Takes back the line held for the end of [device]'s Host's turn, number [heldId] ([ChatSend.heldId], [ChatHeld.id]):
+  /// it is not sent. Throws [ChatException]: `not queued` (it went in, or went nowhere), `old version`, offline….
+  Future<void> unsay(String device, int heldId);
+
   /// The seats, nearest first.
   Future<void> seat(List<String> order);
 }
@@ -79,6 +83,16 @@ class HubChatSource implements ChatSource {
 
   @override
   Future<void> stop(String device) => _ask(device, 'stop', {'device': device});
+
+  /// To the Host's own device, as a line goes. Not `id`: that is the hub's word for the device asked.
+  @override
+  Future<void> unsay(String device, int heldId) async {
+    try {
+      await _ask(device, 'unsay', {'device': device, 'held_id': heldId});
+    } on HubException catch (e) {
+      throw ChatException(e.message);
+    }
+  }
 
   @override
   Future<void> seat(List<String> order) => _ask(_via(), 'seat', {'op': 'set', 'order': order});
@@ -128,6 +142,9 @@ class ServiceChatSource implements ChatSource {
 
   @override
   Future<void> stop(String device) => _ask({'cmd': 'chat_stop', 'device': device});
+
+  @override
+  Future<void> unsay(String device, int heldId) => _ask({'cmd': 'chat_unsay', 'device': device, 'held_id': heldId});
 
   @override
   Future<void> seat(List<String> order) => _ask({'cmd': 'chat_seat', 'op': 'set', 'order': order});

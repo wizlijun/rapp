@@ -109,5 +109,12 @@
   "everyonePair": "{a} と {b} のやりとりだけ",
   "chatBusyTitle": "作業中の Host に送る言葉",
   "chatBusyIs": "作業中の Host に送る言葉：{choice}",
-  "chatBusyNote": "「送る」を長押しすると、もう一方を選べます。"
+  "chatBusyNote": "「送る」を長押しすると、もう一方を選べます。",
+  "chatHeld": "順番待ち · このターンが終わったら送ります",
+  "chatUnsay": "取り消す",
+  "chatHeldRestarted": "送っていません · デバイスが再起動したので、順番待ちの一言は取り消されました",
+  "chatHeldMoved": "送っていません · Host が別のターミナルに移ったので、順番待ちの一言は取り消されました",
+  "chatHeldExpired": "送っていません · 4 時間待ってもこのターンが終わりませんでした",
+  "chatHeldCancelled": "取り消しました · 送っていません",
+  "chatUnsayFailed": "取り消せませんでした · もう送られたかもしれません"
 }

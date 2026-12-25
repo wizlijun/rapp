@@ -618,5 +618,33 @@
   "chatBusyNote": "Press and hold \"Say\" to pick the other one.",
   "@chatBusyNote": {
     "description": "这一项下面的小字：在聊天页长按「说」随时能选另一种"
+  },
+  "chatHeld": "Queued · goes in when this turn is done",
+  "@chatHeld": {
+    "description": "聊天记录里东家选了「排到后面」的一句：它用的工具（Claude Code）没有排到后面的键，rApp 替它排着，等这一轮做完（空着）再送进去（圆桌规格 §9）"
+  },
+  "chatUnsay": "Take back",
+  "@chatUnsay": {
+    "description": "排着的那一句旁边的按钮：撤回，不送了，字放回输入框"
+  },
+  "chatHeldRestarted": "Not sent · the device restarted, so the queued line was dropped",
+  "@chatHeldRestarted": {
+    "description": "排着的一句没送：Host 那台设备的 rApp 重启了，排着的作废，不悄悄送"
+  },
+  "chatHeldMoved": "Not sent · the Host moved to another terminal, so the queued line was dropped",
+  "@chatHeldMoved": {
+    "description": "排着的一句没送：Host 换了终端（重新上岗等），排着的作废，不送进新终端"
+  },
+  "chatHeldExpired": "Not sent · waited 4 hours and this turn still wasn't done",
+  "@chatHeldExpired": {
+    "description": "排着的一句没送：等了 4 小时这一轮还没做完，丢掉了"
+  },
+  "chatHeldCancelled": "Taken back · not sent",
+  "@chatHeldCancelled": {
+    "description": "排着的一句被东家撤回了"
+  },
+  "chatUnsayFailed": "Couldn't take it back · it may have gone in already",
+  "@chatUnsayFailed": {
+    "description": "点了「撤」没成功：这一句可能刚好送进去了，或者那台设备连不上、版本太旧"
   }
 }

@@ -108,5 +108,12 @@
   "everyonePair": "只看 {a} 和 {b} 之间说的",
   "chatBusyTitle": "Host 在干活时发的话",
   "chatBusyIs": "Host 在干活时发的话：{choice}",
-  "chatBusyNote": "长按「说」能换另一种。"
+  "chatBusyNote": "长按「说」能换另一种。",
+  "chatHeld": "排着，这一轮完了送",
+  "chatUnsay": "撤",
+  "chatHeldRestarted": "没送 · 设备重启了，排着的这句作废了",
+  "chatHeldMoved": "没送 · Host 换了终端，排着的这句作废了",
+  "chatHeldExpired": "没送 · 排了 4 小时，这一轮还没完",
+  "chatHeldCancelled": "撤回了，没送",
+  "chatUnsayFailed": "没撤成 · 它可能已经送进去了"
 }
