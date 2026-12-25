@@ -230,6 +230,28 @@ void main() {
     r.c.dispose();
   });
 
+  testWidgets('a seat on a device never connected to says so: no chat opens, no hold listens (rt-ring)', (tester) async {
+    final r = Rig([
+      hostJson('a', 0, name: '阿树'),
+      {...hostJson('x', 1, name: '小布', status: 'offline'), 'device_name': 'Xiaobu', 'error': 'unknown device'},
+    ]);
+    await r.pump(tester);
+    r.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fk%2Fseat%3Ax'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chat-x')), findsNothing);
+    expect(r.told, [w.chatWhyNotLinked('Xiaobu')]);
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fseat%3Ax&x=10&y=20&width=220&height=216'));
+    await tester.pump();
+    await tester.pump();
+    expect(r.c.holding, isNull);
+    expect(find.byKey(const Key('rt-talk')), findsNothing);
+    expect(r.told, [w.chatWhyNotLinked('Xiaobu'), w.chatWhyNotLinked('Xiaobu')]);
+    // Its seat says why.
+    final seat = (r.c.shown!['nodes'] as List).cast<Map>().firstWhere((n) => (n['rapp'] as Map)['key'] == 'seat:x');
+    expect(((seat['rapp'] as Map)['seat'] as Map)['note'], w.chatWhyNotLinked('Xiaobu'));
+    r.c.dispose();
+  });
+
   testWidgets('holding an avatar dims the others and says to whom; not sent opens its chat with the words', (tester) async {
     final r = Rig([hostJson('a', 0, name: '阿树'), hostJson('b', 1, name: '阿远')]);
     r.chat.answer = (_, _) => {'ok': false, 'error': 'busy'};

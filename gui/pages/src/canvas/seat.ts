@@ -42,7 +42,11 @@ function drawPlace(node: CanvasNode, seat: Seat, ctx: DrawCtx): HTMLElement {
   const strong = !note && !!line && seat.strong === true
   if (strong) e.classList.add('strong')
 
-  const bars = Array.isArray(seat.bars) ? seat.bars.slice(0, 2) : []
+  // Behind the first ring (rt-ring): the avatar, the name, the roles and the mark only; the rest when pointed at (its
+  // title) or opened. Its mark still says 等你 and 有话说.
+  const fold = seat.fold === true
+  if (fold) e.classList.add('fold')
+  const bars = fold ? [] : Array.isArray(seat.bars) ? seat.bars.slice(0, 2) : []
   if (bars.length) e.append(drawBars(bars, status === 'offline', document))
 
   // The avatar: the ring; a Host's picture inside it (the app's: its own, or its maze) and its mark in the middle (a shape
@@ -88,7 +92,7 @@ function drawPlace(node: CanvasNode, seat: Seat, ctx: DrawCtx): HTMLElement {
     e.append(rs)
   }
   const device = str(seat.device).trim()
-  if (device) e.append(make(document, 'div', 'dv', device))
+  if (device && !fold) e.append(make(document, 'div', 'dv', device))
   const marks = (Array.isArray(seat.marks) ? seat.marks : []).map(str).filter(Boolean)
   if (marks.length) {
     const ms = make(document, 'div', 'tags')
@@ -96,7 +100,9 @@ function drawPlace(node: CanvasNode, seat: Seat, ctx: DrawCtx): HTMLElement {
     e.append(ms)
   }
   // A note (「离线 · 3 小时前」) takes the line's place.
-  if (note) e.append(make(document, 'div', 'ln note', note))
+  if (fold) {
+    // Folded away; the title below still has it.
+  } else if (note) e.append(make(document, 'div', 'ln note', note))
   else if (line) e.append(make(document, 'div', 'ln', line))
   if (note || line) e.title = note || line
 
@@ -184,16 +190,10 @@ function drawBars(bars: SeatBar[], offline: boolean, document: Document): HTMLEl
   return box
 }
 
-/** The table under the summary, centred on it, by the rings of seats round it (from the summary's rings, else its
- *  container's, else one): as big as fits inside the seats of rust/canvas's ring layout (a seat 220×216; one ring on an
- *  ellipse of 480×320, two on 350×360 and 610×520) with some room to the nearest card. */
-export const TABLE: Record<1 | 2, { width: number; height: number }> = { 1: { width: 560, height: 340 }, 2: { width: 420, height: 296 } }
-
-const ringsOf = (node: CanvasNode, seat: Seat, ctx: DrawCtx): 1 | 2 => {
-  const frame = node.rapp?.frame ? ctx.node?.(node.rapp.frame) : undefined
-  const r = seat.rings ?? frame?.rapp?.data?.rings
-  return r === 2 ? 2 : 1
-}
+/** The table under the summary, centred on it: as big as fits inside the first ring of rust/canvas's ring layout (a seat
+ *  220×216 on an ellipse of 480×320, wider for 7 or 8) with some room to the nearest card. The first ring is laid out the
+ *  same whatever sits behind it (rt-ring), so the table is one size however many rings there are. */
+export const TABLE = { width: 560, height: 340 }
 
 /** The summary in the middle of the table (spec §5.5): a button with the app's words, a tap opens the next thing. When there
  *  is nothing (「都没事」) it looks as if it cannot be pressed, and it cannot: no link. The table is drawn behind it, under
@@ -211,10 +211,9 @@ function drawSummary(node: CanvasNode, seat: Seat, ctx: DrawCtx): HTMLElement {
   } else e.setAttribute('aria-disabled', 'true')
   e.setAttribute('role', 'button')
   e.setAttribute('aria-label', text)
-  const rings = ringsOf(node, seat, ctx)
-  const table = make(document, 'div', `table r${rings}`)
+  const table = make(document, 'div', 'table r1')
   table.setAttribute('aria-hidden', 'true')
-  Object.assign(table.style, { width: `${TABLE[rings].width}px`, height: `${TABLE[rings].height}px` })
+  Object.assign(table.style, { width: `${TABLE.width}px`, height: `${TABLE.height}px` })
   e.append(table, b)
   return e
 }

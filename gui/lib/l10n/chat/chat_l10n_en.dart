@@ -503,4 +503,24 @@ class ChatL10nEn extends ChatL10n {
   String rtSwapNot(String why) {
     return 'Couldn\'t swap seats: $why';
   }
+
+  @override
+  String chatWhyNotLinked(String device) {
+    return 'This device has never connected to $device. Connect it to talk';
+  }
+
+  @override
+  String rtFirstIs(int n) {
+    return 'First ring: $n seats';
+  }
+
+  @override
+  String rtFirstSeats(int n) {
+    return '$n seats';
+  }
+
+  @override
+  String rtFirstNot(String why) {
+    return 'Couldn\'t change the first ring: $why';
+  }
 }

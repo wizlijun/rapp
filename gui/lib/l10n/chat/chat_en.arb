@@ -711,5 +711,41 @@
         "type": "String"
       }
     }
+  },
+  "chatWhyNotLinked": "This device has never connected to {device}. Connect it to talk",
+  "@chatWhyNotLinked": {
+    "description": "圆桌上一位 Host 的设备，这台设备从来没连过（座位表是别的设备排的）：说不了话、看不了记录，要先连上",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "rtFirstIs": "First ring: {n} seats",
+  "@rtFirstIs": {
+    "description": "全局设置里的下拉框：圆桌第一圈坐几位（含上位），其余按入职先后坐后排",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "rtFirstSeats": "{n} seats",
+  "@rtFirstSeats": {
+    "description": "第一圈坐几位的下拉选项",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "rtFirstNot": "Couldn't change the first ring: {why}",
+  "@rtFirstNot": {
+    "description": "改第一圈坐几位没改成：为什么",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
   }
 }

@@ -39,6 +39,27 @@ abstract class ChatSource {
   /// Puts [device]'s Host in the seat of honour (`chat_seat` op honor, spec §5.1): the owner's seat's call follows it
   /// (§5.2).
   Future<void> honor(String device);
+
+  /// How many seats the round table's first ring holds (`chat_seat` op ls, its `first`; an older service: 6).
+  Future<int> first();
+
+  /// The first ring holds [n] ([rtFirstMin]…[rtFirstMax], `chat_seat` op first): the rest sit behind it by when each
+  /// started. Throws [ChatException] (`old version` from a service that does not know it).
+  Future<void> setFirst(int n);
+}
+
+int _firstOf(Map<String, dynamic> m) {
+  final f = m['first'];
+  return f is int && f >= rtFirstMin && f <= rtFirstMax ? f : rtFirstDefault;
+}
+
+/// An older service answers `usage` to an op it does not know.
+Future<void> _firstSet(Future<Object?> Function() ask) async {
+  try {
+    await ask();
+  } on ChatException catch (e) {
+    throw e.code == 'usage' ? ChatException('old version') : e;
+  }
 }
 
 List<Map<String, Object>> _sent(List<ChatSend> sent) => [for (final s in sent) {'text': s.text, 'sent_at': s.at}];
@@ -89,6 +110,12 @@ class HubChatSource implements ChatSource {
 
   @override
   Future<void> honor(String device) => _ask(_via(), 'seat', {'op': 'honor', 'device': device});
+
+  @override
+  Future<int> first() async => _firstOf(await _ask(_via(), 'seat', {'op': 'ls'}));
+
+  @override
+  Future<void> setFirst(int n) => _firstSet(() => _ask(_via(), 'seat', {'op': 'first', 'first': n}));
 }
 
 /// By this computer's service (`rapp chat`'s IPC).
@@ -141,4 +168,10 @@ class ServiceChatSource implements ChatSource {
 
   @override
   Future<void> honor(String device) => _ask({'cmd': 'chat_seat', 'op': 'honor', 'device': device});
+
+  @override
+  Future<int> first() async => _firstOf(await _ask({'cmd': 'chat_seat', 'op': 'ls'}));
+
+  @override
+  Future<void> setFirst(int n) => _firstSet(() => _ask({'cmd': 'chat_seat', 'op': 'first', 'first': n}));
 }

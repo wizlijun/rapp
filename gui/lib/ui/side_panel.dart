@@ -20,6 +20,7 @@ import '../pages/layout_page.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pages/trust_page.dart' show openTrustDevicesPage, openTrustPage, trustSources;
 import '../pages/phrases_page.dart';
+import '../roundtable/rt_first.dart';
 import '../store_build.dart';
 import '../trust_model.dart' show LocalTrustSource;
 import '../view/web_data_row.dart';
@@ -320,6 +321,9 @@ class _Footer extends StatelessWidget {
               ],
               onSelected: state.setRtHonorRight,
             ),
+            const SizedBox(height: 6),
+            // 第一圈坐几位 (rt-ring): the round table's first ring, 3–8; the rest behind it by when they started.
+            RtFirstDropdown(source: rtChatSourceOf(state), tell: state.say, textStyle: small),
             const SizedBox(height: 4),
             toggle(const Key('start-fullscreen'), w.sidePanelStartFullscreen, state.prefs.startFullscreen, state.setStartFullscreen),
             toggle(const Key('auto-save-traffic'), w.sidePanelAutoSaveTraffic, state.prefs.autoSaveTraffic,

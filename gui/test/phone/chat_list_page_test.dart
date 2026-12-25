@@ -39,6 +39,12 @@ class FakeSource implements ChatSource {
   Future<void> seat(List<String> order) async => seats.add(order);
   final honored = <String>[];
   @override
+  Future<int> first() async => 6;
+
+  @override
+  Future<void> setFirst(int n) async {}
+
+  @override
   Future<void> honor(String device) async {
     honored.add(device);
     hosts = [for (final h in hosts) {...h, 'honor': h['device'] == device}];

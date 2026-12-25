@@ -456,6 +456,8 @@ class _RoundtableViewState extends State<RoundtableView> {
 
   void _onHold(String key, CanvasRect r) {
     final dev = rtSeatDevice(key);
+    // A device this one never connected to: nothing is said to it (rt-ring); it says so instead of listening.
+    if (dev != null && _notLinked(dev)) return;
     if (dev != null && _c.hostOf(dev) != null) {
       unawaited(_talk.begin(dev, r));
     } else if (key == rtMeKey) {
@@ -650,8 +652,16 @@ class _RoundtableViewState extends State<RoundtableView> {
     if (h != null) _openChat(h.device);
   }
 
+  /// Whether [device]'s seat is on a device the one that answered never connected to (rt-ring); told so when it is.
+  bool _notLinked(String device) {
+    final h = _c.hostOf(device);
+    if (h == null || !h.unknownDevice) return false;
+    widget.tell(_w.chatWhyNotLinked(h.deviceName));
+    return true;
+  }
+
   void _openChat(String device, {String? draft, String? why}) {
-    if (!mounted) return;
+    if (!mounted || _notLinked(device)) return;
     setState(() {
       if (_chat != device || draft != null || _group) _opened++;
       _chat = device;
