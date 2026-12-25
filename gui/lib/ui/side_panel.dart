@@ -1,6 +1,5 @@
 // Left side panel shell: tabs, tab content, and a fixed footer with the
 // theme picker, start-fullscreen switch and the other global settings.
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
@@ -13,7 +12,6 @@ import '../embed/voice_key_gate.dart';
 import '../embed/phrases.dart';
 import '../embed/strip_cmds.dart';
 import '../files/from_list.dart' show FromSizeRow;
-import '../l10n/chat/chat_l10n.dart';
 import '../l10n/language.dart';
 import '../l10n/ui_m/ui_m_l10n.dart';
 import '../l10n/words.dart';
@@ -22,7 +20,6 @@ import '../pages/layout_page.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pages/trust_page.dart' show openTrustDevicesPage, openTrustPage, trustSources;
 import '../pages/phrases_page.dart';
-import '../roundtable/roundtable_page.dart' show openRoundtable;
 import '../store_build.dart';
 import '../trust_model.dart' show LocalTrustSource;
 import '../view/web_data_row.dart';
@@ -47,16 +44,15 @@ List<PanelTab> tabOrder(FirstLayer f) => [
       PanelTab.resources,
     ];
 
-String _tabLabel(PanelTab t, UiML10n w, ChatL10n c) => switch (t) {
+String _tabLabel(PanelTab t, UiML10n w) => switch (t) {
       PanelTab.sessions => w.sidePanelTabSessions,
       PanelTab.devices => w.sidePanelTabDevices,
       PanelTab.projects => w.sidePanelTabProjects,
       PanelTab.resources => w.sidePanelTabResources,
-      PanelTab.roundtable => c.rtTitle,
     };
 
-/// The panel's chips: the tabs, then 「圆桌」 (computers and tablets: the phone has no side panel and no round table).
-List<PanelTab> _chips(MainState s) => [...tabOrder(s.prefs.first), if (!s.phoneForm) PanelTab.roundtable];
+/// The panel's chips: the tabs. 「圆桌」 is the first row of 需要你's list (rt-entry).
+List<PanelTab> _chips(MainState s) => tabOrder(s.prefs.first);
 
 /// The panel's width in a [window] this wide: half of it, the same for every tab.
 double panelWidth(double window) => window / 2;
@@ -126,7 +122,7 @@ class SidePanel extends StatelessWidget {
                             child: LayoutBuilder(builder: (context, available) {
                               final tabs = _chips(state);
                               Widget chip(PanelTab tab) => TabChip(
-                                key: Key('tab-${tab.name}'), label: _tabLabel(tab, context.uiMWords, context.chatWords),
+                                key: Key('tab-${tab.name}'), label: _tabLabel(tab, context.uiMWords),
                                 selected: _selected(tab), onTap: () => _tab(context, tab),
                             );
                             if (available.maxWidth >= tabs.length * tabWidth + (tabs.length - 1) * 6) {
@@ -202,7 +198,7 @@ class SidePanel extends StatelessWidget {
       // Selected and unselected glyphs can have different widths with real fonts.
       for (final weight in weights) {
         final painter = TextPainter(
-          text: TextSpan(text: _tabLabel(tab, context.uiMWords, context.chatWords), style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: weight)),
+          text: TextSpan(text: _tabLabel(tab, context.uiMWords), style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: weight)),
           textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context),
           locale: Localizations.maybeLocaleOf(context), maxLines: 1,
         )..layout();
@@ -220,12 +216,6 @@ class SidePanel extends StatelessWidget {
       : state.panel == tab;
 
   void _tab(BuildContext context, PanelTab tab) {
-    if (tab == PanelTab.roundtable) {
-      // The round table is a page over the window, not a tab's body (round-table spec §13).
-      state.closePanel();
-      unawaited(openRoundtable(context, state));
-      return;
-    }
     if (state.panel != tab) state.togglePanel(tab);
   }
 }

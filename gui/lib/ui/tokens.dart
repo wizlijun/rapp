@@ -14,6 +14,9 @@ import 'system_font.dart';
 /// [RappTheme.bull] is Bull (SF-261213-11): Terminal's layout in the red a Chinese stock screen shows on an up day.
 enum RappTheme { avatar, matrix, westworld, paper, bull }
 
+/// The theme a new install starts in, and the one the round table always shows in (rt-entry, 12-25).
+const defaultTheme = RappTheme.matrix;
+
 const themeOrder = [
   RappTheme.avatar,
   RappTheme.matrix,

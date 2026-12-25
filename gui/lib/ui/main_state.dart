@@ -149,8 +149,8 @@ import 'workspace_store.dart';
 
 export 'lifecycle.dart' show hubWord, hubWords;
 
-/// The side panel's tabs. [roundtable] is no tab of its own: its chip opens the round table over the window.
-enum PanelTab { sessions, devices, projects, resources, roundtable }
+/// The side panel's tabs.
+enum PanelTab { sessions, devices, projects, resources }
 
 /// The two top-bar corners; at most one is open.
 /// The top bar's popovers: the stream menu, 需要你, 本机, 远程, and the session list.
@@ -3143,9 +3143,9 @@ class MainState extends ChangeNotifier {
     if (corner == Corner.sessions && _entries.isEmpty && _layout.loaded == null && panes.layouts.isEmpty) {
       corner = null;
     }
-    // The 需要你 button is gone in a scope with nothing waiting (a switch, or the last need there resolving): its
-    // popover must not stay open behind it.
-    if (corner == Corner.needs && scope.filters && scopedNeeds.isEmpty) corner = null;
+    // On a phone the 需要你 button is gone in a scope with nothing waiting (a switch, or the last need there
+    // resolving): its popover must not stay open behind it. A computer keeps the button (it holds 「圆桌 ›」, rt-entry).
+    if (corner == Corner.needs && phoneForm && scope.filters && scopedNeeds.isEmpty) corner = null;
     _watchNeedsCorner();
     _showDetachedInScope();
     _trackAttention();

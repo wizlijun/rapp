@@ -33,7 +33,7 @@ const askOverSizes = [1, 5, 20, 100];
 /// GUI preferences, stored in `<dir>/gui.json` (`devices/<id>/` in the data root).
 class UiPrefs {
   UiPrefs({
-    this.theme = RappTheme.matrix,
+    this.theme = defaultTheme,
     this.language,
     this.canvasLook = CanvasLook.rapp,
     this.startFullscreen = false,
@@ -319,7 +319,7 @@ class UiPrefs {
       return UiPrefs(
         theme: RappTheme.values.firstWhere(
           (t) => t.name == name,
-          orElse: () => RappTheme.matrix,
+          orElse: () => defaultTheme,
         ),
         language: AppLanguage.fromJson(j['language']),
         canvasLook: CanvasLook.fromJson(j['canvas_look']),
