@@ -571,5 +571,9 @@
   "docSwitchFailed": "切り替えられませんでした。しばらくしてからもう一度お試しください",
   "docWhereFailed": "ほかのコンピューターを探せませんでした。しばらくしてからもう一度お試しください",
   "docSectionTooLong": "このセクションは長すぎるため、ここでは編集できません",
-  "docCannotEditNow": "今は編集できません。しばらくしてからもう一度お試しください"
+  "docCannotEditNow": "今は編集できません。しばらくしてからもう一度お試しください",
+  "homeHoldGroup": "長押しで全員に話す",
+  "homeGroupShort": "全員",
+  "homeGroupSaid": "{name} に話しました · {how}",
+  "assistantMoved": "これからの話は全員へ：ホームで長押しすると全員に話します。以前この端末に残したメモはここにあります。"
 }

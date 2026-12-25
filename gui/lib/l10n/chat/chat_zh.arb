@@ -113,5 +113,6 @@
   "chatYou": "你",
   "chatCloseToTable": "收起聊天记录，回到圆桌",
   "chatAskNo": "不要",
-  "chatAskYes": "好"
+  "chatAskYes": "好",
+  "chatListFrom": "来自 {who}"
 }

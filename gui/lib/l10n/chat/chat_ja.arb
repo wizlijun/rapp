@@ -114,5 +114,6 @@
   "chatYou": "あなた",
   "chatCloseToTable": "チャットを閉じて円卓に戻る",
   "chatAskNo": "いいえ",
-  "chatAskYes": "はい"
+  "chatAskYes": "はい",
+  "chatListFrom": "{who} から"
 }

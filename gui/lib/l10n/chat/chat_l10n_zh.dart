@@ -417,4 +417,9 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String get chatAskYes => '好';
+
+  @override
+  String chatListFrom(String who) {
+    return '来自 $who';
+  }
 }

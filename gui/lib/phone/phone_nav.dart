@@ -39,8 +39,9 @@ class PhoneNav extends ChangeNotifier {
   /// The notes of the 助理, on this phone only. One per nav, so they outlive a form switch.
   late final AssistantStore assistant = AssistantStore(state.data.localDir);
 
-  /// Words 「编辑」 puts in the input of the 助理 page; the page takes them when it opens.
-  String? assistantDraft;
+  /// Words said on the home page that did not go (or that 「编辑」 asked to see first), and why: the 聊天 list opens the
+  /// group chat with them in its input (spec §7.3: the group's rules, never kept on the phone without a word).
+  ({String text, String? why})? everyoneDraft;
 
   PhoneView _now = PhoneView.home;
   PhoneView get now => _now;
@@ -72,7 +73,6 @@ class PhoneNav extends ChangeNotifier {
 
   void home() {
     pendingDraft = null;
-    assistantDraft = null;
     state.setPhone(form: true, inSession: false);
     cameFrom = null;
     _from = null;

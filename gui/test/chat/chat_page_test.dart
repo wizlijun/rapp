@@ -321,6 +321,15 @@ void main() {
     expect(find.byKey(const Key('chat-mark-needs-you')), findsOneWidget);
     expect(find.byKey(const Key('chat-role-rapp 的项目经理')), findsOneWidget);
     expect(find.byKey(const Key('chat-role-畅想家')), findsOneWidget);
+    // A long device name: the tags go to the next line, not under 「进终端」.
+    s.host = {...s.host, 'device_name': 'bruce-mac-studio-in-the-back-room'};
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await open(tester, s, key: const Key('long'), onTerminal: () => true);
+    final term = tester.getRect(find.byKey(const Key('chat-terminal')));
+    for (final k in ['chat-role-rapp 的项目经理', 'chat-role-畅想家']) {
+      expect(tester.getRect(find.byKey(Key(k))).right, lessThanOrEqualTo(term.left), reason: k);
+    }
     await close(tester);
   });
 

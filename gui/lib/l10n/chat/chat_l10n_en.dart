@@ -459,4 +459,9 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get chatAskYes => 'OK';
+
+  @override
+  String chatListFrom(String who) {
+    return 'From $who';
+  }
 }
