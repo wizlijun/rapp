@@ -4,7 +4,10 @@
 
 同一次顺带刷新旁边的「昨天今天接下来」，怎么算见 scripts/canvas_days.py。那张出错不影响这张。
 
-用法：scripts/canvas-live-sessions.sh [--dry-run] [--canvas 画布文件]（测试用：[--repo 仓库] [--now 秒]）
+用法：scripts/canvas-live-sessions.sh [--config 配置] [--dry-run] [--canvas 画布文件]（测试用：[--repo 仓库] [--now 秒]）
+- 配置（JSON，字段见 docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md §10.1.1）：不写 --config 就是
+  canvas/在干活.board.json，rapp 项目自己的「在干活」：泳道、范围、小修编号都在那份里，下面几条说的是它。
+  配置里写了 container 的，是通用的会话运行看板（RAPP-261224-02）：只接使用方画布里的那一个容器，规则见 scripts/session_board.py。
 - 设备：rapp load 列出的，加上中心服务设备名表里的（测试设备除外）。读不了的跳过，名字写在画布底部。
 - 每个会话一条记录：kind「会话位置」，key「live:<泳道>:<设备>/<终端>」，layer personal，ref.session 指向那个会话，
   所以画布页把它画成会话卡片，点一下进那个终端（画布规格 §10.1）。实时卡片只留记录的标题，设备和 Host 因此写在标题里。
@@ -12,32 +15,25 @@
 - 画布文件是生成的，不进 git（.gitignore）。有会话的泳道才占一行，没有的收成底下一行字。没变就不写。
 - 可以每分钟跑：上一次没跑完就不再跑；屏幕和 git 的结果有缓存（临时目录里，删了也没事）。
 """
-import datetime, fcntl, glob, json, os, re, subprocess, sys, tempfile, time
+import datetime, fcntl, glob, hashlib, json, os, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 import canvas_days
+import session_board
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # 会话多半开在主 checkout 里，worktree 也都在它下面；这个脚本自己可能在某个 worktree 里跑。
 MAIN = REPO.split("/.worktrees/")[0]
-SCOPE, KIND = "rapp", "会话位置"
+KIND = session_board.KIND
 AI = {"claude", "agy", "opencode", "codex", "gemini", "grok", "cursor-agent", "aider"}
-# 泳道：键、名字、代码目录（最长的那个算）、屏幕和标题里的词。
-LANES = [
-    ("gui", "总览与界面", ["gui/"], r"总览|卡片|主题色|手机界面|平板"),
-    ("term", "终端", ["gui/lib/term/", "rust/term/", "rust/service/src/term_cmd", "rust/cli/src/term"], r"终端|Ghostty"),
-    ("service", "本机服务与文件", ["rust/service/", "rust/hub", "rust/svc-", "rust/rapp-", "services/", "rust/cli/src/res"], r"中心服务|本机服务|取文件"),
-    ("stream", "串流与远程", ["Sources/", "rust/host-", "rust/relay/", "rust/client-gtk/"], r"串流|被控端|中转|远程桌面"),
-    ("host", "Host 与命令行", ["rust/service/src/host", "rust/patrol/", "rust/cli/"], r"巡检|Host 组件|rapp host"),
-    ("canvas", "画布", ["canvas/", "rust/canvas/", "rust/cli/src/canvas", "gui/lib/canvas/", "gui/pages/src/canvas/", "gui/pages/static/canvas", "scripts/canvas-"], r"画布|\.canvas\b"),
-    ("release", "发版与官网", ["website/", "rust/update/", "scripts/package-", "scripts/build-", ".claude/skills/rapp-release/"], r"门禁|发版|官网|TestFlight|试用队列|\b[Rr]elease\b"),
-    ("unknown", "判断不出", [], None),
-]
-NAME = {k: n for k, n, _, _ in LANES}
+CONFIG = os.path.join(REPO, "canvas", "在干活.board.json")
+# 下面几个由配置给（configure）：项目（gather 的 scope）；泳道：键、名字、代码目录（最长的那个算）、屏幕和标题里的词；
+# 判断不出、Host 自己的泳道键；小修编号的正则和清单文件。
+SCOPE, LANES, NAME, NONE, HOSTS, FIX, FIXES = "", [], {}, "unknown", "host", None, ""
 CARD_W, GAP, PAD, ROW_H, SPACE, WAIT_W, MIN_CARDS = 200, 12, 20, 116, 12, 320, 3
 
 
-CACHE = os.path.join(tempfile.gettempdir(), f"rapp-canvas-live-{os.getuid()}.json")
+CACHE = os.path.join(tempfile.gettempdir(), f"rapp-canvas-live-{os.getuid()}.json")  # 别的配置各用一份，见 main
 NAMES = os.path.expanduser(os.environ.get("RAPP_LOCAL", "~/rapp/local")) + "/device-names.json"
 # rApp 的数据目录也叫 rapp（~/rapp/agent、~/rapp/diag…），它不是仓库。
 DATA = r"agent|diag|files|devices|shared|local|clipboard"
@@ -46,6 +42,20 @@ cache = {}
 
 class Stop(Exception):
     """这一次不做了：什么都还没推、没写。"""
+
+
+def configure(cfg):
+    """整张画布模式的配置：泳道和范围不再写死在这里（RAPP-261224-02）。"""
+    global SCOPE, LANES, NAME, NONE, HOSTS, FIX, FIXES
+    g = cfg["group"]
+    SCOPE = cfg["scope"]
+    LANES = [(l["key"], l["name"], l.get("dirs") or [], l.get("words")) for l in g["lanes"]]
+    NAME = {k: n for k, n, _, _ in LANES}
+    NONE, HOSTS = g.get("none", "unknown"), g.get("hosts", "host")
+    if NONE not in NAME or HOSTS not in NAME:
+        raise ValueError("group.none 和 group.hosts 要是 group.lanes 里的键")
+    fx = cfg.get("fixes") or {}
+    FIX, FIXES = (re.compile(fx["pattern"], re.I) if fx.get("pattern") else None), fx.get("file", "")
 
 
 def run(args, cwd=None, timeout=8, stdin=None):
@@ -96,19 +106,27 @@ def devices():
     return list(out.values()) or [("", "本机", True)]
 
 
-def sessions():
-    """(会话, 要先登录的设备名, 不在线的设备名)。会话是在干活、等确认、在等的 AI 会话，和每台的 Host。"""
-    devs = devices()
+def read_terms(want=lambda dev, name: True):
+    """[(设备编号, 名字, 是不是这台, 终端列表)]，要先登录的设备名，不在线的设备名。want 说不要的设备不读。"""
+    devs = [d for d in devices() if d[2] or want(d[0], d[1])]
     got = each(lambda d: rapp_json("term", "ls") if d[2] else rapp_json("term", "ls", d[0]), devs)
-    out, locked, away, terms = [], [], [], {}
+    out, locked, away = [], [], []
     for (dev, name, local), ls in zip(devs, got):
         if not ls or not ls.get("ok"):
             if local:
                 raise Stop("读不到这台的终端")
             (locked if "密码" in (ls or {}).get("message", "") else away).append(name)
             continue
-        dev = ls.get("device") or dev
-        for t in ls.get("terms", []):
+        out.append((ls.get("device") or dev, name, local, ls.get("terms", [])))
+    return out, sorted(locked), sorted(away)
+
+
+def sessions():
+    """(会话, 要先登录的设备名, 不在线的设备名)。会话是在干活、等确认、在等的 AI 会话，和每台的 Host。"""
+    read, locked, away = read_terms()
+    out, terms = [], {}
+    for dev, name, local, ls in read:
+        for t in ls:
             terms[f'{dev}/{t["id"]}'] = t
             ps, st = t.get("ps") or {}, t.get("st") or {}
             state, host = ps.get("state") or st.get("state"), bool(t.get("host_agent"))
@@ -124,7 +142,7 @@ def sessions():
         boss = terms.get(s["by"], {})
         s["boss"] = (s["by_name"] or boss.get("name", "")) if boss.get("host_agent") else ""
         s["crew"] = os.path.join(boss.get("cwd", ""), "crew") if s["local"] and s["by"].startswith(s["dev"] + "/") and boss.get("cwd") else ""
-    return out, sorted(locked), sorted(away)
+    return out, locked, away
 
 
 def screen(s):
@@ -177,16 +195,16 @@ def in_rapp(s, text, repo):
         return "目录名"
     if re.search(re.escape(repo) + r"(?![\w-])", text, re.I):
         return "屏幕上有仓库地址"
-    if re.search(r"\bSF-\d{6}-\d+", s["name"] + "\n" + s["note"], re.I):
+    if FIX and FIX.search(s["name"] + "\n" + s["note"]):
         return "名字是小修编号"
     return ""
 
 
 def fixes():
-    """tasks/small-fixes.md 里的编号和标题。"""
-    path = os.path.join(REPO, "tasks", "small-fixes.md")
-    text = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
-    return {m.group(1): m.group(2).strip() for m in re.finditer(r"^- \[.\] (SF-\d{6}-\d+) \| [^|]* \| ([^|]*)", text, re.M)}
+    """小修清单（配置的 fixes.file，rapp 是 tasks/small-fixes.md）里的编号和标题。"""
+    path = os.path.join(REPO, FIXES) if FIX and FIXES else ""
+    text = open(path, encoding="utf-8").read() if path and os.path.isfile(path) else ""
+    return {m.group(1).upper(): m.group(2).strip() for m in re.finditer(r"^- \[.\] (" + FIX.pattern + r") \| [^|]* \| ([^|]*)", text, re.M | re.I)} if text else {}
 
 
 def task_of(s, text, known):
@@ -197,7 +215,7 @@ def task_of(s, text, known):
         with open(s["sheet"], encoding="utf-8") as f:
             head = next((l for l in f if l.strip()), "")
         return re.sub(r"^#+\s*", "", head).strip()
-    m = re.search(r"SF-\d{6}-\d+", s["name"] + "\n" + s["note"], re.I) or re.search(r"SF-\d{6}-\d+", text)
+    m = FIX and (FIX.search(s["name"] + "\n" + s["note"]) or FIX.search(text))
     if m:
         return (m.group(0).upper() + " " + known.get(m.group(0).upper(), "")).strip()
     return s["note"] or s["name"] or "没有名字的会话"
@@ -227,7 +245,7 @@ def judge(s, text, task):
     """(泳道键, 依据)。线索打分，不到 3 分是「判断不出」。一样多时先比强线索（任务单、名字、备注、正在做的那句、
     worktree），再比屏幕上一共说到几处；还一样才是「判断不出」。"""
     if s["host"]:
-        return "host", "Host 自己的会话"
+        return HOSTS, "Host 自己的会话"
     score, strong, seen, why = {}, {}, {}, {}
 
     def add(k, n, said, sure=False):
@@ -270,7 +288,7 @@ def judge(s, text, task):
     rank = {k: (v, strong.get(k, 0), seen.get(k, 0)) for k, v in score.items()}
     top = sorted(rank, key=lambda k: rank[k], reverse=True)
     if not top or score[top[0]] < 3 or (len(top) > 1 and rank[top[0]] == rank[top[1]]):
-        return "unknown", "线索不够，或两处一样多"
+        return NONE, "线索不够，或两处一样多"
     return top[0], "；".join(why[top[0]])
 
 
@@ -301,7 +319,7 @@ def layout(count, notes):
     if not busy:
         nodes.append({"id": "nobody", "type": "text", "x": 0, "y": 0, "width": w, "height": ROW_H, "text": "## 现在没有会话在干活"})
         y = ROW_H + SPACE
-    quiet = "、".join(n for k, n, *_ in LANES if not count.get(k) and k != "unknown")
+    quiet = "、".join(n for k, n, *_ in LANES if not count.get(k) and k != NONE)
     for i, line in enumerate([f"现在没人在做：{quiet}"] * bool(quiet) + notes):
         nodes.append({"id": "quiet" if i == 0 and quiet else f"note-{i}", "type": "text", "x": 0, "y": y, "width": w, "height": 48, "text": line})
         y += 48 + SPACE
@@ -361,7 +379,7 @@ def read(path):
         return f.read()
 
 
-def refresh(path, dry, root, at):
+def refresh(path, dry, root, at, days_name="昨天今天接下来.canvas"):
     """返回「昨天今天接下来」没刷新的原因，刷新了就是空串。"""
     now, known, recs, count, rows, active = int(time.time()), fixes(), [], {}, [], []
     repo = project()
@@ -388,7 +406,7 @@ def refresh(path, dry, root, at):
                      "title": recs[-1]["title"], "doing": doing(s), "why": why, "rapp": mine})
         if s["state"] in ("working", "blocked") and not s["host"]:
             # 实时卡片第二行已经有设备名，标题先写 Host 和事情，设备放最后。没起名的终端（zsh-3）写它在做哪一块。
-            what = NAME[lane] if re.fullmatch(r"(zsh|bash|fish|sh|pwsh|cmd)(-\d+)?", task) and lane != "unknown" else task
+            what = NAME[lane] if re.fullmatch(r"(zsh|bash|fish|sh|pwsh|cmd)(-\d+)?", task) and lane != NONE else task
             title = (f'{s["boss"]} 派的：' if s["boss"] else "") + f'{what[:50]} · {s["device"]}'
             # 它在哪个分支上：worktree 的名字，或任务单的名字。已经合了一部分的，只留会话这张。
             trees = re.findall(r"\.worktrees[/\\]([\w.-]+)", s["cwd"]) + [os.path.basename(s["sheet"])[:-len("-task.md")]] * bool(s["sheet"])
@@ -401,10 +419,11 @@ def refresh(path, dry, root, at):
     old = kept()
     # 等人点头的先放，再按开始得晚的。
     active.sort(key=lambda a: (a["rec"]["state"] != "blocked", -a["since"], a["rec"]["id"]))
-    path2, text2, board, bad = os.path.join(os.path.dirname(os.path.abspath(path)), "昨天今天接下来.canvas"), "", None, ""
+    path2, text2, board, bad = os.path.join(os.path.dirname(os.path.abspath(path)), days_name or "-"), "", None, ""
     try:
-        more, text2, board = days(datetime.date.fromtimestamp(at or now), root, active)
-        recs += more
+        if days_name:
+            more, text2, board = days(datetime.date.fromtimestamp(at or now), root, active)
+            recs += more
     except Exception as e:  # noqa: BLE001
         bad = str(e) or type(e).__name__
     ids = {r["id"] for r in recs} | ({i for i in old if i.startswith("today-")} if bad else set())
@@ -421,19 +440,93 @@ def refresh(path, dry, root, at):
                 raise Stop("记录没推上：" + " ".join(out.split())[:200])
         if text != was:
             write(path, text)
-        if not bad and text2 != was2:
+        if days_name and not bad and text2 != was2:
             write(path2, text2)
     print(json.dumps({"at": now, "sessions": rows, "notes": notes, "push": len(push), "gone": [g["id"] for g in gone],
                       "canvas": "变了" if text != was else "没变", "days": board,
-                      "days_canvas": "没刷新" if bad else "变了" if text2 != was2 else "没变"}, ensure_ascii=False, indent=1))
+                      "days_canvas": "没刷新" if bad else "不画" if not days_name else "变了" if text2 != was2 else "没变"}, ensure_ascii=False, indent=1))
     return bad
+
+
+def board_terms(cfg):
+    """容器模式要的终端（读到的设备上的每一个）和读到了的设备编号。"""
+    show = cfg["show"]
+    read, locked, away = read_terms(lambda dev, name: session_board.on_devices(dev, name, show["devices"]))
+    terms, readable = [], set()
+    for dev, name, _, ls in read:
+        readable.add(dev)
+        for t in ls:
+            ps, st = t.get("ps") or {}, t.get("st") or {}
+            prog = (t.get("ai") or {}).get("prog") or t.get("fg") or ""
+            # 权限框里的东西（ps.ask）不读：要跑的命令不送画布。
+            terms.append({"dev": dev, "device": name, "id": t["id"], "name": t.get("name", ""), "cwd": t.get("cwd", ""),
+                          "state": ps.get("state") or st.get("state") or "idle", "since": ps.get("since") or 0,
+                          "msg": ps.get("msg", ""), "agent": prog in AI or bool(ps.get("app")), "dead": bool(t.get("dead"))})
+    return terms, readable, locked, away
+
+
+def refresh_board(cfg, path, dry, at):
+    """容器模式：推这块看板的记录，接上容器，写模板。出错抛 Stop，什么都没推、没写。"""
+    now, cid = at or int(time.time()), cfg["container"]
+    was = read(path)
+    if not was:
+        raise Stop(f"没有画布 {path}")
+    try:
+        text = session_board.wire(was, cid)
+    except ValueError as e:
+        raise Stop(str(e)) from None
+    terms, readable, locked, away = board_terms(cfg)
+    code, out = run(["rapp", "gather", "ls", "--scope", cfg["scope"], "--kind", KIND, "--key", f"board:{cid}:", "--json"])
+    if code != 0:
+        raise Stop("读不到中心服务里的记录")
+    last = {}
+    for line in out.split("\n"):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and r.get("id") and r.get("seq", 0) >= last.get(r["id"], {}).get("seq", 0):
+            last[r["id"]] = r
+    old = {i: r for i, r in last.items() if not r.get("gone")}
+    push, gone, shown = session_board.board(cfg, terms, readable, old, now)
+    tpl_path = os.path.join(os.path.dirname(os.path.abspath(path)), "templates", session_board.template_name(cid) + ".yaml")
+    tpl, tpl_was = session_board.template(cid, session_board.groups(cfg, shown)), read(tpl_path)
+    if not dry:
+        if push or gone:
+            lines = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in push + gone)
+            code, out = run(["rapp", "gather", "add", "--stdin", "--scope", cfg["scope"], "--json"], stdin=lines)
+            if code != 0:
+                raise Stop("记录没推上：" + " ".join(out.split())[:200])
+        if tpl != tpl_was:
+            os.makedirs(os.path.dirname(tpl_path), exist_ok=True)
+            write(tpl_path, tpl)
+        if text != was:
+            write(path, text)
+    miss = [f'{"、".join(locked)}（要先登录）'] * bool(locked) + [f'{"、".join(away)}（不在线）'] * bool(away)
+    rows = [{"session": r["ref"]["session"], "group": r["fields"]["group"], "state": r["state"], "at": r["at"], "title": r["title"],
+             "text": r["text"]} for r in sorted(shown, key=lambda r: (session_board.natural(r["fields"]["group"]), r["fields"]["rank"], r["id"]))]
+    print(json.dumps({"at": now, "sessions": rows, "notes": ["读不到：" + "；".join(miss)] * bool(miss), "push": len(push),
+                      "gone": [g["id"] for g in gone], "canvas": "变了" if text != was else "没变",
+                      "template": "变了" if tpl != tpl_was else "没变"}, ensure_ascii=False, indent=1))
 
 
 def main(argv):
     def opt(name, default):
         return argv[argv.index(name) + 1] if name in argv else default
 
-    path = opt("--canvas", os.path.join(REPO, "canvas", "在干活.canvas"))
+    global CACHE
+    conf = os.path.abspath(opt("--config", CONFIG))
+    try:
+        cfg = session_board.load(conf)
+        if cfg["mode"] == "lanes":
+            configure(cfg)
+    except (ValueError, KeyError, TypeError, re.error) as e:
+        print(f"画布没刷新：配置不对：{e}", file=sys.stderr)
+        return 1
+    path = os.path.abspath(opt("--canvas", cfg["canvas"]))
+    if conf != os.path.abspath(CONFIG):
+        # 每份配置各有自己的锁和缓存：两块看板每分钟各跑各的，不互相挡。
+        CACHE = CACHE[:-len(".json")] + "-" + hashlib.sha1(conf.encode()).hexdigest()[:10] + ".json"
     lock = open(CACHE + ".lock", "w")  # noqa: SIM115
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -446,7 +539,10 @@ def main(argv):
     except (OSError, ValueError):
         pass
     try:
-        bad = refresh(path, "--dry-run" in argv, opt("--repo", REPO), int(opt("--now", 0)))
+        if cfg["mode"] == "container":
+            refresh_board(cfg, path, "--dry-run" in argv, int(opt("--now", 0)))
+            return 0
+        bad = refresh(path, "--dry-run" in argv, opt("--repo", REPO), int(opt("--now", 0)), cfg.get("days"))
         if bad:
             print(f"「昨天今天接下来」没刷新：{bad}", file=sys.stderr)
             return 1

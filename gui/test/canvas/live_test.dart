@@ -295,6 +295,15 @@ void main() {
 
       final w = st.canvasLive('d1', 'term:pty:2')!;
       expect((w.state, w.word, w.app), ('working', '在干活 40%', 'claude'));
+      // What the program said goes to the page only while it waits for you (§10.1.1 behaviour 5).
+      hub.termLists['d1'] = TermList('d1', terms: [
+        ...hub.termLists['d1']!.terms,
+        row('term:pty:6', ps: const TermPs('working', app: 'claude', msg: '在跑测试')),
+        row('term:pty:7', ps: const TermPs('done', app: 'claude', msg: '做完了')),
+      ]);
+      expect(st.canvasLive('d1', 'term:pty:6')!.msg, isNull);
+      expect(st.canvasLive('d1', 'term:pty:7')!.msg, isNull);
+      expect(st.canvasLive('d1', 'term:pty:1')!.msg, '改 main.rs？');
       // The program in front, as the overview's program line has it.
       expect(st.canvasLive('d1', 'term:pty:5')!.app, 'codex');
 

@@ -208,6 +208,8 @@ function drawCard(node: CanvasNode, ctx: DrawCtx): HTMLElement {
   e.setAttribute('aria-label', `看汇报：${title}`)
   const tone = ext.style?.tone
   if (tone && tone !== 'idle') e.append(make(document, 'div', `tone ${tone}`))
+  // A session's card that is not at work and whose template calls it idle (a session board's ended card, §10.1.1): grey.
+  if (tone === 'idle' && ext.ref?.session) e.classList.add('past')
   if (ext.style?.personal) {
     e.classList.add('personal')
     e.append(make(document, 'div', 'ear'), make(document, 'div', 'pc', '个人'))
