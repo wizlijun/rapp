@@ -658,5 +658,6 @@
   "componentStatusRunning": "動作中",
   "componentStatusDegraded": "一部のみ動作",
   "componentStatusError": "エラー",
-  "componentStatusOff": "オフ"
+  "componentStatusOff": "オフ",
+  "rtSpotsDocLabel": "円卓の席の配置"
 }

@@ -657,5 +657,6 @@
   "componentStatusRunning": "运行中",
   "componentStatusDegraded": "部分可用",
   "componentStatusError": "出错",
-  "componentStatusOff": "关"
+  "componentStatusOff": "关",
+  "rtSpotsDocLabel": "圆桌上座位的摆法"
 }

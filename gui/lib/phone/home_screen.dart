@@ -36,6 +36,10 @@ import 'home_model.dart';
 import 'phone_nav.dart';
 import 'phone_voice.dart';
 import 'card_kit.dart';
+import 'chat_list_page.dart' show chatViaOf, phoneChatSource;
+import '../chat/chat_model.dart';
+import '../chat/chat_source.dart' show ChatException, ChatSource;
+import '../chat/chat_words.dart';
 import 'reply_card.dart';
 import 'reply_model.dart';
 import 'sheet.dart';
@@ -49,11 +53,15 @@ const _maxWorking = 3;
 const _maxCanvases = 3;
 
 /// The bottom row's labels (voice-bottom design): the wide bar says where the words go. These are the Chinese words,
-/// kept for the tests that look for them; the page shows [PhoneL10n.homeHoldAssistant], [PhoneL10n.homeHoldRevise] and
+/// kept for the tests that look for them; the page shows [PhoneL10n.homeHoldGroup], [PhoneL10n.homeHoldRevise] and
 /// [PhoneL10n.homeHoldSay] in the language shown.
-const homeAssistantLabel = '按住说话，跟助理说';
+const homeGroupLabel = '按住说话，在大群里说';
 const homeReviseLabel = '按住说话，改这份计划';
 const homeSayLabel = '按住说话，回一句';
+
+/// Where the home page's hold to talk asks for the group chat's lead and says the words; a test puts its own.
+@visibleForTesting
+ChatSource Function(MainState s) homeGroupSource = phoneChatSource;
 
 /// The one home model of the phone: the home page and the fold (what waits) both read it. [words]: as [buildHome].
 HomeModel phoneHomeModel(MainState s, PhoneNav nav, {PhoneL10n? words}) {
@@ -122,6 +130,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _groupSaidTimer?.cancel();
     _life.dispose();
     _nav.removeListener(_onNav);
     _enter.dispose();
@@ -406,6 +415,62 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// What came of the last words said in the group from here (「说给了 森·太一 · 送进去了」), for a few seconds.
+  String? _groupSaid;
+  Timer? _groupSaidTimer;
+
+  Widget _groupSaidLine(BuildContext context, String said) {
+    final t = RappTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(said, key: const Key('home-group-said'), maxLines: 2, overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: t.muted)),
+    );
+  }
+
+  /// The group chat, the words in its input, and why they are there.
+  void _toGroup(String text, String? why) {
+    _nav.everyoneDraft = (text: text, why: why);
+    _nav.open(PhoneView.chat);
+  }
+
+  /// Says [text] to whoever takes up unnamed lines (the lead), as the group chat does. Nobody to take it, no link, or
+  /// the lead waits for an answer: the group chat with the words in its input, and why (it answers there).
+  Future<void> _sayToGroup(String text) async {
+    final cw = context.chatWords, pw = context.phoneWords;
+    if (_s.hub == null) return _toGroup(text, cw.chatNotSent(chatWhyWord(cw, 'offline', device: '')));
+    final source = homeGroupSource(_s);
+    final ChatBoard board;
+    try {
+      board = await source.ls();
+    } on ChatException catch (e) {
+      if (mounted) _toGroup(text, cw.chatNotSent(chatWhyWord(cw, e.code, device: chatViaOf(_s) ?? '')));
+      return;
+    } catch (e) {
+      if (mounted) _toGroup(text, cw.chatNotSent(chatWhyWord(cw, '$e', device: chatViaOf(_s) ?? '')));
+      return;
+    }
+    if (!mounted) return;
+    final lead = board.hosts.where((h) => h.device == board.lead && h.status != ChatStatus.offline).firstOrNull;
+    if (lead == null) return _toGroup(text, cw.everyoneNoLead);
+    // It waits for the owner: the line answers what it asks, there, where the question shows (spec §9 rule 4).
+    if (lead.status == ChatStatus.needsYou) return _toGroup(text, null);
+    final s = await source.say(lead.device, text);
+    if (!mounted) return;
+    switch (s.result) {
+      case ChatResult.failed when s.reason == 'blocked':
+        _toGroup(text, cw.rtAnswerFirst);
+      case ChatResult.failed:
+        _toGroup(text, chatSendWord(cw, s, device: lead.deviceName));
+      case ChatResult.sent || ChatResult.read || ChatResult.unsure:
+        setState(() => _groupSaid = pw.homeGroupSaid(lead.name, chatSendWord(cw, s, device: lead.deviceName)));
+        _groupSaidTimer?.cancel();
+        _groupSaidTimer = Timer(const Duration(seconds: 6), () {
+          if (mounted) setState(() => _groupSaid = null);
+        });
+    }
+  }
+
   /// The bottom row's card and its reply as last built: kept while a hold is on.
   HomeItem? _rowCard;
   CardReply? _rowReply;
@@ -434,33 +499,39 @@ class _HomeScreenState extends State<HomeScreen> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Builder(
         builder: (row) {
-          // H12: hold to talk to the 助理. The words become a note on this phone, never a terminal's input.
+          // Hold to talk in the group chat (round-table spec §7.3, the owner's word 12-25): an unnamed line, to whoever takes
+          // those up, the way the group says one. Never a note kept on this phone: what does not go opens the group chat with
+          // the words in its input, and why.
           final assistant = PhoneVoice(
             state: _s,
             key2: 'assistant',
             tidy: false,
-            // Cut short, what was said waits on the 助理 page.
+            // Cut short, what was said waits in the group chat's input.
             keeper: () => (text) {
-              final d = _nav.assistantDraft;
-              _nav.assistantDraft = d == null || d.isEmpty ? text : '$d\n$text';
+              final d = _nav.everyoneDraft?.text;
+              _nav.everyoneDraft = (text: d == null || d.isEmpty ? text : '$d\n$text', why: null);
             },
             send: (text, origin) {
               if (text.trim().isEmpty) return voiceBlank;
-              _nav.assistant.add(text);
+              unawaited(_sayToGroup(text.trim()));
               return null;
             },
-            edit: (text) {
-              _nav.assistantDraft = text;
-              _nav.open(PhoneView.assistant);
-            },
+            edit: (text) => _toGroup(text, null),
             builder: (context, hold) => onCard
-                ? phoneVoiceSquare(hold, context.phoneWords.homeAssistantShort, context.phoneWords.homeHoldAssistant,
+                ? phoneVoiceSquare(hold, context.phoneWords.homeGroupShort, context.phoneWords.homeHoldGroup,
                     key: const Key('assistant-voice'), around: row)
-                : phoneVoiceButton(hold, context.phoneWords.homeHoldAssistant, key: const Key('assistant-voice'), around: row),
+                : phoneVoiceButton(hold, context.phoneWords.homeHoldGroup, key: const Key('assistant-voice'), around: row),
           );
-          if (!onCard) return assistant;
-          // As tall as the bar's label needs (at least 64), the 助理 square with it.
-          return IntrinsicHeight(
+          final said = _groupSaid;
+          if (!onCard) {
+            if (said == null) return assistant;
+            return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _groupSaidLine(context, said),
+              assistant,
+            ]);
+          }
+          // As tall as the bar's label needs (at least 64), the 大群 square with it.
+          final both = IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -482,6 +553,11 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           );
+          if (said == null) return both;
+          return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _groupSaidLine(context, said),
+            both,
+          ]);
         },
       ),
     );

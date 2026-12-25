@@ -3,9 +3,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCanvas } from '../src/canvas/canvas'
 import { HOLD_MS } from '../src/canvas/hold'
-import { TABLE } from '../src/canvas/seat'
+import { cardOf, leashLine, TABLE } from '../src/canvas/seat'
 import type { CanvasApi, CanvasEdge, CanvasNode, Scene, Seat, SeatBar } from '../src/canvas/types'
-import { holdUrl, openUrl } from '../src/canvas/urls'
+import { holdUrl, placeUrl, openUrl } from '../src/canvas/urls'
 import { PAN_SLOP } from '../src/canvas/view'
 import { el, NOW, pointer, viewOf } from './canvas-helpers'
 import css from '../static/canvas.css?raw'
@@ -376,7 +376,7 @@ describe('holding a seat', () => {
 
   it('450 ms on a seat tells the shell where it is, once; its click does not open', () => {
     const { go } = mountTable()
-    const target = q('rt/k/seat:mac2', '.nm')!
+    const target = q('rt/k/seat:mac2', '.av')!
     pointer('pointerdown', target, { clientX: 100, clientY: 200 })
     vi.advanceTimersByTime(HOLD_MS - 1)
     expect(go).not.toHaveBeenCalled()
@@ -403,20 +403,41 @@ describe('holding a seat', () => {
     expect(go).toHaveBeenCalledTimes(1)
   })
 
+  it("held off a Host's avatar (its name, its line, its bars) the hold is for the seat's menu; your seat only talks", () => {
+    const { go } = mountTable()
+    for (const sel of ['.nm', '.ln', '.bars']) {
+      const target = q('rt/k/seat:mac2', sel)!
+      pointer('pointerdown', target, { pointerType: 'touch' })
+      vi.advanceTimersByTime(HOLD_MS)
+      expect(go, sel).toHaveBeenLastCalledWith(holdUrl('rt/k/seat:mac2', seatRect('rt/k/seat:mac2'), true))
+      expect(new URL(go.mock.lastCall![0] as string).searchParams.get('menu'), sel).toBe('1')
+      pointer('pointerup', target, { pointerType: 'touch' })
+    }
+    // On the avatar (its picture or its mark): to talk.
+    pointer('pointerdown', q('rt/k/seat:mac2', '.mark')!, { pointerType: 'touch' })
+    vi.advanceTimersByTime(HOLD_MS)
+    expect(go).toHaveBeenLastCalledWith(holdUrl('rt/k/seat:mac2', seatRect('rt/k/seat:mac2')))
+    pointer('pointerup', q('rt/k/seat:mac2', '.mark')!, { pointerType: 'touch' })
+    // Yours, anywhere: to talk to everyone.
+    pointer('pointerdown', q('rt/k/me', '.nm')!, { pointerType: 'touch' })
+    vi.advanceTimersByTime(HOLD_MS)
+    expect(go).toHaveBeenLastCalledWith(holdUrl('rt/k/me', seatRect('rt/k/me')))
+  })
+
   it('your seat can be held too; a touch and a pen hold as a mouse does', () => {
     const { go } = mountTable()
     pointer('pointerdown', el('rt/k/me')!, { pointerType: 'touch', clientX: 10, clientY: 10 })
     vi.advanceTimersByTime(HOLD_MS)
     expect(go).toHaveBeenLastCalledWith(holdUrl('rt/k/me', seatRect('rt/k/me')))
     pointer('pointerup', el('rt/k/me')!, { pointerType: 'touch' })
-    pointer('pointerdown', el('rt/k/seat:mac3')!, { pointerType: 'pen', pointerId: 2 })
+    pointer('pointerdown', q('rt/k/seat:mac3', '.av')!, { pointerType: 'pen', pointerId: 2 })
     vi.advanceTimersByTime(HOLD_MS)
     expect(go).toHaveBeenLastCalledWith(holdUrl('rt/k/seat:mac3', seatRect('rt/k/seat:mac3')))
   })
 
-  it('a press that moves past the slop pans and never holds', () => {
+  it('a press that moves past the slop pans and never holds (your seat: a Host\'s is dragged, see below)', () => {
     const { go } = mountTable()
-    const target = el('rt/k/seat:mac2')!
+    const target = el('rt/k/me')!
     const before = viewOf()
     pointer('pointerdown', target, { clientX: 100, clientY: 100 })
     pointer('pointermove', target, { clientX: 100 + PAN_SLOP + 1, clientY: 100 })
@@ -558,5 +579,141 @@ describe('avatars (U4)', () => {
     expect(css).toMatch(/\.seat \.av \{[^}]*width: 88px; height: 88px;/)
     // The mark lies over the picture.
     expect(css).toMatch(/\.seat \.mark \{[^}]*z-index: 1;/)
+  })
+})
+
+describe('a held avatar and the card leaning out of a seat (rt-desk)', () => {
+  const withSeat = (scene: Scene, id: string, more: Partial<Seat>): Scene => ({
+    ...scene,
+    nodes: scene.nodes.map((n) => (n.id === id ? { ...n, rapp: { ...n.rapp!, seat: { ...n.rapp!.seat!, ...more } } } : n)),
+  })
+
+  it('the held avatar has three rings of sound; no other seat has any', () => {
+    const { api } = mountTable()
+    api.set(withSeat(tableScene(), 'rt/k/seat:mac4', { talk: true }))
+    expect(el('rt/k/seat:mac4')!.classList.contains('talk')).toBe(true)
+    expect(q('rt/k/seat:mac4', '.av .waves')!.querySelectorAll('i').length).toBe(3)
+    expect(document.querySelectorAll('.waves').length).toBe(1)
+    // Let go: the rings go with the next patch.
+    api.patch({ v: 1, seq: 2, upsert: { nodes: [withSeat(tableScene(), 'rt/k/seat:mac4', {}).nodes.find((n) => n.id === 'rt/k/seat:mac4')!] } })
+    expect(document.querySelectorAll('.waves').length).toBe(0)
+  })
+
+  it('the card the app put out is joined to its seat by one line; none without a card', () => {
+    const { api } = mountTable()
+    expect(document.querySelector('.leash')!.querySelectorAll('line').length).toBe(0)
+    api.set(withSeat(tableScene(), 'rt/k/seat:mac2', { card: { x: 300, y: 40, width: 300, height: 200 } }))
+    const lines = document.querySelector('.leash')!.querySelectorAll('line')
+    expect(lines.length).toBe(1)
+    // Never in the way of a tap.
+    expect(css).toMatch(/\.leash \{[^}]*pointer-events: none;/)
+    // The card taken back: the line goes.
+    api.patch({ v: 1, seq: 2, upsert: { nodes: [tableScene().nodes.find((n) => n.id === 'rt/k/seat:mac2')!] } })
+    expect(document.querySelector('.leash')!.querySelectorAll('line').length).toBe(0)
+  })
+
+  it('a card that is not four numbers is no card', () => {
+    expect(cardOf({ kind: 'host', card: { x: 1, y: 2, width: 3, height: 4 } })).toEqual({ x: 1, y: 2, width: 3, height: 4 })
+    for (const card of [undefined, null, 'x', { x: 1, y: 2, width: 0, height: 4 }, { x: NaN, y: 2, width: 3, height: 4 }, { x: '1', y: 2, width: 3, height: 4 }]) {
+      expect(cardOf({ kind: 'host', card } as unknown as Seat)).toBeNull()
+    }
+  })
+
+  it('the line runs level from the side of the avatar that faces the card to the card', () => {
+    const av = { x: 100, y: 100, width: 88, height: 88 }
+    // A card on the right, as high as the avatar.
+    expect(leashLine(av, { x: 260, y: 90, width: 300, height: 200 })).toEqual({ x1: 188, y1: 144, x2: 260, y2: 144 })
+    // On the left.
+    expect(leashLine(av, { x: -250, y: 90, width: 300, height: 200 })).toEqual({ x1: 100, y1: 144, x2: 50, y2: 144 })
+    // A card lower down: met near its top, never at its corner.
+    expect(leashLine(av, { x: 260, y: 300, width: 300, height: 200 })).toEqual({ x1: 188, y1: 144, x2: 260, y2: 312 })
+    // Over the avatar side to side: nothing to draw.
+    expect(leashLine(av, { x: 150, y: 300, width: 300, height: 200 })).toBeNull()
+  })
+})
+
+describe("dragging a Host's seat (rt-desk)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const nodeOf = (id: string) => tableScene().nodes.find((n) => n.id === id)!
+
+  it('moved before it holds: the seat moves, not the view; let go, the shell is told where it is, and its click does not open', () => {
+    const { go } = mountTable()
+    const v0 = viewOf()
+    const target = q('rt/k/seat:mac2', '.nm')!
+    pointer('pointerdown', target, { clientX: 100, clientY: 200 })
+    pointer('pointermove', target, { clientX: 103, clientY: 202 })
+    expect(el('rt/k/seat:mac2')!.classList.contains('dragging')).toBe(false)
+    pointer('pointermove', target, { clientX: 100 + 40 * v0.scale, clientY: 200 + 30 * v0.scale })
+    expect(el('rt/k/seat:mac2')!.classList.contains('dragging')).toBe(true)
+    expect(viewOf()).toEqual(v0)
+    // It never holds once moved.
+    vi.advanceTimersByTime(HOLD_MS * 2)
+    expect(go).not.toHaveBeenCalled()
+    pointer('pointerup', target, { clientX: 100 + 40 * v0.scale, clientY: 200 + 30 * v0.scale })
+    const n = nodeOf('rt/k/seat:mac2')
+    expect(go).toHaveBeenCalledTimes(1)
+    expect(go).toHaveBeenLastCalledWith(placeUrl('rt/k/seat:mac2', { x: n.x + 40, y: n.y + 30, width: n.width, height: n.height }))
+    expect(el('rt/k/seat:mac2')!.style.left).toBe(`${n.x + 40}px`)
+    expect(el('rt/k/seat:mac2')!.classList.contains('dragging')).toBe(false)
+    expect(click(target).defaultPrevented).toBe(true)
+    expect(go).toHaveBeenCalledTimes(1)
+    expect(viewOf()).toEqual(v0)
+  })
+
+  it('held still it talks; moved after the hold it is not dragged; your own seat and the empty table pan as before', () => {
+    const { go } = mountTable()
+    const target = q('rt/k/seat:mac2', '.av')!
+    pointer('pointerdown', target, { clientX: 100, clientY: 200 })
+    vi.advanceTimersByTime(HOLD_MS)
+    expect(go).toHaveBeenLastCalledWith(expect.stringMatching(/^rapp-do:hold\?/))
+    pointer('pointermove', target, { clientX: 200, clientY: 300 })
+    expect(el('rt/k/seat:mac2')!.classList.contains('dragging')).toBe(false)
+    pointer('pointerup', target, { clientX: 200, clientY: 300 })
+    expect(go).toHaveBeenCalledTimes(1)
+    const v0 = viewOf()
+    const me = q('rt/k/me', '.nm')!
+    pointer('pointerdown', me, { clientX: 100, clientY: 200 })
+    pointer('pointermove', me, { clientX: 150, clientY: 200 })
+    pointer('pointerup', me, { clientX: 150, clientY: 200 })
+    expect(el('rt/k/me')!.classList.contains('dragging')).toBe(false)
+    expect(viewOf().x).toBe(v0.x + 50)
+    expect(go).toHaveBeenCalledTimes(1)
+  })
+
+  it('Escape puts it back and tells nothing', () => {
+    const { go } = mountTable()
+    const target = q('rt/k/seat:mac2', '.nm')!
+    pointer('pointerdown', target, { clientX: 100, clientY: 200 })
+    pointer('pointermove', target, { clientX: 160, clientY: 260 })
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(el('rt/k/seat:mac2')!.style.transform).toBe('')
+    pointer('pointerup', target, { clientX: 160, clientY: 260 })
+    expect(go).not.toHaveBeenCalled()
+  })
+})
+
+describe("a Host's roles on its seat (东家 12-25)", () => {
+  it('a filled tag each right under its name, before the device and the marks; its line one row', () => {
+    const { api } = mountTable()
+    const id = 'rt/k/seat:mac2'
+    const n = tableScene().nodes.find((n) => n.id === id)!
+    const scene = tableScene()
+    const seat = { ...n.rapp!.seat!, roles: ['PM · rApp · wiz', '畅想家', ' '] }
+    scene.nodes = scene.nodes.map((x) => (x.id === id ? { ...x, rapp: { ...x.rapp!, seat } } : x))
+    api.set(scene, {})
+    const e = el(id)!
+    const tags = [...e.querySelectorAll('.roles .role')].map((r) => r.textContent)
+    expect(tags).toEqual(['PM · rApp · wiz', '畅想家'])
+    const kids = [...e.children].map((c) => c.className)
+    expect(kids.indexOf('roles')).toBe(kids.indexOf('nm') + 1)
+    expect(e.classList.contains('roled')).toBe(true)
+    expect(e.getAttribute('aria-label')).toContain('PM · rApp · wiz、畅想家')
+    // None: no row.
+    expect(el('rt/k/seat:win1')!.querySelector('.roles')).toBeNull()
   })
 })

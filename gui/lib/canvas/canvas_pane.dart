@@ -334,7 +334,7 @@ sealed class CanvasDo {
     final x = number('x'), y = number('y'), width = number('width'), height = number('height');
     if (x == null || y == null || width == null || height == null) return null;
     final r = CanvasRect(x, y, width, height);
-    return action == 'hold' ? CanvasDoHold(node, r) : CanvasDoPlace(node, r);
+    return action == 'hold' ? CanvasDoHold(node, r, menu: query['menu'] == '1') : CanvasDoPlace(node, r);
   }
 }
 
@@ -347,9 +347,12 @@ final class CanvasDoOpen extends CanvasDo {
 /// The person pressed and held node [node] (round-table spec §5.6); [r] is where the page says it is in its view, in
 /// CSS pixels. What happens next is the app's: the shell tells when the press ends ([CanvasHoldEnded]).
 final class CanvasDoHold extends CanvasDo {
-  const CanvasDoHold(this.node, this.r);
+  const CanvasDoHold(this.node, this.r, {this.menu = false});
   final String node;
   final CanvasRect r;
+
+  /// Held off the seat's avatar (`&menu=1`): for what can be done with the seat (设为上位), not to talk.
+  final bool menu;
 }
 
 /// The person dragged or resized container [node] to [r].

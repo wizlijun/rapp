@@ -7,12 +7,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../chat/chat_avatar.dart';
+import '../chat/chat_honor_menu.dart';
+import '../chat/chat_role_tags.dart';
 import '../chat/chat_model.dart';
 import '../chat/chat_page.dart';
 import '../chat/chat_pinned_ask.dart' show chatTint;
 import '../chat/chat_source.dart';
 import '../chat/chat_words.dart';
 import '../chat/everyone_page.dart';
+import '../chat/metric_bar.dart';
 import '../l10n/words.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -48,9 +51,14 @@ List<String> chatSeatsAfterMove(List<ChatHost> hosts, String moved, String? befo
 }
 
 class ChatListPage extends StatefulWidget {
-  const ChatListPage({super.key, required this.state, required this.nav, this.source, this.everyone, this.refresh = const Duration(seconds: 5)});
+  const ChatListPage(
+      {super.key, required this.state, required this.nav, this.source, this.everyone, this.metrics, this.refresh = const Duration(seconds: 5)});
   final MainState state;
   final PhoneNav nav;
+
+  /// The bars (`metric_ls` through the hub, spec §7.1, §10): two short ones on each row, the owner's two in the title
+  /// bar. Null, or an ask that fails: empty places, 「还没接入」, never an old number shown as new.
+  final Future<MetricBoard> Function()? metrics;
 
   /// Null: by the hub.
   final ChatSource? source;
@@ -67,6 +75,7 @@ class _ChatListPageState extends State<ChatListPage> {
   late final ChatSource _source = widget.source ?? phoneChatSource(widget.state);
   late final PhoneCardKit _kit = PhoneCardKit(widget.state, widget.nav);
   ChatBoard? _board;
+  MetricBoard _metrics = const MetricBoard();
   String? _error;
   Timer? _timer;
 
@@ -75,6 +84,14 @@ class _ChatListPageState extends State<ChatListPage> {
     super.initState();
     unawaited(_load());
     _timer = Timer.periodic(widget.refresh, (_) => _load());
+    // Words from the home page that did not go: the group chat at once, the words in its input.
+    final d = widget.nav.everyoneDraft;
+    if (d != null) {
+      widget.nav.everyoneDraft = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openEveryone(draft: d.text, why: d.why);
+      });
+    }
   }
 
   @override
@@ -84,6 +101,14 @@ class _ChatListPageState extends State<ChatListPage> {
   }
 
   Future<void> _load() async {
+    final m = widget.metrics;
+    if (m != null) {
+      unawaited(m().then((b) {
+        if (mounted) setState(() => _metrics = b);
+      }, onError: (_) {
+        // Not this time: what was drawn stays (stale ones grey themselves by their own time).
+      }));
+    }
     try {
       final b = await _source.ls();
       if (mounted) {
@@ -141,6 +166,7 @@ class _ChatListPageState extends State<ChatListPage> {
             hold: widget.state.voice == null ? null : (context, say) => _hold(context, h, say),
             onTerminal: () => _terminal(page, h),
             queueFirst: () => widget.state.prefs.chatQueueBusy,
+            metrics: _metrics,
           ),
         ),
       ),
@@ -148,7 +174,7 @@ class _ChatListPageState extends State<ChatListPage> {
   }
 
   /// The group chat (spec §7.3): what is typed while the named Host waits answers it, the way its own chat does.
-  void _openEveryone() {
+  void _openEveryone({String? draft, String? why}) {
     final nav = Navigator.of(context);
     ChatHost? hostOf(String device) => _board?.hosts.where((h) => h.device == device).firstOrNull;
     unawaited(nav.push(MaterialPageRoute<void>(
@@ -168,6 +194,8 @@ class _ChatListPageState extends State<ChatListPage> {
               return h == null ? null : _askCard(context, h);
             },
             hold: widget.state.voice == null ? null : (context, say) => _holdEveryone(context, say),
+            draft: draft,
+            draftWhy: why,
           ),
         ),
       ),
@@ -196,6 +224,9 @@ class _ChatListPageState extends State<ChatListPage> {
     widget.nav.enter(key);
     return true;
   }
+
+  /// What [device]'s Host is called on this list; null: it is not on it.
+  String? _nameOf(String device) => _board?.hosts.where((h) => h.device == device).firstOrNull?.name;
 
   /// The home page's card of what [host] waits on; none: nothing to answer from here.
   HomeItem? _waitItem(BuildContext context, ChatHost host) => phoneHomeModel(widget.state, widget.nav, words: context.phoneWords)
@@ -241,6 +272,23 @@ class _ChatListPageState extends State<ChatListPage> {
         builder: (context, hold) => phoneVoiceSquare(hold, context.chatWords.chatHold, context.chatWords.chatHold, around: context),
       );
 
+  /// The row a long press began on, while it is held (the list's drag); each row's place, for the menu.
+  int? _pressed;
+  final _rowKeys = <String, GlobalKey>{};
+
+  /// The long press is let go at [to] (the list's insert index): where it began (or just under it, the list's way of
+  /// saying the same place) is no drag, so the seat's menu opens on that row.
+  void _letGo(List<ChatHost> shown, int to) {
+    final from = _pressed;
+    _pressed = null;
+    if (from == null || (to != from && to != from + 1) || from >= shown.length) return;
+    final h = shown[from];
+    final box = _rowKeys[h.device]?.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !mounted) return;
+    final at = box.localToGlobal(box.size.center(Offset.zero));
+    unawaited(chatSeatMenu(context, host: h, source: _source, at: chatMenuAt(context, at), tell: widget.state.say, done: _load));
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -263,12 +311,18 @@ class _ChatListPageState extends State<ChatListPage> {
         key: const Key('chat-hosts'),
         buildDefaultDragHandles: false,
         onReorderItem: (from, to) => _move(shown, from, to),
+        // A long press is a drag to sort (spec §12); one let go where it began is the seat's menu (设为上位, rt-desk).
+        onReorderStart: (i) => _pressed = i,
+        onReorderEnd: (to) => _letGo(shown, to),
         children: [
           for (final (i, h) in shown.indexed)
             ReorderableDelayedDragStartListener(
               key: ValueKey('chat-row-${h.device}'),
               index: i,
-              child: ChatListRow(host: h, onTap: () => _open(h)),
+              child: KeyedSubtree(
+                key: _rowKeys.putIfAbsent(h.device, GlobalKey.new),
+                child: ChatListRow(host: h, onTap: () => _open(h), metrics: _metrics, nameOf: _nameOf),
+              ),
             ),
         ],
       );
@@ -276,6 +330,11 @@ class _ChatListPageState extends State<ChatListPage> {
     return PhonePage(
       title: w.chatTitle,
       onBack: widget.nav.home,
+      // The owner's two, short, with their abbreviations (spec §7.1: the owner has no avatar on the phone).
+      trailing: Padding(
+        padding: const EdgeInsets.only(right: 16),
+        child: MetricBars(key: const Key('chat-owner-metrics'), board: _metrics, who: 'me', width: 72, compact: true),
+      ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         // The group chat: the list's top row (spec §7.3).
         if (shown.isNotEmpty)
@@ -329,9 +388,15 @@ Map<String, Object?> _json(ChatHost h) => {
 /// One Host's row: its avatar with the state's mark, its name and device, the latest line; tinted while it waits for the
 /// owner (the design language's 等你 row).
 class ChatListRow extends StatelessWidget {
-  const ChatListRow({super.key, required this.host, required this.onTap});
+  const ChatListRow({super.key, required this.host, required this.onTap, this.metrics = const MetricBoard(), this.nameOf});
   final ChatHost host;
   final VoidCallback onTap;
+
+  /// Its two bars under the avatar: short, no abbreviation (spec §7.1).
+  final MetricBoard metrics;
+
+  /// Another Host's name by its device: where a line sent to this one came from.
+  final String? Function(String device)? nameOf;
 
   @override
   Widget build(BuildContext context) {
@@ -343,6 +408,10 @@ class ChatListRow extends StatelessWidget {
     final offline = h.status == ChatStatus.offline;
     // Offline: says so first (sketch 09), the last line seen after it.
     final line = waits ? h.ask?.msg : (offline ? [w.chatStatusOffline, ?h.last?.text].join(' · ') : h.last?.text);
+    // The latest line is one another Host sent it: say from whom (sketch 09, spec §5.7: no faint line on the phone).
+    final from = waits || offline ? null : chatListFrom(h, nameOf: nameOf);
+    // 有话说: its line in the body colour (spec §5.3), as on the round table.
+    final lineInk = h.status == ChatStatus.news ? t.text : t.muted;
     final tint = waits ? chatTint(t, t.attention, .12) : null;
     return Material(
       type: tint != null ? MaterialType.canvas : MaterialType.transparency,
@@ -356,13 +425,28 @@ class ChatListRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(children: [
             // The Host's own picture, or its maze, in the ring and with the mark of its state (spec §5.3), as on the round table.
-            ChatAvatar(key: Key('chat-mark-${h.device}'), host: h, size: 40),
+            Column(mainAxisSize: MainAxisSize.min, children: [
+              ChatAvatar(key: Key('chat-mark-${h.device}'), host: h, size: 40),
+              const SizedBox(height: 5),
+              MetricBars(key: Key('chat-metrics-${h.device}'), board: metrics, who: h.device, width: 40, compact: true, abbr: false),
+            ]),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${h.name} · ${h.deviceName}', maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text)),
+                // Its roles as tags after its name (PM · rApp, 畅想家).
+                ChatNameLine(host: h, text: '${h.name} · ${h.deviceName}', style: style.copyWith(color: t.text)),
+                // Has news: the line in the text's colour, as on the round table (spec §5.3); the others secondary.
                 if (line != null && line.isNotEmpty)
-                  Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.muted))
+                  Text.rich(
+                    TextSpan(children: [
+                      if (from != null) TextSpan(text: '${w.chatListFrom(from)} ', style: TextStyle(color: t.muted)),
+                      TextSpan(text: line),
+                    ]),
+                    key: Key('chat-line-${h.device}'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: style.copyWith(color: lineInk),
+                  )
                 else
                   Text(chatStatusWord(w, h.status), maxLines: 1, style: style.copyWith(color: t.muted)),
               ]),

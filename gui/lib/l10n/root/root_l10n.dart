@@ -4044,6 +4044,12 @@ abstract class RootL10n {
   /// In en, this message translates to:
   /// **'Off'**
   String get componentStatusOff;
+
+  /// 同步设置里的一项：圆桌上手动摆过的座位位置（几台设备看到一样）
+  ///
+  /// In en, this message translates to:
+  /// **'Where seats sit at the round table'**
+  String get rtSpotsDocLabel;
 }
 
 class _RootL10nDelegate extends LocalizationsDelegate<RootL10n> {

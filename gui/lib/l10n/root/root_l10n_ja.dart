@@ -2331,4 +2331,7 @@ class RootL10nJa extends RootL10n {
 
   @override
   String get componentStatusOff => 'オフ';
+
+  @override
+  String get rtSpotsDocLabel => '円卓の席の配置';
 }

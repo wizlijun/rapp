@@ -1,5 +1,6 @@
-/// The 助理 page: what the user said to it, kept on this phone (V1c Task 16, V8, V10). It does not answer yet, and
-/// nothing on it goes to a terminal.
+/// The 助理 page: what the user said to it, kept on this phone (V1c Task 16, V8, V10). Read only now (round-table spec
+/// §7.3, the owner's word 12-25): what is said from the home page goes to the group chat; the notes kept before stay
+/// here to read and copy. Nothing on it goes to a terminal.
 library;
 
 import 'dart:async';
@@ -8,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ui/tokens.dart';
-import '../user_input.dart';
 import 'assistant_store.dart';
 import 'phone_nav.dart';
 import 'widgets.dart';
@@ -25,24 +25,12 @@ class AssistantPage extends StatefulWidget {
 }
 
 class _AssistantPageState extends State<AssistantPage> {
-  final _input = TextEditingController();
   Timer? _copiedTimer;
   bool _copied = false;
 
   @override
-  void initState() {
-    super.initState();
-    // 「编辑」 from the home: the words wait in the input until 存下.
-    final d = widget.nav.assistantDraft;
-    widget.nav.assistantDraft = null;
-    if (d != null) _input.text = d;
-    _input.addListener(() => setState(() {}));
-  }
-
-  @override
   void dispose() {
     _copiedTimer?.cancel();
-    _input.dispose();
     super.dispose();
   }
 
@@ -54,13 +42,6 @@ class _AssistantPageState extends State<AssistantPage> {
     _copiedTimer = Timer(const Duration(seconds: 2), () {
       if (mounted) setState(() => _copied = false);
     });
-  }
-
-  void _save() {
-    final t = _input.text.trim();
-    if (t.isEmpty) return;
-    widget.store.add(t);
-    _input.clear();
   }
 
   static String _when(int at, PhoneL10n w) {
@@ -92,7 +73,7 @@ class _AssistantPageState extends State<AssistantPage> {
             children: [
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text(context.phoneWords.assistantNotYet, style: style.copyWith(color: t.muted)),
+                child: Text(context.phoneWords.assistantMoved, key: const Key('assistant-moved'), style: style.copyWith(color: t.muted)),
               ),
               const SizedBox(height: 12),
               Expanded(
@@ -120,42 +101,12 @@ class _AssistantPageState extends State<AssistantPage> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          InkWell(
-                            key: Key('note-del-${n.id}'),
-                            onTap: () => widget.store.remove(n.id),
-                            child: Container(
-                              constraints: const BoxConstraints(minWidth: phoneTap, minHeight: phoneTap),
-                              alignment: Alignment.center,
-                              child: Text(context.phoneWords.assistantDelete, style: style.copyWith(color: t.muted)),
-                            ),
-                          ),
                         ]),
                       ),
                   ],
                 ),
               ),
-              // The shell does not resize for the soft keyboard (it covers the content); the input is what the
-              // keyboard is up for, so it stands on the keyboard.
-              Padding(
-                padding: EdgeInsets.fromLTRB(16, 0, 16, 12 + MediaQuery.viewInsetsOf(context).bottom),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Expanded(
-                    child: TextField(
-                      key: const Key('assistant-input'),
-                      controller: _input,
-                      minLines: 1,
-                      maxLines: 4,
-                      style: style.copyWith(color: t.text),
-                      decoration: InputDecoration(hintText: context.phoneWords.assistantHint),
-                      // On-screen keyboard typing: no key event, so the app lock's idle count hears of it here.
-                      onChanged: (_) => userInput(),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  PhoneButton(label: context.phoneWords.assistantSave, primary: true, onPressed: _input.text.trim().isEmpty ? null : _save),
-                ]),
-              ),
+              SizedBox(height: 12 + MediaQuery.paddingOf(context).bottom),
             ],
           );
         },

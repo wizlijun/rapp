@@ -79,6 +79,7 @@ class UiPrefs {
     this.firstRunPeerSeen = false,
     this.adoptTold = false,
     this.chatQueueBusy = false,
+    this.rtHonorRight = false,
   })  : phrases = phrases ?? defaultStripItems,
         modelTierTold = modelTierTold ?? {},
         foldedDevices = foldedDevices ?? {},
@@ -249,6 +250,11 @@ class UiPrefs {
   /// its turn (排到后面), false: as soon as it can (说). A long press on 「说」 still offers both. Missing or bad means false.
   bool chatQueueBusy;
 
+  /// 上位在 (`rt_honor_right`, round-table spec §5.1): false, the seat of honour is on the owner's left (most dynasties'
+  /// way, the default); true, on the right: the round table's ring is mirrored, the nearest seat on the owner's right
+  /// hand (the screen's right). The phone's list keeps its order. Missing or bad means false.
+  bool rtHonorRight;
+
   /// How many [modelTierTold] keeps.
   static const modelTierToldMax = 300;
 
@@ -389,6 +395,7 @@ class UiPrefs {
         firstRunPeerSeen: j['first_run_peer_seen'] == true,
         adoptTold: j['adopt_told'] == true,
         chatQueueBusy: j['chat_queue_busy'] == true,
+        rtHonorRight: j['rt_honor_right'] == true,
       );
     } catch (_) {
       return UiPrefs();
@@ -446,6 +453,7 @@ class UiPrefs {
         'first_run_peer_seen': firstRunPeerSeen,
         'adopt_told': adoptTold,
         if (chatQueueBusy) 'chat_queue_busy': true,
+        if (rtHonorRight) 'rt_honor_right': true,
       }),
     );
   }

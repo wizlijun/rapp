@@ -2000,4 +2000,18 @@ class PhoneL10nZh extends PhoneL10n {
 
   @override
   String get docWhereFailed => '没能去别的电脑上找，过一会再试';
+
+  @override
+  String get homeHoldGroup => '按住说话，在大群里说';
+
+  @override
+  String get homeGroupShort => '大群';
+
+  @override
+  String homeGroupSaid(String name, String how) {
+    return '说给了 $name · $how';
+  }
+
+  @override
+  String get assistantMoved => '以后的话在大群里：首页按住说话，就是在大群里说。这里留着以前记在手机上的。';
 }

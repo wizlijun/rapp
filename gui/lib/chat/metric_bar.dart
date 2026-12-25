@@ -142,12 +142,17 @@ String metricAge(ChatL10n w, int at, DateTime now) {
 
 /// Draws the track and its fill, both with round ends. [empty]: the track only, as an outline (还没接入).
 class MetricBarPainter extends CustomPainter {
-  const MetricBarPainter({required this.fraction, required this.color, required this.track, this.empty = false, this.stroke = 1});
+  const MetricBarPainter(
+      {required this.fraction, required this.color, required this.track, this.empty = false, this.stroke = 1, this.outline = false});
 
   final double fraction;
   final Color color, track;
   final bool empty;
   final double stroke;
+
+  /// The track as an outline under the fill (Paper: a colour is never faded, so a faint track would be the fill's colour
+  /// and a bar would look full whatever it says).
+  final bool outline;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -163,23 +168,46 @@ class MetricBarPainter extends CustomPainter {
       );
       return;
     }
-    canvas.drawRRect(whole, Paint()..color = track);
     final w = metricFillWidth(size.width, fraction);
+    if (outline) {
+      // The frame first, the fill over it: what is left is solid, the rest an empty frame.
+      canvas.drawRRect(
+        whole.deflate(stroke / 2),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke
+          ..color = track,
+      );
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, size.height), r), Paint()..color = color);
+      return;
+    }
+    canvas.drawRRect(whole, Paint()..color = track);
     canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, size.height), r), Paint()..color = color);
   }
 
   @override
   bool shouldRepaint(MetricBarPainter old) =>
-      old.fraction != fraction || old.color != color || old.track != track || old.empty != empty || old.stroke != stroke;
+      old.fraction != fraction ||
+      old.color != color ||
+      old.track != track ||
+      old.empty != empty ||
+      old.stroke != stroke ||
+      old.outline != outline;
 }
 
 /// One bar: 「LD ▓▓▓▓▓░░」, as wide as the avatar ([width]). The theme's own colour, red when the source says 危险
 /// (注意 stays the same colour, only short); grey with its age once stale; an empty slot with 还没接入 without data.
 class MetricBar extends StatelessWidget {
-  const MetricBar({super.key, required this.slot, required this.width, this.now});
+  const MetricBar({super.key, required this.slot, required this.width, this.now, this.abbr = true, this.aside = true});
 
   final MetricSlot slot;
   final double width;
+
+  /// The 2 characters on the left; false on the phone's chat list (spec §7.1: short, no abbreviation).
+  final bool abbr;
+
+  /// 「还没接入」 or the age on the right; false where [MetricBars.compact] says it once under both.
+  final bool aside;
 
   /// For tests; the clock's now otherwise.
   final DateTime? now;
@@ -203,9 +231,10 @@ class MetricBar extends StatelessWidget {
       painter: MetricBarPainter(
         fraction: (m?.value ?? 0) / 100,
         color: colour,
-        track: m == null ? t.line : t.fade(colour, .22),
+        track: m == null || t.eink ? t.line : t.fade(colour, .22),
         empty: m == null,
         stroke: t.stroke,
+        outline: t.eink,
       ),
       size: const Size(double.infinity, metricBarHeight),
     );
@@ -216,9 +245,9 @@ class MetricBar extends StatelessWidget {
       child: SizedBox(
         width: width,
         child: Row(children: [
-          if (slot.abbr.isNotEmpty) ...[label, const SizedBox(width: 3)],
+          if (abbr && slot.abbr.isNotEmpty) ...[label, const SizedBox(width: 3)],
           Expanded(child: SizedBox(height: metricBarHeight, child: bar)),
-          if (aside != null) ...[
+          if (this.aside && aside != null) ...[
             const SizedBox(width: 3),
             Flexible(
               flex: 2,
@@ -233,20 +262,48 @@ class MetricBar extends StatelessWidget {
 
 /// The two bars over one avatar, one above the other.
 class MetricBars extends StatelessWidget {
-  const MetricBars({super.key, required this.board, required this.who, required this.width, this.now});
+  const MetricBars({super.key, required this.board, required this.who, required this.width, this.now, this.compact = false, this.abbr = true});
 
   final MetricBoard board;
   final String who;
   final double width;
   final DateTime? now;
 
+  /// The phone's chat list: no words beside the bars; one small line under both says 「还没接入」 (one of them has never
+  /// had data) or how old they are (one is stale).
+  final bool compact;
+  final bool abbr;
+
   @override
   Widget build(BuildContext context) {
     final slots = board.slots(who);
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      MetricBar(key: Key('metric-$who-0'), slot: slots[0], width: width, now: now),
+    final bars = [
+      MetricBar(key: Key('metric-$who-0'), slot: slots[0], width: width, now: now, abbr: abbr, aside: !compact),
       const SizedBox(height: 3),
-      MetricBar(key: Key('metric-$who-1'), slot: slots[1], width: width, now: now),
+      MetricBar(key: Key('metric-$who-1'), slot: slots[1], width: width, now: now, abbr: abbr, aside: !compact),
+    ];
+    if (!compact) return Column(mainAxisSize: MainAxisSize.min, children: bars);
+    final t = RappTokens.of(context);
+    final w = context.chatWords;
+    final stale = [for (final s in slots) if (s.metric case final m? when m.stale) m];
+    final note = slots.any((s) => s.metric == null)
+        ? w.metricNotLinked
+        : stale.isEmpty
+            ? null
+            : metricAge(w, stale.map((m) => m.at).reduce((a, b) => a < b ? a : b), now ?? clock.now());
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      ...bars,
+      if (note != null)
+        SizedBox(
+          width: width,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(note, key: Key('metric-$who-note'), maxLines: 1, style: TextStyle(fontSize: t.textSize * .62, color: t.muted, height: 1)),
+            ),
+          ),
+        ),
     ]);
   }
 }

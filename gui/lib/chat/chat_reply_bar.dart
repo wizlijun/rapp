@@ -53,7 +53,7 @@ class ChatReplyBar extends StatelessWidget {
     if (box == null || overlay == null) return;
     final at = box.localToGlobal(Offset.zero, ancestor: overlay);
     // Over the button, its right edge on the button's (sketch 08): the two items never cover 「说」 or 「停」.
-    final top = at.dy - chatMenuHeight - 4;
+    final top = at.dy - chatMenuHeight - 16;
     final pick = await showMenu<bool>(
       context: context,
       popUpAnimationStyle: popupMotion(context),

@@ -54,14 +54,42 @@ String? chatWhoWord(ChatL10n w, ChatWho who) => switch (who.kind) {
       ChatWhoKind.term => w.chatFrom([?who.device, who.label ?? '#${who.num ?? ''}'].join(' ')),
     };
 
-/// A Host's roles, one word each: 「rapp 的项目经理」「畅想家」 (the top bar's small tags).
-List<String> chatRoleWords(ChatL10n w, List<ChatRole> roles) => [
-      for (final r in roles)
-        if (r.role == 'pm' && r.project != null) w.chatRolePm(r.project!) else if (r.role == 'gardener') w.chatRoleGardener,
-    ];
+/// Whom the latest line of [h] came from, for its row (sketch 09: 「来自 小布 …」): another terminal sent it and nothing
+/// came after it (not the Host's answer, not the owner's line). Its Host's name by [nameOf], else what the line says the
+/// terminal is called. Null: the line is the owner's or the Host's own.
+String? chatListFrom(ChatHost h, {String? Function(String device)? nameOf}) {
+  final f = h.fromHost, last = h.last;
+  if (f == null || last == null || last.fromHost) return null;
+  final at = f['at'];
+  // Within a few seconds of the latest line: the two clocks need not agree.
+  if (at is! num || at.toInt() < last.at - 5) return null;
+  final dev = f['device'], label = f['label'], no = f['num'];
+  final name = (dev is String && dev.isNotEmpty ? nameOf?.call(dev) : null) ??
+      (label is String && label.isNotEmpty ? label : (no != null ? '#$no' : null));
+  return name;
+}
 
-/// A Host's roles on one line: 「rapp 的项目经理 · 畅想家」.
-String chatRolesWord(ChatL10n w, List<ChatRole> roles) => chatRoleWords(w, roles).join(' · ');
+/// A Host's roles as tags (round table seats, the chat page's top bar, the lists; 东家 12-25): one 「PM · rApp · wiz」 for
+/// the projects it manages, by their names ([projectName]: a project's id, a uuid, to the name the app shows it by; one
+/// it cannot name is left out, never shown as its id, and with none named the tag is 「PM」), then 畅想家.
+List<String> chatRoleWords(ChatL10n w, List<ChatRole> roles, {String? Function(String project)? projectName}) {
+  final pm = roles.any((r) => r.role == 'pm');
+  final names = <String>[];
+  for (final r in roles) {
+    final id = r.project;
+    if (r.role != 'pm' || id == null) continue;
+    final n = projectName?.call(id)?.trim();
+    if (n != null && n.isNotEmpty && !names.contains(n)) names.add(n);
+  }
+  return [
+    if (pm) [w.chatRolePmShort, ...names].join(' · '),
+    if (roles.any((r) => r.role == 'gardener')) w.chatRoleGardener,
+  ];
+}
+
+/// A Host's roles on one line: 「PM · rApp · 畅想家」.
+String chatRolesWord(ChatL10n w, List<ChatRole> roles, {String? Function(String project)? projectName}) =>
+    chatRoleWords(w, roles, projectName: projectName).join(' · ');
 
 /// When a line was said, [at] Unix seconds: 「10:12」 today, 「12-24 10:12」 another day (local time).
 String chatClock(int at, {DateTime? now}) {

@@ -2371,5 +2371,29 @@
   "docWhereFailed": "Couldn't look on your other computers. Try again later.",
   "@docWhereFailed": {
     "description": "找别的电脑没找成"
+  },
+  "homeHoldGroup": "Hold to talk to Everyone",
+  "@homeHoldGroup": {
+    "description": "手机首页最下面的按住说话：话送给大群里接话的那位 Host（和大群里不点名说一样）"
+  },
+  "homeGroupShort": "Everyone",
+  "@homeGroupShort": {
+    "description": "首页最下面有卡片时，左边那个小方块上的字：按住在大群里说"
+  },
+  "homeGroupSaid": "Said to {name} · {how}",
+  "@homeGroupSaid": {
+    "description": "首页按住说完、话送到了接话的 Host：底下出一句，how 是送到哪了（送进去了…）",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "how": {
+        "type": "String"
+      }
+    }
+  },
+  "assistantMoved": "What you say now goes to Everyone: hold to talk on the home page. Notes kept on this phone before stay here.",
+  "@assistantMoved": {
+    "description": "「助理」页最上面：这页只读了，以后的话在大群里说"
   }
 }

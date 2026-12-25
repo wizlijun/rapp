@@ -48,7 +48,7 @@ class FakeChat implements ChatSource {
     if (fail case final f?) throw f;
     return ChatBoard.fromJson({
       'hosts': hosts,
-      'honor': hosts.firstOrNull?['device'],
+      'honor': (hosts.where((h) => h['honor'] == true).firstOrNull ?? hosts.firstOrNull)?['device'],
       'lead': hosts.where((h) => h['lead'] == true).firstOrNull?['device'],
     });
   }
@@ -67,7 +67,25 @@ class FakeChat implements ChatSource {
   @override
   Future<void> stop(String device) async {}
   @override
-  Future<void> seat(List<String> order) async {}
+  Future<void> seat(List<String> order) async {
+    if (seatFails case final f?) throw ChatException(f);
+    orders.add(order);
+    hosts = [for (final h in hosts) {...h, 'seat': order.contains(h['device']) ? order.indexOf(h['device'] as String) : h['seat']}];
+  }
+
+  /// Every seat order written, in order; [seatFails]: the next one is refused with this code.
+  final orders = <List<String>>[];
+  String? seatFails;
+
+  /// The devices put in the seat of honour, in order; [honorFails]: the next one is refused with this code.
+  final honored = <String>[];
+  String? honorFails;
+  @override
+  Future<void> honor(String device) async {
+    if (honorFails case final f?) throw ChatException(f);
+    honored.add(device);
+    hosts = [for (final h in hosts) {...h, 'honor': h['device'] == device}];
+  }
 }
 
 /// A link whose derive puts the container and one node per record (`rt/k/<key>`), seats alternating left and right
@@ -140,7 +158,8 @@ class FakeRtLink implements CanvasLink {
           'frame': 'rt',
           'record': r['id'],
           'key': key,
-          if (host) 'data': {'ring': {'spot': 'seat', 'slot': seat, 'ring': 0, 'side': seat.isEven ? 'left' : 'right'}},
+          // Six to the first ring, as ring.rs has it; the rest behind.
+          if (host) 'data': {'ring': {'spot': 'seat', 'slot': seat, 'ring': seat >= 6 ? 1 : 0, 'side': seat.isEven ? 'left' : 'right'}},
         },
       });
     }

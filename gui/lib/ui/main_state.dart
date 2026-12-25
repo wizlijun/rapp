@@ -50,6 +50,7 @@ import '../state/center_part.dart';
 import '../state/owner_seen.dart';
 import '../state/doc_sync.dart';
 import '../state/host_call_doc.dart';
+import '../roundtable/rt_spots.dart' show RtSpotsDoc;
 import '../state/share_link_doc.dart';
 import '../term/link_api.dart';
 import '../state/inputs_sync.dart';
@@ -573,6 +574,7 @@ class MainState extends ChangeNotifier {
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     needsQuiet = NeedsQuietDoc(deviceDir: () => data.prefsDir(), onAdopt: notifyListeners, clock: clock);
     hostCallDoc = HostCallDoc(deviceDir: () => data.prefsDir(), clock: clock);
+    rtSpots = RtSpotsDoc(deviceDir: () => data.prefsDir(), clock: clock);
     shareLinkDoc = ShareLinkDoc(localDir: () => data.localDir, clock: clock);
     needsLog = NeedsLog(
       dir: () {
@@ -722,6 +724,7 @@ class MainState extends ChangeNotifier {
     workspaceDoc.reload();
     needsQuiet.reload();
     hostCallDoc.reload();
+    rtSpots.reload();
     shareLinkDoc.reload();
     workspace = workspaceDoc.workspace;
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
@@ -2217,6 +2220,17 @@ class MainState extends ChangeNotifier {
 
   /// 它叫你 as the owner gave it last, on any device (spec §7: synced through the center service like 常用语).
   late final HostCallDoc hostCallDoc;
+
+  /// A project's name by its id (a Host's role names the project by its id); null: not in the project list.
+  String? projectNameOf(String id) {
+    for (final p in workspace.projects) {
+      if (p.id == id) return p.name;
+    }
+    return null;
+  }
+
+  /// Where the owner put seats at the round table by hand (rt-desk, synced like 它叫你).
+  late final RtSpotsDoc rtSpots;
   late final ShareLinkDoc shareLinkDoc;
 
   /// The default of 上岗's 它叫你: the call given last, else one some Host was not told yet (from before the synced one).
@@ -2594,6 +2608,12 @@ class MainState extends ChangeNotifier {
   /// 干活时发的话 (round-table spec §12): true, 「说」 to a working Host goes behind its turn. Saved.
   void setChatQueueBusy(bool v) {
     prefs.chatQueueBusy = v;
+    _save();
+  }
+
+  /// 上位在 (round-table spec §5.1): true, the seat of honour on the owner's right hand; the round table mirrors. Saved.
+  void setRtHonorRight(bool v) {
+    prefs.rtHonorRight = v;
     _save();
   }
 
@@ -11561,7 +11581,7 @@ class MainState extends ChangeNotifier {
     profiles.onCommit = appsDoc.saved;
     panesDoc = PanesSyncDoc(() => _layout, onAdopt: _onPanesAdopt);
     _layout.onPanesChanged = panesDoc.saved;
-    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet, hostCallDoc, shareLinkDoc], log: syncLog, clock: _now);
+    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet, hostCallDoc, shareLinkDoc, rtSpots], log: syncLog, clock: _now);
     rulesSync = RulesSync(
         dir: () => data.stateRulesDir, localDir: data.localDir, device: () => data.deviceId(), onApplied: _reloadStateRules, log: syncLog);
     pinsSync = PinsSync(dir: () => data.clipboardDir, localDir: data.localDir, onFiles: _onPinFiles, log: syncLog);

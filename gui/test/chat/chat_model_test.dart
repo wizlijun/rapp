@@ -22,7 +22,15 @@ void main() {
       'last': {'at': 5, 'who': 'host', 'text': '要。'}, 'unseen': 2, 'term': 'term:pty:1', 'stale_at': null,
     })!;
     expect((h.status, h.ask, h.seat, h.unseen, h.last!.fromHost), (ChatStatus.needsYou, const ChatAsk(msg: '发 0.15.240？', kind: 'permission', seq: 7), 0, 2, true));
-    expect(chatRolesWord(zh, h.roles), 'rapp 的项目经理 · 畅想家');
+    // A project by its name; one the app cannot name is left out, never shown as its id (a uuid).
+    expect(chatRolesWord(zh, h.roles), 'PM · 畅想家');
+    expect(chatRolesWord(zh, h.roles, projectName: (p) => p == 'rapp' ? 'rApp' : null), 'PM · rApp · 畅想家');
+    const uuid = '03a2e4b0-1111-2222-3333-444455556666';
+    final two = [const ChatRole('pm', uuid), const ChatRole('pm', 'wiz-id'), const ChatRole('pm', 'gone')];
+    expect(chatRoleWords(zh, two, projectName: (p) => {uuid: 'rApp', 'wiz-id': 'wiz'}[p]), ['PM · rApp · wiz']);
+    expect(chatRoleWords(zh, two).single, 'PM');
+    expect(chatRoleWords(zh, const [ChatRole('gardener')]), ['畅想家']);
+    expect(chatRoleWords(zh, const []), isEmpty);
     expect(chatStatusWord(zh, h.status), '等你');
     expect(ChatHost.fromJson({'name': 'x'}), isNull, reason: 'no device, no row');
   });
