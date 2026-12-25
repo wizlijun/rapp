@@ -56,6 +56,9 @@ Future<bool> askForOriginal(BuildContext context, String name, int size, {requir
     ) ??
     false;
 
+/// The widest a column of Markdown is on a computer; the window around it is margin (desk-reader).
+const deskMeasure = 760.0;
+
 /// Why a viewer has nothing to see.
 enum _Failure { gone, notOpened }
 
@@ -340,7 +343,13 @@ class _ViewerPageState extends State<ViewerPage> {
                           ? _PicturePage(_file.path)
                           : blocks == null
                               ? Center(child: Text(w.viewOpening, style: style?.copyWith(color: t.muted)))
-                              : MdView(blocks: blocks, dir: _dir, controller: _at, onLink: _follow),
+                              : MdView(
+                                  blocks: blocks,
+                                  dir: _dir,
+                                  controller: _at,
+                                  onLink: _follow,
+                                  // A long line is hard to read on a computer's wide window; code and logs keep it.
+                                  measure: !caps.systemOpen && _kind == ViewKind.markdown ? deskMeasure : null),
             ),
           ]),
         ),
