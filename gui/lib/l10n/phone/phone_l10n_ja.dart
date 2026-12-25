@@ -2000,4 +2000,18 @@ class PhoneL10nJa extends PhoneL10n {
 
   @override
   String get docWhereFailed => 'ほかのコンピューターを探せませんでした。しばらくしてからもう一度お試しください';
+
+  @override
+  String get homeHoldGroup => '長押しで全員に話す';
+
+  @override
+  String get homeGroupShort => '全員';
+
+  @override
+  String homeGroupSaid(String name, String how) {
+    return '$name に話しました · $how';
+  }
+
+  @override
+  String get assistantMoved => 'これからの話は全員へ：ホームで長押しすると全員に話します。以前この端末に残したメモはここにあります。';
 }

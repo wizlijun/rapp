@@ -46,6 +46,18 @@ void main() {
     expect(find.text('3 小时前'), findsOneWidget);
   });
 
+  testWidgets('Paper: the track is an outline, so 40 does not look like a full bar', (tester) async {
+    final p = tokensFor(RappTheme.paper);
+    await tester.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.paper), home: Center(child: MetricBar(slot: MetricSlot('load', _m(40)), width: 56, now: _now))));
+    expect(_painter(tester).outline, isTrue);
+    expect(_painter(tester).track, isNot(_painter(tester).color));
+    expect(_painter(tester).track, p.line);
+    await tester.pumpWidget(_app(MetricBar(slot: MetricSlot('load', _m(40)), width: 56, now: _now)));
+    await tester.pumpAndSettle(); // the theme's change animates
+    expect(_painter(tester).outline, isFalse);
+  });
+
   testWidgets('missing_is_an_empty_slot', (tester) async {
     await tester.pumpWidget(_app(const MetricBar(slot: MetricSlot('quota', null), width: 120)));
     expect(_painter(tester).empty, isTrue);

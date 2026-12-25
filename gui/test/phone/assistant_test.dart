@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/chat/chat_model.dart';
+import 'package:rapp/chat/chat_source.dart';
 import 'package:rapp/embed/voice_button.dart' show voiceBlank;
 import 'package:rapp/embed/voice_tidy.dart' show TidyPhase;
 import 'package:rapp/hub_client.dart';
@@ -11,6 +13,7 @@ import 'package:rapp/llm_api.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/assistant_page.dart';
 import 'package:rapp/phone/assistant_store.dart';
+import 'package:rapp/phone/chat_list_page.dart' show phoneChatSource;
 import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/phone/phone_nav.dart';
 import 'package:rapp/phone/phone_voice.dart';
@@ -24,6 +27,40 @@ import '../embed/voice_button_test.dart' show FakeVoice;
 import '../fakes.dart';
 
 const _long = '这是一段比较长的中性测试文字';
+
+/// The chats as the home page's hold to talk asks them: one Host, 森·太一 on mac2, taking up unnamed lines.
+class _Group implements ChatSource {
+  _Group({this.lead = 'mac2'}) {
+    homeGroupSource = (_) => this;
+    addTearDown(() => homeGroupSource = phoneChatSource);
+  }
+  String? lead;
+  String status = 'idle';
+  Map<String, Object?> answer = {'ok': true, 'result': 'sent', 'when': 'now', 'sent_at': 100};
+  final said = <(String?, String)>[];
+
+  @override
+  Future<ChatBoard> ls() async => ChatBoard.fromJson({
+        'hosts': [
+          {'device': 'mac2', 'device_name': 'mac2', 'name': '森·太一', 'status': status, 'seat': 0, 'ask': status == 'needs_you' ? {'msg': '用哪个？', 'seq': 1} : null},
+        ],
+        'lead': lead,
+      });
+  @override
+  Future<ChatSend> say(String? device, String text, {bool queue = false}) async {
+    said.add((device, text));
+    return ChatSend.fromJson(text, answer);
+  }
+
+  @override
+  Future<ChatLog> log(String device, {int limit = 20, List<ChatSend> sent = const []}) async => ChatLog(device: device);
+  @override
+  Future<void> seen(String device) async {}
+  @override
+  Future<void> stop(String device) async {}
+  @override
+  Future<void> seat(List<String> order) async {}
+}
 
 void main() {
   late Directory tmp;
@@ -138,26 +175,60 @@ void main() {
     s = nav.state;
   });
 
-  testWidgets('home voice goes to the assistant', (tester) async {
+  testWidgets('home voice goes to whoever takes up unnamed lines, never a note on the phone', (tester) async {
     await boot(tester);
+    final g = _Group();
     await tester.pumpWidget(host(HomeScreen(state: s, nav: nav)));
     expect(tester.getSize(button).height, greaterThanOrEqualTo(64));
-    expect(find.text('按住说话，跟助理说'), findsOneWidget);
+    expect(find.text('按住说话，在大群里说'), findsOneWidget);
     await say(tester, '记一下这个');
     await flush(tester);
-    expect(nav.assistant.notes.map((n) => n.text), ['记一下这个']);
-    expect(nav.assistant.notes.single.project, isNull);
-    expect(sent, isEmpty);
-    expect(tr.sent.where((m) => m['cmd'] != 'net' && m['cmd'] != 'hosts' && m['cmd'] != 'folded'), isEmpty);
-    // nothing heard saves nothing
+    expect(g.said, [('mac2', '记一下这个')], reason: 'chat_say to the lead, as an unnamed line in the group');
+    expect(nav.assistant.notes, isEmpty);
+    expect(find.text('说给了 森·太一 · 送进去了'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 7));
+    expect(find.byKey(const Key('home-group-said')), findsNothing);
+    // nothing heard says nothing
     await say(tester, '');
-    expect(nav.assistant.notes.length, 1);
+    expect(g.said.length, 1);
     expect(find.text(voiceBlank), findsOneWidget);
     await tester.pump(const Duration(seconds: 3));
   });
 
+  testWidgets('nobody to take it, or it did not go: the group chat with the words in its input, and why', (tester) async {
+    await boot(tester);
+    final g = _Group(lead: null);
+    await tester.pumpWidget(host(HomeScreen(state: s, nav: nav)));
+    await say(tester, '帮我看看');
+    await flush(tester);
+    expect(g.said, isEmpty);
+    expect(nav.now, PhoneView.chat);
+    expect(nav.everyoneDraft, (text: '帮我看看', why: '还没有接话的人。用 @ 点一位'));
+    expect(nav.assistant.notes, isEmpty, reason: 'never kept on the phone without a word');
+    // It did not go.
+    nav.home();
+    nav.everyoneDraft = null;
+    g
+      ..lead = 'mac2'
+      ..answer = {'ok': false, 'error': 'working', 'no_queue': true};
+    await tester.pumpWidget(host(HomeScreen(key: const Key('again'), state: s, nav: nav)));
+    await say(tester, '再看看');
+    await flush(tester);
+    expect(nav.everyoneDraft, (text: '再看看', why: '没送到 · 它在忙，现在收不下'));
+    // It waits for the owner: answered there, where the question shows.
+    nav.home();
+    nav.everyoneDraft = null;
+    g.status = 'needs_you';
+    await tester.pumpWidget(host(HomeScreen(key: const Key('waits'), state: s, nav: nav)));
+    await say(tester, '用 main');
+    await flush(tester);
+    expect(g.said.length, 1);
+    expect(nav.everyoneDraft, (text: '用 main', why: null));
+  });
+
   testWidgets('a long hold does not go to the tidy', (tester) async {
     await boot(tester);
+    final g = _Group();
     s.setLlm(const LlmEndpoint(url: 'localhost:1', key: 'k'));
     await tester.pumpWidget(host(HomeScreen(state: s, nav: nav)));
     expect(s.voiceNoTidy, contains('assistant'));
@@ -165,7 +236,7 @@ void main() {
     await say(tester, _long);
     await flush(tester);
     expect(s.tidyOf('assistant').phase, TidyPhase.idle);
-    expect(nav.assistant.notes.map((n) => n.text), [_long]);
+    expect(g.said, [('mac2', _long)]);
     // the flag follows the widget, and goes with it
     await tester.pumpWidget(host(const SizedBox()));
     expect(s.voiceNoTidy, isEmpty);
@@ -195,26 +266,7 @@ void main() {
     expect(nav.now, PhoneView.home);
   });
 
-  testWidgets('编辑 opens the page with the words in the input; only 存下 adds a note', (tester) async {
-    await boot(tester);
-    await tester.pumpWidget(host(HomeScreen(state: s, nav: nav)));
-    // the home's 编辑 does just this
-    nav.assistantDraft = '先写在这里';
-    nav.open(PhoneView.assistant);
-    expect(nav.now, PhoneView.assistant);
-    expect(nav.assistant.notes, isEmpty);
-    await tester.pumpWidget(host(AssistantPage(store: nav.assistant, nav: nav)));
-    expect(find.widgetWithText(TextField, '先写在这里'), findsOneWidget);
-    expect(nav.assistant.notes, isEmpty);
-    await tester.tap(find.text('存下'));
-    await tester.pump();
-    await flush(tester);
-    await tester.pump();
-    expect(nav.assistant.notes.map((n) => n.text), ['先写在这里']);
-    expect(find.text('先写在这里'), findsOneWidget); // in the list now, input cleared
-  });
-
-  testWidgets('delete and long-press copy', (tester) async {
+  testWidgets('the page is read only: the notes kept before, copied with a long press; nothing added, nothing deleted', (tester) async {
     await boot(tester);
     String? clip;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async {
@@ -227,20 +279,20 @@ void main() {
       await nav.assistant.add('乙');
     });
     await tester.pumpWidget(host(AssistantPage(store: nav.assistant, nav: nav)));
-    expect(find.text('助理还不会回答，先替你记着。'), findsOneWidget);
+    expect(find.text('以后的话在大群里：首页按住说话，就是在大群里说。这里留着以前记在手机上的。'), findsOneWidget);
+    expect(find.text('甲'), findsOneWidget);
+    expect(find.text('乙'), findsOneWidget);
     expect(find.textContaining('proj'), findsOneWidget);
-    expect(tester.getSize(find.byKey(Key('note-del-${nav.assistant.notes.first.id}'))).height, greaterThanOrEqualTo(56));
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('存下'), findsNothing);
+    expect(find.byKey(Key('note-del-${nav.assistant.notes.first.id}')), findsNothing);
     await tester.longPress(find.text('甲'));
     await tester.pump();
     expect(clip, '甲');
     expect(find.text('已复制'), findsOneWidget);
     await tester.pump(const Duration(seconds: 3));
     expect(find.text('已复制'), findsNothing);
-    await tester.tap(find.byKey(Key('note-del-${nav.assistant.notes.last.id}')));
-    await tester.pump();
-    await flush(tester);
-    expect(nav.assistant.notes.map((n) => n.text), ['乙']);
-    expect(find.text('甲'), findsNothing);
+    expect(nav.assistant.notes.length, 2);
   });
 
   testWidgets('sheet lists 聊天 first (it was 助理), 12 apart', (tester) async {
@@ -270,21 +322,6 @@ void main() {
     expect(find.textContaining('终端'), findsNothing);
     expect(find.textContaining('发送'), findsNothing);
     expect(find.textContaining('安全'), findsNothing);
-    expect(find.text('存下'), findsOneWidget);
     expect(sent, isEmpty);
-  });
-
-  testWidgets('the input and 存下 stand above the soft keyboard', (tester) async {
-    // The shell's pages do not resize for the keyboard (it covers the content, S4); the input is the one thing on
-    // this page the keyboard is up for, so it must stay in sight.
-    await boot(tester);
-    tester.view.physicalSize = const Size(360, 640);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-    await tester.pumpWidget(host(AssistantPage(store: nav.assistant, nav: nav)));
-    await tester.pump();
-    expect(tester.getRect(find.byKey(const Key('assistant-input'))).bottom, lessThanOrEqualTo(640 - 300));
-    expect(tester.getRect(find.text('存下')).bottom, lessThanOrEqualTo(640 - 300));
   });
 }

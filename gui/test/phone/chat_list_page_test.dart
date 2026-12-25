@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/chat/chat_model.dart';
 import 'package:rapp/chat/chat_source.dart';
 import 'package:rapp/chat/everyone_model.dart';
+import 'package:rapp/chat/everyone_page.dart' show EveryoneLoad;
+import 'package:rapp/chat/metric_bar.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/chat_list_page.dart';
 import 'package:rapp/phone/phone_nav.dart';
@@ -147,5 +149,84 @@ void main() {
     expect(tester.getSize(find.descendant(of: find.byKey(const Key('chat-mark-a')), matching: find.byType(HostAvatar))),
         tester.getSize(find.descendant(of: find.byKey(const Key('chat-mark-b')), matching: find.byType(HostAvatar))));
     await tester.pumpWidget(const SizedBox());
+  });
+
+  Future<void> showWith(WidgetTester tester, FakeSource src, {Future<MetricBoard> Function()? metrics, EveryoneLoad? everyone}) async {
+    await tester.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: Scaffold(
+            body: ChatListPage(
+                key: UniqueKey(), state: s, nav: nav, source: src, metrics: metrics, everyone: everyone, refresh: const Duration(hours: 1)))));
+    await tester.pump();
+    await tester.pump();
+  }
+
+  testWidgets('a line another Host sent says from whom (sketch 09); the Host\'s own answer does not', (tester) async {
+    await show(tester, FakeSource([
+      h('a', 0),
+      {...h('b', 1), 'last': {'at': 100, 'text': '这个点子帮我记一下'}, 'from_host': {'device': 'a', 'label': 'x', 'num': '3', 'at': 100}},
+      {...h('c', 2), 'last': {'at': 200, 'text': '记好了', 'who': 'host'}, 'from_host': {'device': 'a', 'label': 'x', 'at': 100}},
+      {...h('d', 3), 'last': {'at': 100, 'text': '看一下'}, 'from_host': {'device': 'zz', 'label': '小弟甲', 'at': 100}},
+    ]));
+    String line(String d) => tester.widget<Text>(find.byKey(Key('chat-line-$d'))).textSpan!.toPlainText();
+    expect(line('b'), '来自 Hosta 这个点子帮我记一下', reason: 'its Host\'s name, from the list');
+    expect(line('c'), '记好了');
+    expect(line('d'), '来自 小弟甲 看一下', reason: 'not on the list: what the line calls the terminal');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('有话说: its line in the body colour, the others secondary (spec §5.3)', (tester) async {
+    await show(tester, FakeSource([h('a', 0, status: 'news'), h('b', 1)]));
+    final t = RappTokens.of(tester.element(find.byType(ChatListPage)));
+    Color? ink(String d) => tester.widget<Text>(find.byKey(Key('chat-line-$d'))).style?.color;
+    expect(ink('a'), t.text);
+    expect(ink('b'), t.muted);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('bars: two short ones under each avatar, the owner\'s two in the title bar; 还没接入 without data', (tester) async {
+    await showWith(tester, FakeSource([h('a', 0), h('b', 1)]));
+    expect(find.byKey(const Key('chat-owner-metrics')), findsOneWidget);
+    expect(find.byKey(const Key('metric-me-note')), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('metric-me-note'))).data, '还没接入');
+    expect(find.byKey(const Key('metric-a-note')), findsOneWidget, reason: 'nothing to ask: never linked');
+    var asks = 0;
+    MetricBoard board() => MetricBoard.fromJson({
+          'metrics': [
+            {'who': 'a', 'name': 'load', 'abbr': 'LD', 'value': 20, 'at': 1, 'ttl': 60},
+            {'who': 'a', 'name': 'quota', 'abbr': 'TK', 'value': 45, 'at': 1, 'ttl': 60, 'level': 'danger'},
+            {'who': 'me', 'name': 'hp', 'abbr': 'HP', 'value': 78, 'at': 1, 'ttl': 60},
+            {'who': 'me', 'name': 'at', 'abbr': 'AT', 'value': 40, 'at': 1, 'ttl': 60},
+          ],
+          'pick': {'me': ['hp', 'at']},
+        });
+    await showWith(tester, FakeSource([h('a', 0), h('b', 1)]), metrics: () async {
+      asks++;
+      return board();
+    });
+    await tester.pump();
+    expect(asks, greaterThan(0));
+    expect(find.byKey(const Key('metric-me-note')), findsNothing, reason: 'both have data');
+    expect(find.descendant(of: find.byKey(const Key('chat-owner-metrics')), matching: find.text('HP')), findsOneWidget, reason: 'the owner\'s with abbreviations');
+    expect(find.byKey(const Key('metric-a-note')), findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('chat-metrics-a')), matching: find.text('LD')), findsNothing, reason: 'rows: no abbreviation');
+    expect(find.byKey(const Key('metric-b-note')), findsOneWidget, reason: 'b has none');
+    // Under the avatar, as wide as it.
+    expect(tester.getSize(find.byKey(const Key('chat-metrics-a'))).width, tester.getSize(find.byKey(const Key('chat-mark-a'))).width);
+    expect(tester.getTopLeft(find.byKey(const Key('chat-metrics-a'))).dy, greaterThan(tester.getBottomLeft(find.byKey(const Key('chat-mark-a'))).dy));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('words from the home page that did not go: the group chat opens with them in its input, and why', (tester) async {
+    nav.everyoneDraft = (text: '帮我看看', why: '还没有接话的人。用 @ 点一位');
+    await showWith(tester, FakeSource([h('a', 0)]),
+        everyone: ({pair, sent = const []}) async => Everyone.fromJson({'hosts': [{'device': 'a', 'name': 'Hosta'}], 'rows': []}));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('everyone-page')), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(const Key('everyone-input'))).controller!.text, '帮我看看');
+    expect(find.text('还没有接话的人。用 @ 点一位'), findsOneWidget);
+    expect(nav.everyoneDraft, isNull, reason: 'taken once');
+    await tester.tap(find.byKey(const Key('everyone-close')));
+    await tester.pumpAndSettle();
   });
 }

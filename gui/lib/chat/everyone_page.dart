@@ -121,7 +121,12 @@ class EveryonePage extends StatefulWidget {
     this.askCard,
     this.hold,
     this.refresh = chatRefresh,
+    this.draft,
+    this.draftWhy,
   });
+
+  /// Words that did not go elsewhere, put in the input, and why ([draftWhy], shown over it until the next line is said).
+  final String? draft, draftWhy;
 
   /// Asks for the group chat; null: there is nothing to ask (said so on the page).
   final EveryoneLoad? load;
@@ -168,9 +173,14 @@ class _EveryonePageState extends State<EveryonePage> {
   bool _answerNot = false;
   final Set<String> _open = {};
 
+  /// Why [EveryonePage.draft] is in the input.
+  String? _why;
+
   @override
   void initState() {
     super.initState();
+    if (widget.draft case final d? when d.trim().isNotEmpty) _input.text = d;
+    _why = widget.draftWhy;
     unawaited(_load());
     _timer = Timer.periodic(widget.refresh, (_) => _load());
   }
@@ -243,6 +253,7 @@ class _EveryonePageState extends State<EveryonePage> {
       _failed = null;
       _failedTo = null;
       _answerNot = false;
+      _why = null;
       if (!held) _input.clear();
     });
     if (route.answers != null) {
@@ -343,7 +354,7 @@ class _EveryonePageState extends State<EveryonePage> {
                   ? chatSendWord(w, f, device: _failedTo ?? '')
                   : _answerNot
                       ? w.chatAnswerNot
-                      : line;
+                      : _why ?? line;
               if (shown == null) return const SizedBox.shrink();
               return Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),

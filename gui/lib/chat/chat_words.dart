@@ -54,6 +54,21 @@ String? chatWhoWord(ChatL10n w, ChatWho who) => switch (who.kind) {
       ChatWhoKind.term => w.chatFrom([?who.device, who.label ?? '#${who.num ?? ''}'].join(' ')),
     };
 
+/// Whom the latest line of [h] came from, for its row (sketch 09: 「来自 小布 …」): another terminal sent it and nothing
+/// came after it (not the Host's answer, not the owner's line). Its Host's name by [nameOf], else what the line says the
+/// terminal is called. Null: the line is the owner's or the Host's own.
+String? chatListFrom(ChatHost h, {String? Function(String device)? nameOf}) {
+  final f = h.fromHost, last = h.last;
+  if (f == null || last == null || last.fromHost) return null;
+  final at = f['at'];
+  // Within a few seconds of the latest line: the two clocks need not agree.
+  if (at is! num || at.toInt() < last.at - 5) return null;
+  final dev = f['device'], label = f['label'], no = f['num'];
+  final name = (dev is String && dev.isNotEmpty ? nameOf?.call(dev) : null) ??
+      (label is String && label.isNotEmpty ? label : (no != null ? '#$no' : null));
+  return name;
+}
+
 /// A Host's roles, one word each: 「rapp 的项目经理」「畅想家」 (the top bar's small tags).
 List<String> chatRoleWords(ChatL10n w, List<ChatRole> roles) => [
       for (final r in roles)

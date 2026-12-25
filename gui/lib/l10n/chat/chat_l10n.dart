@@ -774,6 +774,12 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'OK'**
   String get chatAskYes;
+
+  /// 手机聊天列表一行的最近一句是别的 Host 送来的：句子前面标来源（草图 09）
+  ///
+  /// In en, this message translates to:
+  /// **'From {who}'**
+  String chatListFrom(String who);
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {
