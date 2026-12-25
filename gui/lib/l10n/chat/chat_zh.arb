@@ -108,5 +108,9 @@
   "everyonePair": "只看 {a} 和 {b} 之间说的",
   "chatBusyTitle": "Host 在干活时发的话",
   "chatBusyIs": "Host 在干活时发的话：{choice}",
-  "chatBusyNote": "长按「说」能换另一种。"
+  "chatBusyNote": "长按「说」能换另一种。",
+  "chatYou": "你",
+  "chatCloseToTable": "收起聊天记录，回到圆桌",
+  "chatAskNo": "不要",
+  "chatAskYes": "好"
 }

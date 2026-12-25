@@ -98,6 +98,22 @@ void main() {
   CardReply approve({String? quote, String? plain, ({String word, String why})? risk, int seq = 1}) => CardReply(ReplyKind.approve,
       target: _target, seq: seq, allow: const ['1'], deny: const ['Esc'], quote: quote ?? 'ls', plain: plain, risk: risk);
 
+  testWidgets('in a chat the plain pair says 不要 / 好, a tool\'s own words stay', (tester) async {
+    const words = (no: '不要', yes: '好');
+    await tester.pumpWidget(host(RappTheme.matrix, ReplyActions(item: item(), reply: approve(), replies: r, words: words)));
+    expect(find.widgetWithText(PhoneHoldButton, '不要'), findsOneWidget);
+    expect(find.widgetWithText(PhoneHoldButton, '好'), findsOneWidget);
+    expect(find.text('拒绝'), findsNothing);
+    await tester.tap(find.text('好'));
+    await tester.tap(find.text('不要'));
+    expect(r.calls.map((c) => '${c.keys.join()}/${c.word}').toList(), ['1/已允许', 'Esc/已拒绝']);
+    const c = CardReply(ReplyKind.approve,
+        target: _target, seq: 2, allow: ['Rapp-Allow-Once'], deny: ['Rapp-Deny'], quote: '你好', denySays: true, allowWord: '允许发送');
+    await tester.pumpWidget(host(RappTheme.matrix, ReplyActions(key: const Key('says'), item: item(seq: 2), reply: c, replies: r, words: words)));
+    expect(find.text('允许发送'), findsOneWidget, reason: 'the card\'s own word says more than 好');
+    expect(find.text('不要'), findsOneWidget);
+  });
+
   for (final th in RappTheme.values) {
     group(th.name, () {
       testWidgets('approve card has deny left allow right at 64', (tester) async {
