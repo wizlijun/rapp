@@ -132,7 +132,7 @@ def card(cfg, t, prev, now):
         at = since if floor < since <= now else now
     group = group_of(t["name"], re.compile(cfg["group"]["pattern"])) or cfg["group"]["none"]
     return {"v": 1, "id": rec_id(cid, sess), "at": at, "layer": "personal", "kind": KIND,
-            "title": f'{t["device"]}：{t["name"] or "没有名字的会话"}'[:80], "key": f"board:{cid}:{sess}", "state": state,
+            "title": f'{t["name"] or "没有名字的会话"} · {t["device"]}'[:80], "key": f"board:{cid}:{sess}", "state": state,
             "ref": {"session": sess}, "text": (t.get("msg") or "").strip()[:200] if state == "blocked" else "",
             "fields": {"group": group, "session": sess, "name": t["name"], "device": t["device"], "rank": RANK[state]}}
 
