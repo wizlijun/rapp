@@ -182,6 +182,14 @@ void main() {
       addTearDown(() => textEditor = saved);
     });
 
+    Future<String?> outside(String path, {String os = 'macos'}) => openOutside(path, os: os, openLocal: (p) async {
+          opened.add(p);
+          return app;
+        }, reveal: (p) async {
+          shown.add(p);
+          return true;
+        });
+
     Future<String?> open(String path, {String os = 'macos'}) =>
         openCopy(ViewFile(path: path, source: path, device: '1'), view: (_) async {}, os: os, openLocal: (p) async {
           opened.add(p);
@@ -193,25 +201,34 @@ void main() {
 
     const told = '这个格式打不开，已在文件夹里显示，可以另存到别处';
 
+    test('plain text, whatever its name, is read on the app\'s page (desk-reader)', () async {
+      app = true;
+      for (final p in [put('notes.xyz', chinese), put('NOTES', chinese), put('e.xyz', [])]) {
+        expect(await open(p), isNull, reason: p);
+      }
+      expect([opened, edited, shown], [isEmpty, isEmpty, isEmpty]);
+    });
+
     test('what the system has an app for is opened by it, as before', () async {
       app = true;
-      final p = put('notes.xyz', chinese);
+      final p = put('a.xyz', binary);
       expect(await open(p), isNull);
       expect([opened, edited, shown], [[p], isEmpty, isEmpty]);
     });
 
-    test('plain text with no app goes to the text editor', () async {
+    test('plain text with no app goes to the text editor from 「用外部程序打开」', () async {
       for (final p in [put('notes.xyz', chinese), put('NOTES', chinese), put('e.xyz', [])]) {
-        expect(await open(p), isNull, reason: p);
+        expect(await outside(p), isNull, reason: p);
       }
       expect(edited.length, 3);
       expect(shown, isEmpty);
     });
 
     test('anything else with no app is shown in its folder, to be saved', () async {
-      for (final p in [put('a.xyz', binary), put('g.xyz', gbk), put('s.mp3', binary), '$dir/gone.xyz']) {
+      for (final p in [put('a.xyz', binary), put('g.xyz', gbk), put('s.mp3', binary)]) {
         expect(await open(p), told, reason: p);
       }
+      expect(await outside('$dir/gone.xyz'), told);
       expect(edited, isEmpty);
       expect(shown.length, 4);
     });
@@ -229,7 +246,7 @@ void main() {
 
     test('Windows opens plain text with no app in Notepad', () async {
       final p = put('notes.xyz', chinese);
-      expect(await open(p, os: 'windows'), isNull);
+      expect(await outside(p, os: 'windows'), isNull);
       expect([edited, shown], [[p], isEmpty]);
       final started = <String>[];
       expect(
@@ -243,7 +260,7 @@ void main() {
 
     test('Linux has no text editor to name: the folder', () async {
       final p = put('notes.xyz', chinese);
-      expect(await open(p, os: 'linux'), told);
+      expect(await outside(p, os: 'linux'), told);
       expect([edited, shown], [isEmpty, [p]]);
     });
   });

@@ -675,6 +675,10 @@
   "@viewDocBrowser": {
     "description": "网页顶栏：用系统浏览器打开"
   },
+  "viewDocOutside": "Open with another app",
+  "@viewDocOutside": {
+    "description": "电脑上文档页顶栏：用电脑上能打开它的程序打开这个文件"
+  },
   "viewDocFit": "Fit to window",
   "@viewDocFit": {
     "description": "画布顶栏"

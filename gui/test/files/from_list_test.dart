@@ -22,8 +22,8 @@ import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/resources_tab.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/doc_actions.dart';
+import 'package:rapp/view/viewer_page.dart' show ViewerPage;
 import 'package:rapp/view/reader.dart' show readerHere, readerView;
-import 'package:rapp/view/show_copy.dart' show textEditor;
 
 import '../fakes.dart';
 
@@ -229,9 +229,10 @@ void main() {
     expect(find.byKey(Key('from-${a.path}')), findsOneWidget);
   });
 
-  testWidgets('a computer opens with the system, and only shows what could run', (tester) async {
-    final a = file('a.md'), run = file('x.command');
-    store.files = [a, run];
+  testWidgets('a computer shows a document on the app\'s page, the rest by the system, and only shows what could run',
+      (tester) async {
+    final a = file('a.md'), pdf = file('b.pdf'), run = file('x.command');
+    store.files = [a, pdf, run];
     await show(tester);
     // The bit of the file is looked up on the disk.
     Future<void> real(FromFile f, String what) async {
@@ -243,26 +244,16 @@ void main() {
     }
 
     await real(a, 'open');
-    expect([opened, shown, s.hint], [[a.path], isEmpty, '']);
+    expect(find.byType(ViewerPage), findsOneWidget);
+    expect([opened, shown, s.hint], [isEmpty, isEmpty, '']);
+    await tester.tap(find.byKey(DocAction.back.key));
+    await tester.pumpAndSettle();
+    await real(pdf, 'open');
+    expect([opened, shown, s.hint], [[pdf.path], isEmpty, '']);
     await real(run, 'open');
-    expect([opened, shown, s.hint], [[a.path], [run.path], '这个文件能运行，没有直接打开']);
+    expect([opened, shown, s.hint], [[pdf.path], [run.path], '这个文件能运行，没有直接打开']);
     await press(tester, a, 'reveal');
     expect(shown, [run.path, a.path]);
-    opens = false;
-    // No app has it: text goes to the text editor.
-    final edited = <String>[];
-    final saved = textEditor;
-    textEditor = (p) async {
-      edited.add(p);
-      return true;
-    };
-    addTearDown(() => textEditor = saved);
-    await real(a, 'open');
-    if (Platform.isMacOS || Platform.isWindows) {
-      expect(edited, [a.path]);
-    } else {
-      expect([edited, shown, s.hint], [isEmpty, [run.path, a.path, a.path], '这个格式打不开，已在文件夹里显示，可以另存到别处']);
-    }
   });
 
   testWidgets('a tablet or phone opens it in the app and says from when it is', (tester) async {

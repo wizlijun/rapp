@@ -11,6 +11,7 @@ import '../files/came.dart';
 import '../l10n/phone/phone_now.dart';
 import '../l10n/words.dart';
 import '../mobile_channel.dart';
+import '../platform_caps.dart';
 import '../phone/widgets.dart' show phoneTap;
 import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
@@ -22,7 +23,7 @@ import 'doc_companions.dart';
 import 'md_blocks.dart';
 import 'md_view.dart';
 import 'reader.dart' show openView;
-import 'share_link.dart' show shareMenu;
+import 'share_link.dart' show shareAsLink, shareMenu;
 import 'show_copy.dart';
 import 'video_page.dart';
 import 'web_page.dart' show openLink;
@@ -208,6 +209,12 @@ class _ViewerPageState extends State<ViewerPage> {
 
   Future<void> _share() => shareMenu(context, file: _shareFile, link: _file.link);
 
+  /// Has this computer's app for it open the file (desk-reader).
+  Future<void> _openOutside() async {
+    final told = await openOutside(_file.path, words: context.phoneWords);
+    if (told != null) _tell(told);
+  }
+
   Future<void> _shareFile() async {
     try {
       await mobileChannel.share(_file.path);
@@ -249,9 +256,10 @@ class _ViewerPageState extends State<ViewerPage> {
           deviceName: _file.deviceName,
           staleLine: stale,
           link: _file.link?.withPath(source));
-      await showCopy(next, view: (f) async {
+      final told = await openCopy(next, words: w, view: (f) async {
         if (mounted) await openView(context, f);
       });
+      if (told != null) _tell(told);
     } catch (_) {
       _tell(w.viewNotOpened);
     }
@@ -296,7 +304,13 @@ class _ViewerPageState extends State<ViewerPage> {
               if (card != null) DocBarItem(DocAction.card, () => _showCompanion(card)),
               if (c.canAsk) DocBarItem(DocAction.askCard, c.asking ? null : c.ask),
               if (preview != null) DocBarItem(DocAction.original, _waiting ? null : () => _getOriginal(preview)),
-              DocBarItem(DocAction.share, _share),
+              // A computer has no share sheet: 分享 is 分享外链's alone there.
+              if (caps.systemOpen)
+                DocBarItem(DocAction.share, _share)
+              else ...[
+                if (_file.link case final link?) DocBarItem(DocAction.share, () => shareAsLink(context, link)),
+                DocBarItem(DocAction.outside, _openOutside),
+              ],
             ], onDone: () => closeBrowser(context)),
             if (preview != null)
               Padding(
