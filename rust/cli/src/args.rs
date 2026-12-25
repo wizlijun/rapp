@@ -141,7 +141,8 @@ rapp chat log <设备> [--limit N] [--json]       一位 Host 的聊天记录，
 rapp chat log --all [--pair <设备> <设备>] [--limit N] [--json]   大群：所有在岗 Host 的话按时间合在一起，加建议；--pair 只看这两位之间说的
 rapp chat seen <设备>                          标成看过
 rapp chat seat [ls]|set <设备>…|rm <设备>|honor <设备>|lead <设备>|first <3-8>   看座位、由近到远摆座位、撤座位、定上位、定接话的人、第一圈坐几位（后面的按入职先后）
-rapp chat say [--on 设备] [--queue] [--json] [--] <一句话>   说一句；它在干活时这一步做完就读到，--queue 是这一轮做完再读（工具支持才行）；不写 --on 就给接话的人
+rapp chat say [--on 设备] [--queue] [--json] [--] <一句话>   说一句；它在干活时这一步做完就读到，--queue 是这一轮做完再读（工具没有这个键时 rApp 替它排着）；不写 --on 就给接话的人
+rapp chat unsay --on <设备> <号> [--json]        撤回排着、还没送进去的一句（号是 say --queue 给的）
 rapp chat stop --on <设备> [--json]             让它停下手上这一轮（只在它干活时）
 rapp chat note [--json] [--] <一句话>           往大群里放一条建议（只在 Host 终端里能用；不送进谁的终端）
 rapp who ls [--device 设备] [--json]          当前整张目录

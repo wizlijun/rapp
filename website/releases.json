@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.268",
+    "name": "rApp 0.15.268",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-25T11:08:40Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.268",
+    "body": "Polish mobile and iPad Chat pages, Chat list, and home hold-to-talk\n- Refined phone and iPad Chat pages with orange waiting-for-you prompts, per-message timestamps, stop and approve/decline actions, and top-right close button\n- Updated the mobile Chat list with avatar status indicators, metric bars, and \"From ...\" source labels\n- Changed home screen hold-to-talk to speak directly to the Host on duty in Everyone chat, and made the Assistant page read-only\n- Compatible with 0.15.35 and later\n\n优化手机与 iPad 聊天页、聊天列表及首页按住说话\n- 完善手机与 iPad 聊天页：新增橙框等待确认提示、每条消息时间、停止按钮、拒绝/同意操作与右上角关闭按钮\n- 优化手机聊天列表：补充头像状态圈与记号、指标条及「来自 …」来源标识\n- 首页「按住说话」改为直接对接话的 Host 发言，助理页调整为只读查看\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Polish mobile and iPad Chat pages, Chat list, and home hold-to-talk\n- Refined phone and iPad Chat pages with orange waiting-for-you prompts, per-message timestamps, stop and approve/decline actions, and top-right close button\n- Updated the mobile Chat list with avatar status indicators, metric bars, and \"From ...\" source labels\n- Changed home screen hold-to-talk to speak directly to the Host on duty in Everyone chat, and made the Assistant page read-only\n- Compatible with 0.15.35 and later",
+      "zh": "优化手机与 iPad 聊天页、聊天列表及首页按住说话\n- 完善手机与 iPad 聊天页：新增橙框等待确认提示、每条消息时间、停止按钮、拒绝/同意操作与右上角关闭按钮\n- 优化手机聊天列表：补充头像状态圈与记号、指标条及「来自 …」来源标识\n- 首页「按住说话」改为直接对接话的 Host 发言，助理页调整为只读查看\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1792,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.268/latest.json"
+      },
+      {
+        "name": "rapp-0.15.268-android-arm64.apk",
+        "size": 89643973,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.268/rapp-0.15.268-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.268-macos-arm64.pkg",
+        "size": 55654646,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.268/rapp-0.15.268-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.268-macos-arm64.zip",
+        "size": 55708163,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.268/rapp-0.15.268-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.268-macos-x86_64.pkg",
+        "size": 51407843,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.268/rapp-0.15.268-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.268-macos-x86_64.zip",
+        "size": 51461433,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.268/rapp-0.15.268-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.267",
     "name": "rApp 0.15.267",
     "draft": false,

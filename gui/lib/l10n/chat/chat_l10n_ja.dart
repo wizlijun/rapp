@@ -392,16 +392,6 @@ class ChatL10nJa extends ChatL10n {
   String get chatBusyNote => '「送る」を長押しすると、もう一方を選べます。';
 
   @override
-  String rtHere(int n) {
-    return '$n 人在席';
-  }
-
-  @override
-  String rtAway(int n) {
-    return '$n 人オフライン';
-  }
-
-  @override
   String get chatYou => 'あなた';
 
   @override
@@ -416,6 +406,37 @@ class ChatL10nJa extends ChatL10n {
   @override
   String chatListFrom(String who) {
     return '$who から';
+  }
+
+  @override
+  String get chatHeld => '順番待ち · このターンが終わったら送ります';
+
+  @override
+  String get chatUnsay => '取り消す';
+
+  @override
+  String get chatHeldRestarted => '送っていません · デバイスが再起動したので、順番待ちの一言は取り消されました';
+
+  @override
+  String get chatHeldMoved => '送っていません · Host が別のターミナルに移ったので、順番待ちの一言は取り消されました';
+
+  @override
+  String get chatHeldExpired => '送っていません · 4 時間待ってもこのターンが終わりませんでした';
+
+  @override
+  String get chatHeldCancelled => '取り消しました · 送っていません';
+
+  @override
+  String get chatUnsayFailed => '取り消せませんでした · もう送られたかもしれません';
+
+  @override
+  String rtHere(int n) {
+    return '$n 人在席';
+  }
+
+  @override
+  String rtAway(int n) {
+    return '$n 人オフライン';
   }
 
   @override

@@ -402,11 +402,17 @@ fn queue_lines(r: &Value, now: chrono::DateTime<chrono::Local>) -> Vec<String> {
     if queue.is_empty() {
         out.push(format!("给{device} Host 排着的话：没有"));
     } else {
-        out.push(format!("给{device} Host 排着 {} 句（有人在它的终端里打字，空下来按顺序送）：", queue.len()));
+        let why = match queue.iter().any(|q| q["held"] == true) {
+            // `rapp chat say --queue` for a program with no way for it: rApp keeps it for the end of the turn.
+            true => "有人打字的空下来送，排到后面的这一轮做完再送",
+            false => "有人在它的终端里打字，空下来按顺序送",
+        };
+        out.push(format!("给{device} Host 排着 {} 句（{why}）：", queue.len()));
         for q in queue {
             let mins = q["left_secs"].as_u64().unwrap_or(0).div_ceil(60);
             let text = crate::say::plain(q["text"].as_str().unwrap_or_default());
-            out.push(format!("  第 {} 个 · {} 排上 · 再过 {mins} 分钟没送就丢掉 · {text}", q["pos"], clock(&q["at"])));
+            let held = if q["held"] == true { format!(" · 这一轮做完再送 · 号 {}（rapp chat unsay 可撤）", q["id"]) } else { String::new() };
+            out.push(format!("  第 {} 个 · {} 排上{held} · 再过 {mins} 分钟没送就丢掉 · {text}", q["pos"], clock(&q["at"])));
         }
     }
     if !done.is_empty() {
@@ -414,7 +420,11 @@ fn queue_lines(r: &Value, now: chrono::DateTime<chrono::Local>) -> Vec<String> {
         for d in done {
             let how = match d["result"].as_str() {
                 Some("sent") => "送到了",
+                Some("expired") if d["held"] == true => "排了 4 小时还没轮到，没送，丢掉了",
                 Some("expired") => "排满 30 分钟没送，丢掉了",
+                Some("restarted") => "设备重启了，排着的没送，作废了",
+                Some("host changed") => "Host 换了终端，排着的没送，作废了",
+                Some("cancelled") => "撤回了，没送",
                 _ => "可能送到了，没有再送",
             };
             let text = crate::say::plain(d["text"].as_str().unwrap_or_default());
@@ -1082,6 +1092,32 @@ mod tests {
             ]
         );
         assert_eq!(queue_lines(&json!({"ok": true, "queue": [], "done": []}), now), ["给 Host 排着的话：没有"]);
+    }
+
+    /// Lines held for the end of the turn (`rapp chat say --queue` for Claude Code) say so, with their number; those
+    /// given up say why.
+    #[test]
+    fn held_lines_are_listed() {
+        let now = chrono::Local::now();
+        let ms = now.timestamp_millis();
+        let r = json!({"ok": true, "queue": [{"id": 5, "pos": 1, "text": "看日志", "at": ms, "left_secs": 14400, "held": true}],
+            "done": [{"id": 4, "text": "a", "at": ms, "ended": ms, "result": "restarted", "held": true},
+                {"id": 3, "text": "b", "at": ms, "ended": ms, "result": "host changed", "held": true},
+                {"id": 2, "text": "c", "at": ms, "ended": ms, "result": "cancelled", "held": true},
+                {"id": 1, "text": "d", "at": ms, "ended": ms, "result": "expired", "held": true}]});
+        let at = now.format("%H:%M");
+        assert_eq!(
+            queue_lines(&r, now),
+            [
+                "给 Host 排着 1 句（有人打字的空下来送，排到后面的这一轮做完再送）：".to_string(),
+                format!("  第 1 个 · {at} 排上 · 这一轮做完再送 · 号 5（rapp chat unsay 可撤） · 再过 240 分钟没送就丢掉 · 看日志"),
+                "最近离开队列的：".into(),
+                format!("  {at} 设备重启了，排着的没送，作废了 · a"),
+                format!("  {at} Host 换了终端，排着的没送，作废了 · b"),
+                format!("  {at} 撤回了，没送 · c"),
+                format!("  {at} 排了 4 小时还没轮到，没送，丢掉了 · d"),
+            ]
+        );
     }
 
     /// The service may take 97 s for another device after it looked up the terminal it was run in (`far.rs`'s

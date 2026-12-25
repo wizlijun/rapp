@@ -17,12 +17,15 @@ class FakeSource implements ChatSource {
   final queued = <bool>[];
   Map<String, Object?> Function(String text) answer = (_) => {'ok': true, 'result': 'sent', 'when': 'now', 'sent_at': 100};
   int stops = 0, seens = 0;
+  List<Map<String, Object?>> held = [];
+  final unsays = <int>[];
+  bool unsayFails = false;
 
   @override
   Future<ChatBoard> ls() async => ChatBoard.fromJson({'hosts': [host]});
   @override
   Future<ChatLog> log(String device, {int limit = 20, List<ChatSend> sent = const []}) async =>
-      ChatLog.fromJson(device, {'device': device, 'name': host['name'], 'rows': rows, 'stale_at': staleAt});
+      ChatLog.fromJson(device, {'device': device, 'name': host['name'], 'rows': rows, 'stale_at': staleAt, 'held': held});
   @override
   Future<void> seen(String device) async => seens++;
   @override
@@ -34,6 +37,12 @@ class FakeSource implements ChatSource {
 
   @override
   Future<void> stop(String device) async => stops++;
+  @override
+  Future<void> unsay(String device, int heldId) async {
+    if (unsayFails) throw ChatException('not queued');
+    unsays.add(heldId);
+    held = [for (final h in held) h['id'] == heldId ? {...h, 'state': 'void', 'why': 'cancelled', 'ended': 200} : h];
+  }
   @override
   Future<void> seat(List<String> order) async {}
   @override
@@ -119,6 +128,56 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(tester.widget<TextField>(find.byKey(const Key('chat-input'))).controller!.text, '');
+    await close(tester);
+  });
+
+  testWidgets('a line held for the end of the turn says so and can be taken back', (tester) async {
+    // Claude Code at work: 排到后面 is kept by its device until the turn is done (spec §9).
+    final s = FakeSource(host: host('working'), rows: [turn(10, '先跑门禁', '在跑')]);
+    s.answer = (_) => {'ok': true, 'result': 'held', 'when': 'held', 'held_id': 3, 'sent_at': 100};
+    await open(tester, s);
+    await tester.enterText(find.byKey(const Key('chat-input')), '跑完看一下日志');
+    await tester.pump();
+    s.held = [{'id': 3, 'text': '跑完看一下日志', 'at': 100, 'state': 'waiting'}];
+    await tester.tap(find.byKey(const Key('chat-say')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('跑完看一下日志'), findsOneWidget, reason: 'once, not as a send and a held line both');
+    expect(find.text('排着，这一轮完了送'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('chat-unsay')));
+    await tester.pump();
+    await tester.pump();
+    expect(s.unsays, [3]);
+    expect(tester.widget<TextField>(find.byKey(const Key('chat-input'))).controller!.text, '跑完看一下日志', reason: 'its words back in the box');
+    expect(find.text('撤回了，没送'), findsOneWidget);
+    expect(find.byKey(const Key('chat-unsay')), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('a held line that went nowhere says why, and one that went in is the turn', (tester) async {
+    final s = FakeSource(host: host('idle'), rows: [turn(10, '先跑门禁', '好了')]);
+    s.held = [
+      {'id': 2, 'text': '重启前排的', 'at': 50, 'ended': 60, 'state': 'void', 'why': 'restarted'},
+      {'id': 1, 'text': '先跑门禁', 'at': 5, 'ended': 9, 'state': 'sent', 'why': 'sent'},
+      {'id': 0, 'text': '更早的', 'at': 1, 'ended': 2, 'state': 'void', 'why': 'host changed'},
+    ];
+    await open(tester, s);
+    expect(find.text('没送 · 设备重启了，排着的这句作废了'), findsOneWidget);
+    expect(find.text('先跑门禁'), findsOneWidget, reason: 'the turn only');
+    expect(find.text('更早的'), findsNothing, reason: 'turns came after it');
+    expect(find.byKey(const Key('chat-unsay')), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('taking back a line that went in meanwhile says so', (tester) async {
+    final s = FakeSource(host: host('working'))..unsayFails = true;
+    s.held = [{'id': 4, 'text': '一会儿看', 'at': 100, 'state': 'waiting'}];
+    await open(tester, s);
+    await tester.tap(find.byKey(const Key('chat-unsay')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('chat-unsay-not')), findsOneWidget);
+    expect(find.text('没撤成 · 它可能已经送进去了'), findsOneWidget);
     await close(tester);
   });
 

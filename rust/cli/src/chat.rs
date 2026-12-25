@@ -33,6 +33,8 @@ pub enum What {
     /// `on`: none is whoever takes up what is said to everyone.
     Say { on: Option<String>, queue: bool, text: String },
     Stop { on: String },
+    /// A line held for the end of the turn (`say --queue` for Claude Code), taken back unsent: its number.
+    Unsay { on: String, id: u64 },
     /// A suggestion in the group chat (a Host only).
     Note { text: String },
 }
@@ -102,7 +104,7 @@ pub fn parse(rest: &[String]) -> Result<(What, bool), String> {
     }
     let json = rest.iter().any(|a| a == "--json");
     let rest: Vec<String> = rest.iter().filter(|a| *a != "--json").cloned().collect();
-    let Some((verb, rest)) = rest.split_first() else { return Err("要写 ls、log、seen、seat、say、stop 或 note".into()) };
+    let Some((verb, rest)) = rest.split_first() else { return Err("要写 ls、log、seen、seat、say、stop、unsay 或 note".into()) };
     let what = match verb.as_str() {
         "ls" => match rest {
             [] => What::Ls,
@@ -148,6 +150,16 @@ pub fn parse(rest: &[String]) -> Result<(What, bool), String> {
             [o] if o == "--on" => return Err("--on 后面要写设备".into()),
             [] => return Err("要写 --on 设备".into()),
             [x, ..] => return Err(format!("不认识的写法：{x}；要写 --on 设备")),
+        },
+        "unsay" => match rest {
+            [o, d, n] if o == "--on" && !d.starts_with("--") => match n.parse::<u64>() {
+                Ok(id) => What::Unsay { on: d.clone(), id },
+                Err(_) => return Err(format!("排着的号要写数字：{n}")),
+            },
+            [o, d] if o == "--on" && !d.starts_with("--") => return Err("要写排着的那句的号（rapp chat say --queue 给的）".into()),
+            [o] if o == "--on" => return Err("--on 后面要写设备".into()),
+            [] => return Err("要写 --on 设备 和排着的号".into()),
+            [x, ..] => return Err(format!("不认识的写法：{x}；要写 --on 设备 号")),
         },
         "seat" => What::Seat(match rest.split_first() {
             None => Seat::Ls,
@@ -374,14 +386,20 @@ pub fn failure(code: &str) -> (&'static str, String) {
         "unknown seat" => ("usage", "这台设备没有座位".into()),
         "bad first" => ("usage", FIRST_USAGE.into()),
         "usage" => ("usage", "写法不对".into()),
+        "not queued" => ("usage", "没有排着的这一句：它已经送进去了，或者已经作废".into()),
+        "old version" => ("unsupported", "那台设备的 rApp 太旧，不能撤；先升级它".into()),
         e if e.contains("unknown cmd") => ("unsupported", "本机的 rApp 服务太旧，不认 rapp chat；先升级".into()),
         e => ("failed", format!("没有成功：{}", plain(e))),
     }
 }
 
-/// What a person reads when a line went in (sketch `08-detail-reply-bar`).
+/// What a person reads when a line went in (sketch `08-detail-reply-bar`), or is held for the end of the turn.
 pub fn sent_line(r: &Value) -> String {
     let who = text(&r["name"]);
+    if r["result"] == "held" {
+        let device = r["device"].as_str().map(plain).unwrap_or_default();
+        return format!("排着，这一轮完了送（{who}）。要撤：rapp chat unsay --on {device} {}", r["held_id"]);
+    }
     let when = match r["when"].as_str() {
         Some("step") => " · 它这一步做完就读到",
         Some("turn") => " · 它这一轮做完才读到",
@@ -455,6 +473,19 @@ async fn note(text_: String, json_out: bool) -> ! {
     out.fail(code, &line, None)
 }
 
+async fn unsay(on: String, id: u64, json_out: bool) -> ! {
+    let out = Out { json: json_out };
+    let r = match ipc::call(json!({"cmd": "chat_unsay", "device": on, "held_id": id}), CALL).await {
+        Ok(r) => r,
+        Err(Gone) => out.fail("not_running", NOT_RUNNING, None),
+    };
+    if r["ok"] == true {
+        out.ok(r.clone(), "撤回了，这句不会送进去");
+    }
+    let (code, line) = failure(r["error"].as_str().unwrap_or_default());
+    out.fail(code, &line, None)
+}
+
 async fn stop(on: String, json_out: bool) -> ! {
     let out = Out { json: json_out };
     let caller = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty());
@@ -481,6 +512,7 @@ pub async fn run(what: What, json_out: bool) -> ! {
         What::Say { on, queue, text } => say(on, queue, text, json_out).await,
         What::Stop { on } => stop(on, json_out).await,
         What::Note { text } => note(text, json_out).await,
+        What::Unsay { on, id } => unsay(on, id, json_out).await,
         _ => {}
     }
     let cmd = match &what {
@@ -496,7 +528,7 @@ pub async fn run(what: What, json_out: bool) -> ! {
             Seat::Lead(d) => json!({"cmd": "chat_seat", "op": "lead", "device": d}),
             Seat::First(n) => json!({"cmd": "chat_seat", "op": "first", "first": n}),
         },
-        What::Say { .. } | What::Stop { .. } | What::Note { .. } => unreachable!(),
+        What::Say { .. } | What::Stop { .. } | What::Note { .. } | What::Unsay { .. } => unreachable!(),
     };
     let r = match ipc::call(cmd, CALL).await {
         Ok(r) => r,
@@ -523,7 +555,7 @@ pub async fn run(what: What, json_out: bool) -> ! {
         What::Log { .. } => log_lines(&r).join("\n"),
         What::Seen { .. } => "标成看过了".to_string(),
         What::Seat(_) => seat_line(&r),
-        What::Say { .. } | What::Stop { .. } | What::Note { .. } => unreachable!(),
+        What::Say { .. } | What::Stop { .. } | What::Note { .. } | What::Unsay { .. } => unreachable!(),
     };
     out.ok(v, &line)
 }
@@ -564,7 +596,7 @@ mod tests {
             ("seat x", "不认识的命令：chat seat x"),
             ("x", "不认识的命令：chat x"),
             ("ls a", "多写了：a"),
-            ("", "要写 ls、log、seen、seat、say、stop 或 note"),
+            ("", "要写 ls、log、seen、seat、say、stop、unsay 或 note"),
             ("log --pair a b", "--pair 要和 --all 一起写"),
             ("log mini --pair a b", "--pair 要和 --all 一起写"),
             ("log --all --pair a", "--pair 后面要写两台设备"),
@@ -593,6 +625,9 @@ mod tests {
     #[test]
     fn chat_stop_needs_on() {
         assert_eq!(p("stop --on mini").unwrap().0, What::Stop { on: "mini".into() });
+        assert_eq!(p("unsay --on mini 3").unwrap(), (What::Unsay { on: "mini".into(), id: 3 }, false));
+        assert!(p("unsay --on mini 3 --json").unwrap().1);
+        assert!(p("unsay --on mini").is_err() && p("unsay --on mini x").is_err() && p("unsay 3").is_err());
         assert_eq!(p("stop mini").unwrap_err(), "不认识的写法：mini；要写 --on 设备");
     }
 
@@ -619,6 +654,13 @@ mod tests {
         assert_eq!(status_word("working"), "在干活");
         assert_eq!(status_word("idle"), "空着");
         assert_eq!(status_word("offline"), "离线");
+    }
+
+    #[test]
+    fn a_held_line_says_how_to_take_it_back() {
+        let r = json!({"ok": true, "result": "held", "held_id": 4, "name": "森·太一", "device": "mac2"});
+        assert_eq!(sent_line(&r), "排着，这一轮完了送（森·太一）。要撤：rapp chat unsay --on mac2 4");
+        assert_eq!(failure("not queued").0, "usage");
     }
 
     #[test]

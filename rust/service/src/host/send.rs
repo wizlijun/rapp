@@ -41,6 +41,18 @@ pub(crate) const SENT: &str = "sent";
 pub const QUEUED: &str = "queued";
 pub const EXPIRED: &str = "expired";
 pub const FULL: &str = "queue full";
+/// A line rApp keeps for the end of the Host's turn itself, its program having no key for that (`rapp chat say --queue`
+/// for Claude Code, round-table spec §9 rule 1), is given up when the Host's terminal is another one by then (`MOVED`),
+/// or this service started again with it still there (`RESTARTED`): it never goes unasked. `CANCELLED`: taken back.
+pub const MOVED: &str = "host changed";
+pub const RESTARTED: &str = "restarted";
+pub const CANCELLED: &str = "cancelled";
+/// No line of that number waits (`unqueue`): it went, or was given up.
+pub const NOT_QUEUED: &str = "not queued";
+/// How long a held line waits for the turn to end before it is given up (`EXPIRED`).
+pub const HOLD_TTL: Duration = Duration::from_secs(4 * 60 * 60);
+/// The held lines, in the service's home, for a restart to find and tell of them.
+const HELD_FILE: &str = "host-held.json";
 /// The component's answer to a line asked for `behind` the queue: it would have gone, so it goes behind those.
 pub(crate) const BEHIND: &str = "behind";
 /// The most lines in the queue, and how long one waits there before it is given up.
@@ -72,6 +84,34 @@ pub enum From {
     /// The owner, from a paired phone or tablet (`rapp chat` there, round-table spec §7): no source, as what the owner types
     /// in the terminal has none.
     Owner,
+}
+
+impl From {
+    /// As [`save_held`] writes it.
+    fn to_json(&self) -> Value {
+        match self {
+            From::Term { device, name, num } => json!({"term": {"device": device.as_ref().map(|(d, id)| [d, id]), "name": name, "num": num}}),
+            From::Cli { device } => json!({"cli": {"device": device}}),
+            From::Owner => json!("owner"),
+        }
+    }
+
+    /// What [`From::to_json`] wrote; anything else: this device's command line.
+    fn of_json(v: &Value) -> From {
+        let s = |v: &Value| v.as_str().map(String::from);
+        if v == "owner" {
+            return From::Owner;
+        }
+        let t = &v["term"];
+        if let (Some(name), Some(num)) = (s(&t["name"]), s(&t["num"])) {
+            let device = match (s(&t["device"][0]), s(&t["device"][1])) {
+                (Some(d), Some(id)) => Some((d, id)),
+                _ => None,
+            };
+            return From::Term { device, name, num };
+        }
+        From::Cli { device: s(&v["cli"]["device"]) }
+    }
 }
 
 /// The mark at the end of words from the card marked 外部风险 called `card` (external-risk card spec §5).
@@ -139,6 +179,21 @@ pub async fn ipc_from(
             }
             Some((id, name)) => {
                 let mut v = crate::term_cmd::far::host_look(state, &id).await;
+                (v["device"], v["device_name"]) = (json!(id), json!(name));
+                v
+            }
+        };
+    }
+    // `rapp chat unsay`: a line that waits in the queue, taken back.
+    if let Some(n) = cmd["unqueue"].as_u64() {
+        return match to {
+            None => {
+                let mut v = cancel(state, n);
+                v["device"] = json!(state.cfg.lock().unwrap().id.clone());
+                v
+            }
+            Some((id, name)) => {
+                let mut v = crate::term_cmd::far::host_unqueue(state, &id, n).await;
                 (v["device"], v["device_name"]) = (json!(id), json!(name));
                 v
             }
@@ -254,16 +309,23 @@ pub async fn here_unless(
 
 /// `line` from `sender` to the Host's terminal `target`, by the component: sent, queued while somebody types (behind the
 /// lines that wait already), or refused; audited. As [`here_unless`] gives it. `external`: it begins an external round.
-/// `turn`: it waits for the turn the Host is at; so it does in the queue too. Sent: how (`plan::SendHow::word`).
+/// `turn`: it waits for the turn the Host is at; so it does in the queue too. Sent: how (`plan::SendHow::word`). At work
+/// with a program that has no way for that (Claude Code): held in the queue for the end of the turn (`held`).
 async fn to_host(state: &Arc<State>, sender: &Sender<'_>, target: audit::Term, line: String, external: bool, turn: bool, left: impl Future<Output = ()>) -> (Value, bool) {
     expire(state, Instant::now());
     // Lines wait already: this one goes behind them, if it would go at all.
-    let behind = state.host_queue.len() > 0;
+    // Held lines wait for the turn only; one to be said now goes past them.
+    let behind = state.host_queue.typing() > 0;
     let out = ask(state, line.clone(), left, behind, external, turn).await;
     let code = out["error"].as_str();
     // Somebody is typing: it waits until they are done.
     if matches!(code, Some(super::plan::TYPED | BEHIND)) {
-        return queue(state, sender, target, &line, external, turn);
+        return queue(state, sender, target, &line, external, turn, None);
+    }
+    // At work, and its program puts no line behind the turn: rApp keeps it for the end of the turn in this terminal.
+    if turn && code == Some(super::plan::WORKING) {
+        let term = target.id.clone();
+        return queue(state, sender, target, &line, external, true, Some(term));
     }
     // The terminal it went to, as the component saw it then.
     let target = audit::Term { id: out["term"].as_str().unwrap_or(&target.id).to_string(), ..target };
@@ -342,16 +404,22 @@ pub(crate) async fn ask(state: &Arc<State>, line: String, left: impl Future<Outp
 }
 
 /// `line` from `sender` into the queue, for the Host's terminal `target`: `{"ok", "queued", "id", "pos", "already",
-/// "term", "name"}` (`pos`: 1 is the next to go; `already`: the same line of the same sender waits already, and is not
-/// put in twice), or `FULL`. Audited when it was put in.
-fn queue(state: &State, sender: &Sender, target: audit::Term, line: &str, external: bool, turn: bool) -> (Value, bool) {
-    match state.host_queue.add(sender.key(), line, sender.from, sender.device, (external, turn), Instant::now()) {
+/// "term", "name", "held"}` (`pos`: 1 is the next to go; `already`: the same line of the same sender waits already, and is not
+/// put in twice), or `FULL`. Audited when it was put in. `hold`: it waits for the end of the turn in that terminal.
+#[allow(clippy::too_many_arguments)]
+fn queue(state: &State, sender: &Sender, target: audit::Term, line: &str, external: bool, turn: bool, hold: Option<String>) -> (Value, bool) {
+    let held = hold.is_some();
+    match state.host_queue.add(sender.key(), line, sender.from, sender.device, (external, turn), hold, Instant::now()) {
         Ok(p) => {
             let noted = !p.already && record(state, sender, Some(target.clone()), line, QUEUED);
             if !p.already {
-                state.log.event(Lvl::Info, "host_send_queued", json!({"id": p.id, "pos": p.pos}));
+                state.log.event(Lvl::Info, "host_send_queued", json!({"id": p.id, "pos": p.pos, "held": held}));
             }
-            let v = json!({"ok": true, "queued": true, "id": p.id, "pos": p.pos, "already": p.already, "term": target.id, "name": target.name});
+            if held {
+                save_held(state);
+            }
+            let v = json!({"ok": true, "queued": true, "id": p.id, "pos": p.pos, "already": p.already, "term": target.id, "name": target.name,
+                "held": held});
             (v, noted)
         }
         Err(e) => refused(state, sender, Some(target), line, e),
@@ -360,24 +428,104 @@ fn queue(state: &State, sender: &Sender, target: audit::Term, line: &str, extern
 
 /// The lines of the queue whose time is over at `now`, given up: audited and logged.
 pub(crate) fn expire(state: &State, now: Instant) {
-    for q in state.host_queue.take_expired(now) {
+    let gone = state.host_queue.take_expired(now);
+    for q in &gone {
         state.log.event(Lvl::Info, "host_send_expired", json!({"id": q.id}));
         let sender = Sender { from: &q.from, device: q.device.as_deref(), to: None, again: false };
         record(state, &sender, host_term(state), &q.line, EXPIRED);
     }
+    if gone.iter().any(|q| q.hold.is_some()) {
+        save_held(state);
+    }
+}
+
+/// Gives up the held lines of a terminal the Host is not in any more (its terminal, as the component saw it last, is
+/// another one): they never go to the new one unasked. None is given up while the Host has no terminal.
+pub(crate) fn void_moved(state: &State) {
+    let Some(now) = host_term(state) else { return };
+    let gone = state.host_queue.take_moved(&now.id);
+    for q in &gone {
+        state.log.event(Lvl::Info, "host_send_moved", json!({"id": q.id}));
+        let sender = Sender { from: &q.from, device: q.device.as_deref(), to: None, again: false };
+        record(state, &sender, Some(now.clone()), &q.line, MOVED);
+    }
+    if !gone.is_empty() {
+        save_held(state);
+    }
+}
+
+/// The line `id`, which waits in the queue for the turn its program could not put it behind (it came `TYPED` and the
+/// Host is at work now): held for the end of the turn from now on, in the Host's terminal now.
+pub(crate) fn hold_for_turn(state: &State, id: u64) {
+    let Some(term) = host_term(state) else { return };
+    if state.host_queue.hold(id, &term.id, Instant::now()) {
+        save_held(state);
+    }
+}
+
+/// `rapp chat unsay` here: the line `id` taken out of the queue unsent (`CANCELLED`), audited; `NOT_QUEUED` when
+/// it is not there any more.
+pub fn cancel(state: &State, id: u64) -> Value {
+    let Some(q) = state.host_queue.ended(id, CANCELLED) else { return err(NOT_QUEUED) };
+    state.log.event(Lvl::Info, "host_send_cancelled", json!({"id": id}));
+    let sender = Sender { from: &q.from, device: q.device.as_deref(), to: None, again: false };
+    record(state, &sender, host_term(state), &q.line, CANCELLED);
+    if q.hold.is_some() {
+        save_held(state);
+    }
+    json!({"ok": true, "id": id, "held": q.hold.is_some()})
+}
+
+fn held_path(state: &State) -> std::path::PathBuf {
+    state.home.join(HELD_FILE)
+}
+
+/// Writes the held lines that wait, for a restart to tell of them; none: no file.
+fn save_held(state: &State) {
+    let list = state.host_queue.held_json();
+    let path = held_path(state);
+    if list.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    let tmp = path.with_extension("tmp");
+    let written = crate::chat::fetch::write_private(&tmp, Value::Array(list).to_string().as_bytes()).and_then(|()| std::fs::rename(&tmp, &path));
+    if written.is_err() {
+        state.log.event(Lvl::Warn, "host_held_unsaved", json!({}));
+    }
+}
+
+/// At the start of the service: the held lines the run before left are given up (`RESTARTED`), never sent unasked; they
+/// are in `rapp host queue`'s `done` (and so in the chat) and audited.
+pub fn void_after_restart(state: &State) {
+    let path = held_path(state);
+    let Ok(bytes) = std::fs::read(&path) else { return };
+    let list: Vec<Value> = serde_json::from_slice(&bytes).unwrap_or_default();
+    for v in &list {
+        let (Some(id), Some(line), Some(key)) = (v["id"].as_u64(), v["line"].as_str(), v["key"].as_str()) else { continue };
+        let from = From::of_json(&v["from"]);
+        state.host_queue.gone_before(id, key, line, v["at"].as_u64().unwrap_or_default(), RESTARTED);
+        state.log.event(Lvl::Info, "host_send_restarted", json!({"id": id}));
+        let sender = Sender { from: &from, device: v["device"].as_str(), to: None, again: false };
+        record(state, &sender, None, line, RESTARTED);
+    }
+    let _ = std::fs::remove_file(&path);
 }
 
 /// The line `id` left the queue for the terminal `term`: `SENT`, or what may have sent it (it is never sent twice).
 pub(crate) fn delivered(state: &State, id: u64, term: &str, result: &str) {
     let Some(q) = state.host_queue.ended(id, result) else { return };
+    if q.hold.is_some() {
+        save_held(state);
+    }
     state.log.event(Lvl::Info, "host_send_dequeued", json!({"id": id, "result": result}));
     let target = host_term(state).map(|t| if term.is_empty() { t } else { audit::Term { id: term.to_string(), ..t } });
     let sender = Sender { from: &q.from, device: q.device.as_deref(), to: None, again: false };
     record(state, &sender, target, &q.line, result);
 }
 
-/// `rapp host queue` of this device: `{"ok", "queue": [{"id", "pos", "text", "at", "left_secs"}], "done": [{"id",
-/// "text", "at", "ended", "result"}]}` (times in ms; `done` the newest first).
+/// `rapp host queue` of this device: `{"ok", "queue": [{"id", "pos", "text", "at", "left_secs", "held"}], "done": [{"id",
+/// "text", "at", "ended", "result", "held"}]}` (times in ms; `done` the newest first; `held`: kept for the end of a turn).
 pub fn look(state: &State) -> Value {
     let now = Instant::now();
     expire(state, now);
@@ -405,6 +553,8 @@ struct Queued {
     external: bool,
     /// It waits for the turn the Host is at, once it goes (`rapp chat say --queue`).
     turn: bool,
+    /// Held for the end of the turn of the Host in this terminal: its program has no way to put a line behind it.
+    hold: Option<String>,
     /// When it was put in (ms), and until when it waits.
     at: u64,
     until: Instant,
@@ -419,6 +569,7 @@ struct Done {
     at: u64,
     ended: u64,
     result: String,
+    held: bool,
 }
 
 /// Where a line is in the queue.
@@ -445,7 +596,8 @@ impl Lines {
         if self.done.len() >= DONE_MAX {
             self.done.pop_front();
         }
-        self.done.push_back(Done { id: q.id, key: q.key.clone(), line: q.line.clone(), at: q.at, ended: audit::now_ms(), result: result.into() });
+        let held = q.hold.is_some();
+        self.done.push_back(Done { id: q.id, key: q.key.clone(), line: q.line.clone(), at: q.at, ended: audit::now_ms(), result: result.into(), held });
     }
 }
 
@@ -455,8 +607,10 @@ impl Queue {
     }
 
     /// Puts `line` of the sender `key` at the end, at `now`; where it is. The same line of the same sender is not put
-    /// in twice: where that one is. `FULL` with `QUEUE_MAX` lines in. `(external, turn)` as [`Queued`] has them.
-    fn add(&self, key: String, line: &str, from: &From, device: Option<&str>, (external, turn): (bool, bool), now: Instant) -> Result<Place, &'static str> {
+    /// in twice: where that one is. `FULL` with `QUEUE_MAX` lines in. `(external, turn)` and `hold` as [`Queued`] has them;
+    /// a held line waits up to `HOLD_TTL`.
+    #[allow(clippy::too_many_arguments)]
+    fn add(&self, key: String, line: &str, from: &From, device: Option<&str>, (external, turn): (bool, bool), hold: Option<String>, now: Instant) -> Result<Place, &'static str> {
         let mut l = self.lines();
         if let Some(i) = l.waiting.iter().position(|q| q.key == key && q.line == line) {
             return Ok(Place { id: l.waiting[i].id, pos: i + 1, already: true });
@@ -466,7 +620,8 @@ impl Queue {
         }
         l.last += 1;
         let id = l.last;
-        let q = Queued { id, key, line: line.into(), from: from.clone(), device: device.map(String::from), external, turn, at: audit::now_ms(), until: now + QUEUE_TTL };
+        let until = now + if hold.is_some() { HOLD_TTL } else { QUEUE_TTL };
+        let q = Queued { id, key, line: line.into(), from: from.clone(), device: device.map(String::from), external, turn, hold, at: audit::now_ms(), until };
         l.waiting.push_back(q);
         Ok(Place { id, pos: l.waiting.len(), already: false })
     }
@@ -476,9 +631,56 @@ impl Queue {
         self.lines().waiting.len()
     }
 
+    /// How many lines wait for somebody to stop typing: all but the held ones.
+    pub fn typing(&self) -> usize {
+        self.lines().waiting.iter().filter(|q| q.hold.is_none()).count()
+    }
+
     /// The next line to go: its id, its words, whether it comes from a card marked 外部风险, and whether it waits for the turn.
+    /// Those that wait for nobody typing first; then the held ones, oldest first.
     pub(crate) fn head(&self) -> Option<(u64, String, bool, bool)> {
-        self.lines().waiting.front().map(|q| (q.id, q.line.clone(), q.external, q.turn))
+        let l = self.lines();
+        let q = l.waiting.iter().find(|q| q.hold.is_none()).or_else(|| l.waiting.front())?;
+        Some((q.id, q.line.clone(), q.external, q.turn))
+    }
+
+    /// Holds the line `id` for the end of the turn in the terminal `term`, from `now`; whether it was not held before.
+    fn hold(&self, id: u64, term: &str, now: Instant) -> bool {
+        let mut l = self.lines();
+        let Some(q) = l.waiting.iter_mut().find(|q| q.id == id && q.hold.is_none()) else { return false };
+        (q.hold, q.turn, q.until) = (Some(term.into()), true, now + HOLD_TTL);
+        true
+    }
+
+    /// Takes out the held lines of another terminal than `term`, given up (`MOVED`).
+    fn take_moved(&self, term: &str) -> Vec<Queued> {
+        let mut l = self.lines();
+        let (gone, kept): (Vec<Queued>, Vec<Queued>) = l.waiting.drain(..).partition(|q| q.hold.as_deref().is_some_and(|t| t != term));
+        l.waiting = kept.into();
+        for q in &gone {
+            l.finish(q, MOVED);
+        }
+        gone
+    }
+
+    /// The held lines that wait, as [`save_held`] writes them.
+    fn held_json(&self) -> Vec<Value> {
+        let l = self.lines();
+        l.waiting
+            .iter()
+            .filter(|q| q.hold.is_some())
+            .map(|q| json!({"id": q.id, "key": q.key, "line": q.line, "at": q.at, "term": q.hold, "from": q.from.to_json(), "device": q.device}))
+            .collect()
+    }
+
+    /// A held line of the run before, given up for `result`: among those that left, and its number never given again.
+    fn gone_before(&self, id: u64, key: &str, line: &str, at: u64, result: &str) {
+        let mut l = self.lines();
+        l.last = l.last.max(id);
+        if l.done.len() >= DONE_MAX {
+            l.done.pop_front();
+        }
+        l.done.push_back(Done { id, key: key.into(), line: line.into(), at, ended: audit::now_ms(), result: result.into(), held: true });
     }
 
     /// Takes out the lines whose time is over at `now`.
@@ -508,9 +710,10 @@ impl Queue {
         let of = |key: &str| only.is_none_or(|k| k == key);
         let queue = l.waiting.iter().enumerate().filter(|(_, q)| of(&q.key)).map(|(i, q)| {
             let left = q.until.saturating_duration_since(now).as_secs();
-            json!({"id": q.id, "pos": i + 1, "text": q.line, "at": q.at, "left_secs": left})
+            json!({"id": q.id, "pos": i + 1, "text": q.line, "at": q.at, "left_secs": left, "held": q.hold.is_some()})
         });
-        let done = l.done.iter().rev().filter(|d| of(&d.key)).map(|d| json!({"id": d.id, "text": d.line, "at": d.at, "ended": d.ended, "result": d.result}));
+        let done = l.done.iter().rev().filter(|d| of(&d.key)).map(|d| json!({"id": d.id, "text": d.line, "at": d.at, "ended": d.ended, "result": d.result,
+            "held": d.held}));
         (queue.collect(), done.collect())
     }
 }
@@ -641,8 +844,138 @@ mod tests {
     fn a_line_for_the_turn_keeps_that_in_the_queue() {
         let q = Queue::default();
         let t = Instant::now();
-        q.add("a".into(), "一", &cli(), None, (false, true), t).unwrap();
+        q.add("a".into(), "一", &cli(), None, (false, true), None, t).unwrap();
         assert_eq!(q.head(), Some((1, "一".into(), false, true)));
+    }
+
+
+    /// Claude Code at work with no key for behind the turn (round-table spec §9): rApp holds the line itself; one to be said
+    /// now goes past it, and the held one waits for the end of the turn, longer than one held for typing.
+    #[test]
+    fn a_held_line_waits_behind_those_for_typing() {
+        let q = Queue::default();
+        let t = Instant::now();
+        let term = "term:pty:00000000000000bb";
+        q.add("a".into(), "排着", &cli(), None, (false, true), Some(term.into()), t).unwrap();
+        assert_eq!((q.len(), q.typing()), (1, 0));
+        q.add("b".into(), "打字时来的", &cli(), None, (false, false), None, t).unwrap();
+        assert_eq!((q.len(), q.typing()), (2, 1));
+        assert_eq!(q.head().map(|h| h.1), Some("打字时来的".into()));
+        q.ended(2, SENT);
+        assert_eq!(q.head(), Some((1, "排着".into(), false, true)));
+        // Past the typing queue's time it still waits; past its own it is given up.
+        assert!(q.take_expired(t + QUEUE_TTL).is_empty());
+        assert_eq!(q.take_expired(t + HOLD_TTL).len(), 1);
+        let (_, done) = q.look(t, None);
+        assert_eq!((&done[0]["result"], &done[0]["held"]), (&json!(EXPIRED), &json!(true)));
+    }
+
+    /// A held line is for the terminal it was held in: another Host terminal gives it up, unsent.
+    #[test]
+    fn a_held_line_of_another_terminal_is_given_up() {
+        let q = Queue::default();
+        let t = Instant::now();
+        q.add("a".into(), "一", &cli(), None, (false, true), Some("term:pty:old".into()), t).unwrap();
+        q.add("b".into(), "二", &cli(), None, (false, false), None, t).unwrap();
+        assert!(q.take_moved("term:pty:old").is_empty());
+        let gone = q.take_moved("term:pty:new");
+        assert_eq!(gone.iter().map(|g| g.id).collect::<Vec<_>>(), [1]);
+        assert_eq!(q.len(), 1, "the one for typing stays");
+        assert_eq!(q.look(t, None).1[0]["result"], MOVED);
+    }
+
+    /// One that came while somebody typed, asked for behind the turn, and found the Host at work: held from then on.
+    #[test]
+    fn a_typing_line_for_the_turn_can_be_held() {
+        let q = Queue::default();
+        let t = Instant::now();
+        q.add("a".into(), "一", &cli(), None, (false, true), None, t).unwrap();
+        assert!(q.hold(1, "term:pty:bb", t));
+        assert!(!q.hold(1, "term:pty:bb", t), "once");
+        assert_eq!((q.typing(), q.len()), (0, 1));
+        assert!(q.take_expired(t + QUEUE_TTL).is_empty(), "it waits as long as a held one");
+        assert_eq!(q.held_json()[0]["term"], "term:pty:bb");
+    }
+
+    #[test]
+    fn a_source_is_kept_as_written() {
+        let all = [
+            From::Owner,
+            cli(),
+            From::Cli { device: Some("Mac".into()) },
+            From::Term { device: None, name: "boss".into(), num: ME.into() },
+            From::Term { device: Some(("Mac".into(), "234567891".into())), name: "boss".into(), num: "3".into() },
+        ];
+        for f in all {
+            assert_eq!(From::of_json(&f.to_json()), f);
+        }
+        assert_eq!(From::of_json(&json!(null)), cli());
+    }
+
+    /// Held lines are written down; the next run gives them up and tells of them (`RESTARTED`), and a line held then has
+    /// a new number.
+    #[tokio::test]
+    async fn held_lines_go_nowhere_after_a_restart() {
+        let d = crate::term_cmd::tests::dev(|_| None).await;
+        let state = d.svc.state.clone();
+        let target = audit::Term { id: "term:pty:00000000000000bb".into(), name: "host".into(), cwd: None };
+        let sender = Sender { from: &From::Owner, device: Some("iPhone"), to: None, again: false };
+        let (v, _) = queue(&state, &sender, target.clone(), "这一轮完了再看日志", false, true, Some(target.id.clone()));
+        assert_eq!((&v["ok"], &v["held"], &v["id"]), (&json!(true), &json!(true), &json!(1)), "{v}");
+        let file = state.home.join(HELD_FILE);
+        let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!((&kept[0]["line"], &kept[0]["from"]), (&json!("这一轮完了再看日志"), &json!("owner")));
+        // As the next run finds it: its own queue empty.
+        let next = crate::term_cmd::tests::dev(|_| None).await;
+        std::fs::copy(&file, next.svc.state.home.join(HELD_FILE)).unwrap();
+        void_after_restart(&next.svc.state);
+        assert!(!next.svc.state.home.join(HELD_FILE).exists());
+        let done = look(&next.svc.state)["done"].clone();
+        assert_eq!((&done[0]["id"], &done[0]["result"], &done[0]["held"]), (&json!(1), &json!(RESTARTED), &json!(true)), "{done}");
+        let (v, _) = queue(&next.svc.state, &sender, target.clone(), "又一句", false, true, Some(target.id.clone()));
+        assert_eq!(v["id"], 2);
+        let audited = audit::read(next.dir.path(), 1, chrono::Local::now().date_naive());
+        assert!(audited.iter().any(|l| l.decision == RESTARTED && l.text.as_deref() == Some("这一轮完了再看日志")));
+        // Taken back: out of the file too.
+        assert_eq!(cancel(&next.svc.state, 2), json!({"ok": true, "id": 2, "held": true}));
+        assert!(!next.svc.state.home.join(HELD_FILE).exists());
+        assert_eq!(cancel(&next.svc.state, 2), err(NOT_QUEUED));
+        assert_eq!(look(&next.svc.state)["done"][0]["result"], CANCELLED);
+    }
+
+    /// `queue` at work with a program that has no key for it (the component says `working`): held for the end of the
+    /// turn, in the Host's terminal; without `queue` the same refusal stays a refusal.
+    #[tokio::test]
+    async fn a_line_for_the_turn_at_work_is_held() {
+        let d = crate::term_cmd::tests::dev(|_| None).await;
+        let state = d.svc.state.clone();
+        let (_, mut orders) = state.host_ctl.open();
+        let target = audit::Term { id: "term:pty:00000000000000bb".into(), name: "host".into(), cwd: None };
+        let from = From::Owner;
+        let sender = Sender { from: &from, device: Some("iPhone"), to: None, again: false };
+        for turn in [false, true] {
+            let line = line("看一下日志", &from, None).unwrap();
+            let ask = to_host(&state, &sender, target.clone(), line, false, turn, std::future::pending());
+            let answer = async {
+                let o = orders.recv().await.unwrap();
+                assert!(matches!(o.what, Do::Send { behind: false, queue, .. } if queue == turn));
+                o.reply.send(err(super::super::plan::WORKING)).unwrap();
+            };
+            let ((r, _), ()) = tokio::join!(ask, answer);
+            if turn {
+                assert_eq!((&r["ok"], &r["queued"], &r["held"], &r["term"]), (&json!(true), &json!(true), &json!(true), &json!(target.id)), "{r}");
+            } else {
+                assert_eq!(r, err(super::super::plan::WORKING));
+            }
+        }
+        assert_eq!((state.host_queue.len(), state.host_queue.typing()), (1, 0));
+        assert_eq!(look(&state)["queue"][0]["held"], true);
+        // The Host is in another terminal now: given up, unsent, and audited.
+        *state.host_now.lock().unwrap() = Some(super::super::HostNow { dir: d.dir.path().into(), name: "host".into(), term: Some("term:pty:00000000000000cc".into()) });
+        void_moved(&state);
+        assert_eq!(state.host_queue.len(), 0);
+        assert_eq!(look(&state)["done"][0]["result"], MOVED);
+        assert!(!state.home.join(HELD_FILE).exists());
     }
 
     /// A card marked 外部风险 sees its own lines in the queue only.
@@ -650,9 +983,9 @@ mod tests {
     fn a_look_of_one_sender_has_its_lines_only() {
         let q = Queue::default();
         let t = Instant::now();
-        q.add("a".into(), "一", &cli(), None, (true, false), t).unwrap();
-        q.add("b".into(), "二", &cli(), None, (false, true), t).unwrap();
-        q.add("a".into(), "三", &cli(), None, (true, false), t).unwrap();
+        q.add("a".into(), "一", &cli(), None, (true, false), None, t).unwrap();
+        q.add("b".into(), "二", &cli(), None, (false, true), None, t).unwrap();
+        q.add("a".into(), "三", &cli(), None, (true, false), None, t).unwrap();
         assert_eq!(q.head(), Some((1, "一".into(), true, false)));
         q.ended(2, SENT);
         let (waiting, done) = q.look(t, Some("a"));
@@ -783,7 +1116,7 @@ mod tests {
     fn the_queue_keeps_order_once_each_and_not_for_ever() {
         let q = Queue::default();
         let t = Instant::now();
-        let add = |key: &str, line: &str, at: Instant| q.add(key.into(), line, &cli(), None, (false, false), at);
+        let add = |key: &str, line: &str, at: Instant| q.add(key.into(), line, &cli(), None, (false, false), None, at);
         assert_eq!(add("a", "一", t), Ok(Place { id: 1, pos: 1, already: false }));
         assert_eq!(add("b", "二", t), Ok(Place { id: 2, pos: 2, already: false }));
         // Again: where it is.
@@ -822,7 +1155,7 @@ mod tests {
         let q = Queue::default();
         let t = Instant::now();
         for i in 0..(DONE_MAX + 5) {
-            let p = q.add("a".into(), &i.to_string(), &cli(), None, (false, false), t).unwrap();
+            let p = q.add("a".into(), &i.to_string(), &cli(), None, (false, false), None, t).unwrap();
             q.ended(p.id, SENT);
         }
         let (_, done) = q.look(t, None);
@@ -889,7 +1222,7 @@ mod tests {
         assert_eq!(results, [&json!(EXPIRED), &json!(SENT)]);
         // Full: refused, and audited.
         for i in 0..QUEUE_MAX {
-            state.host_queue.add(format!("k{i}"), "x", &from, None, (false, false), Instant::now()).unwrap();
+            state.host_queue.add(format!("k{i}"), "x", &from, None, (false, false), None, Instant::now()).unwrap();
         }
         let r = send("四", super::super::plan::TYPED).await;
         assert_eq!(r["error"], FULL, "{r}");

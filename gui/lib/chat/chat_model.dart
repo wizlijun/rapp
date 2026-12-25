@@ -335,10 +335,15 @@ class ChatLog {
     this.staleAt,
     this.oldDevice = false,
     this.error,
+    this.held = const [],
   });
   final String device;
   final String? deviceName, name, term;
   final List<ChatRow> rows;
+
+  /// Lines held for the end of the Host's turn (排到后面 for Claude Code): those that wait, and for a day those that went
+  /// nowhere. Empty from a device that does not tell.
+  final List<ChatHeld> held;
 
   /// Earlier turns are kept than these.
   final bool more;
@@ -360,6 +365,7 @@ class ChatLog {
       staleAt: _int(m['stale_at']),
       oldDevice: m['old_device'] == true,
       error: _str(m['error']),
+      held: [for (final h in (m['held'] as List?) ?? const []) ?ChatHeld.fromJson(h)],
     );
   }
 
@@ -372,8 +378,46 @@ class ChatLog {
   }
 }
 
-/// What came of a line (spec §9 rule 3): it went in, it read it, it did not go, nobody can tell.
-enum ChatResult { sent, read, failed, unsure }
+/// What came of a line (spec §9 rule 3): it went in, it read it, it did not go, nobody can tell; or it is not in yet: the
+/// Host's device keeps it for the end of the turn ([held]: 排到后面 for a program with no key for it, Claude Code).
+enum ChatResult { sent, read, failed, unsure, held }
+
+/// Where a line held for the end of the turn is: it waits, it went in, it went nowhere ([ChatHeld.why]).
+enum ChatHeldState { waiting, sent, gone }
+
+/// A line held for the end of the Host's turn (`chat_log`'s `held`): kept on the Host's device, sent once the turn is over,
+/// given up (never sent unasked) when that device restarted or the Host moved to another terminal.
+@immutable
+class ChatHeld {
+  const ChatHeld({required this.id, required this.text, required this.at, this.state = ChatHeldState.waiting, this.why, this.ended});
+
+  /// Its number there: [ChatSource.unsay] takes it back.
+  final int id;
+  final String text;
+
+  /// When it was held, and when it left (Unix seconds).
+  final int at;
+  final int? ended;
+  final ChatHeldState state;
+
+  /// Why it left: `sent`, `restarted`, `host changed`, `expired`, `cancelled`, `unsure`.
+  final String? why;
+
+  bool get waiting => state == ChatHeldState.waiting;
+
+  static ChatHeld? fromJson(Object? v) {
+    if (v is! Map) return null;
+    final id = _int(v['id']);
+    final text = v['text'];
+    if (id == null || text is! String) return null;
+    final state = switch (v['state']) {
+      'waiting' => ChatHeldState.waiting,
+      'sent' => ChatHeldState.sent,
+      _ => ChatHeldState.gone,
+    };
+    return ChatHeld(id: id, text: text, at: _int(v['at']) ?? 0, state: state, why: _str(v['why']), ended: _int(v['ended']));
+  }
+}
 
 /// When a line that went in is read: now (it was free), when this step is done, when this turn is done, when nobody types.
 enum ChatWhen { now, step, round, typing }
@@ -381,7 +425,16 @@ enum ChatWhen { now, step, round, typing }
 /// One line said from here and what came of it.
 @immutable
 class ChatSend {
-  const ChatSend({required this.text, required this.at, required this.result, this.when, this.reason, this.ask, this.noQueue = false, this.queue = false});
+  const ChatSend(
+      {required this.text,
+      required this.at,
+      required this.result,
+      this.when,
+      this.reason,
+      this.ask,
+      this.noQueue = false,
+      this.queue = false,
+      this.heldId});
   final String text;
 
   /// When it was sent, Unix seconds (`sent_at`): with [text] it is found among the turns.
@@ -401,6 +454,9 @@ class ChatSend {
   /// Asked to go behind the turn (排到后面).
   final bool queue;
 
+  /// [ChatResult.held]: its number on the Host's device ([ChatHeld.id]).
+  final int? heldId;
+
   ChatSend read() => ChatSend(text: text, at: at, result: ChatResult.read, when: when, queue: queue);
 
   static ChatSend fromJson(String text, Object? v, {bool queue = false, int? now}) {
@@ -409,6 +465,7 @@ class ChatSend {
     final result = switch (m['result']) {
       'sent' => ChatResult.sent,
       'unsure' => ChatResult.unsure,
+      'held' => ChatResult.held,
       _ when m['ok'] == true => ChatResult.sent,
       _ => ChatResult.failed,
     };
@@ -429,6 +486,7 @@ class ChatSend {
       ask: ChatAsk.fromJson(m['ask']),
       noQueue: m['no_queue'] == true,
       queue: queue,
+      heldId: result == ChatResult.held ? _int(m['held_id']) : null,
     );
   }
 

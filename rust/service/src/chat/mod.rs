@@ -35,6 +35,7 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
         Some("chat_log") => log(state, cmd).await,
         Some("chat_seen") => seen(state, cmd).await,
         Some("chat_seat") => seat(state, cmd).await,
+        Some("chat_unsay") => unsay(state, cmd).await,
         _ => err("unknown cmd"),
     }
 }
@@ -435,8 +436,50 @@ async fn log(state: &Arc<State>, cmd: &Value) -> Value {
     let (rows, more) = last_turns(joined(parts), limit);
     let mut rows: Vec<Value> = rows.iter().map(Row::to_json).collect();
     mark_read(&mut rows, &cmd["sent"]);
+    let held = held_of(state, &dev).await;
     ok(json!({"device": dev.id, "device_name": dev.name, "name": name, "term": id, "rows": rows, "more": more, "stale_at": null,
-        "old_device": t.old, "no_history": rows.is_empty()}))
+        "old_device": t.old, "no_history": rows.is_empty(), "held": held}))
+}
+
+/// How long a held line that went nowhere stays in the chat.
+const HELD_SHOWN_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// The lines held for the end of the Host's turn on `dev` (`rapp chat say --queue` for a program with no way for it):
+/// `[{"id", "text", "at", "state": "waiting" | "sent" | "void", "why"?, "ended"?}]`, times in seconds, those waiting
+/// first. One that went nowhere (`why`: restarted, host changed, expired, cancelled…) is there for a day. None when the
+/// device does not tell (an older one, offline).
+pub async fn held_of(state: &Arc<State>, dev: &Dev) -> Value {
+    let look = match dev.local {
+        true => crate::host::send::look(state),
+        false => crate::term_cmd::far::host_look(state, &dev.id).await,
+    };
+    json!(held_rows(&look, rapp_net::audit::now_ms()))
+}
+
+/// [`held_of`] from `rapp host queue`'s answer `look`, at `now` (ms). Pure.
+pub fn held_rows(look: &Value, now: u64) -> Vec<Value> {
+    let secs = |v: &Value| v.as_u64().map(|ms| ms / 1000);
+    let held = |k: &str| look[k].as_array().cloned().unwrap_or_default().into_iter().filter(|v| v["held"] == true);
+    let mut out: Vec<Value> = held("queue").map(|q| json!({"id": q["id"], "text": q["text"], "at": secs(&q["at"]), "state": "waiting"})).collect();
+    for d in held("done").filter(|d| d["ended"].as_u64().is_some_and(|e| e + HELD_SHOWN_MS > now)) {
+        let why = d["result"].as_str().unwrap_or_default();
+        let st = if why == crate::host::send::SENT { "sent" } else { "void" };
+        out.push(json!({"id": d["id"], "text": d["text"], "at": secs(&d["at"]), "ended": secs(&d["ended"]), "state": st, "why": why}));
+    }
+    out
+}
+
+/// `chat_unsay` (round-table spec §9): `{"device", "held_id"}` (`chat_say`'s; not `id`, which the hub takes for the device), a line held for the end of the turn there taken back unsent.
+/// `not queued` when it went already, or was given up.
+async fn unsay(state: &Arc<State>, cmd: &Value) -> Value {
+    let (Some(word), Some(n)) = (cmd["device"].as_str(), cmd["held_id"].as_u64()) else { return err("usage") };
+    let Some(dev) = fetch::device(state, word) else { return err("unknown device") };
+    let mut send = json!({"cmd": "host_send", "unqueue": n});
+    if !dev.local {
+        send["device"] = json!(dev.id);
+    }
+    let r = crate::host::send::ipc_from(state, &send, None, None, None, std::future::pending::<()>()).await;
+    named(r, &dev)
 }
 
 /// Marks the turns that lines the asker sent (`[{text, sent_at}]`) went in as: it read them.
@@ -508,7 +551,12 @@ pub async fn say(
     }
     let sent_at = now();
     let mut r = crate::host::send::ipc_from(state, &send, peer_pid, card, owner, left).await;
-    if r["ok"] == true {
+    if r["ok"] == true && r["held"] == true {
+        // rApp keeps it for the end of the turn (its program has no way for that): 排着，这一轮完了送; `rapp chat unsay` takes it back.
+        r["result"] = json!("held");
+        r["when"] = json!(deliver::when(&r));
+        r["held_id"] = r["id"].clone();
+    } else if r["ok"] == true {
         r["result"] = json!("sent");
         r["when"] = json!(deliver::when(&r));
     } else if queue && r["error"] == "working" {
@@ -549,10 +597,11 @@ pub async fn stop(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left: 
     named(r, &dev)
 }
 
-/// Whether a line may be asked to wait for the turn of the program `app` at work: it has a way for it, or its way follows
-/// its own setting, which the Host's device reads (`plan::tool_for`).
+/// Whether a line may be asked to wait for the turn of the program `app` at work: one of the table (`plan::TOOLS`). Its
+/// keys do it, or its way follows its own setting, which the Host's device reads (`plan::tool_for`); with none (Claude
+/// Code) that device keeps the line for the end of the turn itself. An older device refuses it (`working`).
 fn may_queue(app: Option<&str>) -> bool {
-    crate::host::plan::tool(app).is_some_and(|t| t.queue.is_some() || t.app == crate::host::plan::AGY)
+    crate::host::plan::tool(app).is_some()
 }
 
 /// `working` for a line asked to wait for the turn of a program with no way for it.
@@ -595,6 +644,18 @@ async fn answer(state: &Arc<State>, act: &str, args: &Value, by: &str) -> Value 
     }
     match act {
         "ls" | "log" | "seen" | "seat" => ipc(state, &cmd).await,
+        // The metrics over the avatars (spec §10), as `rapp metric ls` lists them here: every Host's and the owner's.
+        "metric_ls" => {
+            cmd["cmd"] = json!("metric_ls");
+            crate::metric::ipc(state, &cmd).await
+        }
+        // A line held for the end of the turn, taken back: for this device's Host only, as a line is said.
+        "unsay" => match cmd["device"].as_str().map(|w| fetch::device(state, w)) {
+            Some(Some(d)) if d.local => unsay(state, &cmd).await,
+            Some(Some(_)) => err("elsewhere"),
+            Some(None) => err("unknown device"),
+            None => err("usage"),
+        },
         "say" | "stop" => {
             let here = match cmd["device"].as_str() {
                 None => None,
@@ -681,7 +742,7 @@ mod tests {
     fn only_a_tool_that_can_wait_for_the_turn_is_asked_to() {
         assert!(may_queue(Some("codex")));
         assert!(may_queue(Some(crate::host::plan::AGY)), "its device reads its setting");
-        assert!(!may_queue(Some("claude-code")));
+        assert!(may_queue(Some("claude-code")), "its device keeps the line for the end of the turn");
         assert!(!may_queue(Some("opencode")));
         assert!(!may_queue(None));
         assert_eq!((no_queue()["error"].clone(), no_queue()["no_queue"].clone()), (json!("working"), json!(true)));
@@ -731,4 +792,42 @@ mod tests {
         assert_eq!((last, more), (vec![t(2), Row::New { at: 5, why: NewWhy::Terminal }, t(5)], true));
         assert!(!last_turns(rows, 9).1);
     }
+    /// The chat shows the lines held for the end of the turn (round-table spec §9): those that wait, and for a day those that
+    /// went nowhere; never one of the typing queue.
+    #[test]
+    fn held_rows_are_the_held_lines_of_the_queue() {
+        let now = 100 * 60 * 60 * 1000;
+        let look = json!({"ok": true,
+            "queue": [{"id": 3, "text": "排着的", "at": 5000, "held": true}, {"id": 4, "text": "打字时来的", "at": 6000, "held": false}],
+            "done": [
+                {"id": 2, "text": "重启了", "at": 1000, "ended": now - 1000, "result": "restarted", "held": true},
+                {"id": 1, "text": "送了", "at": 900, "ended": now - 2000, "result": "sent", "held": true},
+                {"id": 0, "text": "昨天的", "at": 1, "ended": now - HELD_SHOWN_MS, "result": "expired", "held": true},
+                {"id": 9, "text": "没排", "at": 1, "ended": now, "result": "sent"}]});
+        let rows = held_rows(&look, now);
+        assert_eq!(rows, [
+            json!({"id": 3, "text": "排着的", "at": 5, "state": "waiting"}),
+            json!({"id": 2, "text": "重启了", "at": 1, "ended": (now - 1000) / 1000, "state": "void", "why": "restarted"}),
+            json!({"id": 1, "text": "送了", "at": 0, "ended": (now - 2000) / 1000, "state": "sent", "why": "sent"}),
+        ]);
+        assert!(held_rows(&json!({"ok": false, "error": "old version"}), now).is_empty(), "an older device tells none");
+    }
+
+
+    /// From a phone by the hub (spec §7, §10): the metrics as `rapp metric ls` has them here, and a held line taken back
+    /// on this device only.
+    #[tokio::test]
+    async fn a_phone_asks_for_the_metrics_and_takes_a_line_back() {
+        let d = crate::term_cmd::tests::dev(|_| None).await;
+        let state = d.svc.state.clone();
+        let r = answer(&state, "metric_ls", &Value::Null, "iPhone").await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert!(r["metrics"].is_array() && r["pick"].is_object(), "{r}");
+        let id = crate::term_cmd::tests::ID;
+        let r = answer(&state, "unsay", &json!({"device": id, "held_id": 9}), "iPhone").await;
+        assert_eq!((&r["error"], &r["device"]), (&json!("not queued"), &json!(id)), "{r}");
+        assert_eq!(answer(&state, "unsay", &json!({"held_id": 9}), "iPhone").await, err("usage"));
+        assert_eq!(answer(&state, "unsay", &json!({"device": "nope", "held_id": 9}), "iPhone").await, err("unknown device"));
+    }
+
 }

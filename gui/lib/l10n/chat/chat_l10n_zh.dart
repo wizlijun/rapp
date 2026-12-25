@@ -392,16 +392,6 @@ class ChatL10nZh extends ChatL10n {
   String get chatBusyNote => '长按「说」能换另一种。';
 
   @override
-  String rtHere(int n) {
-    return '$n 位在';
-  }
-
-  @override
-  String rtAway(int n) {
-    return '$n 位离线';
-  }
-
-  @override
   String get chatYou => '你';
 
   @override
@@ -416,6 +406,37 @@ class ChatL10nZh extends ChatL10n {
   @override
   String chatListFrom(String who) {
     return '来自 $who';
+  }
+
+  @override
+  String get chatHeld => '排着，这一轮完了送';
+
+  @override
+  String get chatUnsay => '撤';
+
+  @override
+  String get chatHeldRestarted => '没送 · 设备重启了，排着的这句作废了';
+
+  @override
+  String get chatHeldMoved => '没送 · Host 换了终端，排着的这句作废了';
+
+  @override
+  String get chatHeldExpired => '没送 · 排了 4 小时，这一轮还没完';
+
+  @override
+  String get chatHeldCancelled => '撤回了，没送';
+
+  @override
+  String get chatUnsayFailed => '没撤成 · 它可能已经送进去了';
+
+  @override
+  String rtHere(int n) {
+    return '$n 位在';
+  }
+
+  @override
+  String rtAway(int n) {
+    return '$n 位离线';
   }
 
   @override

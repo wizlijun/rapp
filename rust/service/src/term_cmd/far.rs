@@ -247,6 +247,26 @@ pub async fn host_look(state: &Arc<State>, id: &str) -> Value {
     json!({"ok": true, "queue": list("queue"), "done": list("done")})
 }
 
+/// `rapp chat unsay` for the Host of device `id`: the line `n` of its queue taken back there; `OLD_DEVICE` for one that
+/// does not know how.
+pub async fn host_unqueue(state: &Arc<State>, id: &str, n: u64) -> Value {
+    let op = Op::TermCmd { cmd: HOST_SEND.into(), caller: None, args: json!({"unqueue": n}) };
+    let sent = AtomicBool::new(false);
+    let r = match timeout(HOST_SEND_ALL, host_sent(state, id, &op, &sent)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => return err(&e),
+        Err(_) => return err(OFFLINE),
+    };
+    if r["ok"] != true {
+        // One that does not know `unqueue` takes it for a line with no words.
+        return err(match refusal(&r) {
+            crate::host::send::EMPTY => OLD_DEVICE,
+            e => e,
+        });
+    }
+    json!({"ok": true, "id": n, "held": r["held"] == true})
+}
+
 /// [`host_send`]'s `op`, however long it takes; the error is why the other device gave no answer, or was not asked.
 async fn host_sent(state: &Arc<State>, id: &str, op: &Op, sent: &AtomicBool) -> Result<Value, String> {
     // It goes out once, so the way is found first.
@@ -444,6 +464,18 @@ async fn host_send_here(state: &Arc<State>, mut s: Pipe, peer: &Peer, caller: Op
             Err(e) => err(&e),
             Ok(_) => crate::host::send::look(state),
         };
+        finish(&mut s, &r).await?;
+        taken(&mut s, TAKE_WAIT).await;
+        return Ok(());
+    }
+    // `rapp chat unsay --on`: a line of the queue here taken back; nothing is sent.
+    if let Some(n) = args["unqueue"].as_u64() {
+        let r = match crate::term::allowed(state) {
+            Err(e) => err(&e),
+            Ok(_) => crate::host::send::cancel(state, n),
+        };
+        let result = if r["ok"] == true { "ok" } else { r["error"].as_str().unwrap_or(BAD_REPLY) };
+        log_request(state, peer, json!({"op": "term_cmd", "cmd": HOST_SEND, "unqueue": true}), &json!({"error": result}));
         finish(&mut s, &r).await?;
         taken(&mut s, TAKE_WAIT).await;
         return Ok(());

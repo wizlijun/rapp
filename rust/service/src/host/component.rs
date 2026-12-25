@@ -114,6 +114,8 @@ fn cron_failed() -> Why {
 const WAITING_LOOK: Duration = Duration::from_secs(1);
 /// While lines of `rapp host send` wait in the queue (SF-261217-03): how often the first is tried.
 const QUEUE_LOOK: Duration = Duration::from_secs(1);
+/// While only lines held for the end of the Host's turn wait (`rapp chat say --queue`): how often the first is tried.
+const HELD_LOOK: Duration = Duration::from_secs(2);
 /// 重新上岗: the Host runs this long in its new terminal before it counts as back; a conversation it could not take up
 /// ends it sooner.
 const BACK_SETTLE: Duration = Duration::from_secs(3);
@@ -549,8 +551,10 @@ impl Host {
             if !self.waiting.is_empty() {
                 next = next.min(now + WAITING_LOOK);
             }
-            if self.state.host_queue.len() > 0 {
+            if self.state.host_queue.typing() > 0 {
                 next = next.min(now + QUEUE_LOOK);
+            } else if self.state.host_queue.len() > 0 {
+                next = next.min(now + HELD_LOOK);
             }
             look = tokio::select! {
                 biased;
@@ -1265,10 +1269,14 @@ impl Host {
     /// over are given up. One that may have gone is never sent again. None when the component is to stop.
     async fn drain(&mut self, ctx: &Ctx) -> Option<()> {
         send::expire(&self.state, Instant::now());
+        // A line held for the end of a turn goes to the terminal it was held in, or nowhere.
+        send::void_moved(&self.state);
         let Some((id, line, external, queue)) = self.state.host_queue.head() else { return Some(()) };
         match self.deliver(ctx, &line, &|| None, false, external, queue).await? {
             Ok((term, ..)) => send::delivered(&self.state, id, &term, send::SENT),
             Err((_, true)) => send::delivered(&self.state, id, "", send::UNSURE),
+            // Asked for behind the turn, and its program has no way for that: held for the end of the turn from now on.
+            Err((e, false)) if queue && e == plan::WORKING => send::hold_for_turn(&self.state, id),
             // It waits on: still typing, at work, at a question, or not there now.
             Err((_, false)) => {}
         }

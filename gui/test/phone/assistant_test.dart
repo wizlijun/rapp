@@ -59,6 +59,8 @@ class _Group implements ChatSource {
   @override
   Future<void> stop(String device) async {}
   @override
+  Future<void> unsay(String device, int heldId) async {}
+  @override
   Future<void> seat(List<String> order) async {}
   @override
   Future<int> first() async => 6;

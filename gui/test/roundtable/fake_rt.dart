@@ -67,6 +67,8 @@ class FakeChat implements ChatSource {
   @override
   Future<void> stop(String device) async {}
   @override
+  Future<void> unsay(String device, int heldId) async {}
+  @override
   Future<void> seat(List<String> order) async {
     if (seatFails case final f?) throw ChatException(f);
     orders.add(order);

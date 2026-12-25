@@ -61,6 +61,29 @@ void main() {
     expect(s({'ok': true, 'result': 'sent', 'sent_at': 9}).at, 9, reason: 'the line is found among the turns by its words and this');
   });
 
+  test('held_lines_parse_and_say_where_they_are', () {
+    // 排到后面 for Claude Code: its device keeps the line for the end of the turn (spec §9).
+    final s = ChatSend.fromJson('看日志', {'ok': true, 'result': 'held', 'when': 'held', 'held_id': 3, 'sent_at': 9}, queue: true);
+    expect((s.result, s.heldId, s.at), (ChatResult.held, 3, 9));
+    expect(chatSendWord(zh, s, device: 'mac2'), '排着，这一轮完了送');
+    expect(chatSendWord(en, s, device: 'mac2'), 'Queued · goes in when this turn is done');
+    expect(ChatSend.fromJson('x', {'ok': true, 'result': 'sent', 'held_id': 3}).heldId, isNull);
+    final log = ChatLog.fromJson('mac2', {
+      'rows': [],
+      'held': [
+        {'id': 3, 'text': '看日志', 'at': 9, 'state': 'waiting'},
+        {'id': 2, 'text': 'a', 'at': 5, 'ended': 8, 'state': 'void', 'why': 'restarted'},
+        {'id': 1, 'text': 'b', 'at': 4, 'ended': 7, 'state': 'sent', 'why': 'sent'},
+        {'id': 'x'},
+      ],
+    });
+    expect(log.held.map((h) => (h.id, h.state)), [(3, ChatHeldState.waiting), (2, ChatHeldState.gone), (1, ChatHeldState.sent)]);
+    expect(log.held.map((h) => chatHeldWord(zh, h)), ['排着，这一轮完了送', '没送 · 设备重启了，排着的这句作废了', null]);
+    String? why(String w) => chatHeldWord(zh, ChatHeld(id: 1, text: '', at: 0, state: ChatHeldState.gone, why: w));
+    expect([why('host changed'), why('expired'), why('cancelled')], ['没送 · Host 换了终端，排着的这句作废了', '没送 · 排了 4 小时，这一轮还没完', '撤回了，没送']);
+    expect(ChatLog.fromJson('d', {'rows': []}).held, isEmpty, reason: 'an older device tells none');
+  });
+
   test('a log opens at the first answer not seen', () {
     final log = ChatLog.fromJson('d', {
       'rows': [
