@@ -67,7 +67,15 @@ class FakeChat implements ChatSource {
   @override
   Future<void> stop(String device) async {}
   @override
-  Future<void> seat(List<String> order) async {}
+  Future<void> seat(List<String> order) async {
+    if (seatFails case final f?) throw ChatException(f);
+    orders.add(order);
+    hosts = [for (final h in hosts) {...h, 'seat': order.contains(h['device']) ? order.indexOf(h['device'] as String) : h['seat']}];
+  }
+
+  /// Every seat order written, in order; [seatFails]: the next one is refused with this code.
+  final orders = <List<String>>[];
+  String? seatFails;
 
   /// The devices put in the seat of honour, in order; [honorFails]: the next one is refused with this code.
   final honored = <String>[];

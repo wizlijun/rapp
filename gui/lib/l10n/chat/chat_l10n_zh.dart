@@ -444,4 +444,18 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String get rtSettings => '圆桌设置';
+
+  @override
+  String get rtTidy => '排整齐';
+
+  @override
+  String get rtTidyTip => '按现在的远近和左右，把大家排回圈上，座位先后跟着变';
+
+  @override
+  String get rtUndo => '撤销';
+
+  @override
+  String rtTidyNot(String why) {
+    return '没排成：$why';
+  }
 }

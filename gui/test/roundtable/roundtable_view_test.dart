@@ -8,6 +8,7 @@ import 'package:rapp/chat/metric_bar.dart';
 import 'package:rapp/l10n/chat/chat_l10n.dart';
 import 'package:rapp/roundtable/roundtable_controller.dart';
 import 'package:rapp/roundtable/roundtable_page.dart';
+import 'package:rapp/roundtable/rt_spots.dart';
 import 'package:rapp/roundtable/roundtable_scene.dart';
 import 'package:rapp/ui/tokens.dart';
 
@@ -21,6 +22,7 @@ class Rig {
     c = RoundtableController(
       callOf: callOf ?? (_) => null,
       honorRight: () => honorRight,
+      spotsOf: () => spots.spots,
       source: chat,
       metrics: () async => const MetricBoard(),
       link: link,
@@ -43,6 +45,9 @@ class Rig {
 
   /// 上位在右手, as the view's bar menu sets it.
   bool honorRight = false;
+
+  /// Where seats were put by hand.
+  final spots = MemSpots();
 
   /// The chat page's last answer slot, and what went the answer way (device, status number, words).
   Future<bool> Function(ChatHost host, String text)? chatAnswer;
@@ -95,6 +100,7 @@ class Rig {
           hold: hold,
           honorRight: () => honorRight,
           setHonorRight: (v) => honorRight = v,
+          spots: spots,
         ),
       );
 
@@ -103,6 +109,17 @@ class Rig {
     await tester.pumpWidget(app());
     await tester.pump();
   }
+}
+
+class MemSpots implements RtSpotStore {
+  @override
+  Map<String, RtSpot> spots = {};
+  @override
+  void put(String device, RtSpot at) => spots = {...spots, device: at};
+  @override
+  void clear() => spots = {};
+  @override
+  void restore(Map<String, RtSpot> s) => spots = {...s};
 }
 
 Map<String, Object?> waiting(String d, int seat, String name, String msg, int since, {int seq = 1}) =>
@@ -544,6 +561,74 @@ void main() {
     r.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fk%2Fseat%3Aa'));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.byKey(const Key('rt-chat'))).dx, 0);
+    r.c.dispose();
+  });
+
+  Map nodeOf(Rig r, String d) => (r.c.shown!['nodes'] as List).cast<Map>().firstWhere((n) => n['id'] == 'rt/k/seat:$d');
+  String placeOf(String d, int x, int y) => 'rapp-do:place?node=rt%2Fk%2Fseat%3A$d&x=$x&y=$y&width=220&height=216';
+
+  testWidgets('a seat let go is kept there (in the left-hand units), off the others, and drawn there', (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树'), hostJson('b', 1, name: '阿远')]);
+    await r.pump(tester);
+    expect(find.byKey(const Key('rt-tidy')), findsNothing, reason: 'nothing put by hand yet');
+    r.pane.emit(CanvasDoUrl(placeOf('a', 500, 40)));
+    await tester.pumpAndSettle();
+    expect(r.spots.spots, {'a': (x: 500, y: 40)});
+    expect([nodeOf(r, 'a')['x'], nodeOf(r, 'a')['y']], [500, 40]);
+    expect(find.byKey(const Key('rt-tidy')), findsOneWidget);
+    // On b: off it.
+    r.pane.emit(CanvasDoUrl(placeOf('a', 1000, 300)));
+    await tester.pumpAndSettle();
+    final a = r.spots.spots['a']!;
+    expect(a.x + 220 + rtSpotGap <= 1000 || a.x >= 1000 + 220 + rtSpotGap || a.y + 216 + rtSpotGap <= 300 || a.y >= 300 + 216 + rtSpotGap, isTrue);
+    // The right hand: shown mirrored, kept as on the left.
+    r.honorRight = true;
+    r.pane.emit(CanvasDoUrl(placeOf('b', 500, 40)));
+    await tester.pumpAndSettle();
+    expect(r.spots.spots['b'], (x: 1480 - 500 - 220, y: 40));
+    expect(nodeOf(r, 'b')['x'], 500);
+    // The owner's seat is never kept anywhere.
+    r.pane.emit(const CanvasDoUrl('rapp-do:place?node=rt%2Fk%2Fme&x=10&y=10&width=220&height=216'));
+    await tester.pumpAndSettle();
+    expect(r.spots.spots.keys, unorderedEquals(['a', 'b']));
+    r.c.dispose();
+  });
+
+  testWidgets('排整齐: the seat order as they sit now, the spots gone; 撤销 for a few seconds brings both back', (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树'), hostJson('b', 1, name: '阿远')]);
+    await r.pump(tester);
+    // a over on b's side, b on a's.
+    r.pane.emit(CanvasDoUrl(placeOf('a', 1000, 560)));
+    r.pane.emit(CanvasDoUrl(placeOf('b', 300, 560)));
+    await tester.pumpAndSettle();
+    final put = r.spots.spots;
+    await tester.tap(find.byKey(const Key('rt-tidy')));
+    await tester.pumpAndSettle();
+    expect(r.chat.orders.last, ['b', 'a']);
+    expect(r.spots.spots, isEmpty);
+    expect(r.c.board!.hosts.firstWhere((h) => h.device == 'b').seat, 0);
+    expect(find.byKey(const Key('rt-tidy')), findsNothing);
+    await tester.tap(find.byKey(const Key('rt-undo')));
+    await tester.pumpAndSettle();
+    expect(r.chat.orders.last, ['a', 'b']);
+    expect(r.spots.spots, put);
+    expect(find.byKey(const Key('rt-undo')), findsNothing);
+    // Not taken up in time: gone.
+    await tester.tap(find.byKey(const Key('rt-tidy')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('rt-undo')), findsOneWidget);
+    await tester.pump(rtUndoFor);
+    await tester.pump();
+    expect(find.byKey(const Key('rt-undo')), findsNothing);
+    // Refused: says why, keeps the spots.
+    r.pane.emit(CanvasDoUrl(placeOf('a', 300, 560)));
+    r.pane.emit(CanvasDoUrl(placeOf('b', 1000, 560)));
+    await tester.pumpAndSettle();
+    r.chat.seatFails = 'offline';
+    await tester.tap(find.byKey(const Key('rt-tidy')));
+    await tester.pumpAndSettle();
+    expect(r.told.last, startsWith(w.rtTidyNot('').substring(0, 2)));
+    expect(r.spots.spots, isNotEmpty);
     r.c.dispose();
   });
 }

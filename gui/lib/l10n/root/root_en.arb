@@ -3324,5 +3324,9 @@
   "componentStatusOff": "Off",
   "@componentStatusOff": {
     "description": "组件状态：关（开关的「关」）"
+  },
+  "rtSpotsDocLabel": "Where seats sit at the round table",
+  "@rtSpotsDocLabel": {
+    "description": "同步设置里的一项：圆桌上手动摆过的座位位置（几台设备看到一样）"
   }
 }

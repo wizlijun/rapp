@@ -120,5 +120,9 @@
   "rtHonorSide": "上位在：{side}",
   "rtLeftHand": "左手",
   "rtRightHand": "右手",
-  "rtSettings": "圆桌设置"
+  "rtSettings": "圆桌设置",
+  "rtTidy": "排整齐",
+  "rtTidyTip": "按现在的远近和左右，把大家排回圈上，座位先后跟着变",
+  "rtUndo": "撤销",
+  "rtTidyNot": "没排成：{why}"
 }

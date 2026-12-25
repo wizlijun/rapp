@@ -822,6 +822,30 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'Round table settings'**
   String get rtSettings;
+
+  /// 圆桌顶栏按钮（有座位被手动拖过时才有）：把大家按现在的远近和左右排回圈上，座位先后跟着改，清掉手动位置
+  ///
+  /// In en, this message translates to:
+  /// **'Tidy up'**
+  String get rtTidy;
+
+  /// 排整齐按钮的提示字
+  ///
+  /// In en, this message translates to:
+  /// **'Put everyone back in the ring, nearest place first. The seat order changes to match'**
+  String get rtTidyTip;
+
+  /// 排整齐以后顶栏短暂出现几秒：回到排之前的位置和座位先后
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get rtUndo;
+
+  /// 排整齐（或撤销）没成：为什么
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t tidy up: {why}'**
+  String rtTidyNot(String why);
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

@@ -121,5 +121,9 @@
   "rtHonorSide": "上座：{side}",
   "rtLeftHand": "左手側",
   "rtRightHand": "右手側",
-  "rtSettings": "円卓の設定"
+  "rtSettings": "円卓の設定",
+  "rtTidy": "整列",
+  "rtTidyTip": "今の近さと左右のまま、みんなを輪に戻します。席順もそれに合わせて変わります",
+  "rtUndo": "元に戻す",
+  "rtTidyNot": "整列できませんでした：{why}"
 }

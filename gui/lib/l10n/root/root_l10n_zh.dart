@@ -2331,4 +2331,7 @@ class RootL10nZh extends RootL10n {
 
   @override
   String get componentStatusOff => '关';
+
+  @override
+  String get rtSpotsDocLabel => '圆桌上座位的摆法';
 }

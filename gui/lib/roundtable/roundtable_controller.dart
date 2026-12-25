@@ -15,6 +15,7 @@ import '../chat/metric_bar.dart';
 import '../l10n/chat/chat_l10n.dart';
 import '../l10n/language.dart';
 import 'roundtable_scene.dart';
+import 'rt_spots.dart';
 import 'rt_avatars.dart' show RtPicture;
 
 /// Where the bars over the avatars come from (metric_ls).
@@ -25,6 +26,8 @@ ChatL10n _wordsNow() => lookupChatL10n(currentLanguage.locale);
 String? _noCall(String _) => null;
 
 bool _no() => false;
+
+Map<String, RtSpot> _noSpots() => const {};
 
 class RoundtableController extends ChangeNotifier {
   RoundtableController({
@@ -38,6 +41,7 @@ class RoundtableController extends ChangeNotifier {
     this.callOf = _noCall,
     this.avatarOf,
     this.honorRight = _no,
+    this.spotsOf = _noSpots,
     this.words = _wordsNow,
     this.clock = DateTime.now,
     this.poll = const Duration(seconds: 3),
@@ -65,6 +69,13 @@ class RoundtableController extends ChangeNotifier {
   final RtPicture? Function(String device, String name)? avatarOf;
   /// 上位在右手 (prefs.rtHonorRight, spec §5.1), read every draw: the derived ring is mirrored ([rtMirrored]).
   final bool Function() honorRight;
+
+  /// Where the owner put seats by hand (rt-spots), read every draw: those seats are moved there ([rtPlaced]) before the
+  /// right hand mirrors the table.
+  final Map<String, RtSpot> Function() spotsOf;
+
+  /// The scene as derived, before any spot or the right hand: where each seat number sits (排整齐).
+  Map<String, Object?>? get laidOut => _base;
   final ChatL10n Function() words;
   final DateTime Function() clock;
   final Duration poll, timeout;
@@ -87,6 +98,9 @@ class RoundtableController extends ChangeNotifier {
 
   /// A press held on [key]'s seat off its avatar (the page's `menu=1`): its menu, where the page says the seat is.
   void Function(String key, CanvasRect r)? onMenu;
+
+  /// [key]'s seat dragged and let go at [r], in the scene's units as shown (mirrored when on the right hand).
+  void Function(String key, CanvasRect r)? onPlace;
 
   late final StreamSubscription<CanvasEvent> _events;
   Timer? _timer;
@@ -240,7 +254,8 @@ class RoundtableController extends ChangeNotifier {
       _notify();
       return;
     }
-    final base = honorRight() ? rtMirrored(derived) : derived;
+    final placed = rtPlaced(derived, spotsOf());
+    final base = honorRight() ? rtMirrored(placed) : placed;
     final pictures = <String, RtPicture>{};
     final pick = avatarOf;
     final next = rtWithSeats(base, w: w, board: b, metrics: _metrics, call: call, now: clock(), holding: _holding,
@@ -324,7 +339,8 @@ class RoundtableController extends ChangeNotifier {
             onMenu?.call(rtKeyOf(_shown, node), r);
           case CanvasDoHold(:final node, :final r):
             onHold?.call(rtKeyOf(_shown, node), r);
-          case CanvasDoPlace():
+          case CanvasDoPlace(:final node, :final r):
+            onPlace?.call(rtKeyOf(_shown, node), r);
           case null:
             break;
         }
@@ -349,6 +365,7 @@ class RoundtableController extends ChangeNotifier {
     onHold = null;
     onHoldEnd = null;
     onMenu = null;
+    onPlace = null;
     super.dispose();
   }
 }

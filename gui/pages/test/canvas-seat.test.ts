@@ -5,7 +5,7 @@ import { createCanvas } from '../src/canvas/canvas'
 import { HOLD_MS } from '../src/canvas/hold'
 import { cardOf, leashLine, TABLE } from '../src/canvas/seat'
 import type { CanvasApi, CanvasEdge, CanvasNode, Scene, Seat, SeatBar } from '../src/canvas/types'
-import { holdUrl, openUrl } from '../src/canvas/urls'
+import { holdUrl, placeUrl, openUrl } from '../src/canvas/urls'
 import { PAN_SLOP } from '../src/canvas/view'
 import { el, NOW, pointer, viewOf } from './canvas-helpers'
 import css from '../static/canvas.css?raw'
@@ -435,9 +435,9 @@ describe('holding a seat', () => {
     expect(go).toHaveBeenLastCalledWith(holdUrl('rt/k/seat:mac3', seatRect('rt/k/seat:mac3')))
   })
 
-  it('a press that moves past the slop pans and never holds', () => {
+  it('a press that moves past the slop pans and never holds (your seat: a Host\'s is dragged, see below)', () => {
     const { go } = mountTable()
-    const target = el('rt/k/seat:mac2')!
+    const target = el('rt/k/me')!
     const before = viewOf()
     pointer('pointerdown', target, { clientX: 100, clientY: 100 })
     pointer('pointermove', target, { clientX: 100 + PAN_SLOP + 1, clientY: 100 })
@@ -629,5 +629,70 @@ describe('a held avatar and the card leaning out of a seat (rt-desk)', () => {
     expect(leashLine(av, { x: 260, y: 300, width: 300, height: 200 })).toEqual({ x1: 188, y1: 144, x2: 260, y2: 312 })
     // Over the avatar side to side: nothing to draw.
     expect(leashLine(av, { x: 150, y: 300, width: 300, height: 200 })).toBeNull()
+  })
+})
+
+describe("dragging a Host's seat (rt-desk)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const nodeOf = (id: string) => tableScene().nodes.find((n) => n.id === id)!
+
+  it('moved before it holds: the seat moves, not the view; let go, the shell is told where it is, and its click does not open', () => {
+    const { go } = mountTable()
+    const v0 = viewOf()
+    const target = q('rt/k/seat:mac2', '.nm')!
+    pointer('pointerdown', target, { clientX: 100, clientY: 200 })
+    pointer('pointermove', target, { clientX: 103, clientY: 202 })
+    expect(el('rt/k/seat:mac2')!.classList.contains('dragging')).toBe(false)
+    pointer('pointermove', target, { clientX: 100 + 40 * v0.scale, clientY: 200 + 30 * v0.scale })
+    expect(el('rt/k/seat:mac2')!.classList.contains('dragging')).toBe(true)
+    expect(viewOf()).toEqual(v0)
+    // It never holds once moved.
+    vi.advanceTimersByTime(HOLD_MS * 2)
+    expect(go).not.toHaveBeenCalled()
+    pointer('pointerup', target, { clientX: 100 + 40 * v0.scale, clientY: 200 + 30 * v0.scale })
+    const n = nodeOf('rt/k/seat:mac2')
+    expect(go).toHaveBeenCalledTimes(1)
+    expect(go).toHaveBeenLastCalledWith(placeUrl('rt/k/seat:mac2', { x: n.x + 40, y: n.y + 30, width: n.width, height: n.height }))
+    expect(el('rt/k/seat:mac2')!.style.left).toBe(`${n.x + 40}px`)
+    expect(el('rt/k/seat:mac2')!.classList.contains('dragging')).toBe(false)
+    expect(click(target).defaultPrevented).toBe(true)
+    expect(go).toHaveBeenCalledTimes(1)
+    expect(viewOf()).toEqual(v0)
+  })
+
+  it('held still it talks; moved after the hold it is not dragged; your own seat and the empty table pan as before', () => {
+    const { go } = mountTable()
+    const target = q('rt/k/seat:mac2', '.av')!
+    pointer('pointerdown', target, { clientX: 100, clientY: 200 })
+    vi.advanceTimersByTime(HOLD_MS)
+    expect(go).toHaveBeenLastCalledWith(expect.stringMatching(/^rapp-do:hold\?/))
+    pointer('pointermove', target, { clientX: 200, clientY: 300 })
+    expect(el('rt/k/seat:mac2')!.classList.contains('dragging')).toBe(false)
+    pointer('pointerup', target, { clientX: 200, clientY: 300 })
+    expect(go).toHaveBeenCalledTimes(1)
+    const v0 = viewOf()
+    const me = q('rt/k/me', '.nm')!
+    pointer('pointerdown', me, { clientX: 100, clientY: 200 })
+    pointer('pointermove', me, { clientX: 150, clientY: 200 })
+    pointer('pointerup', me, { clientX: 150, clientY: 200 })
+    expect(el('rt/k/me')!.classList.contains('dragging')).toBe(false)
+    expect(viewOf().x).toBe(v0.x + 50)
+    expect(go).toHaveBeenCalledTimes(1)
+  })
+
+  it('Escape puts it back and tells nothing', () => {
+    const { go } = mountTable()
+    const target = q('rt/k/seat:mac2', '.nm')!
+    pointer('pointerdown', target, { clientX: 100, clientY: 200 })
+    pointer('pointermove', target, { clientX: 160, clientY: 260 })
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(el('rt/k/seat:mac2')!.style.transform).toBe('')
+    pointer('pointerup', target, { clientX: 160, clientY: 260 })
+    expect(go).not.toHaveBeenCalled()
   })
 })

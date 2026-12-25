@@ -444,4 +444,18 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get rtSettings => '円卓の設定';
+
+  @override
+  String get rtTidy => '整列';
+
+  @override
+  String get rtTidyTip => '今の近さと左右のまま、みんなを輪に戻します。席順もそれに合わせて変わります';
+
+  @override
+  String get rtUndo => '元に戻す';
+
+  @override
+  String rtTidyNot(String why) {
+    return '整列できませんでした：$why';
+  }
 }

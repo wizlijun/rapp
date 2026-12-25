@@ -686,5 +686,26 @@
   "rtSettings": "Round table settings",
   "@rtSettings": {
     "description": "圆桌顶栏右边设置按钮的提示字"
+  },
+  "rtTidy": "Tidy up",
+  "@rtTidy": {
+    "description": "圆桌顶栏按钮（有座位被手动拖过时才有）：把大家按现在的远近和左右排回圈上，座位先后跟着改，清掉手动位置"
+  },
+  "rtTidyTip": "Put everyone back in the ring, nearest place first. The seat order changes to match",
+  "@rtTidyTip": {
+    "description": "排整齐按钮的提示字"
+  },
+  "rtUndo": "Undo",
+  "@rtUndo": {
+    "description": "排整齐以后顶栏短暂出现几秒：回到排之前的位置和座位先后"
+  },
+  "rtTidyNot": "Couldn't tidy up: {why}",
+  "@rtTidyNot": {
+    "description": "排整齐（或撤销）没成：为什么",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
   }
 }

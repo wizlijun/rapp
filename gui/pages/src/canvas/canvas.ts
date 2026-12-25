@@ -5,6 +5,7 @@ import { applyCanvasTheme, DEFAULT_THEME, type CanvasTheme } from '../theme'
 import { wireDrag } from './drag'
 import { arrowDefs, drawEdge, drawFrame, drawNode, isMore, redecorate, type DrawCtx } from './draw'
 import { wireHold } from './hold'
+import { wireSeatDrag } from './seatdrag'
 import { LOADING, picturePath, Pictures, whyWords } from './images'
 import { cardOf, holdable, leashLine } from './seat'
 import { Store } from './store'
@@ -401,6 +402,32 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     go: (url) => go(url),
   })
 
+  // ---- dragging a Host's seat of the round table (rt-desk): moved before it holds ---------------------------------------------
+
+  const seatDragger = wireSeatDrag({
+    stage,
+    view: () => control.get(),
+    seat(target) {
+      const id = target?.closest<HTMLElement>('.node[data-node]')?.dataset.node
+      const n = id === undefined ? undefined : store.nodes.get(id)
+      return holdable(n) && n!.rapp?.seat?.kind === 'host' ? n : undefined
+    },
+    element: (id) => nodeEls.get(id) ?? null,
+    holding: () => holder.holding(),
+    shift(id, dx, dy) {
+      const n = store.nodes.get(id)
+      if (!n) return
+      const m = { ...n, x: n.x + dx, y: n.y + dy }
+      store.nodes.set(id, m)
+      const e = nodeEls.get(id)
+      if (e) Object.assign(e.style, { left: `${m.x}px`, top: `${m.y}px` })
+      for (const edge of store.edgesOf(id)) redrawEdge(edge)
+      drawLabels()
+      drawLeash()
+    },
+    go: (url) => go(url),
+  })
+
   // A new window size: fitted again until the person has moved the view.
   document.defaultView?.addEventListener('resize', () => {
     if (shown && !control.touched()) fitAll()
@@ -412,6 +439,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       // A whole new scene: a drag in it is over, and so is a press waiting to hold.
       dragger.cancel()
       holder.cancel()
+      seatDragger.cancel()
       // The options first (R6): what follows draws with them.
       if (opts) {
         if (opts.theme) {

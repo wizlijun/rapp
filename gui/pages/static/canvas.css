@@ -73,6 +73,8 @@ a.node { text-decoration: none; color: inherit; }
 .frame.dragging::before { background: var(--bg); opacity: max(var(--veil), .95); }
 .frame.dragging .fh { cursor: grabbing; }
 .frame.dragging .handle { border-color: var(--text); }
+/* A Host's seat being dragged (rt-desk): over the others, a little lifted; the pointer says it moves. */
+.seat.dragging { z-index: 2; cursor: grabbing; filter: drop-shadow(0 14px 24px var(--lift)); }
 .ghost { position: absolute; box-sizing: border-box; border: calc(var(--stroke) + .5px) dashed var(--muted); border-radius: var(--r); pointer-events: none; }
 .ghost::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--ok); opacity: var(--ghost); }
 .tip {

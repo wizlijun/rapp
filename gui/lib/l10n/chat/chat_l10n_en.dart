@@ -486,4 +486,18 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get rtSettings => 'Round table settings';
+
+  @override
+  String get rtTidy => 'Tidy up';
+
+  @override
+  String get rtTidyTip => 'Put everyone back in the ring, nearest place first. The seat order changes to match';
+
+  @override
+  String get rtUndo => 'Undo';
+
+  @override
+  String rtTidyNot(String why) {
+    return 'Couldn\'t tidy up: $why';
+  }
 }

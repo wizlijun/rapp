@@ -1,8 +1,8 @@
 // Pictures of the round table as sketches 03, 04 and 05 have it (rt-desk, 12-25), for a person to look at: not a check,
 // skipped unless asked for with
 //   flutter test test/roundtable/rt_desk_shots_test.dart --dart-define=RAPP_SHOTS_DIR=<a directory>
-// For each of idle (03), needs-you (04), hold (05) and right (03 with the seat of honour on the right), in matrix and
-// paper, it writes:
+// For each of idle (03), needs-you (04), hold (05), right (03 with the seat of honour on the right) and free (two seats
+// dragged by hand, with 排整齐 on the bar), in matrix and paper, it writes:
 // - canvas-<shot>-<theme>.json: what the canvas page is given ({images, scene, theme}), the seats laid out as
 //   rust/canvas/src/derive/ring.rs lays one ring out, the bars filled in;
 // - over-<shot>-<theme>.png: the app's own layer over a Pad's window (1194×834): the bar on top, the card of what a Host
@@ -30,6 +30,7 @@ import 'package:rapp/roundtable/roundtable_next.dart';
 import 'package:rapp/roundtable/roundtable_overlay.dart';
 import 'package:rapp/roundtable/roundtable_page.dart';
 import 'package:rapp/roundtable/roundtable_scene.dart';
+import 'package:rapp/roundtable/rt_spots.dart';
 import 'package:rapp/roundtable/rt_avatars.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/main_state.dart';
@@ -163,7 +164,7 @@ void main() {
   HostProfiles profilesOf() => HostProfiles((id, _) async => {'name': id, 'ledger': false, 'at': 1, 'today': <String, dynamic>{}});
 
   for (final theme in [RappTheme.matrix, RappTheme.paper]) {
-    for (final name in ['idle', 'needs', 'hold', 'right']) {
+    for (final name in ['idle', 'needs', 'hold', 'right', 'free']) {
       testWidgets('sketch $name in ${theme.name}', skip: skip, (tester) async {
         final t = tokensFor(theme);
         final board = ChatBoard.fromJson({'hosts': _hosts(name), 'honor': 'mac1', 'lead': 'mac4'});
@@ -175,7 +176,17 @@ void main() {
           }
         });
         // right: 上位在右手 (spec §5.1), the ring as the app mirrors it.
-        final base = name == 'right' ? rtMirrored(_scene(board)) : _scene(board);
+        // free: two seats put by hand (rt-desk 自由拖放), each where it was let go or the nearest free spot.
+        final base = switch (name) {
+          'right' => rtMirrored(_scene(board)),
+          'free' => () {
+              final s0 = _scene(board);
+              final a = rtFreeSpot(s0, rtSeatKey('mac2'), 630, 90);
+              final s1 = rtPlaced(s0, {'mac2': a});
+              return rtPlaced(s1, {'mac2': a, 'win1': rtFreeSpot(s1, rtSeatKey('win1'), 1180, 880)});
+            }(),
+          _ => _scene(board),
+        };
         final asking = name == 'needs' ? rtCardHost(board) : null;
         final held = name == 'hold' ? rtOnScreen(base, rtSeatKey('mac2'), _canvas) : null;
 
@@ -233,7 +244,22 @@ void main() {
                   return Material(
                     type: MaterialType.transparency,
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      ColoredBox(color: tk.bg, child: RtBar(onBack: () {}, line: rtPresence(w, board))),
+                      ColoredBox(
+                        color: tk.bg,
+                        child: RtBar(
+                          onBack: () {},
+                          line: rtPresence(w, board),
+                          // As the view has it: 排整齐 once a seat was put by hand, then the table's settings.
+                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                            if (name == 'free')
+                              TextButton.icon(
+                                  onPressed: () {},
+                                  icon: const Icon(Icons.auto_awesome_mosaic_outlined, size: 18),
+                                  label: Text(w.rtTidy)),
+                            IconButton(onPressed: () {}, tooltip: w.rtSettings, icon: Icon(Icons.tune, color: tk.muted)),
+                          ]),
+                        ),
+                      ),
                       Expanded(
                         child: Stack(children: [
                           if (card != null)
