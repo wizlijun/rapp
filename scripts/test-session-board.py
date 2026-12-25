@@ -229,6 +229,7 @@ def e2e():
         assert {s: r["fields"]["group"] for s, r in by.items()} == {"1/a": "ABC-7", "1/b": "ABC-12", "1/c": "未分组", "2/f": "ABC-3"}
         assert by["1/c"]["state"] == "idle" and by["1/a"]["at"] == DAY - 900 and by["1/a"]["text"] == ""
         assert by["1/b"]["text"] == "Claude needs your permission to use Bash"
+    assert by["1/a"]["title"] == "ABC-7 登录页 · 书房", "会话名在前，窄卡片截掉的是设备名"
         assert "secret" not in open(f"{d}/records", encoding="utf-8").read(), "权限框里的命令不送画布"
         assert all(r["scope"] if "scope" in r else True for r in recs.values())
         calls = open(f"{d}/calls", encoding="utf-8").read()
