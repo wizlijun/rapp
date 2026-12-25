@@ -412,4 +412,9 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get chatAskYes => 'はい';
+
+  @override
+  String chatListFrom(String who) {
+    return '$who から';
+  }
 }

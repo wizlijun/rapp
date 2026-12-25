@@ -634,5 +634,14 @@
   "chatAskYes": "OK",
   "@chatAskYes": {
     "description": "聊天页、圆桌卡片上回答等你那件事的右边按钮（草图「不要 / 好」）"
+  },
+  "chatListFrom": "From {who}",
+  "@chatListFrom": {
+    "description": "手机聊天列表一行的最近一句是别的 Host 送来的：句子前面标来源（草图 09）",
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
   }
 }
