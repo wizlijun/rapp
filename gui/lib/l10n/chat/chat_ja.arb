@@ -115,5 +115,7 @@
   "chatCloseToTable": "チャットを閉じて円卓に戻る",
   "chatAskNo": "いいえ",
   "chatAskYes": "はい",
-  "chatListFrom": "{who} から"
+  "chatListFrom": "{who} から",
+  "chatSetHonor": "上座にする",
+  "chatHonorNot": "上座にできませんでした：{why}"
 }

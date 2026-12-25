@@ -376,7 +376,7 @@ describe('holding a seat', () => {
 
   it('450 ms on a seat tells the shell where it is, once; its click does not open', () => {
     const { go } = mountTable()
-    const target = q('rt/k/seat:mac2', '.nm')!
+    const target = q('rt/k/seat:mac2', '.av')!
     pointer('pointerdown', target, { clientX: 100, clientY: 200 })
     vi.advanceTimersByTime(HOLD_MS - 1)
     expect(go).not.toHaveBeenCalled()
@@ -403,13 +403,34 @@ describe('holding a seat', () => {
     expect(go).toHaveBeenCalledTimes(1)
   })
 
+  it("held off a Host's avatar (its name, its line, its bars) the hold is for the seat's menu; your seat only talks", () => {
+    const { go } = mountTable()
+    for (const sel of ['.nm', '.ln', '.bars']) {
+      const target = q('rt/k/seat:mac2', sel)!
+      pointer('pointerdown', target, { pointerType: 'touch' })
+      vi.advanceTimersByTime(HOLD_MS)
+      expect(go, sel).toHaveBeenLastCalledWith(holdUrl('rt/k/seat:mac2', seatRect('rt/k/seat:mac2'), true))
+      expect(new URL(go.mock.lastCall![0] as string).searchParams.get('menu'), sel).toBe('1')
+      pointer('pointerup', target, { pointerType: 'touch' })
+    }
+    // On the avatar (its picture or its mark): to talk.
+    pointer('pointerdown', q('rt/k/seat:mac2', '.mark')!, { pointerType: 'touch' })
+    vi.advanceTimersByTime(HOLD_MS)
+    expect(go).toHaveBeenLastCalledWith(holdUrl('rt/k/seat:mac2', seatRect('rt/k/seat:mac2')))
+    pointer('pointerup', q('rt/k/seat:mac2', '.mark')!, { pointerType: 'touch' })
+    // Yours, anywhere: to talk to everyone.
+    pointer('pointerdown', q('rt/k/me', '.nm')!, { pointerType: 'touch' })
+    vi.advanceTimersByTime(HOLD_MS)
+    expect(go).toHaveBeenLastCalledWith(holdUrl('rt/k/me', seatRect('rt/k/me')))
+  })
+
   it('your seat can be held too; a touch and a pen hold as a mouse does', () => {
     const { go } = mountTable()
     pointer('pointerdown', el('rt/k/me')!, { pointerType: 'touch', clientX: 10, clientY: 10 })
     vi.advanceTimersByTime(HOLD_MS)
     expect(go).toHaveBeenLastCalledWith(holdUrl('rt/k/me', seatRect('rt/k/me')))
     pointer('pointerup', el('rt/k/me')!, { pointerType: 'touch' })
-    pointer('pointerdown', el('rt/k/seat:mac3')!, { pointerType: 'pen', pointerId: 2 })
+    pointer('pointerdown', q('rt/k/seat:mac3', '.av')!, { pointerType: 'pen', pointerId: 2 })
     vi.advanceTimersByTime(HOLD_MS)
     expect(go).toHaveBeenLastCalledWith(holdUrl('rt/k/seat:mac3', seatRect('rt/k/seat:mac3')))
   })

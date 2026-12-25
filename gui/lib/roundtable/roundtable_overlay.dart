@@ -453,9 +453,12 @@ class RtSummaryButton extends StatelessWidget {
 
 /// A narrow window's table (spec §17: the phone's way): one row per Host, waiting first, then as they sit.
 class RtNarrowList extends StatelessWidget {
-  const RtNarrowList({super.key, required this.hosts, required this.onOpen});
+  const RtNarrowList({super.key, required this.hosts, required this.onOpen, this.onMenu});
   final List<ChatHost> hosts;
   final void Function(String device) onOpen;
+
+  /// A long press on a row: its seat's menu at that point (设为上位); null: none.
+  final void Function(String device, Offset global)? onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -464,38 +467,41 @@ class RtNarrowList extends StatelessWidget {
     final style = Theme.of(context).textTheme.bodyMedium!;
     return ListView(key: const Key('rt-narrow'), children: [
       for (final h in chatOrder(hosts))
-        InkWell(
-          key: Key('rt-row-${h.device}'),
-          onTap: () => onOpen(h.device),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 64),
-            // Paper's line on the left takes its width off the padding: the avatar and the words stay where the other rows have them.
-            padding: EdgeInsets.fromLTRB(h.status == ChatStatus.needsYou && t.eink ? 13 : 16, 8, 16, 8),
-            // chatTint: no wash on Paper (t.fade does not fade there and turns the row solid); a line there instead.
-            decoration: h.status == ChatStatus.needsYou
-                ? BoxDecoration(
-                    color: chatTint(t, t.attention, .10),
-                    border: t.eink ? Border(left: BorderSide(color: t.attention, width: 3)) : null,
-                  )
-                : null,
-            child: Row(children: [
-              RtAvatar(host: h, size: 40),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  Text('${h.name} · ${h.deviceName}',
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
-                  Text(
-                    h.status == ChatStatus.needsYou && h.ask != null ? h.ask!.msg : (h.last?.text ?? chatStatusWord(w, h.status)),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: style.copyWith(color: h.status == ChatStatus.news ? t.text : t.muted),
-                  ),
-                ]),
-              ),
-              const SizedBox(width: 8),
-              Text(chatStatusWord(w, h.status), style: style.copyWith(color: t.muted)),
-            ]),
+        GestureDetector(
+          onLongPressStart: onMenu == null ? null : (d) => onMenu!(h.device, d.globalPosition),
+          child: InkWell(
+            key: Key('rt-row-${h.device}'),
+            onTap: () => onOpen(h.device),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 64),
+              // Paper's line on the left takes its width off the padding: the avatar and the words stay where the other rows have them.
+              padding: EdgeInsets.fromLTRB(h.status == ChatStatus.needsYou && t.eink ? 13 : 16, 8, 16, 8),
+              // chatTint: no wash on Paper (t.fade does not fade there and turns the row solid); a line there instead.
+              decoration: h.status == ChatStatus.needsYou
+                  ? BoxDecoration(
+                      color: chatTint(t, t.attention, .10),
+                      border: t.eink ? Border(left: BorderSide(color: t.attention, width: 3)) : null,
+                    )
+                  : null,
+              child: Row(children: [
+                RtAvatar(host: h, size: 40),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Text('${h.name} · ${h.deviceName}',
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+                    Text(
+                      h.status == ChatStatus.needsYou && h.ask != null ? h.ask!.msg : (h.last?.text ?? chatStatusWord(w, h.status)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: style.copyWith(color: h.status == ChatStatus.news ? t.text : t.muted),
+                    ),
+                  ]),
+                ),
+                const SizedBox(width: 8),
+                Text(chatStatusWord(w, h.status), style: style.copyWith(color: t.muted)),
+              ]),
+            ),
           ),
         ),
     ]);

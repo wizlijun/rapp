@@ -48,7 +48,7 @@ class FakeChat implements ChatSource {
     if (fail case final f?) throw f;
     return ChatBoard.fromJson({
       'hosts': hosts,
-      'honor': hosts.firstOrNull?['device'],
+      'honor': (hosts.where((h) => h['honor'] == true).firstOrNull ?? hosts.firstOrNull)?['device'],
       'lead': hosts.where((h) => h['lead'] == true).firstOrNull?['device'],
     });
   }
@@ -68,6 +68,16 @@ class FakeChat implements ChatSource {
   Future<void> stop(String device) async {}
   @override
   Future<void> seat(List<String> order) async {}
+
+  /// The devices put in the seat of honour, in order; [honorFails]: the next one is refused with this code.
+  final honored = <String>[];
+  String? honorFails;
+  @override
+  Future<void> honor(String device) async {
+    if (honorFails case final f?) throw ChatException(f);
+    honored.add(device);
+    hosts = [for (final h in hosts) {...h, 'honor': h['device'] == device}];
+  }
 }
 
 /// A link whose derive puts the container and one node per record (`rt/k/<key>`), seats alternating left and right

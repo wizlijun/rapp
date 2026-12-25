@@ -392,6 +392,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       const n = store.nodes.get(id)
       return holdable(n) ? n : undefined
     },
+    menu: (n, target) => n.rapp?.seat?.kind === 'host' && !target?.closest('.av'),
     rect(n) {
       const v = control.get()
       const r = stage.getBoundingClientRect()

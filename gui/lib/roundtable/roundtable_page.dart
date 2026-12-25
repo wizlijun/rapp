@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 
 import '../canvas/canvas_link.dart' show CanvasRect;
 import '../canvas/canvas_pane.dart';
+import '../chat/chat_honor_menu.dart';
 import '../chat/chat_model.dart';
 import '../chat/chat_source.dart';
 import '../chat/everyone_page.dart';
@@ -364,6 +365,7 @@ class _RoundtableViewState extends State<RoundtableView> {
     _c.onOpen = _onOpen;
     _c.onHold = _onHold;
     _c.onHoldEnd = (e) => unawaited(_talk.end(e));
+    _c.onMenu = _onMenu;
     _c.addListener(_changed);
     _talk.addListener(_talked);
   }
@@ -375,6 +377,7 @@ class _RoundtableViewState extends State<RoundtableView> {
     _c.onOpen = null;
     _c.onHold = null;
     _c.onHoldEnd = null;
+    _c.onMenu = null;
     unawaited(_talk.drop());
     _talk.dispose();
     super.dispose();
@@ -440,6 +443,23 @@ class _RoundtableViewState extends State<RoundtableView> {
       }
     }
   }
+
+  /// A long press on a Host's seat off its avatar (the page's), or on its row of the narrow list: the seat's menu
+  /// (设为上位), at [global]. The table is fetched again after, so the owner's seat takes the new call.
+  void _onMenu(String key, CanvasRect r) {
+    final box = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
+    final at = box == null ? Offset(r.x.toDouble(), r.y.toDouble()) : box.localToGlobal(Offset((r.x + r.width / 2).toDouble(), (r.y + r.height / 2).toDouble()));
+    final dev = rtSeatDevice(key);
+    if (dev != null) _seatMenu(dev, at);
+  }
+
+  void _seatMenu(String device, Offset global) {
+    final h = _c.hostOf(device);
+    if (h == null || !mounted) return;
+    unawaited(chatSeatMenu(context, host: h, source: widget.source, at: chatMenuAt(context, global), tell: widget.tell, done: _c.round));
+  }
+
+  final _canvasKey = GlobalKey();
 
   void _next() {
     final b = _c.board;
@@ -619,7 +639,7 @@ class _RoundtableViewState extends State<RoundtableView> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (seated.isNotEmpty)
             EveryoneRow(onDuty: seated.where((h) => h.status != ChatStatus.offline).length, onTap: _openGroup),
-          Expanded(child: RtNarrowList(hosts: seated, onOpen: _openChat)),
+          Expanded(child: RtNarrowList(hosts: seated, onOpen: _openChat, onMenu: _seatMenu)),
         ]),
       ),
       if (panel != null) Positioned.fill(child: panel),
@@ -636,7 +656,7 @@ class _RoundtableViewState extends State<RoundtableView> {
     final asking = _cardHost(b);
     final talk = _talkLayer();
     final panel = _panel(context, b, narrow: false);
-    final canvas = KeyedSubtree(key: const Key('rt-canvas'), child: _c.pane.view());
+    final canvas = KeyedSubtree(key: const Key('rt-canvas'), child: KeyedSubtree(key: _canvasKey, child: _c.pane.view()));
     if (canvasNativeChild) {
       // The web view is a window over Flutter: nothing can lie over it, so the rest goes beside it, and no line.
       _cardLaidOut(null);

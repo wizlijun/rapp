@@ -35,6 +35,8 @@ class FakeSource implements ChatSource {
   Future<void> stop(String device) async => stops++;
   @override
   Future<void> seat(List<String> order) async {}
+  @override
+  Future<void> honor(String device) async {}
 }
 
 Map<String, Object?> host(String status, {Map<String, Object?>? ask}) =>

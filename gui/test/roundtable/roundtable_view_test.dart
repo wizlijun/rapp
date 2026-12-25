@@ -17,8 +17,9 @@ import 'fake_rt.dart';
 final w = lookupChatL10n(const Locale('zh'));
 
 class Rig {
-  Rig(List<Map<String, Object?>> hosts) : chat = FakeChat(hosts) {
+  Rig(List<Map<String, Object?>> hosts, {String? Function(String device)? callOf}) : chat = FakeChat(hosts) {
     c = RoundtableController(
+      callOf: callOf ?? (_) => null,
       source: chat,
       metrics: () async => const MetricBoard(),
       link: link,
@@ -459,6 +460,61 @@ void main() {
     r.pane.emit(const CanvasHoldEnded(cancelled: true));
     await tester.pump();
     await tester.pump();
+    r.c.dispose();
+  });
+
+  testWidgets("a long press off a Host's avatar is its seat's menu: 设为上位, and the owner's seat takes its call", (tester) async {
+    final calls = {'a': '东家', 'b': '峻哥'};
+    final r = Rig([hostJson('a', 0, name: '阿树', honor: true), hostJson('b', 1, name: '阿远')], callOf: (d) => calls[d]);
+    await r.pump(tester);
+    expect(seatOf(r, rtMeKey)['name'], '东家');
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fseat%3Ab&x=600&y=200&width=220&height=216&menu=1'));
+    await tester.pumpAndSettle();
+    expect(r.voice.starts, 0, reason: 'not to talk');
+    expect(r.c.holding, isNull);
+    expect(tester.widget<CheckedPopupMenuItem<String>>(find.byKey(const Key('chat-seat-honor-b'))).checked, isFalse);
+    // The press ends under the menu: nothing is said.
+    r.pane.emit(const CanvasHoldEnded(x: 700, y: 300));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat-seat-honor-b')));
+    await tester.pumpAndSettle();
+    expect(r.chat.honored, ['b']);
+    expect(r.chat.said, isEmpty);
+    expect(r.c.board!.honor, 'b');
+    expect(seatOf(r, rtMeKey)['name'], '峻哥', reason: "the call of the one in the seat of honour now");
+    // The one in the seat of honour: ticked; nothing to do.
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fseat%3Ab&x=600&y=200&width=220&height=216&menu=1'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckedPopupMenuItem<String>>(find.byKey(const Key('chat-seat-honor-b'))).checked, isTrue);
+    await tester.tap(find.byKey(const Key('chat-seat-honor-b')));
+    await tester.pumpAndSettle();
+    expect(r.chat.honored, ['b']);
+    // Refused: says why.
+    r.chat.honorFails = 'offline';
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fseat%3Aa&x=10&y=200&width=220&height=216&menu=1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('chat-seat-honor-a')));
+    await tester.pumpAndSettle();
+    expect(r.told.last, w.chatHonorNot(w.chatWhyOffline('dev-a')));
+    // The owner's own seat has no menu.
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fme&x=10&y=200&width=220&height=216&menu=1'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CheckedPopupMenuItem<String>), findsNothing);
+    r.c.dispose();
+  });
+
+  testWidgets("a narrow window's row: a long press is the seat's menu too", (tester) async {
+    tester.view.physicalSize = const Size(600, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final r = Rig([hostJson('a', 0, name: '阿树', honor: true), hostJson('b', 1, name: '阿远')]);
+    await r.pump(tester);
+    await tester.longPress(find.byKey(const Key('rt-row-b')));
+    await tester.pumpAndSettle();
+    expect(r.chats, isEmpty, reason: 'a long press does not open its chat');
+    await tester.tap(find.byKey(const Key('chat-seat-honor-b')));
+    await tester.pumpAndSettle();
+    expect(r.chat.honored, ['b']);
     r.c.dispose();
   });
 }

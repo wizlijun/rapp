@@ -652,5 +652,18 @@
         "type": "String"
       }
     }
+  },
+  "chatSetHonor": "Seat of honor",
+  "@chatSetHonor": {
+    "description": "长按圆桌上的座位（头像以外）、窄窗口或手机聊天列表的一行，菜单里的一项：把这位 Host 设为上位；已是上位的打勾。上位见规格 §2 名字表"
+  },
+  "chatHonorNot": "Couldn't make it the seat of honor: {why}",
+  "@chatHonorNot": {
+    "description": "设为上位没成：为什么",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
   }
 }

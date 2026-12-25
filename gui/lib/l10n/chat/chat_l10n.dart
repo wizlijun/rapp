@@ -786,6 +786,18 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'From {who}'**
   String chatListFrom(String who);
+
+  /// 长按圆桌上的座位（头像以外）、窄窗口或手机聊天列表的一行，菜单里的一项：把这位 Host 设为上位；已是上位的打勾。上位见规格 §2 名字表
+  ///
+  /// In en, this message translates to:
+  /// **'Seat of honor'**
+  String get chatSetHonor;
+
+  /// 设为上位没成：为什么
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t make it the seat of honor: {why}'**
+  String chatHonorNot(String why);
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

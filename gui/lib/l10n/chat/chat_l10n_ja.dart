@@ -422,4 +422,12 @@ class ChatL10nJa extends ChatL10n {
   String chatListFrom(String who) {
     return '$who から';
   }
+
+  @override
+  String get chatSetHonor => '上座にする';
+
+  @override
+  String chatHonorNot(String why) {
+    return '上座にできませんでした：$why';
+  }
 }

@@ -80,6 +80,9 @@ class RoundtableController extends ChangeNotifier {
   /// That press ended (the shell says so).
   void Function(CanvasHoldEnded e)? onHoldEnd;
 
+  /// A press held on [key]'s seat off its avatar (the page's `menu=1`): its menu, where the page says the seat is.
+  void Function(String key, CanvasRect r)? onMenu;
+
   late final StreamSubscription<CanvasEvent> _events;
   Timer? _timer;
   bool _opened = false, _disposed = false, _ready = false, _painted = false;
@@ -311,6 +314,8 @@ class RoundtableController extends ChangeNotifier {
         switch (CanvasDo.parse(url)) {
           case CanvasDoOpen(:final node):
             onOpen?.call(rtKeyOf(_shown, node));
+          case CanvasDoHold(:final node, :final r, menu: true):
+            onMenu?.call(rtKeyOf(_shown, node), r);
           case CanvasDoHold(:final node, :final r):
             onHold?.call(rtKeyOf(_shown, node), r);
           case CanvasDoPlace():
@@ -337,6 +342,7 @@ class RoundtableController extends ChangeNotifier {
     onOpen = null;
     onHold = null;
     onHoldEnd = null;
+    onMenu = null;
     super.dispose();
   }
 }

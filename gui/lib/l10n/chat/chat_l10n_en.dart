@@ -464,4 +464,12 @@ class ChatL10nEn extends ChatL10n {
   String chatListFrom(String who) {
     return 'From $who';
   }
+
+  @override
+  String get chatSetHonor => 'Seat of honor';
+
+  @override
+  String chatHonorNot(String why) {
+    return 'Couldn\'t make it the seat of honor: $why';
+  }
 }

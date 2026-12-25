@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/l10n/chat/chat_l10n.dart';
 import 'package:rapp/chat/chat_model.dart';
 import 'package:rapp/chat/chat_source.dart';
 import 'package:rapp/chat/everyone_model.dart';
@@ -23,7 +24,8 @@ class FakeSource implements ChatSource {
   final seats = <List<String>>[];
 
   @override
-  Future<ChatBoard> ls() async => ChatBoard.fromJson({'hosts': hosts});
+  Future<ChatBoard> ls() async =>
+      ChatBoard.fromJson({'hosts': hosts, 'honor': hosts.where((h) => h['honor'] == true).firstOrNull?['device']});
   @override
   Future<ChatLog> log(String device, {int limit = 20, List<ChatSend> sent = const []}) async => ChatLog(device: device);
   @override
@@ -34,6 +36,12 @@ class FakeSource implements ChatSource {
   Future<void> stop(String device) async {}
   @override
   Future<void> seat(List<String> order) async => seats.add(order);
+  final honored = <String>[];
+  @override
+  Future<void> honor(String device) async {
+    honored.add(device);
+    hosts = [for (final h in hosts) {...h, 'honor': h['device'] == device}];
+  }
 }
 
 Map<String, Object?> h(String d, int seat, {String status = 'idle', int? since}) =>
@@ -96,6 +104,32 @@ void main() {
     expect(src.seats, [
       ['b', 'c', 'a']
     ]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a long press let go where it began is the seat menu: 设为上位, ticked on the one that has it', (tester) async {
+    final src = FakeSource([h('a', 0), h('b', 1)]);
+    await show(tester, src);
+    final w = lookupChatL10n(const Locale('zh'));
+    Future<void> press(String d) async {
+      final g = await tester.startGesture(tester.getCenter(find.byKey(Key('chat-open-$d'))));
+      await tester.pump(const Duration(seconds: 1));
+      await g.up();
+      await tester.pumpAndSettle();
+    }
+
+    await press('b');
+    expect(src.seats, isEmpty, reason: 'no drag');
+    expect(find.text(w.chatSetHonor), findsOneWidget);
+    await tester.tap(find.byKey(const Key('chat-seat-honor-b')));
+    await tester.pumpAndSettle();
+    expect(src.honored, ['b']);
+    // Fetched again: the one in the seat of honour is ticked, and picking it again asks nothing.
+    await press('b');
+    expect(tester.widget<CheckedPopupMenuItem<String>>(find.byKey(const Key('chat-seat-honor-b'))).checked, isTrue);
+    await tester.tap(find.byKey(const Key('chat-seat-honor-b')));
+    await tester.pumpAndSettle();
+    expect(src.honored, ['b']);
     await tester.pumpWidget(const SizedBox());
   });
 

@@ -422,4 +422,12 @@ class ChatL10nZh extends ChatL10n {
   String chatListFrom(String who) {
     return '来自 $who';
   }
+
+  @override
+  String get chatSetHonor => '设为上位';
+
+  @override
+  String chatHonorNot(String why) {
+    return '没设成上位：$why';
+  }
 }
