@@ -9,7 +9,7 @@ use crate::pipe::{self, known_hosts, known_ids, PipeErr};
 use crate::state::{Peer, State};
 use rapp_conn::Pipe;
 use rapp_net::line::{err, ok, write_json};
-use rapp_net::log::Lvl;
+use rapp_net::log::{Log, Lvl};
 use rapp_net::msg::Op;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -37,6 +37,22 @@ const FILE: &str = "state-sinks.json";
 pub enum Dest {
     Local(u16),
     Remote { id: String, port: u16 },
+}
+
+/// Which sink, whatever its port: this device's own one, or another device's.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Key {
+    Local,
+    Remote(String),
+}
+
+impl Dest {
+    fn key(&self) -> Key {
+        match self {
+            Dest::Local(_) => Key::Local,
+            Dest::Remote { id, .. } => Key::Remote(id.clone()),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -68,6 +84,9 @@ struct Inner {
     unlisted: BTreeMap<String, u8>,
     /// Notices that changed the table, not yet seen by the tell loop: (from host, id, port, on).
     heard: Vec<Heard>,
+    /// The sink in use (`dest`): kept while it is there, so that a list that comes and goes does not move every
+    /// device from one to another (reliability spec §4.1).
+    current: Option<Key>,
 }
 
 type Heard = (String, String, u16, bool);
@@ -82,6 +101,8 @@ pub struct Sinks {
     path: Option<PathBuf>,
     inner: Mutex<Inner>,
     changed: watch::Sender<u64>,
+    /// Where a switch to another sink is logged (`set_log`); none in tests and before it is set.
+    log: std::sync::OnceLock<Log>,
 }
 
 impl Sinks {
@@ -112,7 +133,13 @@ impl Sinks {
         let other = saved.iter().filter(|s| s.other).map(|s| s.id.clone()).collect();
         let remote = saved.into_iter().map(|s| (s.id, s.port)).collect();
         let inner = Inner { remote, relayed, other, ..Default::default() };
-        (Sinks { path: (!readonly).then_some(path), inner: Mutex::new(inner), changed: watch::channel(0).0 }, why)
+        let sinks = Sinks { path: (!readonly).then_some(path), inner: Mutex::new(inner), changed: watch::channel(0).0, log: Default::default() };
+        (sinks, why)
+    }
+
+    /// Where to log a switch from the sink in use to another (`state_sink_switch`).
+    pub fn set_log(&self, log: Log) {
+        let _ = self.log.set(log);
     }
 
     /// Sets this device's own sink (None: there is none). True when it changed.
@@ -200,8 +227,8 @@ impl Sinks {
             } else if inner.other.contains(&id) || listed_hosts.contains(&id) {
                 marked |= inner.relayed.remove(&id);
                 inner.unlisted.remove(&id);
-            } else if !inner.unlisted.contains_key(&id) {
-                inner.unlisted.insert(id, 0);
+            } else if let std::collections::btree_map::Entry::Vacant(e) = inner.unlisted.entry(id) {
+                e.insert(0);
                 unlisted = true;
             }
         }
@@ -269,32 +296,102 @@ impl Sinks {
         std::mem::take(&mut self.inner.lock().unwrap().heard)
     }
 
-    /// Every sink, smallest ID first: this device's own one under `own_id` (first when there is
-    /// no ID), then the others'.
-    fn candidates(&self, own_id: Option<&str>) -> Vec<(Option<String>, Dest)> {
-        let inner = self.inner.lock().unwrap();
-        let mut all: Vec<(Option<String>, Dest)> = inner.local.map(|p| (own_id.map(str::to_string), Dest::Local(p))).into_iter().collect();
-        all.extend(inner.remote.iter().map(|(id, port)| (Some(id.clone()), Dest::Remote { id: id.clone(), port: *port })));
-        // Stable: on an equal ID this device's own one stays first.
-        all.sort_by(|a, b| a.0.as_deref().unwrap_or("").cmp(b.0.as_deref().unwrap_or("")));
-        all
-    }
-
     /// How many sinks are known: this device's own one and the others'.
     pub fn known(&self) -> usize {
         let inner = self.inner.lock().unwrap();
         usize::from(inner.local.is_some()) + inner.remote.len()
     }
 
-    /// The sink to send to: the one with the smallest device ID.
+    /// The sink to send to: the one in use while it is there (reliability spec §4.1), else the one with the smallest
+    /// device ID, which is then the one in use. Every caller (outbox, who, center doc, gather, own name, companion)
+    /// sees the same one. The one in use gone, the handover is logged (`state_sink_switch`, `gone`).
     pub fn dest(&self, own_id: Option<&str>) -> Option<Dest> {
-        self.candidates(own_id).into_iter().next().map(|(_, d)| d)
+        let mut inner = self.inner.lock().unwrap();
+        let all = candidates_of(&inner, own_id);
+        if let Some(d) = inner.current.as_ref().and_then(|cur| all.iter().map(|(_, d)| d).find(|d| d.key() == *cur)) {
+            return Some(d.clone());
+        }
+        let first = all.into_iter().next().map(|(_, d)| d);
+        let was = std::mem::replace(&mut inner.current, first.as_ref().map(Dest::key));
+        drop(inner);
+        if let (Some(was), Some(to)) = (was, &first) {
+            self.log_switch(&was, &to.key(), own_id, "gone");
+        }
+        first
+    }
+
+    /// The one in use and the one with the smallest ID, when they differ (both there). None before any is in use.
+    pub fn would_switch(&self, own_id: Option<&str>) -> Option<(Key, Key)> {
+        let inner = self.inner.lock().unwrap();
+        let cur = inner.current.clone()?;
+        let all = candidates_of(&inner, own_id);
+        let first = all.first()?.1.key();
+        (first != cur && all.iter().any(|(_, d)| d.key() == cur)).then_some((cur, first))
+    }
+
+    /// Makes `to` the one in use (a change, so the outbox follows). False when it is not known, or already in use.
+    pub fn switch_to(&self, to: Key) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        let there = match &to {
+            Key::Local => inner.local.is_some(),
+            Key::Remote(id) => inner.remote.contains_key(id),
+        };
+        if !there || inner.current.as_ref() == Some(&to) {
+            return false;
+        }
+        inner.current = Some(to);
+        drop(inner);
+        self.bump();
+        true
+    }
+
+    /// One line for a switch from the sink in use `from` to `to`: their device IDs (this device's own one under
+    /// `own_id`, `local` without one) and why (`unreachable`: tried and it did not answer; `gone`: dropped).
+    fn log_switch(&self, from: &Key, to: &Key, own_id: Option<&str>, reason: &str) {
+        let name = |k: &Key| match k {
+            Key::Local => own_id.unwrap_or("local").to_string(),
+            Key::Remote(id) => id.clone(),
+        };
+        if let Some(log) = self.log.get() {
+            log.event(Lvl::Info, "state_sink_switch", json!({"from": name(from), "to": name(to), "reason": reason}));
+        }
+    }
+
+    /// The IPC `state` list: every sink, smallest ID first, whether it is the one in use (`chosen`), whether the
+    /// relay's list has it (`relay`), and whether it is only kept while it answers the tries (`kept`).
+    fn ipc_list(&self, own_id: Option<&str>) -> Vec<Value> {
+        let chosen = self.dest(own_id);
+        let inner = self.inner.lock().unwrap();
+        candidates_of(&inner, own_id)
+            .into_iter()
+            .map(|(id, d)| {
+                let is_chosen = Some(&d) == chosen.as_ref();
+                match d {
+                    Dest::Local(port) => json!({"id": id, "port": port, "local": true, "chosen": is_chosen, "relay": false, "kept": false}),
+                    Dest::Remote { id, port } => {
+                        let kept = inner.unlisted.contains_key(&id);
+                        let relay = inner.relayed.contains(&id) && !kept;
+                        json!({"id": id, "port": port, "local": false, "chosen": is_chosen, "relay": relay, "kept": kept})
+                    }
+                }
+            })
+            .collect()
     }
 
     /// Bumped on every change.
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
     }
+}
+
+/// Every sink of a locked table, smallest ID first: this device's own one under `own_id` (first when there is no ID),
+/// then the others'.
+fn candidates_of(inner: &Inner, own_id: Option<&str>) -> Vec<(Option<String>, Dest)> {
+    let mut all: Vec<(Option<String>, Dest)> = inner.local.map(|p| (own_id.map(str::to_string), Dest::Local(p))).into_iter().collect();
+    all.extend(inner.remote.iter().map(|(id, port)| (Some(id.clone()), Dest::Remote { id: id.clone(), port: *port })));
+    // Stable: on an equal ID this device's own one stays first.
+    all.sort_by(|a, b| a.0.as_deref().unwrap_or("").cmp(b.0.as_deref().unwrap_or("")));
+    all
 }
 
 /// A 9-digit device ID.
@@ -451,14 +548,25 @@ where
     dropped
 }
 
-/// The probe loop (reliability spec §4.1): while a sink waits to be tried, a round every `PROBE_EVERY`; a sink
-/// dropped is logged. With none, it only waits for a change.
+/// The sink in use when it is another device's and not the one with the smallest ID: (in use, smallest, its ID, its
+/// port). This device's own one in use always counts as answering (the companion looks after it), so it is None then.
+fn remote_in_use_not_smallest(state: &State) -> Option<(Key, Key, String, u16)> {
+    let (from, to) = state.sinks.would_switch(own_id(state).as_deref())?;
+    let Key::Remote(id) = &from else { return None };
+    let port = state.sinks.remote().into_iter().find(|(r, _)| r == id)?.1;
+    Some((from.clone(), to, id.clone(), port))
+}
+
+/// The probe loop (reliability spec §4.1): while a sink waits to be tried, or another device's sink is in use where a
+/// smaller one is known, a round every `PROBE_EVERY`: the ones waiting are tried and dropped after `PROBE_MISSES`
+/// (logged), and the one in use is asked once and given up for the smallest when it does not answer (logged). With
+/// neither, it only waits for a change.
 pub fn spawn_probe(state: Arc<State>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut changes = state.sinks.subscribe();
         loop {
             changes.borrow_and_update();
-            if state.sinks.unlisted().is_empty() {
+            if state.sinks.unlisted().is_empty() && remote_in_use_not_smallest(&state).is_none() {
                 if changes.changed().await.is_err() {
                     return;
                 }
@@ -473,32 +581,24 @@ pub fn spawn_probe(state: Arc<State>) -> JoinHandle<()> {
             for (id, port) in probe_round(&state.sinks, ask).await {
                 logged(&state, &id, port, false, "relay", off_reason("relay"));
             }
+            // The one in use is kept while it answers; not answering, the smallest one is taken (spec §4.1).
+            if let Some((from, to, id, port)) = remote_in_use_not_smallest(&state) {
+                if !answers(&state, &id, port).await && state.sinks.switch_to(to.clone()) {
+                    state.sinks.log_switch(&from, &to, own_id(&state).as_deref(), "unreachable");
+                }
+            }
         }
     })
 }
 
-/// The sink that is chosen: the first candidate.
+/// The sink that is chosen: the one in use (`Sinks::dest`).
 pub fn chosen(state: &State) -> Option<Dest> {
-    let own = own_id(state);
-    state.sinks.candidates(own.as_deref()).first().map(|(_, d)| d.clone())
+    state.sinks.dest(own_id(state).as_deref())
 }
 
-/// The IPC `state` reply: every sink known here, and which one is chosen.
+/// The IPC `state` reply: every sink known here, and which one is chosen (`Sinks::ipc_list`).
 pub fn ipc(state: &State) -> Value {
-    let own = own_id(state);
-    let all = state.sinks.candidates(own.as_deref());
-    let chosen = all.first().map(|(_, d)| d.clone());
-    let sinks: Vec<Value> = all
-        .into_iter()
-        .map(|(id, d)| {
-            let is_chosen = Some(&d) == chosen.as_ref();
-            match d {
-                Dest::Local(port) => json!({"id": id, "port": port, "local": true, "chosen": is_chosen}),
-                Dest::Remote { id, port } => json!({"id": id, "port": port, "local": false, "chosen": is_chosen}),
-            }
-        })
-        .collect();
-    ok(json!({"sinks": sinks}))
+    ok(json!({"sinks": state.sinks.ipc_list(own_id(state).as_deref())}))
 }
 
 /// What to tell each of `hosts`: the sinks of `sinks` not on that host that it was not told
@@ -849,19 +949,114 @@ mod tests {
 
     #[test]
     fn the_smallest_id_wins() {
+        // Before any is in use the smallest ID is taken. Once one is in use it is kept while it is there
+        // (`the_sink_in_use_is_kept_while_it_answers`), so every case here starts from a table not used yet: this
+        // test used to learn 111 after 222 had been chosen and still expect 111 (reliability step 1, A3).
         let dir = tempfile::tempdir().unwrap();
         let (sinks, why) = Sinks::load(dir.path());
         assert_eq!(why, None);
         assert_eq!(sinks.dest(Some("333333333")), None);
         assert!(sinks.learn("222222222", 1));
         assert!(sinks.learn("111111111", 2));
+        let fresh = |local: Option<u16>| {
+            let (sinks, _) = Sinks::load(dir.path());
+            sinks.set_local(local);
+            sinks
+        };
         assert!(sinks.set_local(Some(3)));
         assert!(!sinks.set_local(Some(3)));
         assert_eq!(sinks.dest(Some("333333333")), Some(Dest::Remote { id: "111111111".into(), port: 2 }));
-        assert_eq!(sinks.dest(Some("000000001")), Some(Dest::Local(3)));
-        assert_eq!(sinks.dest(None), Some(Dest::Local(3)));
-        assert!(sinks.set_local(None));
-        assert_eq!(sinks.dest(None), Some(Dest::Remote { id: "111111111".into(), port: 2 }));
+        assert_eq!(fresh(Some(3)).dest(Some("000000001")), Some(Dest::Local(3)));
+        assert_eq!(fresh(Some(3)).dest(None), Some(Dest::Local(3)));
+        assert_eq!(fresh(None).dest(None), Some(Dest::Remote { id: "111111111".into(), port: 2 }));
+    }
+
+    #[test]
+    fn the_sink_in_use_is_kept_while_it_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        let me = Some("999999999");
+        let remote = |id: &str, port| Some(Dest::Remote { id: id.into(), port });
+        assert!(sinks.learn("222222222", 8102));
+        assert_eq!(sinks.dest(me), remote("222222222", 8102));
+        assert_eq!(sinks.would_switch(me), None);
+        assert!(sinks.learn("111111111", 8103));
+        assert_eq!(sinks.dest(me), remote("222222222", 8102), "in use: kept");
+        assert_eq!(sinks.would_switch(me), Some((Key::Remote("222222222".into()), Key::Remote("111111111".into()))));
+        // A new port of the one in use is still that one.
+        assert!(sinks.learn("222222222", 9000));
+        assert_eq!(sinks.dest(me), remote("222222222", 9000));
+        let mut rx = sinks.subscribe();
+        rx.borrow_and_update();
+        assert!(sinks.switch_to(Key::Remote("111111111".into())));
+        assert!(rx.has_changed().unwrap(), "the outbox follows a switch");
+        assert_eq!(sinks.dest(me), remote("111111111", 8103));
+        assert_eq!(sinks.would_switch(me), None);
+        assert!(!sinks.switch_to(Key::Remote("333333333".into())), "not known: not switched to");
+        // This device's own one in use: kept too.
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        sinks.set_local(Some(3));
+        assert_eq!(sinks.dest(Some("555555555")), Some(Dest::Local(3)));
+        assert!(sinks.learn("000000001", 4));
+        assert_eq!(sinks.dest(Some("555555555")), Some(Dest::Local(3)));
+        assert_eq!(sinks.would_switch(Some("555555555")), Some((Key::Local, Key::Remote("000000001".into()))));
+    }
+
+    #[test]
+    fn a_sink_that_is_dropped_hands_over_to_the_smallest() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        let me = Some("999999999");
+        assert!(sinks.learn("222222222", 8102));
+        assert_eq!(sinks.dest(me), Some(Dest::Remote { id: "222222222".into(), port: 8102 }));
+        assert!(sinks.learn("333333333", 8104));
+        assert!(sinks.learn("111111111", 8103));
+        assert!(sinks.forget("222222222"));
+        assert_eq!(sinks.dest(me), Some(Dest::Remote { id: "111111111".into(), port: 8103 }));
+        // A smaller one coming up changes nothing.
+        sinks.relay_list(&[s("000000001", 8105)], &[]);
+        assert_eq!(sinks.dest(me), Some(Dest::Remote { id: "111111111".into(), port: 8103 }));
+        // This device's own one gone: the smallest of the rest.
+        let (sinks, _) = Sinks::load(dir.path());
+        sinks.set_local(Some(3));
+        assert_eq!(sinks.dest(Some("000000000")), Some(Dest::Local(3)));
+        sinks.set_local(None);
+        assert_eq!(sinks.dest(Some("000000000")), Some(Dest::Remote { id: "000000001".into(), port: 8105 }));
+        // None left: none, and the next one known is taken as new.
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        assert!(sinks.learn("222222222", 1));
+        assert!(sinks.dest(me).is_some());
+        assert!(sinks.forget("222222222"));
+        assert_eq!(sinks.dest(me), None);
+        assert!(sinks.learn("333333333", 2));
+        assert!(sinks.learn("111111111", 3));
+        assert_eq!(sinks.dest(me), Some(Dest::Remote { id: "111111111".into(), port: 3 }));
+    }
+
+    #[test]
+    fn ipc_says_which_are_on_the_relay_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        sinks.set_local(Some(3));
+        assert!(sinks.learn("333333333", 8104)); // heard elsewhere
+        sinks.relay_list(&[s("111111111", 8102), s("222222222", 8103)], &[]);
+        sinks.relay_list(&[s("222222222", 8103)], &[]); // 111 waits to be tried
+        let list = sinks.ipc_list(Some("999999999"));
+        let marks: Vec<(Value, Value, Value, Value)> =
+            list.iter().map(|v| (v["id"].clone(), v["relay"].clone(), v["kept"].clone(), v["chosen"].clone())).collect();
+        assert_eq!(
+            marks,
+            vec![
+                (json!("111111111"), json!(false), json!(true), json!(true)),
+                (json!("222222222"), json!(true), json!(false), json!(false)),
+                (json!("333333333"), json!(false), json!(false), json!(false)),
+                (json!("999999999"), json!(false), json!(false), json!(false)),
+            ]
+        );
+        assert_eq!(list[3]["local"], json!(true));
+        assert_eq!(list[0]["port"], json!(8102));
     }
 
     #[test]

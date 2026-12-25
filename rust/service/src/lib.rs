@@ -460,6 +460,7 @@ impl Service {
         if let Some(why) = unreadable {
             log.event(Lvl::Warn, "state_sinks_unreadable", json!({"err": why}));
         }
+        sinks.set_log(log.clone());
         let (res, unreadable) = res::Grants::load(&opts.home);
         if let Some(why) = unreadable {
             log.event(Lvl::Warn, "res_lists_unreadable", json!({"err": why}));
