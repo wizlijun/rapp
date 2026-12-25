@@ -39,6 +39,9 @@ const HELLO_WAIT: Duration = Duration::from_secs(10);
 const REPLY_WAIT: Duration = Duration::from_secs(5);
 /// How long the relay has to answer `center`.
 const CENTER_WAIT: Duration = Duration::from_secs(5);
+/// How often `center` is said again on a standing connection, which asks for the list again: a push that got lost is
+/// made up for within this long (reliability step 1 spec §4.1). An old relay does not answer a repeat; that is all.
+const CENTER_AGAIN: Duration = Duration::from_secs(300);
 
 /// `lan` are the addresses registered on the relay (None: this machine's own).
 pub fn spawn(state: Arc<State>, lan: Option<Vec<String>>) -> JoinHandle<()> {
@@ -235,6 +238,7 @@ async fn session(
     // does not know `center`), and the newest list seen.
     let mut sinks = state.sinks.subscribe();
     let mut said = say_center(state, conn, state.sinks.local()).await;
+    let mut asked = Instant::now();
     let mut seen_seq = 0;
     loop {
         let push = tokio::select! {
@@ -243,6 +247,7 @@ async fn session(
                 let now = state.sinks.local();
                 if said != Some(now) {
                     said = say_center(state, conn, now).await.or(said);
+                    asked = Instant::now();
                 }
                 continue;
             }
@@ -251,6 +256,10 @@ async fn session(
                 continue;
             }
             _ = every.tick() => {
+                if said.is_some() && center_due(asked, Instant::now()) {
+                    said = say_center(state, conn, state.sinks.local()).await.or(said);
+                    asked = Instant::now();
+                }
                 match guard.check(Instant::now(), conn.stats().rx_datagrams, local_addrs()) {
                     Check::Fine => {}
                     Check::Moved => {
@@ -314,6 +323,11 @@ async fn say_center(state: &State, conn: &RelayConn, port: Option<u16>) -> Optio
             None
         }
     }
+}
+
+/// Whether `center` is to be said again, last said at `last` ([`CENTER_AGAIN`]).
+fn center_due(last: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(last) >= CENTER_AGAIN
 }
 
 /// `pace {on, kbps, base_ms}` when forwards start giving way, `pace {on:false, kbps, secs}` when they stop.
@@ -463,6 +477,14 @@ fn grow(backoff: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_center_is_said_again_every_five_minutes() {
+        let t = Instant::now();
+        assert!(!center_due(t, t + Duration::from_secs(299)));
+        assert!(center_due(t, t + Duration::from_secs(300)));
+        assert!(center_due(t, t + Duration::from_secs(301)));
+    }
 
     #[test]
     fn backoff_doubles_up_to_ten_seconds() {
