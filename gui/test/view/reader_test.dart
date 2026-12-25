@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,7 @@ import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/beside.dart';
 import 'package:rapp/view/copy_page.dart';
 import 'package:rapp/view/doc_actions.dart';
+import 'package:rapp/view/doc_switch.dart';
 import 'package:rapp/view/live_doc.dart';
 import 'package:rapp/view/reader.dart';
 import 'package:rapp/view/show_copy.dart';
@@ -915,6 +917,219 @@ void main() {
       });
     }
 
+    group('step 3: a section, or all of it, anew', () {
+      const merges = DocMore(write: true, noteRev: 'n1', merge: true);
+      Future<void> menu(WidgetTester t, String key) async {
+        await t.tap(find.byKey(DocAction.more.key));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(Key(key)));
+        await t.pumpAndSettle();
+      }
+
+      const section = {'heading': '标题', 'old': '# 标题\n先换缓存。', 'before': '', 'after': '\n\n## 二'};
+
+      testWidgets('only a device that puts changes together has them in ⋯', (t) async {
+        await openDesk(t);
+        await t.tap(find.byKey(DocAction.more.key));
+        await t.pumpAndSettle();
+        expect(find.byKey(const Key('doc-menu-edit-section')), findsNothing);
+        expect(find.byKey(const Key('doc-menu-edit-whole')), findsNothing);
+        await t.tapAt(const Offset(5, 400));
+        await t.pumpAndSettle();
+        live.desk.bus.add(merges);
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(DocAction.more.key));
+        await t.pumpAndSettle();
+        expect(find.text('改这一节'), findsOneWidget);
+        expect(find.text('改整篇'), findsOneWidget);
+        await t.tapAt(const Offset(5, 400));
+        await t.pumpAndSettle();
+        // Nor where it cannot be written.
+        live.desk.bus.add(const DocMore(why: 'off', noteRev: 'n1', merge: true));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(DocAction.more.key));
+        await t.pumpAndSettle();
+        expect(find.byKey(const Key('doc-menu-edit-section')), findsNothing);
+      });
+
+      testWidgets('the menu over a selection stays as it was', (t) async {
+        await openDesk(t, more: merges);
+        expect(page.menu, ['批注', '高亮', '改这一段']);
+      });
+
+      testWidgets('all of it only when it fits without its notes', (t) async {
+        // The old and the new go together: half of what an edit holds (doc_plain.dart).
+        final big = '${'字' * (16 * 1024 ~/ 3 - 10)}{>>${'注' * 500}<<}';
+        await openDesk(t, text: big, more: merges);
+        await t.tap(find.byKey(DocAction.more.key));
+        await t.pumpAndSettle();
+        expect(find.byKey(const Key('doc-menu-edit-whole')), findsOneWidget, reason: 'the note is not counted');
+        await t.tapAt(const Offset(5, 400));
+        await t.pumpAndSettle();
+        await openDesk(t, text: '字' * (16 * 1024 ~/ 3 + 1), more: merges);
+        await t.tap(find.byKey(DocAction.more.key));
+        await t.pumpAndSettle();
+        expect(find.byKey(const Key('doc-menu-edit-whole')), findsNothing);
+        expect(find.byKey(const Key('doc-menu-edit-section')), findsOneWidget);
+      });
+
+      testWidgets('a section: its source in the box, held while it is written, sent as an edit', (t) async {
+        page.section = section;
+        await openDesk(t, more: merges);
+        await menu(t, 'doc-menu-edit-section');
+        expect(page.sections, [false]);
+        expect(find.text('改这一节'), findsOneWidget, reason: 'the sheet says what it is for');
+        expect(t.widget<TextField>(box).controller!.text, '# 标题\n先换缓存。');
+        const part = ('标题', '# 标题\n先换缓存。');
+        held() => [for (final (p, off) in live.desk.holds) (p['heading'], p['old'], off)];
+        expect(held(), [(part.$1, part.$2, false)]);
+        await t.pump(const Duration(seconds: 10));
+        await t.pump(const Duration(seconds: 10));
+        expect(held(), [for (var i = 0; i < 3; i++) (part.$1, part.$2, false)], reason: 'said again every ten seconds');
+        await t.enterText(box, '# 标题\n先换缓存，观察一天。');
+        await t.pump();
+        await t.tap(save);
+        await t.pumpAndSettle();
+        expect(live.desk.act, {
+          'kind': 'edit', 'edit': {'heading': '标题', 'old': '# 标题\n先换缓存。', 'new': '# 标题\n先换缓存，观察一天。', 'before': '', 'after': '\n\n## 二'}, //
+        });
+        expect(live.desk.sent.single.$2, 'r1');
+        expect(held().last, (part.$1, part.$2, true));
+        await t.pump(const Duration(seconds: 30));
+        expect(live.desk.holds, hasLength(4), reason: 'nothing is held any more');
+      });
+
+      testWidgets('all of it', (t) async {
+        page.section = {'heading': '', 'old': '# 标题\n先换缓存。', 'before': '', 'after': ''};
+        await openDesk(t, more: merges);
+        await menu(t, 'doc-menu-edit-whole');
+        expect(page.sections, [true]);
+        expect(find.text('改整篇'), findsOneWidget);
+        await t.enterText(box, '# 标题\n全改了。');
+        await t.pump();
+        await t.tap(save);
+        await t.pumpAndSettle();
+        expect(live.desk.act, {
+          'kind': 'edit', 'edit': {'heading': '', 'old': '# 标题\n先换缓存。', 'new': '# 标题\n全改了。', 'before': '', 'after': ''}, //
+        });
+      });
+
+      testWidgets('given up, or closed by the app, it is let go', (t) async {
+        page.section = section;
+        await openDesk(t, more: merges);
+        await menu(t, 'doc-menu-edit-section');
+        await t.tap(find.byKey(const Key('doc-write-cancel')));
+        await t.pumpAndSettle();
+        expect(live.desk.holds.map((h) => h.$2), [false, true]);
+        await menu(t, 'doc-menu-edit-section');
+        await t.enterText(box, '写了一半');
+        await t.pump();
+        Navigator.of(t.element(box)).popUntil((r) => r.isFirst);
+        await t.pumpAndSettle();
+        expect(live.desk.holds.map((h) => h.$2), [false, true, false, true]);
+        expect(live.desk.sent, isEmpty);
+      });
+
+      testWidgets('leaving the page lets it go', (t) async {
+        page.section = section;
+        await openDesk(t, more: merges);
+        await menu(t, 'doc-menu-edit-section');
+        await t.pumpWidget(const SizedBox());
+        await t.pumpAndSettle();
+        expect(live.desk.holds.map((h) => h.$2), [false, true]);
+      });
+
+      testWidgets('a paragraph is held too, but only where its device knows of it', (t) async {
+        await openDesk(t, more: merges);
+        await pick(t, 'edit', picked());
+        expect([for (final (p, off) in live.desk.holds) (p['heading'], p['old'], off)], [('标题', '先换缓存。', false)]);
+        await t.tap(find.byKey(const Key('doc-write-cancel')));
+        await t.pumpAndSettle();
+        live.desk.holds.clear();
+        live.desk.bus.add(const DocMore(write: true, noteRev: 'n1'));
+        await t.pumpAndSettle();
+        await pick(t, 'edit', picked());
+        expect(live.desk.holds, isEmpty);
+        await t.tap(find.byKey(const Key('doc-write-cancel')));
+        await t.pumpAndSettle();
+      });
+
+      testWidgets('what cannot be written anew is said, and nothing is held', (t) async {
+        await openDesk(t, more: merges);
+        for (final (key, s, said) in [
+          ('doc-menu-edit-whole', {'heading': '', 'old': '', 'before': '', 'after': '', 'long': true}, '太长了，不能整篇改，改一节吧'),
+          ('doc-menu-edit-whole', {'heading': '', 'old': '字' * 6000, 'before': '', 'after': ''}, '太长了，不能整篇改，改一节吧'),
+          ('doc-menu-edit-section', {'heading': 'h', 'old': '', 'before': '', 'after': '', 'long': true}, '这一节太长，不能在这里改'),
+          ('doc-menu-edit-section', null, '这篇没有标题，没法按节改'),
+          ('doc-menu-edit-whole', null, '现在改不了，过一会再试'),
+        ]) {
+          page.section = s;
+          await menu(t, key);
+          expect(find.text(said), findsOneWidget, reason: said);
+          ScaffoldMessenger.of(t.element(find.byKey(const Key('web')))).clearSnackBars();
+          await t.pumpAndSettle();
+        }
+        expect(box, findsNothing);
+        expect(live.desk.holds, isEmpty);
+      });
+
+      testWidgets('two versions are compared on a reader page of their own, with the app\'s colours', (t) async {
+        live.desk.answers['log'] = {'rows': [
+          {'n': 3, 'rev': 'r3', 'at': 1, 'how': 'app', 'by': 'iPad'},
+          {'n': 2, 'rev': 'r2', 'at': 1, 'how': 'app', 'by': 'iPad'},
+        ]};
+        final v = File('$dir/v2.md')..writeAsStringSync('# 标题\n旧的。');
+        live.desk.answers['version'] = {'path': v.path};
+        live.desk.answers['compare'] = {'parts': [{'do': 'same', 'b': 'x'}], 'sum': {'changed': 1}, 'who': <Object?>[]};
+        await openDesk(t, more: merges);
+        await menu(t, 'doc-menu-versions');
+        await t.tap(find.byKey(const Key('doc-version-2')));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('doc-version-compare-now')));
+        await t.pumpAndSettle();
+        expect(live.desk.reads, contains('compare r2 '));
+        final p = made.last;
+        expect(p.keys, unorderedEquals(['id', 'path', 'compare', 'theme']), reason: 'no document: the page draws the two');
+        expect(p['path'], f.path);
+        expect(jsonDecode(p['compare']! as String), {'parts': [{'do': 'same', 'b': 'x'}], 'who': <Object?>[], 'words': {'unchanged': '没变的 {n} 段'}});
+        expect(p['theme'], made.first['theme']);
+        expect(find.text('改了 1 处'), findsOneWidget);
+      });
+
+      testWidgets('what was put back by itself is said, apart from what was written over, and leads to it', (t) async {
+        live.desk.answers['asks'] = {'conflicts': <Object?>[], 'covered': <Object?>[]};
+        await openDesk(t, more: const DocMore(write: true, noteRev: 'n1', merge: true, covered: 1, redone: 2));
+        expect(find.text('你改的那句被盖掉了，要恢复吗？'), findsOneWidget);
+        expect(find.descendant(of: line('redone'), matching: find.text('你改的那句被盖掉了，已经补回去了')), findsOneWidget);
+        await t.tap(line('redone'));
+        await t.pumpAndSettle();
+        expect(find.text('选留哪一份'), findsOneWidget);
+      });
+
+      testWidgets('who else is writing, after what both changed and what was written over, until its time is past', (t) async {
+        live.desk.answers['asks'] = {'conflicts': <Object?>[], 'covered': <Object?>[]};
+        final now = clock.now().millisecondsSinceEpoch;
+        await openDesk(t, more: DocMore(write: true, noteRev: 'n1', merge: true, conflicts: 1, covered: 1, waiting: 1, held: [
+          (heading: '2. 上线步骤', by: 'iPad', until: now + 20000),
+          (heading: '', by: 'Pixel', until: now + 40000),
+          (heading: '3. 收尾', by: 'Old', until: now - 1),
+          (heading: '3. 收尾', by: 'My phone', until: now + 40000),
+        ]));
+        expect(find.text('iPad 正在改「2. 上线步骤」'), findsOneWidget);
+        expect(find.text('Pixel 正在改整篇'), findsOneWidget);
+        expect(find.textContaining('Old'), findsNothing);
+        expect(find.textContaining('My phone'), findsNothing, reason: 'this phone is not another one');
+        final held = find.text('iPad 正在改「2. 上线步骤」');
+        expect(t.getTopLeft(held).dy, greaterThan(t.getTopLeft(line('covered')).dy));
+        expect(t.getTopLeft(held).dy, greaterThan(t.getTopLeft(line('conflicts')).dy));
+        await t.pump(const Duration(seconds: 21));
+        expect(find.text('iPad 正在改「2. 上线步骤」'), findsNothing);
+        expect(find.text('Pixel 正在改整篇'), findsOneWidget);
+        await t.pump(const Duration(seconds: 20));
+        expect(find.text('Pixel 正在改整篇'), findsNothing);
+      });
+    });
+
     // The sentences of spec §12.4, whole.
     const said = {
       'en': [
@@ -959,6 +1174,129 @@ void main() {
       });
     }
   });
+
+  // Live documents step 3 (spec §11.1, §11.4, §12.3): another computer keeps it.
+  group('another computer keeps it', () {
+    late _Moving live;
+    late File f;
+    final opened = <(String, String)>[];
+    setUp(() {
+      live = _Moving();
+      ch = _DeskChannel();
+      opened.clear();
+      openLiveDocAt = (c, device, addr) {
+        opened.add((device, addr));
+        return true;
+      };
+    });
+    tearDown(() => openLiveDocAt = null);
+
+    Future<void> openIt(WidgetTester t, {DocMore more = const DocMore(write: true, noteRev: 'n1', merge: true)}) async {
+      t.view.physicalSize = const Size(390 * 3, 844 * 3);
+      t.view.devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      live.desk.answers.putIfAbsent('notes', () => {'items': <Object?>[]});
+      f = File('$dir/a.md')..writeAsStringSync('# 标题\n先换缓存。');
+      await open(t, ViewFile(path: f.path, source: '/w/docs/a.md', device: '111', deviceName: 'mini', live: live));
+      live.bus.add({'state': 'live', 'at': DateTime.now().millisecondsSinceEpoch, 'path': f.path, 'fresh': false, 'git': false, 'rev': 'r1'});
+      live.desk.bus.add(more);
+      await t.pumpAndSettle();
+    }
+
+    Finder useOther() => find.byKey(const Key('doc-use-other'));
+
+    testWidgets('only while its computer is offline, and only one that puts changes together', (t) async {
+      await openIt(t);
+      expect(useOther(), findsNothing, reason: 'it is there');
+      live.bus.add({'state': 'away', 'why': 'offline'});
+      await t.pumpAndSettle();
+      expect(useOther(), findsOneWidget);
+      expect(find.text('换一台为主'), findsOneWidget);
+      live.bus.add({'state': 'away', 'why': 'no_net'});
+      await t.pumpAndSettle();
+      expect(useOther(), findsNothing, reason: 'without a network no other one is there either');
+      live.bus.add({'state': 'away', 'why': 'offline'});
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n1'));
+      await t.pumpAndSettle();
+      expect(useOther(), findsNothing, reason: 'one of step 2');
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n1', merge: true, moved: (device: '222', name: 'MacBook Air', at: 1)));
+      await t.pumpAndSettle();
+      expect(useOther(), findsNothing, reason: 'moved already');
+      openLiveDocAt = null;
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n2', merge: true));
+      await t.pumpAndSettle();
+      expect(useOther(), findsNothing, reason: 'nothing here could open another one');
+    });
+
+    testWidgets('switched to another, this page gives way to that one', (t) async {
+      live.there = {
+        'ok': true, 'home': {'vault': 'v'}, 'unsent': 0,
+        'there': [{'id': '222', 'name': 'MacBook Air', 'path': '/e/a.md', 'at': 1}],
+      };
+      await openIt(t);
+      live.bus.add({'state': 'away', 'why': 'offline'});
+      await t.pumpAndSettle();
+      await t.tap(useOther());
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('doc-make-main-222')));
+      await t.pumpAndSettle();
+      expect(find.text('mini 上线后，它那里新改的不会自动过来，要等它同步。换吗？'), findsOneWidget);
+      await t.tap(find.byKey(const Key('doc-switch-yes')));
+      await t.pumpAndSettle();
+      expect(live.switches, [('222', '/e/a.md')]);
+      expect(opened, [('222', 'rapp://222/term:pty:none/e/a.md')]);
+      expect(find.byType(ReaderPage), findsNothing);
+      expect(live.left, isTrue);
+    });
+
+    testWidgets('a change that was put together with others is said so', (t) async {
+      await openIt(t);
+      live.desk.bus.add(const DocMore(write: true, noteRev: 'n1', merge: true, waiting: 1));
+      await t.pumpAndSettle();
+      live.desk.bus.add(DocMore.fromJson({'more': {'write': true, 'note_rev': 'n1', 'merge': true}, 'out': {'waiting': 0, 'stuck': 0, 'merged': true}}));
+      await t.pumpAndSettle();
+      expect(find.text('已写进 mini，和别人的改动合在一起了'), findsOneWidget);
+      expect(find.text('已写进 mini'), findsNothing);
+    });
+
+    testWidgets('a page over it goes too when it is kept elsewhere now', (t) async {
+      await openIt(t);
+      final nav = Navigator.of(t.element(find.byType(ReaderPage)));
+      unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('over it')))));
+      await t.pumpAndSettle();
+      live.moving.add((id: '222', name: 'MacBook Air', addr: 'rapp://222/term:pty:none/e/a.md'));
+      await t.pumpAndSettle();
+      expect(find.text('over it'), findsNothing);
+      expect(find.byType(ReaderPage), findsNothing);
+      expect(opened, [('222', 'rapp://222/term:pty:none/e/a.md')]);
+    });
+
+    testWidgets('one that cannot be opened there is said, and this page stays', (t) async {
+      openLiveDocAt = (c, device, addr) => false;
+      await openIt(t);
+      live.moving.add((id: '222', name: 'MacBook Air', addr: 'rapp://222/term:pty:none/e/a.md'));
+      await t.pumpAndSettle();
+      expect(find.byType(ReaderPage), findsOneWidget);
+      expect(find.text('这篇现在以 MacBook Air 为主'), findsOneWidget);
+    });
+
+    testWidgets('opened where it was, it goes where it is now', (t) async {
+      await openIt(t);
+      live.moving.add((id: '222', name: 'MacBook Air', addr: 'rapp://222/term:pty:none/e/a.md'));
+      await t.pumpAndSettle();
+      expect(opened, [('222', 'rapp://222/term:pty:none/e/a.md')]);
+      expect(find.byType(ReaderPage), findsNothing);
+    });
+
+    testWidgets('kept here since a switch: what is new there opens with a tap', (t) async {
+      live.back = {'ok': true, 'name': 'mini', 'sum': {'changed': 1}, 'parts': [{'do': 'changed', 'heading': '标题', 'a': 'x', 'b': 'y'}]};
+      await openIt(t, more: const DocMore(write: true, noteRev: 'n1', merge: true, switched: (id: '333', name: 'iMac', addr: 'rapp://333/k/a.md', at: 1, behind: 1)));
+      expect(find.textContaining('为主（'), findsOneWidget);
+      await t.tap(find.text('iMac 上还有 1 处是换走以后改的'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('doc-bring-0')), findsOneWidget);
+    });
+  });
 }
 
 /// One that can be written in.
@@ -985,6 +1323,15 @@ class _DeskChannel extends _Channel {
     went.add(key);
     return there;
   }
+
+  /// What [readerSection] gives, and whether all of it was asked for, each time.
+  Map<String, dynamic>? section;
+  final sections = <bool>[];
+  @override
+  Future<Map<String, dynamic>?> readerSection(String id, {bool whole = false}) async {
+    sections.add(whole);
+    return section;
+  }
 }
 
 /// A document's device, as the test has it.
@@ -998,4 +1345,24 @@ class _Live implements LiveSource {
   Stream<Map<String, dynamic>> open() => bus.stream;
   @override
   void refresh() => refreshes++;
+}
+
+
+/// One that can be moved to another computer (live documents step 3 spec §11).
+class _Moving extends _Desk implements DocMover {
+  Map<String, dynamic>? there, back;
+  final switches = <(String, String)>[];
+  final moving = StreamController<DocTarget>.broadcast(sync: true);
+  @override
+  Future<Map<String, dynamic>> where() async => there ?? (throw Exception('offline'));
+  @override
+  Future<DocTarget> switchTo(String id, String path) async {
+    switches.add((id, path));
+    return (id: id, name: '', addr: 'rapp://$id/term:pty:none/e/a.md');
+  }
+
+  @override
+  Future<Map<String, dynamic>> behind() async => back ?? (throw Exception('offline'));
+  @override
+  Stream<DocTarget> get moves => moving.stream;
 }

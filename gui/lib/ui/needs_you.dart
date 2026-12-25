@@ -13,6 +13,7 @@ import '../l10n/ui_m/ui_m_words.dart';
 import '../l10n/words.dart';
 import '../phone/replies.dart';
 import '../phone/reply_model.dart';
+import '../roundtable/roundtable_page.dart' show openRoundtable;
 import 'components_page.dart' show componentsRoute, componentsSourceOf;
 import 'command_fold.dart';
 import 'controls.dart';
@@ -56,8 +57,9 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
       listenable: Listenable.merge([_s, _replies]),
       builder: (context, _) {
         final needs = _s.scopedNeeds;
-        // In a project or 自由区 with nothing waiting there, the bar stays calm: no button.
-        if (_s.scope.filters && needs.isEmpty) return const SizedBox.shrink();
+        // On a phone, in a project or 自由区 with nothing waiting there, the bar stays calm: no button. A computer
+        // always has it: its list starts with 「圆桌 ›」 (rt-entry).
+        if (_s.phoneForm && _s.scope.filters && needs.isEmpty) return const SizedBox.shrink();
         return CornerPopover(
           open: _s.corner == Corner.needs,
           onClose: _s.closeCorner,
@@ -177,9 +179,12 @@ class _NeedsList extends StatelessWidget {
       onToggle: state.logNeedsFold,
       children: [for (final n in quiet) _quietRow(context, t, n)],
     );
+    // 「圆桌 ›」 first, on a computer whatever waits (rt-entry); the phone's round table is in its chat list.
+    final table = state.phoneForm ? null : _roundtable(context, t);
     if (needs.isEmpty) {
       return SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ?table,
           Container(
             constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -200,12 +205,44 @@ class _NeedsList extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          ?table,
           for (final n in needs) _row(context, t, n),
           fold,
           ignored,
         ],
       ),
     );
+  }
+
+  /// 「圆桌 ›」: the round table over the window; the list closes first.
+  Widget _roundtable(BuildContext c, RappTokens t) {
+    final word = c.chatWords.rtTitle;
+    return Semantics(
+      button: true,
+      label: word,
+      excludeSemantics: true,
+      onTap: () => _openRoundtable(c),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: const Key('needs-roundtable'),
+          onTap: () => _openRoundtable(c),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(border: Border(bottom: t.side(t.line))),
+            alignment: Alignment.centerLeft,
+            child: Text('$word ›', style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openRoundtable(BuildContext c) {
+    final nav = Navigator.of(c);
+    state.closeCorner();
+    unawaited(openRoundtable(nav.context, state));
   }
 
   /// One row: its sentence, at most one button, and ✕ (needs-ignore spec §7). A tap on the row goes there.

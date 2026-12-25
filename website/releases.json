@@ -1,5 +1,185 @@
 [
   {
+    "tag_name": "v0.15.264",
+    "name": "rApp 0.15.264",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-25T02:06:49Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.264",
+    "body": "Live documents step 3: multi-party collaborative editing\n- Multiple people and Agents can now edit the same live document concurrently without losing text, with sentence-level three-way merge and conflict choices\n- Mobile supports editing a section (up to 16 KB) or the whole document, shows active editors, and supports comparing any two versions\n- Added switching the document's primary computer from mobile (the previous host switches to read-only before handoff)\n- Added `rapp doc get`, `rapp doc put`, `rapp doc diff --from`, and `--on` cross-device document commands\n- Compatible with 0.15.35 and later\n\n实时文档第 3 步：多方同时编辑\n- 多人与 Agent 同时编辑同一篇实时文档不再丢字，支持句子级三方自动合并与按句二选一\n- 手机端支持「改一节」（上限 16 KB）与改整篇，显示当前编辑者，并支持对比任意两版差异与版本署名\n- 支持在手机端将文档「换一台为主」（切换前原主设备先切为只读，避免双边写入）\n- 命令行新增 `rapp doc get`、`put`、`diff --from` 及 `--on` 跨设备读写文档\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Live documents step 3: multi-party collaborative editing\n- Multiple people and Agents can now edit the same live document concurrently without losing text, with sentence-level three-way merge and conflict choices\n- Mobile supports editing a section (up to 16 KB) or the whole document, shows active editors, and supports comparing any two versions\n- Added switching the document's primary computer from mobile (the previous host switches to read-only before handoff)\n- Added `rapp doc get`, `rapp doc put`, `rapp doc diff --from`, and `--on` cross-device document commands\n- Compatible with 0.15.35 and later",
+      "zh": "实时文档第 3 步：多方同时编辑\n- 多人与 Agent 同时编辑同一篇实时文档不再丢字，支持句子级三方自动合并与按句二选一\n- 手机端支持「改一节」（上限 16 KB）与改整篇，显示当前编辑者，并支持对比任意两版差异与版本署名\n- 支持在手机端将文档「换一台为主」（切换前原主设备先切为只读，避免双边写入）\n- 命令行新增 `rapp doc get`、`put`、`diff --from` 及 `--on` 跨设备读写文档\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1995,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.264/latest.json"
+      },
+      {
+        "name": "rapp-0.15.264-android-arm64.apk",
+        "size": 89643629,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.264/rapp-0.15.264-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.264-macos-arm64.pkg",
+        "size": 55578528,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.264/rapp-0.15.264-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.264-macos-arm64.zip",
+        "size": 55624404,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.264/rapp-0.15.264-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.264-macos-x86_64.pkg",
+        "size": 51327401,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.264/rapp-0.15.264-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.264-macos-x86_64.zip",
+        "size": 51380973,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.264/rapp-0.15.264-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.15.263",
+    "name": "rApp 0.15.263",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-24T23:05:02Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.263",
+    "body": "Add Codex and Antigravity support to Roundtable chat delivery\n- Added Codex and Antigravity (agy) to the Host tool key table so Roundtable chat send, queue-while-working, and stop work across all supported CLI tools\n- Added queued message support while a tool is busy, respecting each tool's settings (such as Antigravity's queuedMessages setting)\n- Compatible with 0.15.35 and later\n\n圆桌发言支持 Codex 与 Antigravity（agy）\n- 工具表新增 Codex 与 Antigravity（agy），圆桌与聊天发话、干活时排队发送及停止操作均已支持\n- 干活中排队发送会自动按工具设置处理（如读取 agy 的 queuedMessages 配置），不支持排队时不误发\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Add Codex and Antigravity support to Roundtable chat delivery\n- Added Codex and Antigravity (agy) to the Host tool key table so Roundtable chat send, queue-while-working, and stop work across all supported CLI tools\n- Added queued message support while a tool is busy, respecting each tool's settings (such as Antigravity's queuedMessages setting)\n- Compatible with 0.15.35 and later",
+      "zh": "圆桌发言支持 Codex 与 Antigravity（agy）\n- 工具表新增 Codex 与 Antigravity（agy），圆桌与聊天发话、干活时排队发送及停止操作均已支持\n- 干活中排队发送会自动按工具设置处理（如读取 agy 的 queuedMessages 配置），不支持排队时不误发\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1566,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.263/latest.json"
+      },
+      {
+        "name": "rapp-0.15.263-android-arm64.apk",
+        "size": 88822809,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.263/rapp-0.15.263-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.263-macos-arm64.pkg",
+        "size": 54921999,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.263/rapp-0.15.263-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.263-macos-arm64.zip",
+        "size": 54967809,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.263/rapp-0.15.263-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.263-macos-x86_64.pkg",
+        "size": 50608263,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.263/rapp-0.15.263-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.263-macos-x86_64.zip",
+        "size": 50658831,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.263/rapp-0.15.263-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.15.262",
+    "name": "rApp 0.15.262",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-24T20:14:32Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.262",
+    "body": "Add Roundtable canvas, mobile chat pages, and Everyone group chat\n- Added the Roundtable view in the desktop sidebar with live seat cards, hold-to-talk interactions across all platforms, and native overlay controls\n- Added the mobile Chat list, conversation page, pinned waiting-for-you prompts, and reply bar (Assistant is now accessed from the Chat list)\n- Added the Everyone group chat page and `rapp chat log --all` / `rapp chat note` commands with @mention routing and shared suggestions\n- Added a setting for how messages behave while a Host is busy working\n- Compatible with 0.15.35 and later (new Roundtable/chat features require updating the rApp service to 0.15.262 or later)\n\n新增圆桌视图、手机聊天页与大群对话\n- 电脑端侧栏新增「圆桌」视图，提供实时座位卡片、跨平台长按说话交互及原生浮层控制\n- 手机端新增「聊天」列表、聊天记录页、置顶等你卡片与回复栏（助理页统一从聊天列表进出）\n- 新增大群页及 `rapp chat log --all`、`rapp chat note` 命令，支持 `@名字` 定向发言与建议记录\n- 设置新增「Host 在干活时发的话」选项\n- 和 0.15.35 以后的版本互通（圆桌与大群新功能需将本机与目标服务升级到 0.15.262 及以上）",
+    "notes": {
+      "en": "Add Roundtable canvas, mobile chat pages, and Everyone group chat\n- Added the Roundtable view in the desktop sidebar with live seat cards, hold-to-talk interactions across all platforms, and native overlay controls\n- Added the mobile Chat list, conversation page, pinned waiting-for-you prompts, and reply bar (Assistant is now accessed from the Chat list)\n- Added the Everyone group chat page and `rapp chat log --all` / `rapp chat note` commands with @mention routing and shared suggestions\n- Added a setting for how messages behave while a Host is busy working\n- Compatible with 0.15.35 and later (new Roundtable/chat features require updating the rApp service to 0.15.262 or later)",
+      "zh": "新增圆桌视图、手机聊天页与大群对话\n- 电脑端侧栏新增「圆桌」视图，提供实时座位卡片、跨平台长按说话交互及原生浮层控制\n- 手机端新增「聊天」列表、聊天记录页、置顶等你卡片与回复栏（助理页统一从聊天列表进出）\n- 新增大群页及 `rapp chat log --all`、`rapp chat note` 命令，支持 `@名字` 定向发言与建议记录\n- 设置新增「Host 在干活时发的话」选项\n- 和 0.15.35 以后的版本互通（圆桌与大群新功能需将本机与目标服务升级到 0.15.262 及以上）"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2124,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.262/latest.json"
+      },
+      {
+        "name": "rapp-0.15.262-android-arm64.apk",
+        "size": 88822809,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.262/rapp-0.15.262-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.262-macos-arm64.pkg",
+        "size": 54927023,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.262/rapp-0.15.262-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.262-macos-arm64.zip",
+        "size": 54980196,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.262/rapp-0.15.262-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.262-macos-x86_64.pkg",
+        "size": 50587051,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.262/rapp-0.15.262-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.262-macos-x86_64.zip",
+        "size": 50638916,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.262/rapp-0.15.262-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.15.261",
+    "name": "rApp 0.15.261",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-24T17:59:59Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.261",
+    "body": "Add `rapp chat` commands for Roundtable conversations\n- Added `rapp chat` (ls, log, seen, seat, say, stop) to list sessions, read Q&A turns, track read progress, manage seats, send messages, and stop running turns\n- Added tail-slice timeline queries in `rapp-term` for fast recent conversation loading\n- Note: the new `rapp chat` commands require the rApp service to be updated to 0.15.261 or later (older services will prompt you to upgrade first)\n- Compatible with 0.15.35 and later\n\n新增圆桌对话命令 `rapp chat`\n- 新增 `rapp chat`（ls / log / seen / seat / say / stop），支持列出对话、按一问一答查看记录、标记已读、管理座位、发言和停止\n- `rapp-term` 新增末尾分段拉取时间线，加快近期对话加载\n- 说明：`rapp chat` 新命令需要本机与目标服务同步升级到 0.15.261 及以上版本（旧版服务会提示先升级）\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Add `rapp chat` commands for Roundtable conversations\n- Added `rapp chat` (ls, log, seen, seat, say, stop) to list sessions, read Q&A turns, track read progress, manage seats, send messages, and stop running turns\n- Added tail-slice timeline queries in `rapp-term` for fast recent conversation loading\n- Note: the new `rapp chat` commands require the rApp service to be updated to 0.15.261 or later (older services will prompt you to upgrade first)\n- Compatible with 0.15.35 and later",
+      "zh": "新增圆桌对话命令 `rapp chat`\n- 新增 `rapp chat`（ls / log / seen / seat / say / stop），支持列出对话、按一问一答查看记录、标记已读、管理座位、发言和停止\n- `rapp-term` 新增末尾分段拉取时间线，加快近期对话加载\n- 说明：`rapp chat` 新命令需要本机与目标服务同步升级到 0.15.261 及以上版本（旧版服务会提示先升级）\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1775,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.261/latest.json"
+      },
+      {
+        "name": "rapp-0.15.261-android-arm64.apk",
+        "size": 88443097,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.261/rapp-0.15.261-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.261-macos-arm64.pkg",
+        "size": 54506773,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.261/rapp-0.15.261-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.261-macos-arm64.zip",
+        "size": 54550582,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.261/rapp-0.15.261-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.261-macos-x86_64.pkg",
+        "size": 50141636,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.261/rapp-0.15.261-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.261-macos-x86_64.zip",
+        "size": 50200010,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.261/rapp-0.15.261-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.260",
     "name": "rApp 0.15.260",
     "draft": false,

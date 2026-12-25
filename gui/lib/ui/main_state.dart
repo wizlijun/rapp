@@ -9,7 +9,7 @@ import '../paths.dart';
 import '../platform_caps.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData, PlatformException;
-import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters, WidgetsBinding;
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, BuildContext, StringCharacters, WidgetsBinding;
 
 import '../embed/clip_sync.dart' show ClipKeys;
 import '../embed/composer_hotkey.dart';
@@ -97,6 +97,8 @@ import '../term/term_id.dart';
 import '../term/term_session_port.dart';
 import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
 import '../view/beside.dart';
+import '../term/term_select.dart' show FileTarget;
+import '../view/doc_switch.dart' show docPlaceOf, openLiveDocAt;
 import '../view/live_doc.dart' show LiveSource;
 import '../view/show_copy.dart' show ViewFile, shownByUsWhenSent;
 import 'app_opens.dart';
@@ -147,6 +149,7 @@ import 'workspace_store.dart';
 
 export 'lifecycle.dart' show hubWord, hubWords;
 
+/// The side panel's tabs.
 enum PanelTab { sessions, devices, projects, resources }
 
 /// The two top-bar corners; at most one is open.
@@ -520,6 +523,7 @@ class MainState extends ChangeNotifier {
         _log = log ?? ((_) {}) {
     // Words made outside a widget (uiMNow) and the theme's fonts speak the picked language from the start.
     noteLanguage(prefs.language);
+    openLiveDocAt = _openLiveDoc;
     recorder = InputRecorder(data: () => data, enabled: () => prefs.inputHistory,
         recordsApp: (a) => this.profiles.resolve(a).recordInput,
         log: _log, clock: clock);
@@ -991,6 +995,16 @@ class MainState extends ChangeNotifier {
   }
 
   int _askOver() => prefs.askOverMb * 1024 * 1024;
+
+  /// Opens the document [addr] of [device] as the list of its documents does (live documents step 3 spec §11.4): another
+  /// computer keeps it now. False: nobody there can be asked from here.
+  bool _openLiveDoc(BuildContext context, String device, String addr) {
+    final at = docPlaceOf(addr);
+    final opener = at == null ? null : fileOpenerFor(device, at.term);
+    if (at == null || opener == null) return false;
+    openTarget(context, FileTarget(TermFile(addr: addr, path: at.path), at.path, inFolder: true), opener, phone: true);
+    return true;
+  }
 
   /// Who follows the files of [device] while they are shown: the hub of a phone or tablet. A computer has the system show
   /// them (null).
@@ -2577,6 +2591,12 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
+  /// 干活时发的话 (round-table spec §12): true, 「说」 to a working Host goes behind its turn. Saved.
+  void setChatQueueBusy(bool v) {
+    prefs.chatQueueBusy = v;
+    _save();
+  }
+
   /// 「记录终端历史」 of this machine; null where there is no local service, or one too old to know it.
   bool? get termHistory {
     final on = !caps.hasService ? null : monitor?.termHistory;
@@ -3155,9 +3175,9 @@ class MainState extends ChangeNotifier {
     if (corner == Corner.sessions && _entries.isEmpty && _layout.loaded == null && panes.layouts.isEmpty) {
       corner = null;
     }
-    // The 需要你 button is gone in a scope with nothing waiting (a switch, or the last need there resolving): its
-    // popover must not stay open behind it.
-    if (corner == Corner.needs && scope.filters && scopedNeeds.isEmpty) corner = null;
+    // On a phone the 需要你 button is gone in a scope with nothing waiting (a switch, or the last need there
+    // resolving): its popover must not stay open behind it. A computer keeps the button (it holds 「圆桌 ›」, rt-entry).
+    if (corner == Corner.needs && phoneForm && scope.filters && scopedNeeds.isEmpty) corner = null;
     _watchNeedsCorner();
     _showDetachedInScope();
     _trackAttention();

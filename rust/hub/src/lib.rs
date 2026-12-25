@@ -6,10 +6,13 @@
 mod access;
 mod ai_usage;
 mod canvas;
+mod chat;
 mod components;
 mod ctx_pm;
 mod diag;
 mod docs;
+mod docs_compare;
+mod docs_moved;
 mod docs_out;
 mod trust;
 mod host_profile;
@@ -673,6 +676,11 @@ impl Hub {
                 bail!("bad doc_watch");
             }
             Some(c @ ("doc_do" | "doc_out" | "doc_drop" | "doc_read")) => Box::pin(docs_out::command(self, c, v)).await?,
+            Some("doc_hold") => {
+                Box::pin(docs_out::hold(self, v)).await?;
+                return Ok(None);
+            }
+            Some(c @ ("doc_where" | "doc_switch" | "doc_behind")) => Box::pin(docs_moved::command(self, c, v)).await?,
             // A well-formed one never gets here (`folded_ids`).
             Some("folded") => bail!("bad ids"),
             Some("net") => self.net_event(),
@@ -707,6 +715,7 @@ impl Hub {
             Some("host_profile") => host_profile::command(self, v).await?,
             Some(c @ ("host_get" | "host_set" | "host_init" | "host_cron" | "host_act")) => host_settings::command(self, c, v).await?,
             Some("diag") => diag::command(self, v).await?,
+            Some("chat") => chat::command(self, v).await?,
             Some(c @ ("canvas_derive" | "canvas_diff" | "canvas_list" | "canvas_files" | "project_file" | "canvas_place")) => {
                 canvas::command(self, c, v).await?
             }

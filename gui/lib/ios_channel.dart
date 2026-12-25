@@ -1,6 +1,7 @@
 // The `rapp/ios` channel (gui/ios/Runner/IosPlugin.swift): paths, device facts, the network, background time,
 // the share sheet and links. Native-to-Dart events arrive as method calls (`memoryWarning`, `pathChanged`).
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
@@ -98,6 +99,13 @@ class IosChannel with SystemUiScope implements MobileChannel {
   @override
   Future<bool> readerGoTo(String id, String key) async =>
       await _channel.invokeMethod<bool>('readerGoTo', {'id': id, 'key': key}) ?? false;
+
+  @override
+  Future<Map<String, dynamic>?> readerSection(String id, {bool whole = false}) async {
+    final json = await _channel.invokeMethod<String>('readerSection', {'id': id, 'whole': whole});
+    final v = json == null ? null : jsonDecode(json);
+    return v is Map ? v.cast<String, dynamic>() : null;
+  }
 
   @override
   Stream<PageEvent> get pageEvents {

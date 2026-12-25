@@ -423,6 +423,9 @@ enum Req {
         term: String,
         #[serde(default)]
         from: u64,
+        /// The page holds about the last this many bytes instead (chat: the latest turns); `from` is not looked at then.
+        #[serde(default)]
+        tail: Option<u64>,
     },
     /// A person puts the terminal away, whoever opened it; with `force` also while its program works or asks.
     Park {
@@ -1178,9 +1181,9 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::Record { term, from } => {
+            Req::Record { term, from, tail } => {
                 let v = match cfg {
-                    Ok(_) => self.record_for_peer(&term, from).await,
+                    Ok(_) => self.record_for_peer(&term, from, tail).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -2716,7 +2719,9 @@ mod tests {
         let r: Req = serde_json::from_str(r#"{"op":"ended","parked":true,"from":3}"#).unwrap();
         assert!(matches!(r, Req::Ended { parked: true, from: 3 }), "{r:?}");
         let r: Req = serde_json::from_str(r#"{"op":"record","term":"x","from":5}"#).unwrap();
-        assert!(matches!(r, Req::Record { ref term, from: 5 } if term == "x"), "{r:?}");
+        assert!(matches!(r, Req::Record { ref term, from: 5, tail: None } if term == "x"), "{r:?}");
+        let r: Req = serde_json::from_str(r#"{"op":"record","term":"x","tail":4096}"#).unwrap();
+        assert!(matches!(r, Req::Record { from: 0, tail: Some(4096), .. }), "{r:?}");
         let r: Req = serde_json::from_str(r#"{"op":"record","term":"x"}"#).unwrap();
         assert!(matches!(r, Req::Record { from: 0, .. }), "{r:?}");
         let r: Req = serde_json::from_str(r#"{"op":"park","term":"x"}"#).unwrap();
@@ -3341,7 +3346,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("hist")).unwrap();
         std::fs::write(crate::pty::hist::path(&dir, &key_of(1)), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
         let id = format!("term:pty:{}", key_of(1));
-        let v = w.record_for_peer(&id, 0).await;
+        let v = w.record_for_peer(&id, 0, None).await;
         assert_eq!((&v["ok"], &v["term"], &v["live"]), (&json!(true), &json!(id), &json!(false)), "{v}");
         let row = v["row"].as_object().unwrap();
         assert!(["cwd", "cmd", "convo", "resume", "venv"].iter().all(|k| !row.contains_key(*k)), "{v}");
@@ -3352,10 +3357,36 @@ mod tests {
         want[1]["text"] = json!("修 API_KEY=‹密钥› 的 bug");
         assert_eq!(v["lines"], json!(want));
         assert!(v.get("next").is_none(), "{v}");
-        assert_eq!(w.record_for_peer(&key_of(1), 0).await, v);
+        assert_eq!(w.record_for_peer(&key_of(1), 0, None).await, v);
         for t in ["n1", "term:pty:0000000000000009", "0000000000000009", "../x"] {
-            assert_eq!(w.record_for_peer(t, 0).await, json!({"error": "not found"}), "{t}");
+            assert_eq!(w.record_for_peer(t, 0, None).await, json!({"error": "not found"}), "{t}");
         }
+    }
+
+    /// With `tail` the page holds the last whole lines of about that many bytes, and says where it begins.
+    #[tokio::test]
+    async fn record_tail_starts_at_a_whole_line() {
+        let d = tempfile::tempdir().unwrap();
+        let w = worker_in(d.path(), None);
+        let dir = w.opts.pty_dir.clone();
+        put_snap(&dir, &ended_snap(1, "exited", unix_now() - 60));
+        let lines: Vec<String> = (0..10).map(|n| format!("{}\n", json!({"t": "in", "at": n, "src": "text", "text": "abcdefgh"}))).collect();
+        std::fs::create_dir_all(dir.join("hist")).unwrap();
+        std::fs::write(crate::pty::hist::path(&dir, &key_of(1)), lines.concat()).unwrap();
+        let last3: usize = lines[7..].iter().map(String::len).sum();
+        let v = w.record_for_peer(&key_of(1), 0, Some(last3 as u64 - 5)).await;
+        let at: Vec<u64> = v["lines"].as_array().unwrap().iter().map(|l| l["at"].as_u64().unwrap()).collect();
+        assert_eq!(at, [8, 9], "{v}");
+        assert_eq!(v["tail"], json!(true));
+        let total: usize = lines.iter().map(String::len).sum();
+        assert_eq!(v["from"], json!((total - last3 + 5) as u64));
+        assert!(v.get("next").is_none(), "{v}");
+        // More than the file is all of it.
+        let v = w.record_for_peer(&key_of(1), 0, Some(1 << 20)).await;
+        assert_eq!(v["lines"].as_array().unwrap().len(), 10, "{v}");
+        assert_eq!(v["from"], json!(0));
+        // Without it, no word of it.
+        assert!(w.record_for_peer(&key_of(1), 0, None).await.get("tail").is_none());
     }
 
     /// Masking makes a page longer than it was in the file: what does not fit any more comes on the next one.
@@ -3371,7 +3402,7 @@ mod tests {
         let masked = "key=‹密钥› ".repeat(200);
         let (mut got, mut from, mut pages) = (Vec::new(), 0, 0);
         loop {
-            let v = w.record_for_peer(&key_of(1), from).await;
+            let v = w.record_for_peer(&key_of(1), from, None).await;
             let size = serde_json::to_string(&v).unwrap().len();
             assert!(size <= 60_000, "{size}");
             let lines = v["lines"].as_array().unwrap();

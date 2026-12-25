@@ -33,4 +33,371 @@ class ChatL10nJa extends ChatL10n {
   String metricLeft(String abbr, int value) {
     return '$abbr 残り $value';
   }
+
+  @override
+  String get chatTitle => 'チャット';
+
+  @override
+  String get chatStatusNeedsYou => 'あなた待ち';
+
+  @override
+  String get chatStatusNews => '話があります';
+
+  @override
+  String get chatStatusWorking => '作業中';
+
+  @override
+  String get chatStatusIdle => '空き';
+
+  @override
+  String get chatStatusOffline => 'オフライン';
+
+  @override
+  String get chatNoHosts => '勤務中の Host はまだいません';
+
+  @override
+  String chatListFailed(String why) {
+    return '一覧を取得できません：$why';
+  }
+
+  @override
+  String chatEarlierNotes(int n) {
+    return 'この端末のメモ（$n）›';
+  }
+
+  @override
+  String get chatGoTerminal => 'ターミナル ›';
+
+  @override
+  String chatTermNotFound(String name) {
+    return '$name のターミナルが見つかりません。';
+  }
+
+  @override
+  String get chatTryAgain => 'もう一度';
+
+  @override
+  String get chatOfflineSeen => 'オフライン · 最後に見た内容';
+
+  @override
+  String get chatOldDevice => 'そのデバイスの rApp は古い版です：最新のやり取りではないかもしれません';
+
+  @override
+  String chatLogFailed(String why) {
+    return 'チャットを取得できません：$why';
+  }
+
+  @override
+  String get chatNoHistory => 'まだ会話がありません';
+
+  @override
+  String get chatNewConvo => '新しい会話';
+
+  @override
+  String get chatShowAll => '全文を見る';
+
+  @override
+  String get chatShowLess => 'たたむ';
+
+  @override
+  String get chatProcess => '経過 ›';
+
+  @override
+  String chatFrom(String who) {
+    return '（$who から）';
+  }
+
+  @override
+  String get chatFromAuto => '（巡回）';
+
+  @override
+  String get chatFromOwn => '（自分で）';
+
+  @override
+  String get chatTypedInTerm => '（ターミナルで入力）';
+
+  @override
+  String get chatHold => '押して話す';
+
+  @override
+  String get chatInputHint => '入力…';
+
+  @override
+  String get chatSay => '送る';
+
+  @override
+  String get chatSayNow => '今すぐ送る';
+
+  @override
+  String get chatQueue => '後に回す';
+
+  @override
+  String get chatStop => '止める';
+
+  @override
+  String chatStopNot(String why) {
+    return '止めていません：$why';
+  }
+
+  @override
+  String get chatWhyNotWorking => '今は作業していません';
+
+  @override
+  String get chatWhyNoStop => 'そのプログラムには rApp が知っている止め方がありません';
+
+  @override
+  String chatAnswering(String ask) {
+    return '回答中：$ask';
+  }
+
+  @override
+  String get chatSentNow => '送りました';
+
+  @override
+  String get chatSentStep => '送りました · この作業が終わると読みます';
+
+  @override
+  String get chatSentRound => '送りました · このターンが終わってから読みます';
+
+  @override
+  String get chatSentTyping => '送りました · ターミナルで誰も入力していないときに届きます';
+
+  @override
+  String get chatRead => '読みました';
+
+  @override
+  String chatNotSent(String why) {
+    return '届いていません · $why';
+  }
+
+  @override
+  String get chatUnsure => '不明 · 送りましたが、まだ返事がありません';
+
+  @override
+  String get chatWaitFree => '空いたら送る';
+
+  @override
+  String get chatWaitingFree => '空くのを待っています…';
+
+  @override
+  String get chatCancel => '取り消す';
+
+  @override
+  String get chatWhyWorking => '作業中で、今は受け取れません';
+
+  @override
+  String get chatWhyBlocked => 'あなたの返事を待っています';
+
+  @override
+  String get chatWhyTyped => 'ターミナルで誰かが入力中です';
+
+  @override
+  String get chatWhyBusy => '状態が変わったところです。もう一度送ってください';
+
+  @override
+  String get chatWhyNoHost => 'そちらには勤務中の Host がいません';
+
+  @override
+  String get chatWhyStarting => 'Host が起動したところです。少し待ってから送ってください';
+
+  @override
+  String get chatWhyDown => 'Host のプログラムが動いていません';
+
+  @override
+  String get chatWhyTooLong => '長すぎます';
+
+  @override
+  String get chatWhyEmpty => '送る内容がありません';
+
+  @override
+  String get chatWhyQueueFull => '待っている言葉が多すぎます';
+
+  @override
+  String chatWhyOffline(String device) {
+    return '$device に接続できません';
+  }
+
+  @override
+  String get chatWhyOld => 'そのデバイスの rApp は古く、まだこれができません';
+
+  @override
+  String chatWhyOther(String code) {
+    return '問題が起きました（$code）';
+  }
+
+  @override
+  String chatRolePm(String project) {
+    return '$project の PM';
+  }
+
+  @override
+  String get chatRoleGardener => 'ガーデナー';
+
+  @override
+  String chatUnseen(int n) {
+    return '未読 $n 件';
+  }
+
+  @override
+  String get rtTitle => '円卓';
+
+  @override
+  String rtSummaryNeeds(int n) {
+    return '$n 件があなた待ち';
+  }
+
+  @override
+  String rtSummaryNews(int n) {
+    return '$n 人から話があります';
+  }
+
+  @override
+  String rtSummaryJoin(String a, String b) {
+    return '$a · $b';
+  }
+
+  @override
+  String get rtAllQuiet => '特になし';
+
+  @override
+  String get rtYou => 'あなた';
+
+  @override
+  String get rtHonor => '上座';
+
+  @override
+  String get rtLead => '取り次ぎ';
+
+  @override
+  String rtOfflineSince(String ago) {
+    return 'オフライン · $ago';
+  }
+
+  @override
+  String rtWaitsForYou(String name) {
+    return '$name があなたを待っています';
+  }
+
+  @override
+  String get rtSeeAll => '全文を見る';
+
+  @override
+  String get rtOpenChat => 'チャットを開く';
+
+  @override
+  String rtTalkTo(String name) {
+    return '$name に話しています';
+  }
+
+  @override
+  String get rtHoldHint => '離すと送信、外へずらすと取り消し';
+
+  @override
+  String get rtNoVoice => 'この端末では長押しで話す機能がオフです';
+
+  @override
+  String get rtVoiceFailed => '聞き取りを始められませんでした';
+
+  @override
+  String get rtAnswerFirst => '返事を待っています。先に質問に答えてください';
+
+  @override
+  String get rtChatNotReady => 'チャット画面はまだつながっていません';
+
+  @override
+  String get rtDraftLabel => '話した内容';
+
+  @override
+  String get rtNoSource => 'この端末から Host につながりません';
+
+  @override
+  String rtLoadFailed(String why) {
+    return '円卓を取得できません：$why';
+  }
+
+  @override
+  String get rtLoading => 'Host を探しています…';
+
+  @override
+  String get rtNoHosts => 'まだ席についた Host はいません';
+
+  @override
+  String get rtClose => '閉じる';
+
+  @override
+  String get chatAnswerHint => 'ひとこと、または直してほしい点を…';
+
+  @override
+  String get chatAnswerNot => '届いていません · もうこの質問を待っていないかもしれません。ターミナルを見てください';
+
+  @override
+  String chatWaitsFor(String name) {
+    return '$name があなたを待っています';
+  }
+
+  @override
+  String get everyoneTitle => '全員';
+
+  @override
+  String everyoneOnDuty(int n) {
+    return '$n 人が在席 · 1 件ずつ 1 人に送ります';
+  }
+
+  @override
+  String everyoneTakesIt(String name) {
+    return '名指しなし · $name が受けます';
+  }
+
+  @override
+  String get everyoneInCharge => '担当';
+
+  @override
+  String everyoneSaidTo(String from, String to) {
+    return '$from → $to';
+  }
+
+  @override
+  String get everyoneNote => '提案';
+
+  @override
+  String everyoneWaits(String name) {
+    return '$name があなたを待っています';
+  }
+
+  @override
+  String everyoneAnswering(String name, String ask) {
+    return '$name に回答中：$ask';
+  }
+
+  @override
+  String everyoneOffline(String name, String device) {
+    return '$name は表示できません：$device に接続できません';
+  }
+
+  @override
+  String get everyoneNoNotes => 'センターサービスがないため、提案は表示されません';
+
+  @override
+  String everyoneUnknownName(String name) {
+    return '$name という Host はいません';
+  }
+
+  @override
+  String get everyoneNoLead => 'まだ受け手がいません。@ で Host を指名してください';
+
+  @override
+  String everyonePair(String a, String b) {
+    return '$a と $b のやりとりだけ';
+  }
+
+  @override
+  String get chatBusyTitle => '作業中の Host に送る言葉';
+
+  @override
+  String chatBusyIs(String choice) {
+    return '作業中の Host に送る言葉：$choice';
+  }
+
+  @override
+  String get chatBusyNote => '「送る」を長押しすると、もう一方を選べます。';
 }

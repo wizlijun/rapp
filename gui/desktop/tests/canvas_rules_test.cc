@@ -1,5 +1,5 @@
 // The Windows and Linux canvas shells' shared rules (canvas plan D, Task 2): which navigations the page may make,
-// which files it may load, the scripts that call it, and "just tapped". Built and run by scripts/test-canvas-rules.sh
+// which files it may load, the scripts that call it, "just tapped" and "a press is going on" (hold). Built and run by scripts/test-canvas-rules.sh
 // on the Mac and on Linux.
 #include "canvas_rules.h"
 
@@ -21,27 +21,27 @@ static void require(bool ok, const std::string &what) {
 static void decide_takes_only_open_and_place_right_after_a_tap() {
   const std::string open = "rapp-do:open?node=c2%2Fk%2Fitem%3A1";
   const std::string place = "rapp-do:place?node=c1&x=0&y=0&width=960&height=320";
-  require(decide(open, true, true) == Nav::act, "open after a tap");
-  require(decide(place, true, true) == Nav::act, "place after a tap");
-  require(decide(open, true, false) == Nav::cancel, "open without a tap");
-  require(decide(place, true, false) == Nav::cancel, "place without a tap");
-  require(decide(kPage, true, true) == Nav::allow, "the page");
-  require(decide(kPage, true, false) == Nav::allow, "the page without a tap");
-  require(decide("rapp-do:open?node=a", false, true) == Nav::cancel, "not from a frame");
-  require(decide(kPage, false, true) == Nav::cancel, "the page in a frame");
+  require(decide(open, true, true, false) == Nav::act, "open after a tap");
+  require(decide(place, true, true, false) == Nav::act, "place after a tap");
+  require(decide(open, true, false, false) == Nav::cancel, "open without a tap");
+  require(decide(place, true, false, false) == Nav::cancel, "place without a tap");
+  require(decide(kPage, true, true, false) == Nav::allow, "the page");
+  require(decide(kPage, true, false, false) == Nav::allow, "the page without a tap");
+  require(decide("rapp-do:open?node=a", false, true, false) == Nav::cancel, "not from a frame");
+  require(decide(kPage, false, true, false) == Nav::cancel, "the page in a frame");
   require(action(open) == "open" && action(place) == "place", "action names");
   require(action("rapp-do:openx?node=a").empty(), "openx is no action");
 }
 
 static void decide_refuses_look_alikes() {
-  require(decide("RAPP-DO:open?node=a", true, true) == Nav::act, "the scheme in another case");
+  require(decide("RAPP-DO:open?node=a", true, true, false) == Nav::act, "the scheme in another case");
   for (const char *url : {"rapp-do:open/../x?node=a", "rapp-do:openx?node=a", "rapp-do:run", "rapp-do:",
                           "rapp-do://open?node=a", "https://example.com", "rapp-app://canvas/index.html?x=1",
                           "rapp-app://canvas/index.html#a", "rapp-app://reader/index.html", "file:///etc/hosts",
                           "https://canvas/index.html", "rapp-app://canvas/index.htm", ""}) {
-    require(decide(url, true, true) == Nav::cancel, std::string("look-alike ") + url);
+    require(decide(url, true, true, false) == Nav::cancel, std::string("look-alike ") + url);
   }
-  require(decide("RAPP-APP://CANVAS/index.html", true, false) == Nav::allow, "the page's scheme and host in capitals");
+  require(decide("RAPP-APP://CANVAS/index.html", true, false, false) == Nav::allow, "the page's scheme and host in capitals");
   require(!is_page("rapp-app://canvas/INDEX.html"), "the path keeps its case");
 }
 
@@ -125,12 +125,79 @@ static void taps_last_one_second() {
   require(d.just_now(31009) && !d.just_now(31010), "one press lifts once");
 }
 
+static void hold_without_a_recent_touch_is_ignored() {
+  const std::string hold = "rapp-do:hold?node=rt%2Fk%2Fseat%3Aa&x=10&y=20&width=120&height=90";
+  require(action(hold) == "hold", "hold is an action");
+  require(decide(hold, true, false, false) == Nav::cancel, "hold with no press");
+  require(decide(hold, true, true, false) == Nav::cancel, "hold right after a tap but no press going on");
+  require(decide(hold, true, false, true) == Nav::act, "hold while a press is going on");
+  require(decide(hold, false, false, true) == Nav::cancel, "hold from a frame");
+  require(decide("rapp-do:open?node=a", true, false, true) == Nav::cancel, "open needs a tap, a press is not one");
+  Taps t;
+  require(!t.holding(0), "no press, no hold");
+  t.up(100);
+  require(t.just_now(200) && !t.holding(200), "a tap is no press going on");
+}
+
+static void hold_while_pressed_is_taken_once_and_its_end_told() {
+  Taps t;
+  t.down(1000);
+  require(t.holding(1450), "pressed 450 ms ago");
+  require(t.holding(5999) && !t.holding(6000), "five seconds at most");
+  require(!t.holding(999), "a clock that went back");
+  require(!t.hold_taken(), "nothing taken yet");
+  t.took_hold();
+  require(t.hold_taken(), "taken");
+  require(!t.holding(1500), "one hold a press");
+  t.key(1600);
+  require(t.hold_taken(), "a key leaves the press alone");
+  require(t.up(2000), "its end is told");
+  require(!t.hold_taken() && !t.holding(2000), "let go: no hold");
+  require(t.just_now(2500), "and it counts as a tap");
+  require(!t.up(2600), "told once");
+
+  Taps quiet;
+  quiet.down(0);
+  require(!quiet.up(300), "a press that gave no hold says nothing");
+  quiet.took_hold();
+  require(!quiet.hold_taken(), "no hold after the press ended");
+
+  Taps cancelled;
+  cancelled.down(0);
+  cancelled.took_hold();
+  require(cancelled.cancel(), "a cancelled hold is told");
+  require(!cancelled.just_now(10), "a cancelled press is no tap");
+  require(!cancelled.cancel() && !cancelled.up(20), "told once");
+
+  Taps win;  // Windows sees the release only by asking.
+  win.down(0);
+  win.took_hold();
+  require(!win.lift_if_released(true, 500), "still down");
+  require(win.lift_if_released(false, 900), "released: its end is told");
+  require(!win.lift_if_released(false, 950), "once");
+  Taps touch;  // A touch on Windows: the button never reads down, so the press is over before the page asks.
+  touch.down(0);
+  touch.lift_if_released(false, 450);
+  require(!touch.holding(450), "no hold from a press already over");
+}
+
+static void hold_look_alikes_are_refused() {
+  require(decide("RAPP-DO:hold?node=a&x=0&y=0&width=1&height=1", true, false, true) == Nav::act, "the scheme in another case");
+  for (const char *url : {"rapp-do:holdx?node=a", "rapp-do:Hold?node=a", "rapp-do:HOLD?node=a", "rapp-do:hold/../x?node=a",
+                          "rapp-do://hold?node=a", "rapp-do:hol?node=a", "rapp-do:xhold?node=a", "rapp-do:hold#a"}) {
+    require(decide(url, true, true, true) == Nav::cancel, std::string("look-alike ") + url);
+  }
+}
+
 int main() {
   decide_takes_only_open_and_place_right_after_a_tap();
   decide_refuses_look_alikes();
   asset_paths_never_leave_the_folder();
   script_strings_survive_quotes_line_separators_and_emoji();
   taps_last_one_second();
+  hold_without_a_recent_touch_is_ignored();
+  hold_while_pressed_is_taken_once_and_its_end_told();
+  hold_look_alikes_are_refused();
   std::puts("PASS canvas rules");
   return 0;
 }

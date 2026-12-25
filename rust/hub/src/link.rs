@@ -159,6 +159,8 @@ fn reply_wait(op: &Op) -> Duration {
         Op::HostAct { .. } => HOST_ACT_WAIT,
         Op::ResLink { .. } => RES_LINK_WAIT,
         Op::Diag { act, .. } if act == "start" => DIAG_START_WAIT,
+        // `chat ls` asks every device; `say` waits as long as `rapp host send` may.
+        Op::Chat { .. } => HOST_ACT_WAIT,
         // Each restored terminal may queue for its own open.
         Op::RestoreTerms { keys, .. } => OPEN_TERM_WAIT * u32::try_from(keys.len().max(1)).unwrap_or(u32::MAX),
         _ => REPLY_WAIT,
@@ -174,6 +176,7 @@ fn reply_limit(op: &Op) -> usize {
         Op::ResDir { .. } => RES_DIR_LINE,
         Op::HostProfile { .. } => PROFILE_LINE,
         Op::Diag { .. } => HISTORY_LINE,
+        Op::Chat { .. } => FILES_LINE,
         Op::CanvasList { .. } | Op::CanvasFiles { .. } | Op::ProjectFile { .. } => FILES_LINE,
         Op::DocNotes { .. } | Op::DocLog { .. } | Op::DocAsks { .. } | Op::DocList => FILES_LINE,
         _ => MAX_LINE,
@@ -190,7 +193,8 @@ fn link_kept(e: &anyhow::Error) -> bool {
 /// `reply_term` types the answer twice; a second `park_term` or `resume_term` is refused, the terminal being put away or
 /// taken up already. A second `res_open` does no harm: the app is asked for the file it already has, nothing that could run
 /// is opened, and the person still waits for it. A second `risk_term` finds the mark as the first left it. No `host_act` either: a second `restart` would end the terminal the first
-/// one opened, a second `apply` runs another round and a second `onboard` waits again.
+/// one opened, a second `apply` runs another round and a second `onboard` waits again. Nor a `chat` `say` or `stop`: the line is
+/// said twice, Esc pressed twice (round-table spec §9: never sent again by itself).
 fn repeatable(op: &Op) -> bool {
     !matches!(
         op,
@@ -202,7 +206,7 @@ fn repeatable(op: &Op) -> bool {
             | Op::ResumeTerm { .. }
             | Op::HostAct { .. }
             | Op::ResLink { .. }
-    ) && !matches!(op, Op::Diag { .. } if op.once())
+    ) && !matches!(op, Op::Diag { .. } | Op::Chat { .. } if op.once())
 }
 
 /// Whether the app sends `op` by itself, or for a file or a canvas, while the user works in a session on the same link: no
@@ -1483,7 +1487,7 @@ mod tests {
         assert!(!repeatable(&Op::ParkTerm { term: "term:pty:k".into(), force: false }));
         assert!(!repeatable(&Op::ResumeTerm { term: "k".into(), app: None }));
         assert!(repeatable(&Op::EndedTerms { parked: false, from: 0 }));
-        assert!(repeatable(&Op::TermRecord { term: "k".into(), from: 0 }));
+        assert!(repeatable(&Op::TermRecord { term: "k".into(), from: 0, tail: None }));
         assert_eq!(reply_wait(&Op::ResumeTerm { term: "k".into(), app: None }), RESUME_TERM_WAIT);
         assert_eq!(reply_wait(&Op::ParkTerm { term: "k".into(), force: false }), REPLY_WAIT);
     }
@@ -1645,15 +1649,33 @@ mod tests {
     fn some_doc_replies_may_be_long() {
         let (term, path) = (String::from("t"), String::from("/a.md"));
         let notes = Op::DocNotes { term: term.clone(), path: path.clone() };
-        let log = Op::DocLog { term: term.clone(), path: path.clone() };
+        let log = Op::DocLog { term: term.clone(), path: path.clone(), v: 0 };
         let asks = Op::DocAsks { term: term.clone(), path: path.clone() };
         for op in [&notes, &log, &asks, &Op::DocList] {
             assert_eq!(reply_limit(op), FILES_LINE, "{op:?}");
         }
-        let put = Op::DocPut { term, path, mid: "m".into(), base: String::new(), edit: Default::default(), redo: None };
+        let put = Op::DocPut { term, path, mid: "m".into(), base: String::new(), edit: Some(Default::default()), whole: None, exact: false, redo: None };
         assert_eq!(reply_limit(&put), MAX_LINE);
         for op in [&notes, &log, &asks, &Op::DocList, &put] {
             assert!(super::aside(op) && super::repeatable(op), "{op:?}");
+        }
+    }
+
+    /// The requests of step 3 of live documents fail as those of step 2: the link stays, and they may go again.
+    #[test]
+    fn doc_requests_of_step_3_are_aside() {
+        let (term, path) = (String::from("t"), String::from("/a.md"));
+        let all = [
+            Op::DocUp { term: term.clone(), path: path.clone(), up: "u".into(), at: 0, text: "x".into() },
+            Op::DocHold { term: term.clone(), path: path.clone(), part: Default::default(), off: false },
+            Op::DocFind { home: Default::default() },
+            Op::DocTake { term: term.clone(), path: path.clone(), from: Default::default() },
+            Op::DocMoved { term: term.clone(), path: path.clone(), to: None },
+            Op::DocPut { term, path, mid: "m".into(), base: String::new(), edit: None, whole: Some(Default::default()), exact: true, redo: None },
+        ];
+        for op in &all {
+            assert!(super::aside(op) && super::repeatable(op), "{op:?}");
+            assert_eq!(reply_limit(op), MAX_LINE, "{op:?}");
         }
     }
 

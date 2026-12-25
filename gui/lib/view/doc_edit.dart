@@ -23,10 +23,14 @@ Future<bool?> writeNote(BuildContext context,
     writingSheet<bool>(context, _NoteSheet(quote: quote, save: save, text: text, choose: text == null && !ask, now: now, onText: onText));
 
 /// Has the paragraph [old] written anew. [save] keeps the new one and throws when it cannot. What it gives, [now] and [onText]:
-/// as [writeNote].
+/// as [writeNote]. [title]: what the sheet is for, when it is more than a paragraph (a section, all of it: step 3 spec §6.1).
 Future<bool?> editParagraph(BuildContext context,
-        {required String old, required Future<void> Function(String text) save, String? now, void Function(String text)? onText}) =>
-    writingSheet<bool>(context, _ParagraphSheet(old: old, save: save, now: now, onText: onText));
+        {required String old,
+        required Future<void> Function(String text) save,
+        String? now,
+        void Function(String text)? onText,
+        String? title}) =>
+    writingSheet<bool>(context, _ParagraphSheet(old: old, save: save, now: now, onText: onText, title: title));
 
 /// Has [d] written, and sends it. When something else closes the sheet, [work] keeps what was written.
 Future<void> writeDraft(BuildContext context, DocWork work, DocDraft d) async {
@@ -39,17 +43,25 @@ Future<void> writeDraft(BuildContext context, DocWork work, DocDraft d) async {
   }
 
   work.begin(d);
-  final done = d.isEdit
-      ? await editParagraph(context, old: d.was!, now: d.text, onText: (s) => d.text = s, save: (s) => send(s, false))
-      : await writeNote(context,
-          quote: d.quote,
-          text: d.was,
-          ask: !d.choose,
-          now: (d.text, d.question),
-          onText: (s, q) => d
-            ..text = s
-            ..question = q,
-          save: send);
+  // Others see that it is being written, for as long as the sheet is up (step 3 spec §6.3).
+  if (d.isEdit) work.hold(d.act['edit'] as Map);
+  final bool? done;
+  try {
+    done = d.isEdit
+        ? await editParagraph(context,
+            old: d.was!, now: d.text, onText: (s) => d.text = s, save: (s) => send(s, false), title: d.title)
+        : await writeNote(context,
+            quote: d.quote,
+            text: d.was,
+            ask: !d.choose,
+            now: (d.text, d.question),
+            onText: (s, q) => d
+              ..text = s
+              ..question = q,
+            save: send);
+  } finally {
+    if (d.isEdit) work.letGo();
+  }
   work.end(d, over: done != null);
 }
 
@@ -211,8 +223,9 @@ class _NoteSheetState extends State<_NoteSheet> with _Keeping {
 }
 
 class _ParagraphSheet extends StatefulWidget {
-  const _ParagraphSheet({required this.old, required this.save, this.now, this.onText});
+  const _ParagraphSheet({required this.old, required this.save, this.now, this.onText, this.title});
   final String old;
+  final String? title;
   final String? now;
   final void Function(String text)? onText;
   final Future<void> Function(String text) save;
@@ -237,7 +250,7 @@ class _ParagraphSheetState extends State<_ParagraphSheet> with _Keeping {
     final text = _text.text;
     final fits = bytesOf(widget.old) + bytesOf(text) <= mostEdit;
     return _Sheet(
-      title: w.docEditPara,
+      title: widget.title ?? w.docEditPara,
       said: fits ? said : w.docEditTooLong,
       busy: busy,
       wrote: () => _text.text != widget.old,

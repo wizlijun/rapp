@@ -1800,4 +1800,201 @@ class PhoneL10nZh extends PhoneL10n {
   String docRestoreAt(String time) {
     return '退回到 $time 那一版';
   }
+
+  @override
+  String get docEditSection => '改这一节';
+
+  @override
+  String get docEditWhole => '改整篇';
+
+  @override
+  String get docWholeTooLong => '太长了，不能整篇改，改一节吧';
+
+  @override
+  String get docNoSection => '这篇没有标题，没法按节改';
+
+  @override
+  String docHeld(String device, String section) {
+    return '$device 正在改「$section」';
+  }
+
+  @override
+  String docHeldWhole(String device) {
+    return '$device 正在改整篇';
+  }
+
+  @override
+  String docSavedMerged(String device) {
+    return '已写进 $device，和别人的改动合在一起了';
+  }
+
+  @override
+  String get docPutBack => '你改的那句被盖掉了，已经补回去了';
+
+  @override
+  String get docUndoPutBack => '不用了';
+
+  @override
+  String get docKeepPutBack => '留着';
+
+  @override
+  String get docCompareNow => '和现在比';
+
+  @override
+  String get docCompareThis => '和这一版比';
+
+  @override
+  String docUnchanged(String n) {
+    return '没变的 $n 段';
+  }
+
+  @override
+  String docVersionOf(int n, String who) {
+    return '第 $n 版 · $who';
+  }
+
+  @override
+  String docVersionLine(String who, String section, int n) {
+    return '$who改了「$section」等 $n 处';
+  }
+
+  @override
+  String docVersionLineOne(String who, String section) {
+    return '$who改了「$section」';
+  }
+
+  @override
+  String docVersionOnComputer(String section, int n) {
+    return '在电脑上改了「$section」等 $n 处';
+  }
+
+  @override
+  String docVersionOnComputerOne(String section) {
+    return '在电脑上改了「$section」';
+  }
+
+  @override
+  String docVersionPutBack(String section) {
+    return '自动补回了「$section」';
+  }
+
+  @override
+  String get docByRApp => '自动补回';
+
+  @override
+  String docByTool(String tool, String where) {
+    return '$tool（$where）';
+  }
+
+  @override
+  String get docTopPart => '开头';
+
+  @override
+  String docCompareNowTitle(int n) {
+    return '第 $n 版和现在';
+  }
+
+  @override
+  String docCompareTwoTitle(int a, int b) {
+    return '第 $a 版和第 $b 版';
+  }
+
+  @override
+  String docSumChanged(int n) {
+    return '改了 $n 处';
+  }
+
+  @override
+  String docSumAdded(int n) {
+    return '加了 $n 处';
+  }
+
+  @override
+  String docSumRemoved(int n) {
+    return '删了 $n 处';
+  }
+
+  @override
+  String get docSumSame => '两版一样';
+
+  @override
+  String get docSentenceBoth => '这一句两边都改了';
+
+  @override
+  String get docKeepBothSentences => '两句都留';
+
+  @override
+  String get docUseOther => '换一台为主';
+
+  @override
+  String get docLooking => '正在你别的电脑上找这一篇…';
+
+  @override
+  String docFoundOn(String device, String time, int n) {
+    return '$device：$time 的版本，和手机上的差 $n 处';
+  }
+
+  @override
+  String get docFoundNone => '你别的电脑上都没有这一篇';
+
+  @override
+  String get docNoHome => '这篇不在 Vault 或 Git 仓库里，别的电脑上找不到同一篇';
+
+  @override
+  String docUnsentGoes(int n, String device) {
+    return '手机上还有 $n 处没送出去，换了以后送到 $device';
+  }
+
+  @override
+  String docMakeMain(String device) {
+    return '以 $device 为主';
+  }
+
+  @override
+  String docSwitchAsk(String old) {
+    return '$old 上线后，它那里新改的不会自动过来，要等它同步。换吗？';
+  }
+
+  @override
+  String docSwitched(String device, String date) {
+    return '现在以 $device 为主（$date 换的）';
+  }
+
+  @override
+  String docMovedTo(String device) {
+    return '这篇现在以 $device 为主';
+  }
+
+  @override
+  String docBehind(String device, int n) {
+    return '$device 上还有 $n 处是换走以后改的';
+  }
+
+  @override
+  String get docBringOver => '拿过来';
+
+  @override
+  String docSwitchBack(String device) {
+    return '换回 $device';
+  }
+
+  @override
+  String get docSectionTooLong => '这一节太长，不能在这里改';
+
+  @override
+  String get docCannotEditNow => '现在改不了，过一会再试';
+
+  @override
+  String get docSwitchYes => '换';
+
+  @override
+  String docFoundOnPlain(String device, String time) {
+    return '$device：$time 的版本';
+  }
+
+  @override
+  String get docSwitchFailed => '没换成，过一会再试';
+
+  @override
+  String get docWhereFailed => '没能去别的电脑上找，过一会再试';
 }

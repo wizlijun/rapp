@@ -24,6 +24,8 @@ import 'doc_asks.dart';
 import 'doc_companions.dart';
 import 'doc_edit.dart';
 import 'doc_notes.dart';
+import 'doc_plain.dart' show wholeFits;
+import 'doc_switch.dart';
 import 'doc_versions.dart';
 import 'doc_work.dart';
 import 'live_doc.dart';
@@ -154,6 +156,9 @@ class _ReaderPageState extends State<ReaderPage> {
   /// The note whose words the person is choosing again.
   String? _hang;
 
+  /// Where the hub says the document is kept now (step 3 spec §12.3).
+  StreamSubscription<DocTarget>? _moves;
+
   /// The document changed before the view was there.
   var _owed = false;
 
@@ -184,8 +189,58 @@ class _ReaderPageState extends State<ReaderPage> {
         _work = DocWork(source.desk!, device: _live!.device, id: '${f.device} ${f.source}', base: () => _live!.rev)
           ..addListener(_worked);
       }
+      if (source is DocMover) _moves = (source as DocMover).moves.listen(_goTo);
     }
   }
+
+  /// Another computer keeps the document now: this page gives way to that one's (step 3 spec §11.4).
+  void _goTo(DocTarget to) {
+    final open = openLiveDocAt, route = ModalRoute.of(context);
+    if (open == null || !mounted) return;
+    final nav = Navigator.of(context), root = Navigator.of(context, rootNavigator: true).context;
+    // What is over it (its versions, its conflicts) is of the one here: it goes first.
+    if (route != null) nav.popUntil((r) => r == route);
+    if (!open(root, to.id, to.addr)) return _tell(context.phoneWords.docMovedTo(to.name));
+    _live?.stop();
+    if (route != null) nav.removeRoute(route);
+  }
+
+  /// Whether the person can have another computer keep the document (§11.1): the one it is on cannot be asked, it can put
+  /// changes together by sentences, and nobody moved it yet.
+  bool get _canSwitch {
+    final live = _live, more = _work?.more;
+    return live != null &&
+        live.offline &&
+        widget.file.live is DocMover &&
+        openLiveDocAt != null &&
+        (_work?.active ?? false) &&
+        more != null &&
+        more.merge &&
+        more.moved == null;
+  }
+
+  Future<void> _useOther() async {
+    final mover = widget.file.live as DocMover, live = _live!;
+    final to = await _over<DocTarget>(DocSwitchPage(mover: mover, device: live.device, compareView: _compareView, me: _work?.desk.me));
+    if (to != null) _goTo(to);
+  }
+
+  /// What the first computer changed since the document came here, and switching back (§11.5).
+  Future<void> _behind() async {
+    final work = _work, source = widget.file.live;
+    if (work == null || source is! DocMover) return;
+    final from = work.more?.switched;
+    if (from == null) return;
+    final to = await _over<DocTarget>(DocBehindPage(work, mover: source as DocMover, from: from));
+    if (to != null) _goTo(to);
+  }
+
+  Widget _compareView(BuildContext context, String id, String compare, VoidCallback created) => readerView({
+        'id': id,
+        'path': widget.file.path,
+        'compare': compare,
+        'theme': jsonEncode(pageTheme(RappTokens.of(context))),
+      }, created);
 
   void _stood() {
     setState(() {});
@@ -295,6 +350,23 @@ class _ReaderPageState extends State<ReaderPage> {
         act: {'kind': 'note', 'act': {'do': 'add', ...place}}, base: work.base(), quote: quote, choose: true));
   }
 
+  /// Has a section, or all of it ([whole]), written anew (step 3 spec §6.1): the page says what it is in its source.
+  Future<void> _editPart({required bool whole}) async {
+    final work = _work, w = context.phoneWords;
+    if (work == null || !work.canWrite) return;
+    final base = work.base();
+    final s = await _ch.readerSection(_id, whole: whole).catchError((_) => null);
+    if (!mounted) return;
+    if (s == null) return _tell(whole ? w.docCannotEditNow : w.docNoSection);
+    final old = s['old'] is String ? s['old'] as String : '';
+    if (s['long'] == true || 2 * bytesOf(old) > mostEdit) return _tell(whole ? w.docWholeTooLong : w.docSectionTooLong);
+    if (old.trim().isEmpty) return _tell(whole ? w.docCannotEditNow : w.docNoSection);
+    String said(Object? v) => v is String ? v : '';
+    final edit = {'heading': said(s['heading']), 'old': old, 'before': said(s['before']), 'after': said(s['after'])};
+    await writeDraft(context, work, DocDraft(
+        act: {'kind': 'edit', 'edit': edit}, base: base, quote: '', was: old, title: whole ? w.docEditWhole : w.docEditSection));
+  }
+
   Future<void> _keep(Map<String, dynamic> act) async {
     final w = context.phoneWords;
     try {
@@ -318,6 +390,8 @@ class _ReaderPageState extends State<ReaderPage> {
         unawaited(_over<void>(DocOutPage(work)));
       case DocLineTo.draft:
         if (work.draft case final d?) unawaited(writeDraft(context, work, d));
+      case DocLineTo.behind:
+        unawaited(_behind());
     }
   }
 
@@ -335,13 +409,20 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Future<void> _openMenu() async {
-    final w = context.phoneWords, media = MediaQuery.of(context);
+    final w = context.phoneWords, media = MediaQuery.of(context), work = _work;
+    // Only a device that puts changes together takes more than a paragraph at once (step 3 spec §14.1).
+    final parts = work != null && work.canWrite && (work.more?.merge ?? false);
     final pick = await showRappMenu<VoidCallback>(
       context,
       position: RelativeRect.fromLTRB(media.size.width, media.padding.top + topBarHeight, 0, 0),
       items: [
         if (_live case final live? when live.canRefresh)
           RappMenuItem(value: live.refresh, label: w.viewDocRefresh, enabled: !live.refreshing, key: const Key('doc-menu-refresh')),
+        if (parts) ...[
+          RappMenuItem(value: () => unawaited(_editPart(whole: false)), label: w.docEditSection, key: const Key('doc-menu-edit-section')),
+          if (wholeFits(_text))
+            RappMenuItem(value: () => unawaited(_editPart(whole: true)), label: w.docEditWhole, key: const Key('doc-menu-edit-whole')),
+        ],
         RappMenuItem(value: _versions, label: w.docVersions, key: const Key('doc-menu-versions')),
         if (_companions.canAsk)
           RappMenuItem(value: _companions.ask, label: w.viewDocAskCard, enabled: !_companions.asking, key: const Key('doc-menu-ask-card')),
@@ -363,6 +444,7 @@ class _ReaderPageState extends State<ReaderPage> {
           'doc': _docOf(text),
           'theme': jsonEncode(pageTheme(RappTokens.of(context))),
         }, created),
+        compareView: _compareView,
       )));
 
   void _update() {
@@ -387,6 +469,7 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void dispose() {
     unawaited(_events.cancel());
+    unawaited(_moves?.cancel());
     _work?.dispose();
     _live?.dispose();
     _companions.dispose();
@@ -523,8 +606,13 @@ class _ReaderPageState extends State<ReaderPage> {
             if (how != null)
               Padding(
                 key: const Key('doc-live'),
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: live!.calm ? Text(how, style: style?.copyWith(color: t.muted)) : alertText(context, how, style: style),
+                padding: EdgeInsets.fromLTRB(16, _canSwitch ? 0 : 8, _canSwitch ? 8 : 16, _canSwitch ? 0 : 8),
+                child: Row(children: [
+                  Expanded(child: live!.calm ? Text(how, style: style?.copyWith(color: t.muted)) : alertText(context, how, style: style)),
+                  if (_canSwitch)
+                    RappButton.quiet(
+                        key: const Key('doc-use-other'), label: context.phoneWords.docUseOther, onPressed: () => unawaited(_useOther())),
+                ]),
               ),
             if (work != null) DocLines(work, onTap: _line),
             if (_hang != null)

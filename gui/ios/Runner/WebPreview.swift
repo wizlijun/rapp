@@ -31,8 +31,8 @@ enum WebPreview {
   }
 
   /// What becomes of a navigation of a page of [kind] in the directory [dir] (none for the web) to [url]; [tapped]: the person
-  /// tapped just now.
-  static func decide(_ url: URL, kind: Kind, mainFrame: Bool, tapped: Bool, dir: URL) -> Decision {
+  /// tapped just now; [holding]: a press is going on that a canvas `hold` may come from (only the canvas reads it).
+  static func decide(_ url: URL, kind: Kind, mainFrame: Bool, tapped: Bool, holding: Bool = false, dir: URL) -> Decision {
     let scheme = url.scheme?.lowercased()
     let web = scheme == "https" || scheme == "http"
     switch kind {
@@ -60,7 +60,7 @@ enum WebPreview {
       return !mainFrame && ["about", "data", "blob"].contains(scheme ?? "") ? .allow : .cancel
     case .canvas:
       // The canvas's own table (gui/darwin/CanvasWeb.swift), which the Mac shares.
-      switch CanvasDecide.decide(url, mainFrame: mainFrame, tapped: tapped) {
+      switch CanvasDecide.decide(url, mainFrame: mainFrame, tapped: tapped, holding: holding) {
       case .allow: return .allow
       case .cancel: return .cancel
       case .act(let url): return .act(url)
@@ -312,18 +312,50 @@ extension WebPane: WKNavigationDelegate, WKUIDelegate {
   func webViewWebContentProcessDidTerminate(_ web: WKWebView) { state.ended(web) }
 }
 
-/// Knows when the person last tapped, and takes no touch from anybody.
+/// Knows when the person last tapped, and takes no touch from anybody. For the canvas it also knows the press going on
+/// ([press], round-table spec §13): once a `hold` is taken from it, [ended] hears how that press ended.
 final class Taps: UIGestureRecognizer {
   private var last: TimeInterval?
+  /// The press going on, for `hold`.
+  private(set) var press = CanvasPress()
+  /// The end of a press a hold was taken from: where it was let go (in this recognizer's view, points; nil when not
+  /// known), or [cancelled] when the system took the touch away (or a scroll or a second finger did).
+  var ended: ((_ at: CGPoint?, _ cancelled: Bool) -> Void)?
 
   var justNow: Bool { last.map { ProcessInfo.processInfo.systemUptime - $0 < 1 } ?? false }
 
+  /// A press is going on that a `hold` may come from.
+  var holding: Bool { press.holding(ProcessInfo.processInfo.systemUptime) }
+
+  /// The canvas acted on a `hold`: the end of this press is told.
+  func tookHold() { press.tookHold() }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    if !press.pressed {
+      press.down(ProcessInfo.processInfo.systemUptime)
+    } else if press.cancel() {
+      // A second finger: a pinch, not a hold.
+      ended?(nil, true)
+    }
+  }
+
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
     last = ProcessInfo.processInfo.systemUptime
+    if press.up() { ended?(touches.first.map { $0.location(in: view) }, false) }
     state = .failed
   }
 
-  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+    if press.cancel() { ended?(nil, true) }
+    state = .failed
+  }
+
+  /// After a scroll took the touch (this one failed and heard no more of it), at the latest when the touch ends: a hold
+  /// still open was cancelled, as far as the canvas knows.
+  override func reset() {
+    super.reset()
+    if press.cancel() { ended?(nil, true) }
+  }
 
   /// Scrolling is no tap.
   override func canBePrevented(by other: UIGestureRecognizer) -> Bool { other is UIPanGestureRecognizer }
@@ -519,6 +551,9 @@ final class ReaderPane: NSObject, FlutterPlatformView {
   /// JSON for `rapp.show`: the document as it is by now (a page that is loaded again gets this one), the app's colours.
   private var doc: String
   private let theme: String
+  /// JSON `{parts, who, words}` for `rapp.compare`: the page shows two versions in one instead of [doc] (live documents step 3
+  /// spec §9.2).
+  private let compare: String?
   private let taps = Taps()
   /// The latest state of its card and outline, and whether the page has the document.
   private var besideState: String?
@@ -534,10 +569,11 @@ final class ReaderPane: NSObject, FlutterPlatformView {
   var tapped: () -> Bool
 
   /// [file] has its links resolved (`IosPlugin.fetched`).
-  init(_ file: URL, doc: String, theme: String, pages: AppPages? = nil) {
+  init(_ file: URL, doc: String, theme: String, compare: String? = nil, pages: AppPages? = nil) {
     dir = file.deletingLastPathComponent()
     self.doc = doc
     self.theme = theme
+    self.compare = compare
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(PageFiles(dir, imagesOnly: true), forURLScheme: PageFiles.scheme)
@@ -610,6 +646,26 @@ final class ReaderPane: NSObject, FlutterPlatformView {
     }
   }
 
+  /// The section to edit, as the page says it (live documents step 3 spec §6.1; `rapp.section`); [whole]: the whole document.
+  /// [done] gets its JSON, or nil when there is none, the page is not up or cannot say.
+  func section(whole: Bool, _ done: @escaping (String?) -> Void) {
+    guard given else { return done(nil) }
+    web.callAsyncJavaScript(
+      "return JSON.stringify(rapp.section(w))", arguments: ["w": whole], in: nil, in: .page
+    ) { result in
+      if case .success(let json) = result { done(Self.section(json)) } else { done(nil) }
+    }
+  }
+
+  /// [json], what the page says of a section, when it is that: an object of what the app reads.
+  static func section(_ json: Any?) -> String? {
+    guard let text = json as? String,
+      let all = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+      ["heading", "old", "before", "after"].allSatisfy({ all[$0] is String })
+    else { return nil }
+    return text
+  }
+
   /// The person tapped [act] in the menu: only now is the page asked what is selected. It cannot say so by itself.
   private func pick(_ act: String) {
     guard given else { return }
@@ -634,7 +690,12 @@ final class ReaderPane: NSObject, FlutterPlatformView {
   private func give() {
     guard !given else { return }
     given = true
-    run("rapp.show(JSON.parse(d), b, JSON.parse(t))", ["d": doc, "b": PageFiles.url(of: "").absoluteString, "t": theme])
+    let base = PageFiles.url(of: "").absoluteString
+    if let compare {
+      run("const c = JSON.parse(x); rapp.compare(c.parts, c.who, c.words, JSON.parse(t), b)", ["x": compare, "b": base, "t": theme])
+    } else {
+      run("rapp.show(JSON.parse(d), b, JSON.parse(t))", ["d": doc, "b": base, "t": theme])
+    }
     if let besideState { run("rapp.beside(JSON.parse(s))", ["s": besideState]) }
     giveNotes()
     if let panelWanted { run("rapp.panel(p)", ["p": panelWanted]) }

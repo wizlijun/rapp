@@ -915,17 +915,135 @@ fn settling(mem: &Mem, now: u64) -> bool {
     within(mem.opened, mem.waits.settle, now) || within(mem.typed, mem.waits.settle, now)
 }
 
-/// The programs a line from `rapp host send` goes to while they are at work: one that takes it in as a new message
-/// from the user, and does not break off what it runs (host-send spec §4, rule 7).
-pub const TAKES_WHILE_WORKING: &[&str] = &["claude-code"];
+/// The keys that send the words typed into a program's input box, after them (round-table plan Task 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keys {
+    /// Return.
+    Enter,
+    /// These keys, by rapp-term's names (`Tab`, `Alt-m`, `Esc`), with no Return.
+    Seq(&'static [&'static str]),
+}
+
+impl Keys {
+    /// Whether Return goes after the words.
+    pub fn enter(self) -> bool {
+        self == Keys::Enter
+    }
+
+    /// The keys that go after the words (and after Return, if any).
+    pub fn keys(self) -> &'static [&'static str] {
+        match self {
+            Keys::Enter => &[],
+            Keys::Seq(k) => k,
+        }
+    }
+}
+
+/// How a line goes to a program while it is at work, as tried on a device (round-table spec 2026-12-22 §9 rule 2;
+/// docs/superpowers/measurements/2026-12-24-rapp-chat-tool-keys.md). Only what was tried is here: none is not supported.
+/// Only a program with `say` takes a line from `rapp host send` at work: it takes it in as a new message from the user,
+/// and does not break off what it runs (host-send spec §4, rule 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tool {
+    /// `ps.app` as the program reports it.
+    pub app: &'static str,
+    /// Keys that put a line in while it is at work: it reads it once the step it is at is done, in the same turn.
+    pub say: Option<Keys>,
+    /// Keys that put a line behind the turn it is in (it reads it once the turn is over); none: no such way was found.
+    pub queue: Option<Keys>,
+    /// Keys that stop it at once.
+    pub stop: Option<Keys>,
+}
+
+const ESC: Keys = Keys::Seq(&["Esc"]);
+/// `ps.app` of Antigravity (`agy`).
+pub const AGY: &str = "antigravity";
+/// Antigravity's key that sends a line the other way than its Return does (`queuedMessages`).
+const ALT_M: Keys = Keys::Seq(&["Alt-m"]);
+
+/// The programs tried (measurements file). Claude Code 2.1.358: Return goes in this turn once its tools are done;
+/// `Ctrl+X` and Return is the same, no queue behind the turn. Codex 0.172.0: Return goes in this turn (it steers), `Tab` waits
+/// for the turn to end. Antigravity 1.6.4: Return and `Alt-m` follow its `queuedMessages` setting ([`tool_for`]); this row
+/// is for a setting that could not be read. `Esc` stops each of them.
+pub const TOOLS: &[Tool] = &[
+    Tool { app: "claude-code", say: Some(Keys::Enter), queue: None, stop: Some(ESC) },
+    Tool { app: "codex", say: Some(Keys::Enter), queue: Some(Keys::Seq(&["Tab"])), stop: Some(ESC) },
+    Tool { app: AGY, say: None, queue: None, stop: Some(ESC) },
+];
+
+/// The program `app` in [`TOOLS`].
+pub fn tool(app: Option<&str>) -> Option<&'static Tool> {
+    let app = app?;
+    TOOLS.iter().find(|t| t.app == app)
+}
+
+/// Antigravity's `queuedMessages` setting, as read on the device it runs on (round-table spec §9 rule 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgyQueued {
+    /// `queue`, its default: Return waits for the turn to end, `Alt-m` goes in now.
+    Queue,
+    /// `send-immediately`: Return goes in now, `Alt-m` waits for the turn to end.
+    SendNow,
+    /// Not read, or a value not known: a line goes only while it is not at work.
+    Unknown,
+}
+
+impl AgyQueued {
+    /// From the settings of the session (`--settings`; none: not given) laid over the user's (`Ok(None)`: there is no file;
+    /// `Err`: one that cannot be read). The session's wins when it names the setting, as agy lays them.
+    pub fn of(session: Option<&Value>, user: Result<Option<&Value>, ()>) -> AgyQueued {
+        let named = |v: &Value| match v.get("queuedMessages") {
+            None => None,
+            Some(Value::String(s)) if s == "queue" => Some(AgyQueued::Queue),
+            Some(Value::String(s)) if s == "send-immediately" => Some(AgyQueued::SendNow),
+            Some(_) => Some(AgyQueued::Unknown),
+        };
+        if let Some(q) = session.and_then(named) {
+            return q;
+        }
+        match user {
+            Ok(Some(v)) if v.is_object() => named(v).unwrap_or(AgyQueued::Queue),
+            Ok(Some(_)) | Err(()) => AgyQueued::Unknown,
+            Ok(None) => AgyQueued::Queue,
+        }
+    }
+}
+
+/// The program `app` in [`TOOLS`], with Antigravity's keys by its setting `agy`.
+pub fn tool_for(app: Option<&str>, agy: AgyQueued) -> Option<Tool> {
+    let t = *tool(app)?;
+    if t.app != AGY {
+        return Some(t);
+    }
+    let (say, queue) = match agy {
+        AgyQueued::Queue => (Some(ALT_M), Some(Keys::Enter)),
+        AgyQueued::SendNow => (Some(Keys::Enter), Some(ALT_M)),
+        AgyQueued::Unknown => (None, None),
+    };
+    Some(Tool { say, queue, ..t })
+}
 
 /// How a line from `rapp host send` goes to the Host, once `can_send` lets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendHow {
     /// The Host is free: as a wake goes, if the status is still `seq`.
     Reply { seq: u64 },
-    /// The Host is at work and takes lines then: if the input box is empty, with no status (it changes too fast).
-    Say,
+    /// The Host is at work and takes lines then, with these keys: if the input box is empty, with no status (it changes
+    /// too fast). It reads it once the step it is at is done.
+    Say(Keys),
+    /// The Host is at work, and the line is asked to go behind the turn: with these keys, as for `Say`.
+    Queue(Keys),
+}
+
+impl SendHow {
+    /// `how` in the answer of `host_send`.
+    pub fn word(self) -> &'static str {
+        match self {
+            SendHow::Reply { .. } => "reply",
+            SendHow::Say(_) => "say",
+            SendHow::Queue(_) => "queue",
+        }
+    }
 }
 
 /// Why the Host is not free for a wake or a patrol yet, as far as its start and typing tell: it is just starting (or
@@ -973,8 +1091,10 @@ fn down(mem: &Mem, now: u64) -> bool {
 /// Whether a line from `rapp host send` may go to the Host, `row` (its terminal), and how; else the error: in
 /// the order of the host-send spec's §4, rules 5–8 (typing is looked at before work, as a Host at work may take it).
 /// `TYPED` only while somebody is typing (`keys_lately`; half a line in the box is the screen's to tell): the line
-/// waits in the queue then (SF-261217-03).
-pub fn can_send(row: &TermRow, mem: &Mem, now: u64) -> Result<SendHow, &'static str> {
+/// waits in the queue then (SF-261217-03). `queue`: the line is to go behind the turn it is at; while it is free that is the
+/// same as any line (round-table spec §9 rule 1), and a program with no way for it is `WORKING`, never sent as `Say`
+/// instead. `agy`: Antigravity's setting, for its keys.
+pub fn can_send(row: &TermRow, mem: &Mem, now: u64, queue: bool, agy: AgyQueued) -> Result<SendHow, &'static str> {
     // A Host whose program is not running, and is not starting either, is down: `--wait` would wait in vain.
     if down(mem, now) {
         return Err(DOWN);
@@ -988,10 +1108,14 @@ pub fn can_send(row: &TermRow, mem: &Mem, now: u64) -> Result<SendHow, &'static 
     if keys_lately(row, mem, now) {
         return Err(TYPED);
     }
-    match ps.state == WORKING {
-        true if ps.app.as_deref().is_some_and(|app| TAKES_WHILE_WORKING.contains(&app)) => Ok(SendHow::Say),
-        true => Err(WORKING),
-        false => Ok(SendHow::Reply { seq: ps.seq }),
+    if ps.state != WORKING {
+        return Ok(SendHow::Reply { seq: ps.seq });
+    }
+    let tool = tool_for(ps.app.as_deref(), agy);
+    match (queue, tool.and_then(|t| if queue { t.queue } else { t.say })) {
+        (false, Some(k)) => Ok(SendHow::Say(k)),
+        (true, Some(k)) => Ok(SendHow::Queue(k)),
+        (_, None) => Err(WORKING),
     }
 }
 
@@ -1065,6 +1189,98 @@ mod tests {
 
     fn cfg() -> HostCfg {
         cfg_of(Value::Null)
+    }
+
+    /// [`can_send`] for a line to go now (not behind the turn), with Antigravity's setting not read.
+    fn can_say(row: &TermRow, mem: &Mem, now: u64) -> Result<SendHow, &'static str> {
+        can_send(row, mem, now, false, AgyQueued::Unknown)
+    }
+
+    #[test]
+    fn the_tools_are_the_ones_tried() {
+        let claude = tool(Some("claude-code")).unwrap();
+        assert_eq!((claude.say, claude.queue, claude.stop), (Some(Keys::Enter), None, Some(ESC)));
+        let codex = tool(Some("codex")).unwrap();
+        assert_eq!((codex.say, codex.queue, codex.stop), (Some(Keys::Enter), Some(Keys::Seq(&["Tab"])), Some(ESC)));
+        // agy's ps.app; its keys wait for its setting.
+        let agy = tool(Some(AGY)).unwrap();
+        assert_eq!((agy.say, agy.queue, agy.stop), (None, None, Some(ESC)));
+        assert_eq!(tool(Some("agy")), None, "agy reports itself as antigravity");
+        assert_eq!(tool(Some("opencode")), None);
+        assert_eq!(tool(None), None);
+        assert_eq!((Keys::Enter.enter(), Keys::Enter.keys()), (true, &[][..]));
+        assert_eq!((ESC.enter(), ESC.keys()), (false, &["Esc"][..]));
+    }
+
+    #[test]
+    fn agy_enter_depends_on_its_setting() {
+        let q = |s: Option<Value>, u: Result<Option<Value>, ()>| AgyQueued::of(s.as_ref(), u.as_ref().map(Option::as_ref).map_err(|_| ()));
+        // Its default is the queue: no file, or a file that names none.
+        assert_eq!(q(None, Ok(None)), AgyQueued::Queue);
+        assert_eq!(q(None, Ok(Some(json!({"model": "x"})))), AgyQueued::Queue);
+        assert_eq!(q(None, Ok(Some(json!({"queuedMessages": "queue"})))), AgyQueued::Queue);
+        assert_eq!(q(None, Ok(Some(json!({"queuedMessages": "send-immediately"})))), AgyQueued::SendNow);
+        // The session's settings win when they name it; else the user's count.
+        assert_eq!(q(Some(json!({"queuedMessages": "send-immediately"})), Ok(Some(json!({"queuedMessages": "queue"})))), AgyQueued::SendNow);
+        assert_eq!(q(Some(json!({"toolPermission": "auto"})), Ok(Some(json!({"queuedMessages": "send-immediately"})))), AgyQueued::SendNow);
+        // What cannot be told.
+        assert_eq!(q(None, Err(())), AgyQueued::Unknown);
+        assert_eq!(q(None, Ok(Some(json!("x")))), AgyQueued::Unknown);
+        assert_eq!(q(None, Ok(Some(json!({"queuedMessages": "later"})))), AgyQueued::Unknown);
+        assert_eq!(q(Some(json!({"queuedMessages": 1})), Ok(None)), AgyQueued::Unknown);
+        // Its Return and Alt-m swap with it.
+        let keys = |a| tool_for(Some(AGY), a).map(|t| (t.say, t.queue, t.stop));
+        assert_eq!(keys(AgyQueued::Queue), Some((Some(ALT_M), Some(Keys::Enter), Some(ESC))));
+        assert_eq!(keys(AgyQueued::SendNow), Some((Some(Keys::Enter), Some(ALT_M), Some(ESC))));
+        assert_eq!(keys(AgyQueued::Unknown), Some((None, None, Some(ESC))));
+        // At work: by its setting; not read, nothing goes then.
+        let at_work = || host_of("working", Some(AGY));
+        assert_eq!(want_at(at_work(), false, AgyQueued::Queue), Ok(SendHow::Say(ALT_M)));
+        assert_eq!(want_at(at_work(), true, AgyQueued::Queue), Ok(SendHow::Queue(Keys::Enter)));
+        assert_eq!(want_at(at_work(), false, AgyQueued::SendNow), Ok(SendHow::Say(Keys::Enter)));
+        assert_eq!(want_at(at_work(), true, AgyQueued::SendNow), Ok(SendHow::Queue(ALT_M)));
+        assert_eq!(want_at(at_work(), false, AgyQueued::Unknown), Err(WORKING));
+        assert_eq!(want_at(at_work(), true, AgyQueued::Unknown), Err(WORKING));
+        // Free: as any line, whatever it is set to.
+        let free = || host_of("idle", Some(AGY));
+        assert_eq!(want_at(free(), true, AgyQueued::Unknown), Ok(SendHow::Reply { seq: 7 }));
+        assert_eq!(want_at(free(), false, AgyQueued::Unknown), Ok(SendHow::Reply { seq: 7 }));
+    }
+
+    /// [`can_send`] for the Host as `row`, 100 s after the component started and saw it, nobody typing.
+    fn want_at(row: TermRow, queue: bool, agy: AgyQueued) -> Result<SendHow, &'static str> {
+        let mut mem = Mem::new(Waits::default(), T0);
+        mem.see(&cfg(), std::slice::from_ref(&row), false, true, T0 + 100);
+        can_send(&row, &mem, T0 + 100, queue, agy)
+    }
+
+    #[test]
+    fn queue_while_free_is_a_reply() {
+        for app in ["claude-code", "codex", "opencode"] {
+            assert_eq!(want_at(host_of("idle", Some(app)), true, AgyQueued::Unknown), Ok(SendHow::Reply { seq: 7 }), "{app}");
+        }
+    }
+
+    #[test]
+    fn queue_while_working_uses_the_queue_keys() {
+        assert_eq!(want_at(host_of("working", Some("codex")), true, AgyQueued::Unknown), Ok(SendHow::Queue(Keys::Seq(&["Tab"]))));
+        assert_eq!(SendHow::Queue(Keys::Enter).word(), "queue");
+        assert_eq!(SendHow::Say(Keys::Enter).word(), "say");
+        assert_eq!(SendHow::Reply { seq: 1 }.word(), "reply");
+    }
+
+    /// Not sent as `Say` instead: the line was asked to wait for the turn.
+    #[test]
+    fn queue_for_a_tool_without_queue_keys_is_working() {
+        assert_eq!(want_at(host_of("working", Some("claude-code")), true, AgyQueued::Unknown), Err(WORKING));
+    }
+
+    #[test]
+    fn say_for_a_tool_not_in_the_table_is_working() {
+        for app in [None, Some("opencode"), Some("gemini")] {
+            assert_eq!(want_at(host_of("working", app), false, AgyQueued::Queue), Err(WORKING), "{app:?}");
+            assert_eq!(want_at(host_of("working", app), true, AgyQueued::Queue), Err(WORKING), "{app:?}");
+        }
     }
 
     fn row(v: Value) -> TermRow {
@@ -2168,7 +2384,7 @@ mod tests {
         }
         let row = TermRow { input: typed.map(|s| T0 + s), ..row };
         mem.see(&c, std::slice::from_ref(&row), false, !matches!(before, Before::NoDir), T0 + t);
-        can_send(&row, &mem, T0 + t)
+        can_say(&row, &mem, T0 + t)
     }
 
     /// The Host in front, `state` since the component started, its status from `app`.
@@ -2209,10 +2425,12 @@ mod tests {
             ("typed at 5 s ago", Nothing, idle(), Some(394), 399, Ok(SendHow::Reply { seq: 7 })),
             ("typed at 299 s ago", Nothing, idle(), Some(100), 399, Ok(SendHow::Reply { seq: 7 })),
             ("working, no app", Nothing, host_of("working", None), None, 100, Err(WORKING)),
-            ("working, codex", Nothing, host_of("working", Some("codex")), None, 100, Err(WORKING)),
-            ("working, Claude Code", Nothing, host_of("working", Some("claude-code")), None, 100, Ok(SendHow::Say)),
+            ("working, opencode", Nothing, host_of("working", Some("opencode")), None, 100, Err(WORKING)),
+            ("working, codex", Nothing, host_of("working", Some("codex")), None, 100, Ok(SendHow::Say(Keys::Enter))),
+            ("working, agy, its setting not read", Nothing, host_of("working", Some(AGY)), None, 100, Err(WORKING)),
+            ("working, Claude Code", Nothing, host_of("working", Some("claude-code")), None, 100, Ok(SendHow::Say(Keys::Enter))),
             ("working, Claude Code, typed at", Nothing, host_of("working", Some("claude-code")), Some(97), 100, Err(TYPED)),
-            ("working, Claude Code, typed 10 s ago", Nothing, host_of("working", Some("claude-code")), Some(90), 100, Ok(SendHow::Say)),
+            ("working, Claude Code, typed 10 s ago", Nothing, host_of("working", Some("claude-code")), Some(90), 100, Ok(SendHow::Say(Keys::Enter))),
             ("idle", Nothing, idle(), None, 100, Ok(SendHow::Reply { seq: 7 })),
         ];
         for (what, before, row, typed, t, want) in cases {
@@ -2228,7 +2446,7 @@ mod tests {
         let mut mem = Mem::new(Waits::default(), T0);
         let at = |mem: &mut Mem, row: TermRow, t: u64| {
             mem.see(&c, std::slice::from_ref(&row), false, true, T0 + t);
-            can_send(&row, mem, T0 + t)
+            can_say(&row, mem, T0 + t)
         };
         assert_eq!(at(&mut mem, host("idle", 7, T0), 0), Err(STARTING));
         assert_eq!(at(&mut mem, half_typed(), 100), Err(STARTING));
@@ -2263,7 +2481,7 @@ mod tests {
         mem.see(&c, &[agy("term:pty:new", 10)], false, true, T0 + 36_100);
         let new = agy("term:pty:new", 10);
         mem.see(&c, std::slice::from_ref(&new), false, true, T0 + 36_400);
-        assert_eq!((can_send(&new, &mem, T0 + 36_400), mem.present()), (Ok(SendHow::Reply { seq: 10 }), Some(true)));
+        assert_eq!((can_say(&new, &mem, T0 + 36_400), mem.present()), (Ok(SendHow::Reply { seq: 10 }), Some(true)));
     }
 
     /// One terminal is the Host's at any time (one-host-terminal spec): another of the name that comes while the Host runs
@@ -2282,7 +2500,7 @@ mod tests {
         assert_eq!(mark(&s.cfg, &[h1.clone(), marked(h3.clone())], false, Some(&one), true, &s.mem), Some(one.clone()));
         assert_eq!(s.at(200, &two), [degraded(OTHER_HOST)]);
         assert_eq!((s.mem.present(), s.mem.host_term()), (Some(true), Some("term:pty:1")));
-        assert_eq!(can_send(&h1, &s.mem, T0 + 200), Ok(SendHow::Reply { seq: 3 }));
+        assert_eq!(can_say(&h1, &s.mem, T0 + 200), Ok(SendHow::Reply { seq: 3 }));
         // Its Host left the old one, and runs in the other: that one is the Host's, and nothing is typed into the old.
         let left = TermRow { host_agent: true, ..prompt() };
         let three = Some("term:pty:3".to_string());
@@ -2290,7 +2508,7 @@ mod tests {
         assert_eq!(s.at(300, &[left.clone(), h3.clone()]), [degraded(OTHER_HOST)]);
         assert_eq!(s.mem.host_term(), Some("term:pty:3"));
         let h3 = marked(h3);
-        assert_eq!(can_send(&h3, &s.mem, T0 + 330), Ok(SendHow::Reply { seq: 5 }));
+        assert_eq!(can_say(&h3, &s.mem, T0 + 330), Ok(SendHow::Reply { seq: 5 }));
         // Neither runs it: which is the Host's is for the user to say, as before.
         let mut s = Sim::new(cfg_of(json!({"say": null})));
         let p3 = TermRow { id: "term:pty:3".into(), ..prompt() };
@@ -2314,7 +2532,7 @@ mod tests {
                 for t in [0, 3600] {
                     mem.see(&c, std::slice::from_ref(&row), false, true, T0 + t);
                 }
-                let got = (can_send(&row, &mem, T0 + 3600), mem.present(), mark(&c, std::slice::from_ref(&row), false, None, true, &mem));
+                let got = (can_say(&row, &mem, T0 + 3600), mem.present(), mark(&c, std::slice::from_ref(&row), false, None, true, &mem));
                 assert_eq!(got, (Ok(SendHow::Reply { seq: 4 }), Some(true), Some(Some(row.id.clone()))), "{} in front as {fg}", tool.program);
             }
         }
@@ -2331,13 +2549,13 @@ mod tests {
         let row = at(Some(t));
         mem.see(&c, std::slice::from_ref(&row), false, true, t + 1);
         assert_eq!((mem.others, mem.unsent, mem.pushed_seq), (None, None, None));
-        assert_eq!(can_send(&row, &mem, t + 1), Ok(SendHow::Reply { seq: 7 }));
+        assert_eq!(can_say(&row, &mem, t + 1), Ok(SendHow::Reply { seq: 7 }));
         // Somebody else's typing does count.
         let mut mem = Mem::new(Waits::default(), T0);
         mem.see(&c, &[at(None)], false, true, t - 1);
         mem.see(&c, std::slice::from_ref(&row), false, true, t + 1);
         assert_eq!(mem.others, Some(t));
-        assert_eq!(can_send(&row, &mem, t + 1), Err(TYPED));
+        assert_eq!(can_say(&row, &mem, t + 1), Err(TYPED));
     }
 
     /// A line sent to an idle Host that keeps its status: a patrol at that status is refused for it (`typed`), as after

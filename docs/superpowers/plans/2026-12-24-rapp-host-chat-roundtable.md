@@ -399,6 +399,7 @@ rapp chat seat ls|set <设备>…|rm <设备>|honor <设备>|lead <设备>   看
 
 - \`gui/lib/phone/sheet.dart\` 里「助理」的位置换成「聊天」，\`assistant_page.dart\` 里已存的话迁到哪里或留着只读【做的时候定，写进报告】；首页“等你”队列不动。
 - 侧栏 \`PanelTab.roundtable\`，三种语言的词：Round table / 圆桌 / 円卓（规格 §2）。
+  - **12-25 改（东家定，fix/rt-entry）**：侧栏的圆桌标签拿掉，\`PanelTab.roundtable\` 删了。电脑上的入口是右上角「需要你」下拉的第一行「圆桌 ›」，总在；为此电脑上「需要你」按钮在项目/自由区无事时也不再藏。手机不变（入口在聊天列表）。圆桌页整页一律用默认主题（\`defaultTheme\`，即 Terminal），不跟用户选的主题和画布外观，用户设置不改。
 - 全局设置加“干活时的话默认是「说」还是「排到后面」”，默认「说」（规格 §12）。
 - 对一遍草图全套（子 agent），差的地方列进 \`tasks/todo.md\`。
 

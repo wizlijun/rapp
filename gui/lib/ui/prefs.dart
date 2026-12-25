@@ -33,7 +33,7 @@ const askOverSizes = [1, 5, 20, 100];
 /// GUI preferences, stored in `<dir>/gui.json` (`devices/<id>/` in the data root).
 class UiPrefs {
   UiPrefs({
-    this.theme = RappTheme.matrix,
+    this.theme = defaultTheme,
     this.language,
     this.canvasLook = CanvasLook.rapp,
     this.startFullscreen = false,
@@ -78,6 +78,7 @@ class UiPrefs {
     this.firstRunDone = false,
     this.firstRunPeerSeen = false,
     this.adoptTold = false,
+    this.chatQueueBusy = false,
   })  : phrases = phrases ?? defaultStripItems,
         modelTierTold = modelTierTold ?? {},
         foldedDevices = foldedDevices ?? {},
@@ -244,6 +245,10 @@ class UiPrefs {
   /// person was told that closing its window brings it back. Missing or bad means false.
   bool adoptTold;
 
+  /// 干活时发的话 (`chat_queue_busy`, round-table spec §12): what 「说」 on a chat does while the Host works; true: behind
+  /// its turn (排到后面), false: as soon as it can (说). A long press on 「说」 still offers both. Missing or bad means false.
+  bool chatQueueBusy;
+
   /// How many [modelTierTold] keeps.
   static const modelTierToldMax = 300;
 
@@ -314,7 +319,7 @@ class UiPrefs {
       return UiPrefs(
         theme: RappTheme.values.firstWhere(
           (t) => t.name == name,
-          orElse: () => RappTheme.matrix,
+          orElse: () => defaultTheme,
         ),
         language: AppLanguage.fromJson(j['language']),
         canvasLook: CanvasLook.fromJson(j['canvas_look']),
@@ -383,6 +388,7 @@ class UiPrefs {
         firstRunDone: j['first_run_done'] == true,
         firstRunPeerSeen: j['first_run_peer_seen'] == true,
         adoptTold: j['adopt_told'] == true,
+        chatQueueBusy: j['chat_queue_busy'] == true,
       );
     } catch (_) {
       return UiPrefs();
@@ -439,6 +445,7 @@ class UiPrefs {
         'first_run_done': firstRunDone,
         'first_run_peer_seen': firstRunPeerSeen,
         'adopt_told': adoptTold,
+        if (chatQueueBusy) 'chat_queue_busy': true,
       }),
     );
   }

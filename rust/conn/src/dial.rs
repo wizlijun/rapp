@@ -53,6 +53,8 @@ const HOST_SEND_WAIT: Duration = Duration::from_secs(60);
 /// ~35 s to work its window; a shorter wait would call a send that went out unsure. The command line asks again for a
 /// longer `wait`.
 const APP_CMD_WAIT: Duration = Duration::from_secs(180);
+/// How long a document command of this computer on another one is waited for (`Op::DocBy`).
+const DOC_BY_WAIT: Duration = Duration::from_secs(50);
 /// How long the reply to `res_open` may take: the device has 15 s for its check, and 25 s for the app to start.
 pub const RES_OPEN_WAIT: Duration = Duration::from_secs(45);
 /// How long the reply to `host_act` may take: the device waits up to 50 s for its Host to come back after 重新上岗, and
@@ -921,6 +923,9 @@ pub fn reply_wait(op: &Op) -> Duration {
         Op::ResLink { .. } => RES_LINK_WAIT,
         // Resource diag's `start` opens a terminal there.
         Op::Diag { act, .. } if act == "start" => TERM_OPEN_WAIT,
+        // A command of this computer changes a document there: that one may wait up to 30 s for a person (live documents
+        // step 3 spec §6.3).
+        Op::DocBy { .. } => DOC_BY_WAIT,
         _ => REPLY_WAIT,
     }
 }
@@ -1109,12 +1114,12 @@ mod tests {
     fn some_doc_replies_may_be_long() {
         let (term, path) = (String::from("t"), String::from("/a.md"));
         let notes = Op::DocNotes { term: term.clone(), path: path.clone() };
-        let log = Op::DocLog { term: term.clone(), path: path.clone() };
+        let log = Op::DocLog { term: term.clone(), path: path.clone(), v: 0 };
         let asks = Op::DocAsks { term: term.clone(), path: path.clone() };
         for op in [&notes, &log, &asks, &Op::DocList] {
             assert_eq!(reply_limit(op), rapp_net::line::FILES_LINE, "{op:?}");
         }
-        let put = Op::DocPut { term, path, mid: "m".into(), base: String::new(), edit: Default::default(), redo: None };
+        let put = Op::DocPut { term, path, mid: "m".into(), base: String::new(), edit: Some(Default::default()), whole: None, exact: false, redo: None };
         assert_eq!(reply_limit(&put), MAX_LINE);
     }
 
@@ -1151,6 +1156,8 @@ mod tests {
         let diag = |act: &str| Op::Diag { act: act.into(), run: None, plan: None, sig: None, tool: None, text: None, via: None };
         assert_eq!(reply_wait(&diag("start")), Duration::from_secs(100), "it opens a terminal there");
         assert_eq!(reply_wait(&diag("apply")), REPLY_WAIT);
+        let by = Op::DocBy { by: "claude".into(), term: String::new(), ask: Box::new(Op::DocList) };
+        assert_eq!(reply_wait(&by), Duration::from_secs(50));
         assert_eq!(reply_limit(&diag("show")), rapp_net::line::HISTORY_LINE);
     }
 

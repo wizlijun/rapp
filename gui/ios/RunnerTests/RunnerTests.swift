@@ -533,10 +533,11 @@ class ReaderTests: XCTestCase {
 
   override func tearDown() { try? FileManager.default.removeItem(at: root) }
 
-  private func decide(_ text: String, kind: WebPreview.Kind = .reader, mainFrame: Bool = true, tapped: Bool = true) throws
-    -> WebPreview.Decision
-  {
-    WebPreview.decide(try XCTUnwrap(URL(string: text), text), kind: kind, mainFrame: mainFrame, tapped: tapped, dir: dir)
+  private func decide(
+    _ text: String, kind: WebPreview.Kind = .reader, mainFrame: Bool = true, tapped: Bool = true, holding: Bool = false
+  ) throws -> WebPreview.Decision {
+    WebPreview.decide(
+      try XCTUnwrap(URL(string: text), text), kind: kind, mainFrame: mainFrame, tapped: tapped, holding: holding, dir: dir)
   }
 
   func testTheReaderGoesWhereTheTableOfSection44Says() throws {
@@ -931,6 +932,50 @@ class ReaderTests: XCTestCase {
     }
   }
 
+  /// Live documents step 3 spec §6.1: what the page says of a section is looked at before the app hears it.
+  func testWhatThePageSaysOfASectionIsLookedAt() throws {
+    let good = ##"{"heading":"一","old":"# 一\n\n甲","before":"","after":""}"##
+    XCTAssertEqual(ReaderPane.section(good), good)
+    let long = ##"{"heading":"一","old":"","before":"","after":"","long":true}"##
+    XCTAssertEqual(ReaderPane.section(long), long)
+    for bad: Any? in [nil, NSNull(), "null", "[]", "{", 7, good.replacingOccurrences(of: "old", with: "o")] {
+      XCTAssertNil(ReaderPane.section(bad), "\(bad ?? "nil")")
+    }
+  }
+
+  /// The app asks for the section to edit, and gets the source of it (gui/pages/test/section.test.ts has the rest); or the whole
+  /// document.
+  @MainActor func testASectionIsGiven() async throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    let page = ReaderPane(file, doc: try doc("# 一\n\n甲。\n\n# 二\n\n乙。"), theme: "{}", pages: AppPages(root: shipped))
+    let window = show(page)
+    defer { window.isHidden = true }
+    let up = try await ask(page, shownText, until: "甲。|乙。")
+    XCTAssertEqual(up, "甲。|乙。")
+    let section = await withCheckedContinuation { done in page.section(whole: false) { done.resume(returning: $0) } }
+    let one = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(section).utf8)) as? [String: Any])
+    XCTAssertEqual(one["heading"] as? String, "一")
+    XCTAssertEqual(one["old"] as? String, "# 一\n\n甲。")
+    let whole = await withCheckedContinuation { done in page.section(whole: true) { done.resume(returning: $0) } }
+    let all = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(whole).utf8)) as? [String: Any])
+    XCTAssertEqual(all["old"] as? String, "# 一\n\n甲。\n\n# 二\n\n乙。")
+    XCTAssertEqual(all["heading"] as? String, "")
+  }
+
+  /// Live documents step 3 spec §9.2: a reader made with `compare` shows two versions in one, not a document.
+  @MainActor func testAComparisonIsDrawnInsteadOfTheDocument() async throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    let compare = ##"{"parts":[{"do":"same","b":"甲"},{"do":"changed","a":"先换缓存。","b":"先换缓存，观察一天。","bits":[{"do":"same","t":"先换缓存"},{"do":"removed","t":"。"},{"do":"added","t":"，观察一天。"}]}],"who":[{"part":1,"label":"第 43 版 · 手机"}],"words":{"unchanged":"没变的 {n} 段"}}"##
+    let page = ReaderPane(file, doc: "{}", theme: "{}", compare: compare, pages: AppPages(root: shipped))
+    let window = show(page)
+    defer { window.isHidden = true }
+    let drawn = "return [...document.querySelectorAll('#doc .cmp-who, #doc ins, #doc del')].map(e => e.textContent).join('|')"
+    let marks = try await ask(page, drawn, until: "第 43 版 · 手机|。|，观察一天。")
+    XCTAssertEqual(marks, "第 43 版 · 手机|。|，观察一天。")
+    let none = await withCheckedContinuation { done in page.section(whole: false) { done.resume(returning: $0) } }
+    XCTAssertNil(none, "a comparison has no section to edit")
+  }
+
   /// The notes go in with the document, whenever the app gave them, and again when the page is loaded again.
   @MainActor func testNotesAreOnThePageAndCanBeGoneTo() async throws {
     let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
@@ -1014,6 +1059,52 @@ class ReaderTests: XCTestCase {
     XCTAssertNil(CanvasDecide.action(URL(string: "rapp-do:openx?node=a")!))
   }
 
+  /// `hold` (round-table spec §13) only while a press is going on; a tap just now is not one, and a press is no tap.
+  func testHoldWithoutARecentTouchIsIgnored() throws {
+    let hold = "rapp-do:hold?node=rt%2Fk%2Fseat%3Aa&x=10&y=20&width=120&height=90"
+    XCTAssertEqual(CanvasDecide.action(URL(string: hold)!), "hold")
+    XCTAssertEqual(try decide(hold, kind: .canvas, tapped: false), .cancel, "no press")
+    XCTAssertEqual(try decide(hold, kind: .canvas, tapped: true), .cancel, "a tap just now, no press going on")
+    XCTAssertEqual(try decide(hold, kind: .canvas, tapped: false, holding: true), .act(URL(string: hold)!), "pressed now")
+    XCTAssertEqual(try decide(hold, kind: .canvas, mainFrame: false, holding: true), .cancel, "not from a frame")
+    XCTAssertEqual(try decide("rapp-do:open?node=a", kind: .canvas, tapped: false, holding: true), .cancel, "open needs a tap")
+    for url in ["rapp-do:holdx?node=a", "rapp-do:Hold?node=a", "rapp-do:HOLD?node=a", "rapp-do:hold/../x?node=a",
+                "rapp-do:xhold?node=a"] {
+      XCTAssertEqual(try decide(url, kind: .canvas, holding: true), .cancel, url)
+    }
+    for kind in [WebPreview.Kind.reader, .copy, .web] {
+      XCTAssertEqual(try decide(hold, kind: kind, holding: true), .cancel, "\(kind)")
+    }
+  }
+
+  /// The press a hold may come from: less than 5 seconds old, one hold a press, its end told once (and only if a hold
+  /// was taken).
+  func testCanvasPressHoldsOnceAndTellsItsEnd() {
+    var p = CanvasPress()
+    XCTAssertFalse(p.holding(0), "no press")
+    p.down(10)
+    XCTAssertTrue(p.holding(10.45))
+    XCTAssertTrue(p.holding(14.99))
+    XCTAssertFalse(p.holding(15), "five seconds at most")
+    XCTAssertFalse(p.holding(9), "a clock that went back")
+    p.tookHold()
+    XCTAssertTrue(p.holdTaken)
+    XCTAssertFalse(p.holding(11), "one hold a press")
+    XCTAssertTrue(p.up(), "its end is told")
+    XCTAssertFalse(p.up(), "once")
+    XCTAssertFalse(p.holding(11), "let go")
+    var quiet = CanvasPress()
+    quiet.down(0)
+    XCTAssertFalse(quiet.up(), "no hold, nothing told")
+    quiet.tookHold()
+    XCTAssertFalse(quiet.holdTaken, "no hold after the press")
+    var cancelled = CanvasPress()
+    cancelled.down(0)
+    cancelled.tookHold()
+    XCTAssertTrue(cancelled.cancel())
+    XCTAssertFalse(cancelled.cancel())
+  }
+
   func testOtherPagesStillRefuseCanvasActions() throws {
     for kind in [WebPreview.Kind.reader, .copy, .web] {
       for url in ["rapp-do:open?node=a", "rapp-do:place?node=a&x=0&y=0&width=200&height=120", "rapp-app://canvas/index.html"] {
@@ -1045,7 +1136,7 @@ class ReaderTests: XCTestCase {
   @MainActor func testCanvasPageLoadsAndTakesASet() async throws {
     let ready = expectation(description: "ready")
     var told = [[String: Any]]()
-    let canvas = CanvasWeb(id: "t", root: CanvasPlugin.bundled, tapped: { false }) {
+    let canvas = CanvasWeb(id: "t", root: CanvasPlugin.bundled, tapped: { false }, holding: { false }, tookHold: {}) {
       told.append($0)
       if $0["what"] as? String == "ready" { ready.fulfill() }
     }

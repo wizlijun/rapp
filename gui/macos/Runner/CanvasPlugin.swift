@@ -13,6 +13,8 @@ final class CanvasPlugin: NSObject, FlutterPlatformViewFactory, NSWindowDelegate
     let canvas: CanvasWeb
     /// When the person last clicked in it, or pressed Return or Space in its window (system uptime).
     var touched: TimeInterval?
+    /// The left-button press going on in it, for `hold` (round-table spec §13).
+    var press = CanvasPress()
     /// Its own window, while it is out of the main window.
     var window: CanvasWindow?
     /// The view Flutter last placed for it, which takes the web view back when it comes home.
@@ -25,6 +27,7 @@ final class CanvasPlugin: NSObject, FlutterPlatformViewFactory, NSWindowDelegate
   private weak var main: NSWindow?
   private var pages = [String: Page]()
   private var monitor: Any?
+  private var resigned: NSObjectProtocol?
 
   private init(channel: FlutterMethodChannel, main: NSWindow) {
     self.channel = channel
@@ -69,6 +72,8 @@ final class CanvasPlugin: NSObject, FlutterPlatformViewFactory, NSWindowDelegate
     let canvas = CanvasWeb(
       id: id, root: Self.bundled,
       tapped: { [weak self] in self?.touchedJustNow(id) ?? false },
+      holding: { [weak self] in self?.pages[id]?.press.holding(ProcessInfo.processInfo.systemUptime) ?? false },
+      tookHold: { [weak self] in self?.pages[id]?.press.tookHold() },
       tell: { [weak self] more in self?.tell(id, more) })
     let page = Page(canvas)
     pages[id] = page
@@ -106,6 +111,7 @@ final class CanvasPlugin: NSObject, FlutterPlatformViewFactory, NSWindowDelegate
 
   /// Moves the web view out of the main window into a window of its own, as big as it was, beside the main window.
   private func detach(_ id: String, _ page: Page, title: String) {
+    cancelHold(id, page)
     if let window = page.window {
       window.title = title
       return window.makeKeyAndOrderFront(nil)
@@ -143,6 +149,7 @@ final class CanvasPlugin: NSObject, FlutterPlatformViewFactory, NSWindowDelegate
   /// Takes the web view out of its own window, closes that and hands it to the main window's view.
   private func attach(_ id: String, _ page: Page) {
     guard let window = page.window else { return }
+    cancelHold(id, page)
     page.window = nil
     page.canvas.web.removeFromSuperview()
     window.delegate = nil
@@ -170,30 +177,55 @@ final class CanvasPlugin: NSObject, FlutterPlatformViewFactory, NSWindowDelegate
     return false
   }
 
-  // MARK: Clicked just now (C18)
+  // MARK: Clicked just now (C18), pressed now (hold)
 
-  /// Notes a left click let go over a page's web view, or Return or Space pressed in its window; the event goes on.
+  /// Notes a left button pressed and let go over a page's web view, or Return or Space pressed in its window; the event
+  /// goes on. The app going to the background while a hold is open cancels it (the button's release may never come).
   private func watch() {
     guard monitor == nil else { return }
-    monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .keyDown]) { [weak self] event in
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .keyDown]) { [weak self] event in
       self?.note(event)
       return event
+    }
+    resigned = NotificationCenter.default.addObserver(
+      forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      guard let self else { return }
+      for (id, page) in self.pages { self.cancelHold(id, page) }
     }
   }
 
   private func unwatch() {
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
+    if let resigned { NotificationCenter.default.removeObserver(resigned) }
+    resigned = nil
+  }
+
+  /// A press a hold was taken from will not be seen to its end (the web view moves, the app goes to the background):
+  /// Dart is told it was cancelled.
+  private func cancelHold(_ id: String, _ page: Page) {
+    if page.press.cancel() { tell(id, ["what": "up", "cancel": true]) }
   }
 
   private func note(_ event: NSEvent) {
     let now = ProcessInfo.processInfo.systemUptime
-    for page in pages.values {
+    for (id, page) in pages {
       let web = page.canvas.web
       guard let window = web.window, event.window === window, !web.isHiddenOrHasHiddenAncestor else { continue }
+      let at = web.convert(event.locationInWindow, from: nil)
       switch event.type {
+      case .leftMouseDown:
+        // Only a real click: VoiceOver's press (VO-Space) is an accessibility action, no mouse event, so it never gives a
+        // hold; tapping the seat (open) is the way there (round-table spec §19 #10).
+        if web.bounds.contains(at) { page.press.down(now) }
       case .leftMouseUp:
-        if web.bounds.contains(web.convert(event.locationInWindow, from: nil)) { page.touched = now }
+        if web.bounds.contains(at) { page.touched = now }
+        // Wherever it is let go, even outside the web view (Dart tells a slide away from a release).
+        if page.press.up() {
+          let y = web.isFlipped ? at.y : web.bounds.height - at.y
+          tell(id, ["what": "up", "x": Double(at.x), "y": Double(y)])
+        }
       case .keyDown:
         // Return, keypad Enter, Space.
         if [36, 76, 49].contains(event.keyCode) { page.touched = now }

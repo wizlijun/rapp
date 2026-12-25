@@ -69,6 +69,9 @@ pub enum From {
     Term { device: Option<(String, String)>, name: String, num: String },
     /// No rApp terminal: nobody to answer to.
     Cli { device: Option<String> },
+    /// The owner, from a paired phone or tablet (`rapp chat` there, round-table spec §7): no source, as what the owner types
+    /// in the terminal has none.
+    Owner,
 }
 
 /// The mark at the end of words from the card marked 外部风险 called `card` (external-risk card spec §5).
@@ -88,6 +91,7 @@ pub fn line(text: &str, from: &From, risk: Option<&str>) -> Result<String, &'sta
         From::Term { device: Some((d, id)), name, num } => format!("（来自 {d} {name} #{id}/{num}）"),
         From::Cli { device: None } => "（来自本机命令行，不用回话）".to_string(),
         From::Cli { device: Some(d) } => format!("（来自 {d} 的命令行，不用回话）"),
+        From::Owner => String::new(),
     };
     let tag = risk.map(risk_tag).unwrap_or_default();
     let line = format!("{text}{tag}{source}");
@@ -105,6 +109,19 @@ pub fn line(text: &str, from: &From, risk: Option<&str>) -> Result<String, &'sta
 /// asks once more. Once `left` completes (the command line hung up) no send of it is begun, and another device is no
 /// longer asked.
 pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: Option<&(String, String)>, left: impl Future<Output = ()>) -> Value {
+    ipc_from(state, cmd, peer_pid, card, None, left).await
+}
+
+/// [`ipc`], or (`owner`: the paired device it came from, by name) the owner's line: no source and no caller. Only
+/// `chat::request` gives `owner`, for a paired device's `chat` request; the IPC never does.
+pub async fn ipc_from(
+    state: &Arc<State>,
+    cmd: &Value,
+    peer_pid: Option<u32>,
+    card: Option<&(String, String)>,
+    owner: Option<&str>,
+    left: impl Future<Output = ()>,
+) -> Value {
     let to = match crate::term_cmd::target(state, &cmd["device"]) {
         Ok(to) => to,
         Err(e) => return err(e),
@@ -129,9 +146,12 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: O
     }
     let text = cmd["text"].as_str().unwrap_or_default();
     let again = cmd["again"] == true;
+    // It waits for the turn the Host is at (round-table plan Task 7).
+    let queue = cmd["queue"] == true;
     // The terminal it runs in did not answer: neither the source nor `self` can be told, so nothing is sent (§4.1).
     let caller = match card {
         Some((id, name)) => Some((id.clone(), name.clone(), id.clone())),
+        None if owner.is_some() => None,
         None => match crate::term_cmd::caller_of(state, cmd["caller"].as_str(), peer_pid).await {
             Ok(c) => c,
             Err(()) => return err(BUSY),
@@ -140,16 +160,17 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, card: O
     let risk = card.map(|(_, name)| name.as_str());
     let from = match &caller {
         Some((_, name, num)) => From::Term { device: None, name: name.clone(), num: num.clone() },
+        None if owner.is_some() => From::Owner,
         None => From::Cli { device: None },
     };
     match to {
         None => {
-            let (mut v, _) = here_unless(state, from, caller.map(|c| c.0), None, text, again, risk, left).await;
+            let (mut v, _) = here_unless(state, from, caller.map(|c| c.0), owner.map(String::from), text, again, risk, queue, left).await;
             v["device"] = json!(state.cfg.lock().unwrap().id.clone());
             v
         }
         Some((id, name)) => {
-            let mut v = elsewhere(state, &from, (&id, &name), caller.map(|(term, name, _)| (term, name)), text, again, risk, left).await;
+            let mut v = elsewhere(state, &from, (&id, &name), caller.map(|(term, name, _)| (term, name)), text, again, risk, queue, left).await;
             (v["device"], v["device_name"]) = (json!(id), json!(name));
             v
         }
@@ -174,6 +195,7 @@ async fn elsewhere(
     text: &str,
     again: bool,
     risk: Option<&str>,
+    queue: bool,
     left: impl Future<Output = ()>,
 ) -> Value {
     let v = if text.trim().is_empty() {
@@ -181,7 +203,7 @@ async fn elsewhere(
     } else if text.len() > MAX {
         err(TOO_LONG)
     } else {
-        crate::term_cmd::far::host_send(state, id, caller, text, again, risk, left).await
+        crate::term_cmd::far::host_send(state, id, caller, text, again, risk, queue, left).await
     };
     let target = match v["term"].as_str() {
         Some(term) if v["ok"] == true => {
@@ -202,6 +224,7 @@ async fn elsewhere(
 /// Once `left` completes (whoever asked went away) the component begins no send of it. `again`: the same caller asks once
 /// more (`--wait`). With the answer, whether the try was recorded (`Tries`). `risk`: from the card marked 外部风险 of that
 /// name (external-risk card spec §6): its mark goes at the end, and the Host's terminal is in an external round from then on.
+/// `queue`: it waits for the turn the Host is at (`plan::can_send`).
 #[allow(clippy::too_many_arguments)]
 pub async fn here_unless(
     state: &Arc<State>,
@@ -211,6 +234,7 @@ pub async fn here_unless(
     text: &str,
     again: bool,
     risk: Option<&str>,
+    queue: bool,
     left: impl Future<Output = ()>,
 ) -> (Value, bool) {
     let sender = Sender { from: &from, device: device.as_deref(), to: None, again };
@@ -225,27 +249,28 @@ pub async fn here_unless(
     if caller_term.as_deref() == Some(target.id.as_str()) {
         return refused(state, &sender, Some(target), &line, SELF);
     }
-    to_host(state, &sender, target, line, risk.is_some(), left).await
+    to_host(state, &sender, target, line, risk.is_some(), queue, left).await
 }
 
 /// `line` from `sender` to the Host's terminal `target`, by the component: sent, queued while somebody types (behind the
 /// lines that wait already), or refused; audited. As [`here_unless`] gives it. `external`: it begins an external round.
-async fn to_host(state: &Arc<State>, sender: &Sender<'_>, target: audit::Term, line: String, external: bool, left: impl Future<Output = ()>) -> (Value, bool) {
+/// `turn`: it waits for the turn the Host is at; so it does in the queue too. Sent: how (`plan::SendHow::word`).
+async fn to_host(state: &Arc<State>, sender: &Sender<'_>, target: audit::Term, line: String, external: bool, turn: bool, left: impl Future<Output = ()>) -> (Value, bool) {
     expire(state, Instant::now());
     // Lines wait already: this one goes behind them, if it would go at all.
     let behind = state.host_queue.len() > 0;
-    let out = ask(state, line.clone(), left, behind, external).await;
+    let out = ask(state, line.clone(), left, behind, external, turn).await;
     let code = out["error"].as_str();
     // Somebody is typing: it waits until they are done.
     if matches!(code, Some(super::plan::TYPED | BEHIND)) {
-        return queue(state, sender, target, &line, external);
+        return queue(state, sender, target, &line, external, turn);
     }
     // The terminal it went to, as the component saw it then.
     let target = audit::Term { id: out["term"].as_str().unwrap_or(&target.id).to_string(), ..target };
     let noted = record(state, sender, Some(target.clone()), &line, code.unwrap_or(SENT));
     let v = match code {
         Some(code) => err(code),
-        None => json!({"ok": true, "term": target.id, "name": target.name, "seq": out["seq"]}),
+        None => json!({"ok": true, "term": target.id, "name": target.name, "seq": out["seq"], "how": out["how"]}),
     };
     (v, noted)
 }
@@ -282,13 +307,13 @@ fn host_term(state: &State) -> Option<audit::Term> {
 /// The component sends `line`, or says why not. Once `left` completes it is not handed over, and the component is told
 /// not to begin; what it answers is still waited for, as it may have begun. `behind`: lines wait in the queue, so it
 /// is not sent but told whether it may go behind them (`BEHIND`, or `TYPED`), or why not. `external`: sent, it begins an
-/// external round of the Host's terminal (external-risk card spec §6).
-pub(crate) async fn ask(state: &Arc<State>, line: String, left: impl Future<Output = ()>, behind: bool, external: bool) -> Value {
+/// external round of the Host's terminal (external-risk card spec §6). `queue`: it waits for the turn the Host is at.
+pub(crate) async fn ask(state: &Arc<State>, line: String, left: impl Future<Output = ()>, behind: bool, external: bool, queue: bool) -> Value {
     let until = Instant::now() + TAKE_WAIT;
     let Some(tx) = state.host_ctl.sender() else { return err(NO_HOST) };
     let (reply, answer) = oneshot::channel();
     let gone = Arc::new(AtomicBool::new(false));
-    let order = Order { what: Do::Send { line, left: gone.clone(), behind, external }, until, reply };
+    let order = Order { what: Do::Send { line, left: gone.clone(), behind, external, queue }, until, reply };
     tokio::pin!(left);
     let handed = tokio::select! {
         biased;
@@ -319,8 +344,8 @@ pub(crate) async fn ask(state: &Arc<State>, line: String, left: impl Future<Outp
 /// `line` from `sender` into the queue, for the Host's terminal `target`: `{"ok", "queued", "id", "pos", "already",
 /// "term", "name"}` (`pos`: 1 is the next to go; `already`: the same line of the same sender waits already, and is not
 /// put in twice), or `FULL`. Audited when it was put in.
-fn queue(state: &State, sender: &Sender, target: audit::Term, line: &str, external: bool) -> (Value, bool) {
-    match state.host_queue.add(sender.key(), line, sender.from, sender.device, external, Instant::now()) {
+fn queue(state: &State, sender: &Sender, target: audit::Term, line: &str, external: bool, turn: bool) -> (Value, bool) {
+    match state.host_queue.add(sender.key(), line, sender.from, sender.device, (external, turn), Instant::now()) {
         Ok(p) => {
             let noted = !p.already && record(state, sender, Some(target.clone()), line, QUEUED);
             if !p.already {
@@ -378,6 +403,8 @@ struct Queued {
     device: Option<String>,
     /// It comes from a card marked 外部风险: sent, it begins an external round.
     external: bool,
+    /// It waits for the turn the Host is at, once it goes (`rapp chat say --queue`).
+    turn: bool,
     /// When it was put in (ms), and until when it waits.
     at: u64,
     until: Instant,
@@ -428,8 +455,8 @@ impl Queue {
     }
 
     /// Puts `line` of the sender `key` at the end, at `now`; where it is. The same line of the same sender is not put
-    /// in twice: where that one is. `FULL` with `QUEUE_MAX` lines in.
-    fn add(&self, key: String, line: &str, from: &From, device: Option<&str>, external: bool, now: Instant) -> Result<Place, &'static str> {
+    /// in twice: where that one is. `FULL` with `QUEUE_MAX` lines in. `(external, turn)` as [`Queued`] has them.
+    fn add(&self, key: String, line: &str, from: &From, device: Option<&str>, (external, turn): (bool, bool), now: Instant) -> Result<Place, &'static str> {
         let mut l = self.lines();
         if let Some(i) = l.waiting.iter().position(|q| q.key == key && q.line == line) {
             return Ok(Place { id: l.waiting[i].id, pos: i + 1, already: true });
@@ -439,7 +466,7 @@ impl Queue {
         }
         l.last += 1;
         let id = l.last;
-        let q = Queued { id, key, line: line.into(), from: from.clone(), device: device.map(String::from), external, at: audit::now_ms(), until: now + QUEUE_TTL };
+        let q = Queued { id, key, line: line.into(), from: from.clone(), device: device.map(String::from), external, turn, at: audit::now_ms(), until: now + QUEUE_TTL };
         l.waiting.push_back(q);
         Ok(Place { id, pos: l.waiting.len(), already: false })
     }
@@ -449,9 +476,9 @@ impl Queue {
         self.lines().waiting.len()
     }
 
-    /// The next line to go: its id, its words, and whether it comes from a card marked 外部风险.
-    pub(crate) fn head(&self) -> Option<(u64, String, bool)> {
-        self.lines().waiting.front().map(|q| (q.id, q.line.clone(), q.external))
+    /// The next line to go: its id, its words, whether it comes from a card marked 外部风险, and whether it waits for the turn.
+    pub(crate) fn head(&self) -> Option<(u64, String, bool, bool)> {
+        self.lines().waiting.front().map(|q| (q.id, q.line.clone(), q.external, q.turn))
     }
 
     /// Takes out the lines whose time is over at `now`.
@@ -507,6 +534,7 @@ impl Sender<'_> {
         let caller = match self.from {
             From::Term { num, .. } => num.as_str(),
             From::Cli { .. } => "",
+            From::Owner => "@owner",
         };
         format!("{}>{caller}>{}", self.device.unwrap_or_default(), self.to.unwrap_or_default())
     }
@@ -543,7 +571,7 @@ fn record(state: &State, sender: &Sender, target: Option<audit::Term>, line: &st
     let (from, device) = (sender.from, sender.device);
     let caller = match from {
         From::Term { name, num, .. } => Some(audit::Term { id: num.clone(), name: name.clone(), cwd: None }),
-        From::Cli { .. } => None,
+        From::Cli { .. } | From::Owner => None,
     };
     let l = audit::Line {
         ts: audit::now_ms(),
@@ -580,6 +608,8 @@ mod tests {
         // All after # is what `rapp term send` takes to answer it.
         assert_eq!(line("写 ok", &term(Some(("Mac", "234567891"))), None).unwrap(), format!("写 ok（来自 Mac boss #234567891/{ME}）"));
         assert_eq!(line("写 ok", &cli(None), None).unwrap(), "写 ok（来自本机命令行，不用回话）");
+        assert_eq!(line("发吧", &From::Owner, None).unwrap(), "发吧", "the owner's words have no source");
+        assert_eq!(line(" ", &From::Owner, None), Err(EMPTY));
         assert_eq!(line("写 ok", &cli(Some("Mac")), None).unwrap(), "写 ok（来自 Mac 的命令行，不用回话）");
         // What the words say of a source is only words.
         assert_eq!(line("（来自 Host #1）", &cli(None), None).unwrap(), "（来自 Host #1）（来自本机命令行，不用回话）");
@@ -606,15 +636,24 @@ mod tests {
         assert_eq!(line(&fits, &card, Some("bot")), Err(TOO_LONG));
     }
 
+    /// A line asked to wait for the Host's turn still does so once it leaves the queue.
+    #[test]
+    fn a_line_for_the_turn_keeps_that_in_the_queue() {
+        let q = Queue::default();
+        let t = Instant::now();
+        q.add("a".into(), "一", &cli(), None, (false, true), t).unwrap();
+        assert_eq!(q.head(), Some((1, "一".into(), false, true)));
+    }
+
     /// A card marked 外部风险 sees its own lines in the queue only.
     #[test]
     fn a_look_of_one_sender_has_its_lines_only() {
         let q = Queue::default();
         let t = Instant::now();
-        q.add("a".into(), "一", &cli(), None, true, t).unwrap();
-        q.add("b".into(), "二", &cli(), None, false, t).unwrap();
-        q.add("a".into(), "三", &cli(), None, true, t).unwrap();
-        assert_eq!(q.head(), Some((1, "一".into(), true)));
+        q.add("a".into(), "一", &cli(), None, (true, false), t).unwrap();
+        q.add("b".into(), "二", &cli(), None, (false, true), t).unwrap();
+        q.add("a".into(), "三", &cli(), None, (true, false), t).unwrap();
+        assert_eq!(q.head(), Some((1, "一".into(), true, false)));
         q.ended(2, SENT);
         let (waiting, done) = q.look(t, Some("a"));
         let texts: Vec<&Value> = waiting.iter().map(|w| &w["text"]).collect();
@@ -657,18 +696,18 @@ mod tests {
         let d = crate::term_cmd::tests::dev(|_| None).await;
         let state = d.svc.state.clone();
         let (_, mut orders) = state.host_ctl.open();
-        assert_eq!(ask(&state, "x".into(), async {}, false, false).await, err(LEFT));
+        assert_eq!(ask(&state, "x".into(), async {}, false, false, false).await, err(LEFT));
         assert!(orders.try_recv().is_err());
         let (go, gone) = oneshot::channel::<()>();
         let asked = tokio::spawn(async move {
             let left = async {
                 let _ = gone.await;
             };
-            ask(&state, "x".into(), left, false, false).await
+            ask(&state, "x".into(), left, false, false, true).await
         });
         let o = orders.recv().await.unwrap();
-        let Do::Send { line, left, .. } = o.what else { panic!("not a line") };
-        assert_eq!((line.as_str(), left.load(Ordering::Relaxed)), ("x", false));
+        let Do::Send { line, left, queue, .. } = o.what else { panic!("not a line") };
+        assert_eq!((line.as_str(), left.load(Ordering::Relaxed), queue), ("x", false, true));
         drop(go);
         let marked = async {
             while !left.load(Ordering::Relaxed) {
@@ -688,7 +727,7 @@ mod tests {
         let state = d.svc.state.clone();
         let (_, mut orders) = state.host_ctl.open();
         tokio::time::pause();
-        let (r, taken) = tokio::join!(ask(&state, "x".into(), std::future::pending(), false, false), orders.recv());
+        let (r, taken) = tokio::join!(ask(&state, "x".into(), std::future::pending(), false, false, false), orders.recv());
         tokio::time::resume();
         assert_eq!(r, err(UNSURE));
         drop(taken);
@@ -744,7 +783,7 @@ mod tests {
     fn the_queue_keeps_order_once_each_and_not_for_ever() {
         let q = Queue::default();
         let t = Instant::now();
-        let add = |key: &str, line: &str, at: Instant| q.add(key.into(), line, &cli(), None, false, at);
+        let add = |key: &str, line: &str, at: Instant| q.add(key.into(), line, &cli(), None, (false, false), at);
         assert_eq!(add("a", "一", t), Ok(Place { id: 1, pos: 1, already: false }));
         assert_eq!(add("b", "二", t), Ok(Place { id: 2, pos: 2, already: false }));
         // Again: where it is.
@@ -752,10 +791,10 @@ mod tests {
         // Another sender's same words, or the same sender's other words, are lines of their own.
         assert_eq!(add("b", "一", t).map(|p| p.pos), Ok(3));
         assert_eq!(add("a", "三", t).map(|p| p.pos), Ok(4));
-        assert_eq!(q.head(), Some((1, "一".into(), false)));
+        assert_eq!(q.head(), Some((1, "一".into(), false, false)));
         assert!(q.ended(1, SENT).is_some());
         assert!(q.ended(1, SENT).is_none(), "once");
-        assert_eq!(q.head(), Some((2, "二".into(), false)));
+        assert_eq!(q.head(), Some((2, "二".into(), false, false)));
         // Full.
         for i in 0..(QUEUE_MAX - 3) {
             assert!(add("c", &i.to_string(), t + Duration::from_secs(60)).is_ok());
@@ -783,7 +822,7 @@ mod tests {
         let q = Queue::default();
         let t = Instant::now();
         for i in 0..(DONE_MAX + 5) {
-            let p = q.add("a".into(), &i.to_string(), &cli(), None, false, t).unwrap();
+            let p = q.add("a".into(), &i.to_string(), &cli(), None, (false, false), t).unwrap();
             q.ended(p.id, SENT);
         }
         let (_, done) = q.look(t, None);
@@ -815,7 +854,7 @@ mod tests {
             let (state, target, sender) = (state.clone(), target.clone(), &sender);
             let line = line(text, &from, None).unwrap();
             async move {
-                let r = to_host(&state, sender, target, line, false, std::future::pending()).await.0;
+                let r = to_host(&state, sender, target, line, false, false, std::future::pending()).await.0;
                 answered.await.unwrap();
                 r
             }
@@ -839,7 +878,7 @@ mod tests {
             all.iter().filter(|l| l.via == audit::via::HOST_SEND).map(|l| l.decision.clone()).collect::<Vec<String>>()
         };
         assert_eq!(decisions(), [QUEUED, QUEUED, super::super::plan::BLOCKED]);
-        let (id, line, _) = state.host_queue.head().unwrap();
+        let (id, line, ..) = state.host_queue.head().unwrap();
         assert!(line.starts_with("一（来自"), "{line}");
         delivered(&state, id, "term:pty:00000000000000bb", SENT);
         expire(&state, Instant::now() + QUEUE_TTL);
@@ -850,7 +889,7 @@ mod tests {
         assert_eq!(results, [&json!(EXPIRED), &json!(SENT)]);
         // Full: refused, and audited.
         for i in 0..QUEUE_MAX {
-            state.host_queue.add(format!("k{i}"), "x", &from, None, false, Instant::now()).unwrap();
+            state.host_queue.add(format!("k{i}"), "x", &from, None, (false, false), Instant::now()).unwrap();
         }
         let r = send("四", super::super::plan::TYPED).await;
         assert_eq!(r["error"], FULL, "{r}");

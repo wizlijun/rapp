@@ -208,6 +208,30 @@ pub const NO_SANDBOX_SAY: &str = "Host 用的 Claude Code 没开沙箱，它能�
 /// [`NO_SANDBOX_SAY`]'s code.
 pub const NO_SANDBOX_CODE: &str = "comp_claude_no_sandbox";
 
+/// Antigravity's `queuedMessages` for the Host started with `start` in `dir`: the session's settings (`--settings`, as
+/// [`agy`] reads them) laid over the user's (round-table spec §9 rule 2). What cannot be read cannot be told.
+pub fn agy_queued(start: &[String], dir: &Path, home: &Path) -> super::plan::AgyQueued {
+    use super::plan::AgyQueued;
+    let parse = |t: &str| serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok();
+    let session = match rapp_term::gate::agy_settings_arg(start) {
+        None => None,
+        Some(v) if v.trim_start().starts_with('{') => match parse(v) {
+            Some(v) => Some(v),
+            None => return AgyQueued::Unknown,
+        },
+        Some(v) => match std::fs::read_to_string(dir.join(v)).ok().and_then(|t| parse(&t)) {
+            Some(v) => Some(v),
+            None => return AgyQueued::Unknown,
+        },
+    };
+    let user = match std::fs::read_to_string(home.join(AGY_SETTINGS)) {
+        Ok(t) => parse(&t).ok_or(()).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    };
+    AgyQueued::of(session.as_ref(), user.as_ref().map(Option::as_ref).map_err(|_| ()))
+}
+
 const ALLOW_ALL_SAY: &str = "启动的程序被设成什么都不问你就做，改回来再开";
 /// [`ALLOW_ALL_SAY`]'s code.
 const ALLOW_ALL_CODE: &str = "comp_allow_all";
@@ -281,6 +305,28 @@ mod tests {
 
     fn argv(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn agy_queued_reads_the_session_then_the_user() {
+        use crate::host::plan::AgyQueued;
+        let t = tempfile::tempdir().unwrap();
+        let (home, dir) = (t.path().join("home"), t.path().join("host"));
+        std::fs::create_dir_all(home.join(".gemini/antigravity-cli")).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let q = |a: &[&str]| agy_queued(&argv(a), &dir, &home);
+        // No file: its default.
+        assert_eq!(q(&["agy"]), AgyQueued::Queue);
+        std::fs::write(home.join(AGY_SETTINGS), "\u{feff}{\"queuedMessages\": \"send-immediately\"}").unwrap();
+        assert_eq!(q(&["agy"]), AgyQueued::SendNow);
+        assert_eq!(q(&["agy", "--settings", r#"{"queuedMessages":"queue"}"#]), AgyQueued::Queue);
+        assert_eq!(q(&["agy", "--settings", "{}"]), AgyQueued::SendNow, "the session names none");
+        std::fs::write(dir.join("s.json"), r#"{"queuedMessages":"queue"}"#).unwrap();
+        assert_eq!(q(&["agy", "--settings=s.json"]), AgyQueued::Queue, "a file from the Host directory");
+        assert_eq!(q(&["agy", "--settings", "none.json"]), AgyQueued::Unknown);
+        assert_eq!(q(&["agy", "--settings", "{oops"]), AgyQueued::Unknown);
+        std::fs::write(home.join(AGY_SETTINGS), "{oops").unwrap();
+        assert_eq!(q(&["agy"]), AgyQueued::Unknown);
     }
 
     #[test]

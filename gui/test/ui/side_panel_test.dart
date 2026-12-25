@@ -154,6 +154,15 @@ void main() {
     });
   });
 
+  testWidgets('the panel has no 圆桌 chip: it moved into 需要你 (rt-entry)', (tester) async {
+    await onPlatform(TargetPlatform.macOS, () async {
+      await tester.pumpWidget(wrap(panel(), disableAnimations: true));
+      expect(find.byKey(const Key('tab-sessions')), findsOneWidget);
+      expect(find.byKey(const Key('tab-roundtable')), findsNothing);
+      expect(find.text('圆桌'), findsNothing);
+    });
+  });
+
   testWidgets('reordering the tabs keeps the open tab', (tester) async {
     s.togglePanel(PanelTab.devices);
     await tester.pumpWidget(wrap(panel(), disableAnimations: true));

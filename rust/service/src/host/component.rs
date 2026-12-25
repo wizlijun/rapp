@@ -585,8 +585,8 @@ impl Host {
                 self.restart(ctx, o).await?;
                 Some(true)
             }
-            Do::Send { line, left, behind, external } => {
-                let out = self.host_send(ctx, &line, o.until, &left, behind, external).await?;
+            Do::Send { line, left, behind, external, queue } => {
+                let out = self.host_send(ctx, &line, o.until, &left, behind, external, queue).await?;
                 let _ = o.reply.send(out);
                 Some(false)
             }
@@ -928,7 +928,7 @@ impl Host {
             }
         }
         while let Some(line) = m.file.unsent.first().cloned() {
-            match self.deliver(ctx, &line, &|| None, false, false).await? {
+            match self.deliver(ctx, &line, &|| None, false, false, false).await? {
                 // Went, or may have: never twice.
                 Ok(_) | Err((_, true)) => {
                     m.line_sent(&line, now());
@@ -1242,7 +1242,8 @@ impl Host {
     /// status it went to when that is known (`TYPED`: it goes into the queue). A line asked for `until` is not sent later:
     /// whoever asked has been told it was not; nor once `left`: nobody waits for it. `behind`: lines wait in the queue,
     /// so it is only told whether it may go behind them. None when the component is to stop.
-    async fn host_send(&mut self, ctx: &Ctx, line: &str, until: Instant, left: &AtomicBool, behind: bool, external: bool) -> Option<Value> {
+    #[allow(clippy::too_many_arguments)]
+    async fn host_send(&mut self, ctx: &Ctx, line: &str, until: Instant, left: &AtomicBool, behind: bool, external: bool, queue: bool) -> Option<Value> {
         if Instant::now() >= until {
             return Some(rapp_net::line::err(send::BUSY));
         }
@@ -1254,8 +1255,8 @@ impl Host {
             true => Some(send::LEFT),
             false => send::too_late(until, Instant::now()).then_some(send::BUSY),
         };
-        Some(match self.deliver(ctx, line, &stop, behind, external).await? {
-            Ok((term, seq)) => json!({"ok": true, "term": term, "seq": seq}),
+        Some(match self.deliver(ctx, line, &stop, behind, external, queue).await? {
+            Ok((term, seq, how)) => json!({"ok": true, "term": term, "seq": seq, "how": how.word()}),
             Err((e, _)) => rapp_net::line::err(&e),
         })
     }
@@ -1264,9 +1265,9 @@ impl Host {
     /// over are given up. One that may have gone is never sent again. None when the component is to stop.
     async fn drain(&mut self, ctx: &Ctx) -> Option<()> {
         send::expire(&self.state, Instant::now());
-        let Some((id, line, external)) = self.state.host_queue.head() else { return Some(()) };
-        match self.deliver(ctx, &line, &|| None, false, external).await? {
-            Ok((term, _)) => send::delivered(&self.state, id, &term, send::SENT),
+        let Some((id, line, external, queue)) = self.state.host_queue.head() else { return Some(()) };
+        match self.deliver(ctx, &line, &|| None, false, external, queue).await? {
+            Ok((term, ..)) => send::delivered(&self.state, id, &term, send::SENT),
             Err((_, true)) => send::delivered(&self.state, id, "", send::UNSURE),
             // It waits on: still typing, at work, at a question, or not there now.
             Err((_, false)) => {}
@@ -1288,7 +1289,9 @@ impl Host {
     /// holds nothing up. rapp-term looks at the keys once more as it sends. `stop`: why it is not to be begun after all,
     /// asked before each step. `dry`: only whether it would go (`send::BEHIND`). `external`: it comes from a card marked 外部风险,
     /// and the Host's terminal is in an external round from just before it goes (external-risk card spec §6). The terminal and
-    /// the status it went to; else why not, and whether it may have gone all the same. None when the component is to stop.
+    /// the status it went to; else why not, and whether it may have gone all the same. `queue`: it is to wait for the turn
+    /// the Host is at (`plan::can_send`); with how it went. None when the component is to stop.
+    #[allow(clippy::type_complexity)]
     async fn deliver(
         &mut self,
         ctx: &Ctx,
@@ -1296,12 +1299,18 @@ impl Host {
         stop: &(dyn Fn() -> Option<&'static str> + Sync),
         dry: bool,
         external: bool,
-    ) -> Option<Result<(String, Option<u64>), (String, bool)>> {
+        queue: bool,
+    ) -> Option<Result<(String, Option<u64>, plan::SendHow), (String, bool)>> {
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         // A look that could not tell is no answer that there is no Host.
         let Some(row) = terms.into_iter().find(|r| r.host_agent) else { return Some(Err((send::no_row(busy).into(), false))) };
         let asked = now();
-        let how = match plan::can_send(&row, &self.mem, asked) {
+        // Antigravity's keys follow its setting, read here, where it runs: only when it is the one at work.
+        let agy = match row.ps.as_ref().is_some_and(|p| p.app.as_deref() == Some(plan::AGY)) {
+            true => check::agy_queued(&self.cfg.start, &self.cfg.dir, &rapp_net::config::user_home().unwrap_or_default()),
+            false => plan::AgyQueued::Unknown,
+        };
+        let how = match plan::can_send(&row, &self.mem, asked, queue, agy) {
             Ok(how) => how,
             Err(e) => {
                 self.ended("host_send", &Err(e.into()));
@@ -1348,8 +1357,8 @@ impl Host {
                 }
                 None => self.reply(ctx, json!({"term": row.id, "text": line, "seq": seq})).await?.map(|()| Some(seq)),
             },
-            // At work (Claude Code): its status changes too fast to send for one.
-            plan::SendHow::Say => self.say_it(ctx, say).await?,
+            // At work: its status changes too fast to send for one. The words, then the keys its program takes them with.
+            plan::SendHow::Say(keys) | plan::SendHow::Queue(keys) => self.say_it(ctx, keyed(say, keys)).await?,
         };
         let ended = r.as_ref().map(drop).map_err(Clone::clone);
         self.ended("host_send", &ended);
@@ -1357,7 +1366,7 @@ impl Host {
         if maybe {
             self.mem.own_input(asked, now(), r.as_ref().ok().copied().flatten());
         }
-        Some(r.map(|seq| (row.id, seq)).map_err(|e| (e, maybe)))
+        Some(r.map(|seq| (row.id, seq, how)).map_err(|e| (e, maybe)))
     }
 
     /// A look at the Host's screen for a sign-in its AI tool wants (host-component spec, AI 工具要重新登录), while it is
@@ -2091,9 +2100,24 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// A `say` to rapp-term with the keys its program takes a line with at work (`plan::TOOLS`), after the words.
+fn keyed(mut say: Value, keys: plan::Keys) -> Value {
+    (say["enter"], say["keys"]) = (json!(keys.enter()), json!(keys.keys()));
+    say
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_queued_line_goes_with_its_keys() {
+        let say = || json!({"op": "say", "here": "", "term": "term:pty:1", "text": "x", "enter": true, "quiet_ms": 5000});
+        let tab = keyed(say(), plan::Keys::Seq(&["Tab"]));
+        assert_eq!((&tab["text"], &tab["enter"], &tab["keys"], &tab["quiet_ms"]), (&json!("x"), &json!(false), &json!(["Tab"]), &json!(5000)));
+        let enter = keyed(say(), plan::Keys::Enter);
+        assert_eq!((&enter["enter"], &enter["keys"]), (&json!(true), &json!([])));
+    }
     use serde_json::json;
 
     fn host(dir: &str) -> HostComponent {

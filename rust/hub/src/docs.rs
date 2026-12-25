@@ -17,7 +17,7 @@
 //! `fetch`: the person asked for it, so the file is got first, whatever the device says to following it; a `still` then has
 //! `path` and `fresh`. It never ends or marks what else goes on with that device (`link::BESIDE`).
 
-use crate::docs_out;
+use crate::{docs_moved, docs_out};
 use crate::link::BESIDE;
 use crate::res::{asked, bring, why, Asked, Other, Stop};
 use crate::Hub;
@@ -232,8 +232,21 @@ impl Doc {
         self.have = rev_of(&self.dest).await;
         self.shown.lock().unwrap().get_or_insert_with(|| self.have.clone());
         let (home, key) = (self.more.home.clone(), self.more.key.clone());
-        let was = tokio::task::spawn_blocking(move || docs_out::remembered(&home, &key)).await;
-        self.more.says = was.ok().flatten().unwrap_or_default();
+        let was = tokio::task::spawn_blocking(move || {
+            let moves = docs_moved::load(&home);
+            (docs_out::remembered(&home, &key), docs_moved::now_at(&moves, &key), docs_moved::came_from(&moves, &key))
+        });
+        let (was, gone, came) = was.await.unwrap_or_default();
+        self.more.says = was.unwrap_or_default();
+        // Another device keeps it now: the app opens that one instead (step 3 spec §12.3).
+        if let Some((first, to)) = gone {
+            let ev = docs_moved::moved_event(Some(&self.tag), &first.from, &to, first.at);
+            let h = hub.clone();
+            let _ = tokio::spawn(async move { h.emit(ev, &None).await }).await;
+        }
+        if let Some(s) = came {
+            docs_moved::look_back(&hub, self.more.key.clone(), s);
+        }
         self.more.changed.mark_changed();
         let mut first = fetch;
         let mut tries = 0;
@@ -296,7 +309,9 @@ impl Doc {
         let v = self.v.clone();
         // Removed from the list of devices meanwhile.
         let Ok(a) = asked(&hub, &v) else { return self.still("denied").await };
-        let op = Op::DocWatch { term: a.term, path: a.path, have: self.have.clone().unwrap_or_default(), v: 2 };
+        // Step 3 only when the app knows it (step 3 spec §12.2): what more there is, it shows.
+        let v = if self.v["v"] == 3 { 3 } else { 2 };
+        let op = Op::DocWatch { term: a.term, path: a.path, have: self.have.clone().unwrap_or_default(), v };
         let asking = BESIDE.scope(true, hub.request(&a.host, &op));
         let (s, head) = match self.meanwhile(asking).await {
             Ok((s, head, _)) => (s, head),
@@ -525,19 +540,30 @@ impl Doc {
         let (hub, key, dest, view) = (self.hub.clone(), self.more.key.clone(), self.dest.clone(), self.more.view.clone());
         let work = move || {
             let count = hub.docs_out.count(&key);
+            // It came from another device (step 3 spec §11.4, §11.5).
+            let came = docs_moved::came_from(&docs_moved::load(&hub.at_home().0), &key).map(|s| {
+                let from = json!({"id": s.from.id, "name": s.from.name, "addr": s.from.addr});
+                json!({"from": from, "at": s.at, "behind": hub.docs_out.moved.behind(&key)})
+            });
             let copy = std::fs::read(&dest).ok().and_then(|b| String::from_utf8(b).ok());
             let over = copy.and_then(|text| hub.docs_out.over(&key, &text));
             // One that cannot be written is not shown: the app has the copy.
             let over = over.filter(|text| rapp_net::config::write_private(&view, text.as_bytes()).is_ok());
-            (count, over.map(|text| rapp_docs::rev(text.as_bytes())))
+            (count, over.map(|text| rapp_docs::rev(text.as_bytes())), came)
         };
-        let Ok((count, over)) = tokio::task::spawn_blocking(work).await else { return };
+        let Ok((count, over, came)) = tokio::task::spawn_blocking(work).await else { return };
         if self.more.said.is_none() && !known && count == docs_out::Count::default() {
             return;
         }
         let view = over.as_ref().map_or(json!(""), |_| json!(self.more.view));
-        let out = json!({"waiting": count.waiting, "stuck": count.stuck});
-        let ev = json!({"event": "doc_more", "tag": self.tag, "more": self.more.says, "out": out, "view": view});
+        let mut out = json!({"waiting": count.waiting, "stuck": count.stuck});
+        if self.hub.docs_out.merged(&self.more.key) {
+            out["merged"] = json!(true);
+        }
+        let mut ev = json!({"event": "doc_more", "tag": self.tag, "more": self.more.says, "out": out, "view": view});
+        if let Some(came) = came {
+            ev["switched"] = came;
+        }
         let next = Some((ev.clone(), over));
         if self.more.said != next {
             self.more.said = next;

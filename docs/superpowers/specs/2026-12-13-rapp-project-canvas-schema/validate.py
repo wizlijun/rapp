@@ -31,7 +31,7 @@ for i, line in enumerate((here / "examples/records.ndjson").read_text(encoding="
 for i, line in enumerate((here / "examples/bad-records.ndjson").read_text(encoding="utf-8").splitlines(), 1):
     check(f"bad-records.ndjson:{i}", V(record), json.loads(line), expect_ok=False)
 
-for name in ("examples/progress.canvas", "examples/progress.scene.canvas"):
+for name in ("examples/progress.canvas", "examples/progress.scene.canvas", "examples/roundtable.canvas"):
     check(name, V(canvas), load(name))
 scene = load("examples/progress.scene.canvas")
 ids = {n["id"] for n in scene["nodes"]}

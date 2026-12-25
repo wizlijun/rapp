@@ -41,10 +41,29 @@ abstract class DocDesk {
   /// `notes`, `log`, `asks`, `version` (with [rev]). Throws when its device cannot say.
   Future<Map<String, dynamic>> read(String what, {String? rev});
 
+  /// The versions [a] and [b] compared, block by block ('' for [b]: the copy shown here). Throws when its device cannot say
+  /// (live documents step 3 spec §9; C group contract §1.3).
+  Future<Map<String, dynamic>> compare(String a, String b);
+
+  /// Tells its device that [part] (`heading`, `old`) is being written here, or no more ([off]): step 3 spec §6.3. Nothing
+  /// comes back; the page says it again every ten seconds while it writes.
+  void hold(Map<String, String> part, {bool off = false});
+
   /// The changes that have not got to its device, those of its other documents too.
   Future<List<Map<String, dynamic>>> out();
   Future<void> drop(String mid);
 }
+
+/// A part of the document that another device is writing in (step 3 spec §6.3): its heading ('' for all of it), what the device
+/// is called, and until when, in Unix milliseconds.
+typedef DocHeld = ({String heading, String by, int until});
+
+/// Another computer that the document is kept on now (step 3 spec §11.5): its id, what it is called, since when.
+typedef DocMoved = ({String device, String name, int at});
+
+/// The computer that the document was kept on before it was switched here (step 3 spec §11.4), when, and how many of its changes
+/// came after: null while that is not known.
+typedef DocSwitched = ({String id, String name, String addr, int at, int? behind});
 
 /// A `doc_more` event.
 class DocMore {
@@ -56,8 +75,15 @@ class DocMore {
     this.view,
     this.conflicts = 0,
     this.covered = 0,
+    this.redone = 0,
     this.waiting = 0,
     this.stuck = 0,
+    this.merge = false,
+    this.held = const [],
+    this.home,
+    this.moved,
+    this.switched,
+    this.merged = false,
   });
 
   factory DocMore.fromJson(Map<String, dynamic> m) {
@@ -72,8 +98,28 @@ class DocMore {
       view: word(m['view']),
       conflicts: count(more['conflicts']),
       covered: count(more['covered']),
+      redone: count(more['redone']),
       waiting: count(out['waiting']),
       stuck: count(out['stuck']),
+      merge: more['merge'] == true,
+      held: [
+        for (final h in more['held'] is List ? more['held'] as List : const [])
+          if (h is Map && h['by'] is String && (h['by'] as String).isNotEmpty && h['until'] is int)
+            (heading: h['heading'] is String ? h['heading'] as String : '', by: h['by'] as String, until: h['until'] as int),
+      ],
+      home: more['home'] is Map
+          ? {for (final MapEntry(:key, :value) in (more['home'] as Map).entries) if (key is String && value is String) key: value}
+          : null,
+      moved: switch (more['moved']) {
+        {'device': final String device, 'name': final String name, 'at': final int at} => (device: device, name: name, at: at),
+        _ => null,
+      },
+      switched: switch (m['switched']) {
+        {'from': {'id': final String id, 'name': final String name, 'addr': final String addr}, 'at': final int at} =>
+          (id: id, name: name, addr: addr, at: at, behind: (m['switched'] as Map)['behind'] is int ? (m['switched'] as Map)['behind'] as int : null),
+        _ => null,
+      },
+      merged: out['merged'] == true,
     );
   }
 
@@ -91,6 +137,27 @@ class DocMore {
 
   /// Paragraphs that both sides changed; changes that somebody wrote over; what is not sent; what cannot be.
   final int conflicts, covered, waiting, stuck;
+
+  /// Changes that were written over and put back by itself of late (step 3 spec §7): they can be taken back.
+  final int redone;
+
+  /// Its device puts changes together sentence by sentence (step 3): only then can a section or all of it be written anew.
+  final bool merge;
+
+  /// What other devices are writing in now.
+  final List<DocHeld> held;
+
+  /// Where it is (`vault` or `git`, and `rel`); null: in neither, so no other computer can have it.
+  final Map<String, String>? home;
+
+  /// It is kept on another computer now; null: it is not.
+  final DocMoved? moved;
+
+  /// It came here from another computer; null: it did not.
+  final DocSwitched? switched;
+
+  /// The last change that was written was put together with what others wrote (step 3 spec §6.4).
+  final bool merged;
 }
 
 enum _Is { live, noNet, offline, catching, late, off, gone, ended, tooBig, login }
@@ -122,6 +189,9 @@ class LiveDoc extends ChangeNotifier {
   var _refreshing = false;
 
   bool get live => _is == _Is.live;
+
+  /// Its device cannot be asked, though this phone or tablet is on the network (step 3 spec §11.1).
+  bool get offline => _is == _Is.offline;
 
   /// Why its device does not follow it, in the hub's word (`off`, `old`, `login`, …); null: it does, or cannot be asked now.
   String? get offWhy => _is == _Is.off || _is == _Is.login ? _offWhy ?? 'off' : null;

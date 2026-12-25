@@ -275,6 +275,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "auth_log" => crate::auth::log_lines(state),
                     "load" => crate::load::serve::reply(state, cmd["history"] == true, cmd["top"] == true),
                     "load_all" => load_all(state, &cmd).await,
+                    "chat_ls" | "chat_log" | "chat_seen" | "chat_seat" => crate::chat::ipc(state, &cmd).await,
                     "trust_ls" => crate::trust_cmd::list(state),
                     "trust_close" => crate::trust_cmd::close(state, &cmd),
                     "components" if cmd["device"].is_string() => components_at(state, &cmd).await,
@@ -301,6 +302,33 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         let reply = crate::host::send::ipc(state, &cmd, peer_pid, card.as_ref(), left).await;
                         if gone {
                             // Closed altogether, most likely.
+                            let _ = write_json(&mut w, &reply).await;
+                            return Ok(());
+                        }
+                        reply
+                    }
+                    // `rapp chat say` / `stop`: as `host_send` and `term_send` (they go by them); `note` by who calls, as they.
+                    "chat_say" | "chat_stop" | "chat_note" => {
+                        let (cmd, peer_pid) = crate::origin::by_process(state, &mut origin, &cmd, peer_pid).await;
+                        let mut gone = false;
+                        let left = async {
+                            left(lines.get_mut()).await;
+                            gone = true;
+                        };
+                        let reply = match cmd["cmd"].as_str() {
+                            Some("chat_note") => {
+                                drop(left);
+                                // By the process, never by the terminal it names; none: the system does not say.
+                                let by = match origin.pid().await {
+                                    Some(_) => Some(origin.term(state).await.map(|(term, _)| term)),
+                                    None => None,
+                                };
+                                crate::chat::notes::ipc(state, &cmd, by, card.as_ref()).await
+                            }
+                            Some("chat_say") => crate::chat::say(state, &cmd, peer_pid, card.as_ref(), None, left).await,
+                            _ => crate::chat::stop(state, &cmd, peer_pid, left).await,
+                        };
+                        if gone {
                             let _ = write_json(&mut w, &reply).await;
                             return Ok(());
                         }

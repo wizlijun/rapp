@@ -254,6 +254,10 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                 val reader = readers[call.argument<String>("id")]
                 if (key == null || reader == null) result.success(false) else reader.goTo(key) { result.success(it) }
             }
+            "readerSection" -> {
+                val reader = readers[call.argument<String>("id")]
+                if (reader == null) result.success(null) else reader.section(call.argument<Boolean>("whole") ?: false) { result.success(it) }
+            }
             "readerPanel" -> {
                 readers[call.argument<String>("id")]?.panel(call.argument<String>("panel"))
                 result.success(null)
@@ -321,18 +325,20 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
 
     /**
      * A reader for Flutter (reader-toolbar spec §4.3): `id`, `path` (a copy in files/from), `doc` and `theme` (JSON for
-     * rapp.show). One that cannot be (no web view on this device, not a copy) says `readerFailed` and is nothing.
+     * rapp.show); or `compare` (JSON for rapp.compare, live documents step 3 spec §9.2) in place of `doc`. One that cannot be
+     * (no web view on this device, not a copy) says `readerFailed` and is nothing.
      */
     fun reader(context: Context, args: Map<*, *>): PlatformView {
         val id = args["id"] as? String ?: return NoReader(context)
-        val doc = args["doc"] as? String
+        val compare = args["compare"] as? String
+        val doc = args["doc"] as? String ?: compare?.let { "{}" }
         val theme = args["theme"] as? String
         val file = fileIn(File(app.filesDir, "rapp/files/from"), args["path"] as? String ?: "")
         try {
             if (doc != null && theme != null && file != null) {
                 lateinit var pane: ReaderPane
                 // Only itself: a view made again for the same page comes before the old one goes.
-                pane = ReaderPane(context, file, doc, theme, teller(id)) {
+                pane = ReaderPane(context, file, doc, theme, compare, teller(id)) {
                     readers.remove(id, pane)
                 }
                 readers[id] = pane

@@ -51,6 +51,9 @@ String _tabLabel(PanelTab t, UiML10n w) => switch (t) {
       PanelTab.resources => w.sidePanelTabResources,
     };
 
+/// The panel's chips: the tabs. 「圆桌」 is the first row of 需要你's list (rt-entry).
+List<PanelTab> _chips(MainState s) => tabOrder(s.prefs.first);
+
 /// The panel's width in a [window] this wide: half of it, the same for every tab.
 double panelWidth(double window) => window / 2;
 
@@ -82,7 +85,8 @@ class SidePanel extends StatelessWidget {
         final resources = state.panel == PanelTab.resources;
         // Keep the Mac layout at the default size, but reserve enough logical
         // width for the actual font metrics/text scale on every desktop.
-        final navigationWidth = 4 * tabWidth + 3 * 6 + 48 + 22;
+        final chips = _chips(state).length;
+        final navigationWidth = chips * tabWidth + (chips - 1) * 6 + 48 + 22;
         final width = math.min(math.max(panelWidth(mq.width), navigationWidth), mq.width);
         return Container(
           width: width,
@@ -98,7 +102,7 @@ class SidePanel extends StatelessWidget {
             child: LayoutBuilder(
               builder: (context, box) {
                 final columns = _navigationColumns(box.maxWidth - 20 - 48, tabWidth);
-                final rows = (PanelTab.values.length / columns).ceil();
+                final rows = (chips / columns).ceil();
                 final headerHeight = 10.0 + math.max(48.0, tabSize.height * rows + (rows - 1) * 6);
                 // At the legal minimum window height, wrapped navigation must
                 // not fight the footer's 60% cap. Keep the body usable and make
@@ -116,10 +120,10 @@ class SidePanel extends StatelessWidget {
                           // The tabs share the row; the close button keeps its own 48 px.
                           Expanded(
                             child: LayoutBuilder(builder: (context, available) {
-                              final tabs = tabOrder(state.prefs.first);
+                              final tabs = _chips(state);
                               Widget chip(PanelTab tab) => TabChip(
                                 key: Key('tab-${tab.name}'), label: _tabLabel(tab, context.uiMWords),
-                                selected: _selected(tab), onTap: () => _tab(tab),
+                                selected: _selected(tab), onTap: () => _tab(context, tab),
                             );
                             if (available.maxWidth >= tabs.length * tabWidth + (tabs.length - 1) * 6) {
                               return Row(children: [
@@ -180,7 +184,8 @@ class SidePanel extends StatelessWidget {
 
   int _navigationColumns(double available, double tabWidth) {
     final fitting = ((available + 6) / (tabWidth + 6)).floor();
-    return fitting >= PanelTab.values.length ? PanelTab.values.length : fitting >= 2 ? 2 : 1;
+    final chips = _chips(state).length;
+    return fitting >= chips ? chips : fitting >= 2 ? 2 : 1;
   }
 
   Size _minimumTabSize(BuildContext context) {
@@ -210,7 +215,7 @@ class SidePanel extends StatelessWidget {
       ? state.panel == null || state.panel == PanelTab.sessions
       : state.panel == tab;
 
-  void _tab(PanelTab tab) {
+  void _tab(BuildContext context, PanelTab tab) {
     if (state.panel != tab) state.togglePanel(tab);
   }
 }
@@ -285,6 +290,21 @@ class _Footer extends StatelessWidget {
             const SizedBox(height: 6),
             box(const Key('first-dropdown'), state.prefs.first,
                 [(FirstLayer.device, w.sidePanelDevicesFirst), (FirstLayer.project, w.sidePanelProjectsFirst)], state.setFirst),
+            const SizedBox(height: 6),
+            // 干活时发的话 (round-table spec §12): what 「说」 does on a chat while the Host works.
+            RappDropdown<bool>(
+              key: const Key('chat-busy-dropdown'),
+              expand: true,
+              current: state.prefs.chatQueueBusy,
+              textStyle: small,
+              label: Text(context.chatWords
+                  .chatBusyIs(state.prefs.chatQueueBusy ? context.chatWords.chatQueue : context.chatWords.chatSayNow)),
+              items: [
+                RappMenuItem<bool>(value: false, label: context.chatWords.chatSayNow),
+                RappMenuItem<bool>(value: true, label: context.chatWords.chatQueue),
+              ],
+              onSelected: state.setChatQueueBusy,
+            ),
             const SizedBox(height: 4),
             toggle(const Key('start-fullscreen'), w.sidePanelStartFullscreen, state.prefs.startFullscreen, state.setStartFullscreen),
             toggle(const Key('auto-save-traffic'), w.sidePanelAutoSaveTraffic, state.prefs.autoSaveTraffic,

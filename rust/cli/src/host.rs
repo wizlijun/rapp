@@ -223,7 +223,7 @@ fn waits_out(code: &str) -> bool {
 
 /// The code and the line for the refusal `r` of `host_send`: the spec's words, with the other device's name in front;
 /// what is not the Host's as `rapp term send` says it.
-fn sent_not(r: &Value) -> (String, String) {
+pub(crate) fn sent_not(r: &Value) -> (String, String) {
     let code = r["error"].as_str().unwrap_or_default();
     let line = match code {
         "no host" => "没有在岗的 Host；在「Host」设置里打开它，或者用 rapp term send 送给具体的终端".to_string(),
