@@ -605,7 +605,7 @@ mod tests {
     fn chat_stop_needs_on() {
         assert_eq!(p("stop --on mini").unwrap().0, What::Stop { on: "mini".into() });
         assert_eq!(p("unsay --on mini 3").unwrap(), (What::Unsay { on: "mini".into(), id: 3 }, false));
-        assert_eq!(p("unsay --on mini 3 --json").unwrap().1, true);
+        assert!(p("unsay --on mini 3 --json").unwrap().1);
         assert!(p("unsay --on mini").is_err() && p("unsay --on mini x").is_err() && p("unsay 3").is_err());
         assert_eq!(p("stop mini").unwrap_err(), "不认识的写法：mini；要写 --on 设备");
     }
