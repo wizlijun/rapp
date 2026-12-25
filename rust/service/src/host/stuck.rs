@@ -24,14 +24,18 @@ pub(crate) async fn turn_cause(state: &Arc<State>, term: &str, since: u64) -> Op
     cause_in(term.trim_start_matches("term:pty:"), &t.lines, since)
 }
 
-/// [`turn_cause`] of the timeline `lines` of the terminal `key`: the words of the last turn that began by `since`.
-/// Lines put in later, while it works, began nothing.
+/// [`turn_cause`] of the timeline `lines` of the terminal `key`: the words of the last turn that began by `since`, if
+/// it had not stopped before then (a program at work again without a line in between began on its own). Lines put in
+/// later, while it works, began nothing.
 pub(crate) fn cause_in(key: &str, lines: &[Value], since: u64) -> Option<String> {
     let rows = turns::rows(key, lines);
     let turn = rows.iter().rev().find_map(|r| match r {
         turns::Row::Turn(t) if t.at <= since.saturating_add(SLACK) => Some(t),
         _ => None,
     })?;
+    if turn.answer.as_ref().is_some_and(|a| a.at < since) {
+        return None;
+    }
     cut(turn.text.as_deref()?)
 }
 
@@ -71,7 +75,9 @@ mod tests {
             json!({"t": "in", "at": 260, "src": "text", "text": "顺便看日志"}),
         ];
         assert_eq!(cause_in("1", &lines, 201).as_deref(), Some("修 ‹密钥› 的 bug"));
-        assert_eq!(cause_in("1", &lines[..2], 101).as_deref(), Some("巡检：看一下"));
+        assert_eq!(cause_in("1", &lines[..1], 101).as_deref(), Some("巡检：看一下"));
+        // At work again after it stopped, with no line in between: nothing began it.
+        assert_eq!(cause_in("1", &lines[..2], 130), None);
         // Typed in the terminal: no words kept.
         let keys = [json!({"t": "in", "at": 200, "src": "keys"})];
         assert_eq!(cause_in("1", &keys, 201), None);

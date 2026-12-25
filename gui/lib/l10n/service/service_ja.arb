@@ -74,6 +74,8 @@
   "svcNoticeReloginOn": "{device}：{why}ホストは自分ではログインできません。{device} で次の操作をしてください：{how}",
   "svcNoticeShareAsk": "{name} はノートを共有する前にあなたに確認する必要があります。この設定が抜けていたので、戻しました（{rules}）。",
   "svcNoticeCronStopped": "{name} の定期タスクが止まりました。入力欄に送られていない文字があるかもしれません。見てください。",
+  "svcHostStuckTurn": "{name} はこのターンにもう {mins} 分かかっています：{cause}",
+  "svcHostStuckTurnBare": "{name} はこのターンにもう {mins} 分かかっています",
   "svcNoticeNotStarted": "{name} は起動しませんでした：{why}",
   "svcCompWhyFix": "{say}（{fix}）",
   "svcCompNameLoad": "システムリソース",

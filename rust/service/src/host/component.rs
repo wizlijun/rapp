@@ -9,6 +9,7 @@ use super::login;
 use super::maze;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::send;
+use super::stuck;
 use super::upgrade;
 use crate::components::{Coded, Component, Ctx, Run, RunAs, Spec, Upgrade, Why};
 use crate::state::State;
@@ -54,6 +55,12 @@ const SHARE_ASK_UNSENT_MAX: usize = 10;
 const CLAUDE_SETTINGS: &str = ".claude/settings.json";
 /// The key of the notice that the Host's AI tool wants a sign-in.
 const RELOGIN_KEY: &str = "host-relogin";
+/// The key of the notice that one turn of the Host has been at work too long (reliability step 1 §6.2).
+const STUCK_KEY: &str = "host-stuck-turn";
+/// [`stuck_notice`]'s code.
+const STUCK_CODE: &str = "host_stuck_turn";
+/// How often `stuck_minutes` of the Host's rules is read again while its turn is at work.
+const STUCK_READ: u64 = 60;
 /// While the Host waits for a sign-in, nothing is typed into it; its tool's own status command is asked this many
 /// minutes apart instead (host-component spec, AI 工具要重新登录).
 const STATUS_MINUTES: u64 = 2;
@@ -298,6 +305,8 @@ impl Component<State> for HostComponent {
                 cron_pending: Value::Null,
                 models: Value::Null,
                 maze: None,
+                stuck_told: None,
+                stuck_read: None,
             };
             let (gen, mut orders) = host.state.host_ctl.open();
             // What an earlier run was still to tell the Host (new settings start a new run).
@@ -310,6 +319,10 @@ impl Component<State> for HostComponent {
             host.state.host_ctl.close(gen);
             if host.mem.reminder_stands() {
                 host.clear();
+            }
+            // Nobody takes it back once this run is over; the next one tells it again if the turn still is at work.
+            if host.stuck_told.is_some() {
+                emit(&host.state, "host_stuck_clear", STUCK_KEY, clear_body());
             }
             // Off, or other settings: the next run marks it again.
             let unmark = host.ask(json!({"op": "mark_host", "term": null}), LAST_REPLY);
@@ -425,6 +438,10 @@ struct Host {
     models: Value,
     /// The maze (host roles and maze spec): loaded at the first look with the Host's directory.
     maze: Option<maze::run::Maze>,
+    /// The status (`seq`) of the turn at work the owner was told of (reliability step 1 §6.2), until it is taken back.
+    stuck_told: Option<u64>,
+    /// `stuck_minutes` of the Host's rules, and when it was read.
+    stuck_read: Option<(u64, u64)>,
 }
 
 /// The component item's `detail`: `{cron_pending?, models?}`, Null when it has neither.
@@ -814,6 +831,7 @@ impl Host {
         }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
+        self.look_stuck(ctx, &terms, busy, at).await?;
         self.resume_failed();
         unless_stopped(ctx, self.look_login(&terms, busy)).await?;
         match self.login.now().flatten() {
@@ -907,6 +925,55 @@ impl Host {
             None => ctx.running(),
         }
         Some(())
+    }
+
+    /// The owner hears once that the Host's turn has been at work too long (reliability step 1 §6.2): a 需要你 with how long
+    /// and the line it began with, taken back once the turn ends. None when the component is to stop.
+    async fn look_stuck(&mut self, ctx: &Ctx, terms: &[TermRow], busy: bool, at: u64) -> Option<()> {
+        let row = self.mem.host_term().and_then(|id| terms.iter().find(|r| r.id == id));
+        // A look that could not tell says nothing of the turn.
+        if row.is_none() && busy {
+            return Some(());
+        }
+        let minutes = match row.and_then(|r| plan::working_for(r, at)) {
+            Some(_) => self.stuck_minutes(ctx, at).await?,
+            None => self.stuck_read.map_or(rapp_patrol::config::STUCK_MINUTES, |r| r.1),
+        };
+        let (told, say) = stuck_step(self.stuck_told, row, at, minutes);
+        match say {
+            StuckSay::Nothing => self.stuck_told = told,
+            StuckSay::Clear => {
+                if emit(&self.state, "host_stuck_clear", STUCK_KEY, clear_body()) {
+                    self.stuck_told = told;
+                }
+            }
+            StuckSay::Tell { mins } => {
+                let Some(row) = row else { return Some(()) };
+                let since = row.ps.as_ref().map_or(at, |p| p.since);
+                let cause = unless_stopped(ctx, stuck::turn_cause(&self.state, &row.id, since)).await?;
+                let mut body = stuck_notice(&self.cfg.name, mins, cause.as_deref());
+                body["session"] = json!(row.id);
+                if emit(&self.state, "host_stuck", STUCK_KEY, body) {
+                    self.stuck_told = told;
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// `stuck_minutes` of the Host's rules, read again at most every [`STUCK_READ`] seconds; the default when there are
+    /// none or they cannot be read. None when the component is to stop.
+    async fn stuck_minutes(&mut self, ctx: &Ctx, at: u64) -> Option<u64> {
+        if let Some((read, m)) = self.stuck_read {
+            if read <= at && at - read < STUCK_READ {
+                return Some(m);
+            }
+        }
+        let dir = self.cfg.dir.clone();
+        let m = unless_stopped(ctx, off_thread(move || Config::load(&dir).map(|c| c.stuck_minutes))).await?;
+        let m = m.and_then(Result::ok).unwrap_or(rapp_patrol::config::STUCK_MINUTES);
+        self.stuck_read = Some((at, m));
+        Some(m)
     }
 
     /// The maze, once a minute (plan Task 8): gathers, decides, queues the line, gives the Esc; the lines not sent yet
@@ -2079,6 +2146,41 @@ pub(crate) fn remind_text(name: &str) -> String {
 
 /// [`remind_text`]'s code.
 const REMIND_CODE: &str = "notice_cron_stopped";
+
+/// What [`stuck_step`] says to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StuckSay {
+    Nothing,
+    /// Tell the owner: the turn has been at work `mins` minutes.
+    Tell { mins: u64 },
+    /// Take the notice back.
+    Clear,
+}
+
+/// Whether to tell the owner of the Host's turn, `row` its terminal (none: not there), at work too long at `now`
+/// (reliability step 1 §6.2): once `minutes` of one status at work have gone (0: never), once a status (`told`, the
+/// one told of); taken back once that status is over. What is told of from then on.
+fn stuck_step(told: Option<u64>, row: Option<&TermRow>, now: u64, minutes: u64) -> (Option<u64>, StuckSay) {
+    let at_work = row.and_then(|r| Some((r.ps.as_ref()?.seq, plan::working_for(r, now)?)));
+    match (told, at_work) {
+        (Some(t), Some((seq, _))) if t == seq && minutes > 0 => (told, StuckSay::Nothing),
+        (Some(_), _) => (None, StuckSay::Clear),
+        (None, Some((seq, secs))) if minutes > 0 && secs >= minutes.saturating_mul(60) => (Some(seq), StuckSay::Tell { mins: secs / 60 }),
+        (None, _) => (None, StuckSay::Nothing),
+    }
+}
+
+/// The 需要你 that the Host `name`'s turn has been at work `mins` minutes, with the line it began with when there is
+/// one: `host_stuck_turn` with `name`, `mins` and `cause` (null: none).
+fn stuck_notice(name: &str, mins: u64, cause: Option<&str>) -> Value {
+    let text = match cause {
+        Some(c) => format!("{name} 这一轮已经 {mins} 分钟了：{c}"),
+        None => format!("{name} 这一轮已经 {mins} 分钟了"),
+    };
+    let mut body = json!({"level": "ask", "text": text});
+    put_text_code(&mut body, &Coded::new(STUCK_CODE, json!({"name": name, "mins": mins, "cause": cause})), None);
+    body
+}
 /// The code of the notice that the Host is not started (「{name} 没有启动：{why}」).
 const NOT_STARTED_CODE: &str = "notice_not_started";
 
@@ -2197,6 +2299,43 @@ mod tests {
         c = rapp_update::Cache { host_version: Some("0.5.1".into()), ..Default::default() };
         assert_eq!(upgraded_wake(&c, "0.5.1", d.path()), None, "a release without a line");
         assert!(round::wakes(d.path()).is_empty());
+    }
+
+    fn host_at(state: &str, seq: u64, since: u64) -> TermRow {
+        let r = json!({"id": "term:pty:1", "name": "host", "fg": "claude", "shell": false, "prompt": false,
+            "ps": {"state": state, "seq": seq, "since": since}});
+        serde_json::from_value(r).unwrap()
+    }
+
+    /// One turn at work too long is told once, and taken back when it ends (reliability step 1 §11.1, 15 and 16).
+    #[test]
+    fn a_turn_at_work_too_long_is_told_once_and_taken_back() {
+        const T: u64 = 1_000_000;
+        let r = host_at("working", 4, T);
+        assert_eq!(stuck_step(None, Some(&r), T + 9 * 60, 10), (None, StuckSay::Nothing));
+        assert_eq!(stuck_step(None, Some(&r), T + 10 * 60, 10), (Some(4), StuckSay::Tell { mins: 10 }));
+        assert_eq!(stuck_step(None, Some(&r), T + 11 * 60 + 30, 10), (Some(4), StuckSay::Tell { mins: 11 }));
+        // The same turn: not again.
+        assert_eq!(stuck_step(Some(4), Some(&r), T + 12 * 60, 10), (Some(4), StuckSay::Nothing));
+        // Another status, at work or not, or no Host: taken back.
+        assert_eq!(stuck_step(Some(4), Some(&host_at("working", 5, T + 12 * 60)), T + 12 * 60, 10), (None, StuckSay::Clear));
+        assert_eq!(stuck_step(Some(4), Some(&host_at("idle", 5, T + 12 * 60)), T + 12 * 60, 10), (None, StuckSay::Clear));
+        assert_eq!(stuck_step(Some(4), None, T + 12 * 60, 10), (None, StuckSay::Clear));
+        assert_eq!(stuck_step(None, Some(&host_at("idle", 5, T)), T + 60 * 60, 10), (None, StuckSay::Nothing));
+        assert_eq!(stuck_step(None, None, T, 10), (None, StuckSay::Nothing));
+        // Set to 0: never; one told before is taken back.
+        assert_eq!(stuck_step(None, Some(&r), T + 60 * 60, 0), (None, StuckSay::Nothing));
+        assert_eq!(stuck_step(Some(4), Some(&r), T + 60 * 60, 0), (None, StuckSay::Clear));
+    }
+
+    #[test]
+    fn the_stuck_notice_says_how_long_and_the_line() {
+        let b = stuck_notice("森", 12, Some("巡检：看一下"));
+        assert_eq!((&b["level"], &b["text"]), (&json!("ask"), &json!("森 这一轮已经 12 分钟了：巡检：看一下")));
+        assert_eq!((&b["text_code"], &b["text_args"]), (&json!("host_stuck_turn"), &json!({"name": "森", "mins": 12, "cause": "巡检：看一下"})));
+        let b = stuck_notice("森", 12, None);
+        assert_eq!(b["text"], "森 这一轮已经 12 分钟了");
+        assert_eq!(b["text_args"], json!({"name": "森", "mins": 12, "cause": null}));
     }
 
     /// Notices carry the code of their text beside it (i18n spec §2.3): the app fills in `why`/`how` from the why's

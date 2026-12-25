@@ -55,6 +55,13 @@ void main() {
     expect(updateView(UpdateInfo.fromJson({'current': '1.0', 'state': 'failed', 'error': '上次没装完'})!).line, contains('上次没装完'));
   });
 
+  test('a Host turn at work too long says how long and the line it began with', () {
+    final row = {'level': 'ask', 'text': '森 这一轮已经 12 分钟了：巡检：看一下', 'text_code': 'host_stuck_turn',
+      'text_args': {'name': '森', 'mins': 12, 'cause': '巡检：看一下'}};
+    expect(compNoticeOf(en, row), en.svcHostStuckTurn('森', 12, '巡检：看一下'));
+    expect(compNoticeOf(en, {...row, 'text_args': {'name': '森', 'mins': 12, 'cause': null}}), en.svcHostStuckTurnBare('森', 12));
+  });
+
   test('a Host device that could not upgrade says so with its reason', () {
     final row = {
       'level': 'ask', 'text': '这台没能升级到 0.5.0：rApp 还开着', 'text_code': 'upd_host_failed', 'text_args': {'version': '0.5.0'},

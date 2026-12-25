@@ -280,6 +280,16 @@ class ServiceL10nZh extends ServiceL10n {
   }
 
   @override
+  String svcHostStuckTurn(String name, int mins, String cause) {
+    return '$name 这一轮已经 $mins 分钟了：$cause';
+  }
+
+  @override
+  String svcHostStuckTurnBare(String name, int mins) {
+    return '$name 这一轮已经 $mins 分钟了';
+  }
+
+  @override
   String svcNoticeNotStarted(String name, String why) {
     return '$name 没有启动：$why';
   }

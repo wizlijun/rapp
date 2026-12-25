@@ -298,6 +298,28 @@ class ServiceL10nEn extends ServiceL10n {
   }
 
   @override
+  String svcHostStuckTurn(String name, int mins, String cause) {
+    String _temp0 = intl.Intl.pluralLogic(
+      mins,
+      locale: localeName,
+      other: '$mins minutes',
+      one: '1 minute',
+    );
+    return '$name has spent $_temp0 on this turn: $cause';
+  }
+
+  @override
+  String svcHostStuckTurnBare(String name, int mins) {
+    String _temp0 = intl.Intl.pluralLogic(
+      mins,
+      locale: localeName,
+      other: '$mins minutes',
+      one: '1 minute',
+    );
+    return '$name has spent $_temp0 on this turn';
+  }
+
+  @override
   String svcNoticeNotStarted(String name, String why) {
     return '$name did not start: $why';
   }

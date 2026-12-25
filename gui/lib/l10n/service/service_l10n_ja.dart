@@ -280,6 +280,16 @@ class ServiceL10nJa extends ServiceL10n {
   }
 
   @override
+  String svcHostStuckTurn(String name, int mins, String cause) {
+    return '$name はこのターンにもう $mins 分かかっています：$cause';
+  }
+
+  @override
+  String svcHostStuckTurnBare(String name, int mins) {
+    return '$name はこのターンにもう $mins 分かかっています';
+  }
+
+  @override
   String svcNoticeNotStarted(String name, String why) {
     return '$name は起動しませんでした：$why';
   }

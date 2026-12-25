@@ -73,6 +73,8 @@
   "svcNoticeReloginOn": "{device} 上的 {why}，Host 自己登录不了。在{device} 上{how}。",
   "svcNoticeShareAsk": "{name} 分享笔记前要先问你，这条设置刚才缺了，已经补上（{rules}）",
   "svcNoticeCronStopped": "{name} 的定时任务停了，输入框里可能有没发出去的字，去看一下",
+  "svcHostStuckTurn": "{name} 这一轮已经 {mins} 分钟了：{cause}",
+  "svcHostStuckTurnBare": "{name} 这一轮已经 {mins} 分钟了",
   "svcNoticeNotStarted": "{name} 没有启动：{why}",
   "svcCompWhyFix": "{say}（{fix}）",
   "svcCompNameLoad": "系统资源",

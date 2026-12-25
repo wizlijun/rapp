@@ -535,6 +535,18 @@ abstract class ServiceL10n {
   /// **'Scheduled tasks of {name} stopped. Its input box may have text that was not sent. Take a look.'**
   String svcNoticeCronStopped(String name);
 
+  /// code host_stuck_turn (host/component.rs stuck_notice(): the Host's turn at work too long, and the line it began with)
+  ///
+  /// In en, this message translates to:
+  /// **'{name} has spent {mins, plural, =1{1 minute} other{{mins} minutes}} on this turn: {cause}'**
+  String svcHostStuckTurn(String name, int mins, String cause);
+
+  /// code host_stuck_turn with no cause (host/component.rs stuck_notice(): the line the turn began with could not be read)
+  ///
+  /// In en, this message translates to:
+  /// **'{name} has spent {mins, plural, =1{1 minute} other{{mins} minutes}} on this turn'**
+  String svcHostStuckTurnBare(String name, int mins);
+
   /// code notice_not_started (host/component.rs told_allow_all(); why is filled in by the app from text_why_codes/text_fix_codes (svcCompWhyFix))
   ///
   /// In en, this message translates to:

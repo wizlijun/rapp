@@ -429,6 +429,50 @@ async fn typing_holds_the_patrols_up_only_while_it_is_in_the_box() {
     assert!(a.lines("got").iter().all(|l| l == "巡检"), "{:?}", a.lines("got"));
 }
 
+/// One turn at work longer than `stuck_minutes` is told once under a key of its own, with the line it began with, and taken
+/// back when the turn ends (reliability step 1 §6.2). Its minutes are real ones (`HostOpts::minute` does not count for
+/// them): this test takes a minute.
+#[tokio::test]
+async fn a_turn_at_work_too_long_is_told_once_and_taken_back() {
+    let port = free_port();
+    let a = Rig::start(host_opts(), |root| {
+        let v = json!({"state": {"on": true, "port": port, "store": "memory"}});
+        std::fs::write(root.join("l/services.json"), v.to_string()).unwrap();
+        // At work from each line it gets until the test puts `done` there.
+        let at = root.display();
+        script(
+            &root.join("turn.sh"),
+            &format!(
+                "printf '\\033]7501;state=idle\\007'\nwhile [ -t 0 ]; do\n\
+                 IFS= read -r line || continue\nprintf '%s\\n' \"$line\" >> '{at}/got'\n\
+                 printf '\\033]7501;state=working\\007'\nwhile [ ! -e '{at}/done' ]; do sleep 0.2; done\n\
+                 rm -f '{at}/done'\nprintf '\\033]7501;state=idle\\007'\ndone\n"
+            ),
+        );
+        std::fs::write(root.join("agent").join(ID).join("rapp-host.json"), r#"{"version": 1, "stuck_minutes": 1}"#).unwrap();
+        saved(root, json!({"start": ["/bin/bash", root.join("turn.sh")], "say": {"every_minutes": 2, "text": "巡检"}}));
+    })
+    .await;
+    a.until("a line", |a| !a.lines("got").is_empty()).await;
+    wait_emits(&a, port, &["clear"]).await;
+    // A minute at work, and some more.
+    let end = Instant::now() + Duration::from_secs(100);
+    let told = loop {
+        let got = emits(port).await;
+        if let Some(e) = got.iter().find(|e| e["key"] == "host-stuck-turn") {
+            break e.clone();
+        }
+        assert!(Instant::now() < end, "never told: {got:?} {}", a.item().await);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    assert_eq!((&told["level"], &told["text"]), (&json!("ask"), &json!("host 这一轮已经 1 分钟了：巡检")), "{told}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(emits(port).await.iter().filter(|e| e["key"] == "host-stuck-turn").count(), 1, "once a turn");
+    assert_eq!(a.lines("got"), ["巡检"], "nothing goes to a Host at work");
+    std::fs::write(a.root.join("done"), "").unwrap();
+    until_emit(&a, port, |e| e["key"] == "host-stuck-turn" && e["level"] == "clear").await;
+}
+
 // ---- when it does nothing ----
 
 #[tokio::test]
