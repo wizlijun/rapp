@@ -14,6 +14,7 @@ pub(crate) mod plan;
 pub(crate) mod send;
 pub(crate) mod serve;
 pub(crate) mod settings;
+pub(crate) mod stuck;
 mod upgrade;
 
 pub use act::Ctl;

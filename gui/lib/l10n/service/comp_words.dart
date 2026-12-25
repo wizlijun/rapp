@@ -91,6 +91,9 @@ String? compWord(ServiceL10n w, String code, Map<String, Object?> args) => switc
   'notice_share_ask' => w.svcNoticeShareAsk(argText(args, 'name'), argText(args, 'rules')),
   'notice_cron_stopped' => w.svcNoticeCronStopped(argText(args, 'name')),
   'notice_not_started' => w.svcNoticeNotStarted(argText(args, 'name'), argText(args, 'why')),
+  'host_stuck_turn' => argText(args, 'cause').isEmpty
+      ? w.svcHostStuckTurnBare(argText(args, 'name'), argInt(args, 'mins'))
+      : w.svcHostStuckTurn(argText(args, 'name'), argInt(args, 'mins'), argText(args, 'cause')),
   _ => null,
 };
 

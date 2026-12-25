@@ -168,7 +168,7 @@ manifest_android() {
 check "manifest carries android-arm64 when given" manifest_android
 manifest_no_android() {
     local f=$T/n.json
-    write_manifest "$f" 0.5.0 https://x/r.zip "$A64" 123 "" 2026-11-20T08:00:00Z
+    RAPP_HOST_NOTE= write_manifest "$f" 0.5.0 https://x/r.zip "$A64" 123 "" 2026-11-20T08:00:00Z
     cmp -s "$f" - <<EXPECT
 {
   "version": "0.5.0",
@@ -185,6 +185,23 @@ manifest_no_android() {
 EXPECT
 }
 check "manifest without apk args is byte-for-byte what it was" manifest_no_android
+# RAPP_HOST_NOTE (reliability step 1 §5.2): the line for the Host goes into "host"; unset or empty, no "host" at all.
+manifest_host() {
+    local f=$T/host.json note=$'重装"巡检"技能'
+    RAPP_HOST_NOTE=$note write_manifest "$f" 0.5.0 https://x/r.zip "$A64" 123 "" 2026-11-20T08:00:00Z https://x/rapp-0.5.0-android-arm64.apk "$B64" 456
+    plutil -convert xml1 -o /dev/null "$f" &&
+        [ "$(plutil -extract host raw -o - "$f")" = "$note" ] &&
+        [ "$(plutil -extract version raw -o - "$f")" = 0.5.0 ] &&
+        [ "$(plutil -extract assets.android-arm64.size raw -o - "$f")" = 456 ]
+}
+check "manifest carries the host line when RAPP_HOST_NOTE is set" manifest_host
+manifest_no_host() {
+    local f=$T/nohost.json
+    RAPP_HOST_NOTE= write_manifest "$f" 0.5.0 https://x/r.zip "$A64" 123 "" 2026-11-20T08:00:00Z
+    plutil -convert xml1 -o /dev/null "$f" && ! plutil -extract host raw -o - "$f" >/dev/null 2>&1
+}
+check "manifest has no host field when RAPP_HOST_NOTE is empty" manifest_no_host
+check "package-windows writes host only when HostNote is set" bash -c 'grep -q "\[string\]\$HostNote = \$env:RAPP_HOST_NOTE" scripts/package-windows.ps1 && grep -q "^\$hostItem = if (\$HostNote)" scripts/package-windows.ps1 && grep -q "\"notes\": .*,\$hostItem$" scripts/package-windows.ps1'
 mkdir -p "$T/apk"; printf x >"$T/apk/rapp-0.5.0-android-arm64.apk"; : >"$T/apk/rapp-0.5.1-android-arm64.apk"
 printf x >"$T/apk/app-release.apk"
 check "apk name and content ok" apk_asset_check "$T/apk/rapp-0.5.0-android-arm64.apk" 0.5.0

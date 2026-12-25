@@ -12,6 +12,8 @@ pub const TCCUTIL: &str = "/usr/bin/tccutil";
 pub const OPEN: &str = "/usr/bin/open";
 pub const PS: &str = "/bin/ps";
 pub const DF: &str = "/bin/df";
+/// `scutil --proxy`: the system's proxy setting on macOS.
+pub const SCUTIL: &str = "/usr/sbin/scutil";
 /// `ioreg -c IOHIDSystem -d 4 -k HIDIdleTime`: how long since the last keyboard or mouse input.
 pub const IOREG: &str = "/usr/sbin/ioreg";
 pub const LSREGISTER: &str =
@@ -45,6 +47,12 @@ pub fn curl() -> String {
     {
         CURL.to_string()
     }
+}
+
+/// Full path to `reg.exe` (Windows): `<System32>\reg.exe`.
+#[cfg(windows)]
+pub fn reg() -> String {
+    system32_tool("reg.exe")
 }
 
 /// Full path to `tar`: `<System32>\tar.exe` on Windows, `/usr/bin/tar` elsewhere.

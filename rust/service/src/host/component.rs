@@ -9,6 +9,7 @@ use super::login;
 use super::maze;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::send;
+use super::stuck;
 use super::upgrade;
 use crate::components::{Coded, Component, Ctx, Run, RunAs, Spec, Upgrade, Why};
 use crate::state::State;
@@ -54,6 +55,12 @@ const SHARE_ASK_UNSENT_MAX: usize = 10;
 const CLAUDE_SETTINGS: &str = ".claude/settings.json";
 /// The key of the notice that the Host's AI tool wants a sign-in.
 const RELOGIN_KEY: &str = "host-relogin";
+/// The key of the notice that one turn of the Host has been at work too long (reliability step 1 §6.2).
+const STUCK_KEY: &str = "host-stuck-turn";
+/// [`stuck_notice`]'s code.
+const STUCK_CODE: &str = "host_stuck_turn";
+/// How often `stuck_minutes` of the Host's rules is read again while its turn is at work.
+const STUCK_READ: u64 = 60;
 /// While the Host waits for a sign-in, nothing is typed into it; its tool's own status command is asked this many
 /// minutes apart instead (host-component spec, AI 工具要重新登录).
 const STATUS_MINUTES: u64 = 2;
@@ -298,6 +305,9 @@ impl Component<State> for HostComponent {
                 cron_pending: Value::Null,
                 models: Value::Null,
                 maze: None,
+                stuck_told: None,
+                stuck_read: None,
+                refused_at_work: None,
             };
             let (gen, mut orders) = host.state.host_ctl.open();
             // What an earlier run was still to tell the Host (new settings start a new run).
@@ -310,6 +320,10 @@ impl Component<State> for HostComponent {
             host.state.host_ctl.close(gen);
             if host.mem.reminder_stands() {
                 host.clear();
+            }
+            // Nobody takes it back once this run is over; the next one tells it again if the turn still is at work.
+            if host.stuck_told.is_some() {
+                emit(&host.state, "host_stuck_clear", STUCK_KEY, clear_body());
             }
             // Off, or other settings: the next run marks it again.
             let unmark = host.ask(json!({"op": "mark_host", "term": null}), LAST_REPLY);
@@ -425,6 +439,12 @@ struct Host {
     models: Value,
     /// The maze (host roles and maze spec): loaded at the first look with the Host's directory.
     maze: Option<maze::run::Maze>,
+    /// The status (`seq`) of the turn at work the owner was told of (reliability step 1 §6.2), until it is taken back.
+    stuck_told: Option<u64>,
+    /// `stuck_minutes` of the Host's rules, and when it was read.
+    stuck_read: Option<(u64, u64)>,
+    /// The Host's terminal as `deliver` saw it when it refused a line for work: for how long, and why.
+    refused_at_work: Option<TermRow>,
 }
 
 /// The component item's `detail`: `{cron_pending?, models?}`, Null when it has neither.
@@ -802,17 +822,19 @@ impl Host {
         }
         if self.cfg.patrol && dir_ok {
             unless_stopped(ctx, self.patrol()).await?;
-            unless_stopped(ctx, self.new_version()).await?;
+            unless_stopped(ctx, self.after_upgrade()).await?;
             self.maze_tick(ctx, &terms).await?;
         } else if dir_ok {
             self.maze_off();
         }
+        unless_stopped(ctx, self.update_notice()).await?;
         if dir_ok {
             unless_stopped(ctx, self.cron(ctx)).await?;
             unless_stopped(ctx, self.look_models(ctx)).await?;
         }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
+        self.look_stuck(ctx, &terms, busy, at).await?;
         self.resume_failed();
         unless_stopped(ctx, self.look_login(&terms, busy)).await?;
         match self.login.now().flatten() {
@@ -908,6 +930,55 @@ impl Host {
         Some(())
     }
 
+    /// The owner hears once that the Host's turn has been at work too long (reliability step 1 §6.2): a 需要你 with how long
+    /// and the line it began with, taken back once the turn ends. None when the component is to stop.
+    async fn look_stuck(&mut self, ctx: &Ctx, terms: &[TermRow], busy: bool, at: u64) -> Option<()> {
+        let row = self.mem.host_term().and_then(|id| terms.iter().find(|r| r.id == id));
+        // A look that could not tell says nothing of the turn.
+        if row.is_none() && busy {
+            return Some(());
+        }
+        let minutes = match row.and_then(|r| plan::working_for(r, at)) {
+            Some(_) => self.stuck_minutes(ctx, at).await?,
+            None => self.stuck_read.map_or(rapp_patrol::config::STUCK_MINUTES, |r| r.1),
+        };
+        let (told, say) = stuck_step(self.stuck_told, row, at, minutes);
+        match say {
+            StuckSay::Nothing => self.stuck_told = told,
+            StuckSay::Clear => {
+                if emit(&self.state, "host_stuck_clear", STUCK_KEY, clear_body()) {
+                    self.stuck_told = told;
+                }
+            }
+            StuckSay::Tell { mins } => {
+                let Some(row) = row else { return Some(()) };
+                let since = row.ps.as_ref().map_or(at, |p| p.since);
+                let cause = unless_stopped(ctx, stuck::turn_cause(&self.state, &row.id, since)).await?;
+                let mut body = stuck_notice(&self.cfg.name, mins, cause.as_deref());
+                body["session"] = json!(row.id);
+                if emit(&self.state, "host_stuck", STUCK_KEY, body) {
+                    self.stuck_told = told;
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// `stuck_minutes` of the Host's rules, read again at most every [`STUCK_READ`] seconds; the default when there are
+    /// none or they cannot be read. None when the component is to stop.
+    async fn stuck_minutes(&mut self, ctx: &Ctx, at: u64) -> Option<u64> {
+        if let Some((read, m)) = self.stuck_read {
+            if read <= at && at - read < STUCK_READ {
+                return Some(m);
+            }
+        }
+        let dir = self.cfg.dir.clone();
+        let m = unless_stopped(ctx, off_thread(move || Config::load(&dir).map(|c| c.stuck_minutes))).await?;
+        let m = m.and_then(Result::ok).unwrap_or(rapp_patrol::config::STUCK_MINUTES);
+        self.stuck_read = Some((at, m));
+        Some(m)
+    }
+
     /// The maze, once a minute (plan Task 8): gathers, decides, queues the line, gives the Esc; the lines not sent yet
     /// are tried at every look. None when the component is to stop.
     async fn maze_tick(&mut self, ctx: &Ctx, terms: &[TermRow]) -> Option<()> {
@@ -960,7 +1031,7 @@ impl Host {
         let mut save = m.roll(from);
         let program = self.cfg.start.first().map(|p| rapp_term::gate::split::prog_name(p).to_ascii_lowercase()).unwrap_or_default();
         let spans = m.spans_now(at);
-        let g = unless_stopped(ctx, maze::run::gather(&self.state, rules, &spans, &program, at, local)).await?;
+        let g = unless_stopped(ctx, maze::run::gather(&self.state, &dir, rules, &spans, &program, at, local)).await?;
         if let Some(o) = g.owner_last.filter(|_| g.owner_read) {
             save |= m.note_owner(local + chrono::Duration::seconds(o as i64 - at as i64));
         }
@@ -1261,6 +1332,15 @@ impl Host {
         };
         Some(match self.deliver(ctx, line, &stop, behind, external, queue).await? {
             Ok((term, seq, how)) => json!({"ok": true, "term": term, "seq": seq, "how": how.word()}),
+            // At work: how long, and the line the turn began with (reliability step 1 §6.2).
+            Err((e, _)) if e == plan::WORKING => {
+                let at = now();
+                let row = self.refused_at_work.take();
+                let Some((row, secs)) = row.and_then(|r| plan::working_for(&r, at).map(|s| (r, s))) else { return Some(rapp_net::line::err(&e)) };
+                let since = row.ps.as_ref().map_or(at, |p| p.since);
+                let on = unless_stopped(ctx, stuck::turn_cause(&self.state, &row.id, since)).await?;
+                send::at_work(secs, on)
+            }
             Err((e, _)) => rapp_net::line::err(&e),
         })
     }
@@ -1311,6 +1391,7 @@ impl Host {
     ) -> Option<Result<(String, Option<u64>, plan::SendHow), (String, bool)>> {
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         // A look that could not tell is no answer that there is no Host.
+        self.refused_at_work = None;
         let Some(row) = terms.into_iter().find(|r| r.host_agent) else { return Some(Err((send::no_row(busy).into(), false))) };
         let asked = now();
         // Antigravity's keys follow its setting, read here, where it runs: only when it is the one at work.
@@ -1322,6 +1403,9 @@ impl Host {
             Ok(how) => how,
             Err(e) => {
                 self.ended("host_send", &Err(e.into()));
+                if e == plan::WORKING {
+                    self.refused_at_work = Some(row);
+                }
                 return Some(Err((e.into(), false)));
             }
         };
@@ -1808,25 +1892,56 @@ impl Host {
         }
     }
 
-    /// A version of rApp newer than this one is on offer (update-notify, SF-261214-03): the Host is woken once for it, to
-    /// run `rapp update --yes`. Only with the patrol on; nothing when `rapp update` could not install it here.
-    async fn new_version(&mut self) {
+    /// A new version of rApp is put in by this service, not the Host (reliability step 1 §5.1). Once it runs, the Host is
+    /// woken once with what the release says it is to do (`host` in `latest.json`, §5.2); a release without it wakes
+    /// nobody. Only with the patrol on.
+    async fn after_upgrade(&mut self) {
         let (state, dir) = (self.state.clone(), self.cfg.dir.clone());
         let r = off_thread(move || {
-            let (latest, current) = crate::update::offered(&state)?;
-            let told = round::tell_version(&dir, &latest, &current);
-            Some((latest, told.map(|t| t.then(|| round::wakes(&dir)))))
+            let c = crate::update::cache(&state);
+            let current = state.update.lock().unwrap().current.clone()?;
+            let (version, told) = upgraded_wake(&c, &current, &dir)?;
+            Some((version, told.map(|t| t.then(|| round::wakes(&dir)))))
         })
         .await
         .flatten();
         match r {
-            Some((latest, Ok(Some(queued)))) => {
-                self.state.log.event(Lvl::Info, "host_new_version", json!({"latest": latest}));
+            Some((version, Ok(Some(queued)))) => {
+                self.state.log.event(Lvl::Info, "host_upgraded", json!({"version": version}));
                 self.set_wake(queued);
             }
             // Its directory's disk may be gone: the next look tries again, and says so once.
-            Some((latest, Err(_))) => self.state.log.event(Lvl::Warn, "host_new_version", json!({"latest": latest, "ok": false})),
+            Some((version, Err(_))) => self.state.log.event(Lvl::Warn, "host_upgraded", json!({"version": version, "ok": false})),
             _ => {}
+        }
+    }
+
+    /// The owner hears once that this device could not upgrade to a version: 3 failures, a day without it going in
+    /// (reliability step 1 §5.2), or at once when its signature changed; the row goes once that version is in. With
+    /// automatic upgrades off, a plain notice once a version instead. Sent again at each look until the center service
+    /// takes it.
+    async fn update_notice(&mut self) {
+        let state = self.state.clone();
+        let Some(n) = off_thread(move || crate::update::owner_notice(&state, now())).await.flatten() else { return };
+        use crate::update::OwnerNotice;
+        let state = self.state.clone();
+        match n {
+            // A plain notice, not 需要你; the Host is not woken for it.
+            OwnerNotice::Off { version, body } => {
+                if emit(&state, "host_update_off", crate::update::UPDATE_OFF_KEY, body) {
+                    off_thread(move || crate::update::told_auto_off(&state, version)).await;
+                }
+            }
+            OwnerNotice::Tell { version, body } => {
+                if emit(&state, "host_update_failed", crate::update::UPDATE_FAILED_KEY, body) {
+                    off_thread(move || crate::update::told_owner(&state, Some(version))).await;
+                }
+            }
+            OwnerNotice::Clear => {
+                if emit(&state, "host_update_failed_clear", crate::update::UPDATE_FAILED_KEY, clear_body()) {
+                    off_thread(move || crate::update::told_owner(&state, None)).await;
+                }
+            }
         }
     }
 
@@ -1886,6 +2001,14 @@ impl Host {
         self.state.log.event(Lvl::Warn, ev, json!({"ok": false, "err": e}));
         self.failed = Some((ev, e.into()));
     }
+}
+
+/// The release's line for the Host (`host` in `latest.json`) queued in `dir` once the version it came with is `current`:
+/// the version and whether it was queued now (once a version); None when there is no line for the running version.
+fn upgraded_wake(c: &rapp_update::Cache, current: &str, dir: &Path) -> Option<(String, Result<bool, String>)> {
+    let (version, line) = crate::update::upgraded_line(c, current)?;
+    let told = round::tell_upgraded(dir, &version, &line);
+    Some((version, told))
 }
 
 /// Tells the center service `body` under `key`, as `rapp emit` does; false when there is none.
@@ -2039,6 +2162,41 @@ pub(crate) fn remind_text(name: &str) -> String {
 
 /// [`remind_text`]'s code.
 const REMIND_CODE: &str = "notice_cron_stopped";
+
+/// What [`stuck_step`] says to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StuckSay {
+    Nothing,
+    /// Tell the owner: the turn has been at work `mins` minutes.
+    Tell { mins: u64 },
+    /// Take the notice back.
+    Clear,
+}
+
+/// Whether to tell the owner of the Host's turn, `row` its terminal (none: not there), at work too long at `now`
+/// (reliability step 1 §6.2): once `minutes` of one status at work have gone (0: never), once a status (`told`, the
+/// one told of); taken back once that status is over. What is told of from then on.
+fn stuck_step(told: Option<u64>, row: Option<&TermRow>, now: u64, minutes: u64) -> (Option<u64>, StuckSay) {
+    let at_work = row.and_then(|r| Some((r.ps.as_ref()?.seq, plan::working_for(r, now)?)));
+    match (told, at_work) {
+        (Some(t), Some((seq, _))) if t == seq && minutes > 0 => (told, StuckSay::Nothing),
+        (Some(_), _) => (None, StuckSay::Clear),
+        (None, Some((seq, secs))) if minutes > 0 && secs >= minutes.saturating_mul(60) => (Some(seq), StuckSay::Tell { mins: secs / 60 }),
+        (None, _) => (None, StuckSay::Nothing),
+    }
+}
+
+/// The 需要你 that the Host `name`'s turn has been at work `mins` minutes, with the line it began with when there is
+/// one: `host_stuck_turn` with `name`, `mins` and `cause` (null: none).
+fn stuck_notice(name: &str, mins: u64, cause: Option<&str>) -> Value {
+    let text = match cause {
+        Some(c) => format!("{name} 这一轮已经 {mins} 分钟了：{c}"),
+        None => format!("{name} 这一轮已经 {mins} 分钟了"),
+    };
+    let mut body = json!({"level": "ask", "text": text});
+    put_text_code(&mut body, &Coded::new(STUCK_CODE, json!({"name": name, "mins": mins, "cause": cause})), None);
+    body
+}
 /// The code of the notice that the Host is not started (「{name} 没有启动：{why}」).
 const NOT_STARTED_CODE: &str = "notice_not_started";
 
@@ -2137,6 +2295,63 @@ mod tests {
             relogin: Arc::default(),
             last_dir: Arc::default(),
         }
+    }
+
+    /// Reliability step 1 §5.2 (§11.1 item 9): once the version a release's `host` line came with runs here, the Host is
+    /// woken with that line, once; another version running, or no line, wakes nobody.
+    #[test]
+    fn a_host_line_wakes_the_host_once() {
+        let d = tempfile::tempdir().unwrap();
+        let mut c = rapp_update::Cache { host: Some("重装巡检技能".into()), host_version: Some("0.5.0".into()), ..Default::default() };
+        assert_eq!(upgraded_wake(&c, "0.4.1", d.path()), None, "not running it yet");
+        assert!(round::wakes(d.path()).is_empty());
+        assert_eq!(upgraded_wake(&c, "0.5.0", d.path()), Some(("0.5.0".into(), Ok(true))));
+        assert_eq!(round::wakes(d.path()), ["已升级到 0.5.0。要你做：重装巡检技能"]);
+        let (line, n) = wake_line(&round::wakes(d.path()));
+        assert_eq!((line.as_str(), n), ("巡检：已升级到 0.5.0。要你做：重装巡检技能", 1));
+        round::take_wakes(d.path(), 1).unwrap();
+        assert_eq!(upgraded_wake(&c, "0.5.0", d.path()), Some(("0.5.0".into(), Ok(false))), "once a version");
+        assert!(round::wakes(d.path()).is_empty());
+        c = rapp_update::Cache { host_version: Some("0.5.1".into()), ..Default::default() };
+        assert_eq!(upgraded_wake(&c, "0.5.1", d.path()), None, "a release without a line");
+        assert!(round::wakes(d.path()).is_empty());
+    }
+
+    fn host_at(state: &str, seq: u64, since: u64) -> TermRow {
+        let r = json!({"id": "term:pty:1", "name": "host", "fg": "claude", "shell": false, "prompt": false,
+            "ps": {"state": state, "seq": seq, "since": since}});
+        serde_json::from_value(r).unwrap()
+    }
+
+    /// One turn at work too long is told once, and taken back when it ends (reliability step 1 §11.1, 15 and 16).
+    #[test]
+    fn a_turn_at_work_too_long_is_told_once_and_taken_back() {
+        const T: u64 = 1_000_000;
+        let r = host_at("working", 4, T);
+        assert_eq!(stuck_step(None, Some(&r), T + 9 * 60, 10), (None, StuckSay::Nothing));
+        assert_eq!(stuck_step(None, Some(&r), T + 10 * 60, 10), (Some(4), StuckSay::Tell { mins: 10 }));
+        assert_eq!(stuck_step(None, Some(&r), T + 11 * 60 + 30, 10), (Some(4), StuckSay::Tell { mins: 11 }));
+        // The same turn: not again.
+        assert_eq!(stuck_step(Some(4), Some(&r), T + 12 * 60, 10), (Some(4), StuckSay::Nothing));
+        // Another status, at work or not, or no Host: taken back.
+        assert_eq!(stuck_step(Some(4), Some(&host_at("working", 5, T + 12 * 60)), T + 12 * 60, 10), (None, StuckSay::Clear));
+        assert_eq!(stuck_step(Some(4), Some(&host_at("idle", 5, T + 12 * 60)), T + 12 * 60, 10), (None, StuckSay::Clear));
+        assert_eq!(stuck_step(Some(4), None, T + 12 * 60, 10), (None, StuckSay::Clear));
+        assert_eq!(stuck_step(None, Some(&host_at("idle", 5, T)), T + 60 * 60, 10), (None, StuckSay::Nothing));
+        assert_eq!(stuck_step(None, None, T, 10), (None, StuckSay::Nothing));
+        // Set to 0: never; one told before is taken back.
+        assert_eq!(stuck_step(None, Some(&r), T + 60 * 60, 0), (None, StuckSay::Nothing));
+        assert_eq!(stuck_step(Some(4), Some(&r), T + 60 * 60, 0), (None, StuckSay::Clear));
+    }
+
+    #[test]
+    fn the_stuck_notice_says_how_long_and_the_line() {
+        let b = stuck_notice("森", 12, Some("巡检：看一下"));
+        assert_eq!((&b["level"], &b["text"]), (&json!("ask"), &json!("森 这一轮已经 12 分钟了：巡检：看一下")));
+        assert_eq!((&b["text_code"], &b["text_args"]), (&json!("host_stuck_turn"), &json!({"name": "森", "mins": 12, "cause": "巡检：看一下"})));
+        let b = stuck_notice("森", 12, None);
+        assert_eq!(b["text"], "森 这一轮已经 12 分钟了");
+        assert_eq!(b["text_args"], json!({"name": "森", "mins": 12, "cause": null}));
     }
 
     /// Notices carry the code of their text beside it (i18n spec §2.3): the app fills in `why`/`how` from the why's

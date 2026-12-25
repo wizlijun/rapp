@@ -460,6 +460,7 @@ impl Service {
         if let Some(why) = unreadable {
             log.event(Lvl::Warn, "state_sinks_unreadable", json!({"err": why}));
         }
+        sinks.set_log(log.clone());
         let (res, unreadable) = res::Grants::load(&opts.home);
         if let Some(why) = unreadable {
             log.event(Lvl::Warn, "res_lists_unreadable", json!({"err": why}));
@@ -655,6 +656,8 @@ impl Service {
             relay_out::spawn(state.clone()),
             spawn_forward_sums(state.clone(), opts.forward_sum_every),
             sink::spawn(state.clone()),
+            // Center services the relay no longer lists are tried before they are dropped (reliability spec §4.1).
+            sink::spawn_probe(state.clone()),
             outbox::spawn(state.clone()),
             gather::spawn(state.clone()),
             // The owner typing here goes to the center service for the Hosts' maze (spec 2026-12-20 §8).
@@ -848,6 +851,12 @@ impl Service {
 
     /// What 「实时文档」 is looking at (tests).
     #[doc(hidden)]
+    /// How long a smaller center service must be known before this device switches to it (`sink::SWITCH_AFTER` in the
+    /// real service); only the testkit sets less.
+    pub fn set_sink_switch_after(&self, after: Duration) {
+        self.state.sinks.set_switch_after(after);
+    }
+
     pub fn docs(&self) -> &docs::Docs {
         &self.state.docs
     }

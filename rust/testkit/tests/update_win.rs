@@ -7,7 +7,7 @@ use common::*;
 use rapp_service::{Procs, Runner, Service, SvcUpdate, Switcher, UpdateOpts};
 use rapp_update::fake::{arg_after, FakeRunner};
 use rapp_update::runner::{curl, Out};
-use rapp_update::{Marker, WINDOWS_URL};
+use rapp_update::{Marker, MANIFEST_URLS, WINDOWS_URL};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -363,10 +363,15 @@ async fn config_update_url_is_ignored_with_a_switcher() {
         .map(|(_, a)| a)
         .collect();
     assert!(!calls.is_empty());
-    for args in &calls {
-        let fetched_url = args.last().unwrap();
-        assert_eq!(fetched_url, WINDOWS_URL);
-        assert!(!fetched_url.contains("attacker.invalid"));
+    // The usual feed is asked at the website first, then GitHub (reliability step 1 §5.3), the same order as on a
+    // Mac. Off Windows `WINDOWS_URL` is not this build's default feed, so it is asked alone.
+    let want: Vec<&str> = if cfg!(windows) { MANIFEST_URLS.to_vec() } else { vec![WINDOWS_URL] };
+    assert_eq!(want.last(), Some(&WINDOWS_URL), "GitHub is asked last");
+    let fetched: Vec<&str> = calls.iter().map(|a| a.last().unwrap().as_str()).collect();
+    assert_eq!(fetched[0], want[0], "{fetched:?}");
+    for url in &fetched {
+        assert!(want.contains(url), "{url} is not one of {want:?}");
+        assert!(!url.contains("attacker.invalid"));
     }
 
     // Now set the registry override reported by `rapp-svc` -> THAT one IS used.

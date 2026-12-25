@@ -535,6 +535,18 @@ abstract class ServiceL10n {
   /// **'Scheduled tasks of {name} stopped. Its input box may have text that was not sent. Take a look.'**
   String svcNoticeCronStopped(String name);
 
+  /// code host_stuck_turn (host/component.rs stuck_notice(): the Host's turn at work too long, and the line it began with)
+  ///
+  /// In en, this message translates to:
+  /// **'{name} has spent {mins, plural, =1{1 minute} other{{mins} minutes}} on this turn: {cause}'**
+  String svcHostStuckTurn(String name, int mins, String cause);
+
+  /// code host_stuck_turn with no cause (host/component.rs stuck_notice(): the line the turn began with could not be read)
+  ///
+  /// In en, this message translates to:
+  /// **'{name} has spent {mins, plural, =1{1 minute} other{{mins} minutes}} on this turn'**
+  String svcHostStuckTurnBare(String name, int mins);
+
   /// code notice_not_started (host/component.rs told_allow_all(); why is filled in by the app from text_why_codes/text_fix_codes (svcCompWhyFix))
   ///
   /// In en, this message translates to:
@@ -1836,6 +1848,30 @@ abstract class ServiceL10n {
   /// In en, this message translates to:
   /// **'The update list has no Windows version.'**
   String get svcUpdNoWindowsPkg;
+
+  /// code upd_host_failed (rust/service/src/update.rs failed_body(), a Host device's notice; why is filled in by the app from text_why_codes)
+  ///
+  /// In en, this message translates to:
+  /// **'This device could not upgrade to {version}: {why}'**
+  String svcUpdHostFailed(String version, String why);
+
+  /// code upd_host_not_yet (rust/service/src/update.rs not_installed_why(): why a Host device has not upgraded, when nothing failed)
+  ///
+  /// In en, this message translates to:
+  /// **'It is still not installed a day after it came out'**
+  String get svcUpdHostNotYet;
+
+  /// code upd_host_new_signature (rust/service/src/update.rs NEW_SIGNATURE: why a Host device did not upgrade, said at once; the button and section names are pages_en updateApplyAnyway / updateTitle)
+  ///
+  /// In en, this message translates to:
+  /// **'The new version is signed differently from the one before, so it was not installed. To install it, tap 「Install anyway」 in 「Updates」 in rApp, or run rapp update --yes'**
+  String get svcUpdHostNewSignature;
+
+  /// code upd_host_auto_off (rust/service/src/update.rs auto_off_body(): a plain notice, once a version)
+  ///
+  /// In en, this message translates to:
+  /// **'Version {version} is out. 「Update automatically」 is off; to update, run rapp update'**
+  String svcUpdHostAutoOff(String version);
 
   /// code gate_says (rust/term/src/gate/words.rs headline(): who and act)
   ///

@@ -5,6 +5,7 @@ import 'package:rapp/diag_model.dart';
 import 'package:rapp/host_settings_model.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/l10n/language.dart';
+import 'package:rapp/l10n/service/comp_words.dart';
 import 'package:rapp/l10n/service/service_l10n.dart';
 import 'package:rapp/load_model.dart';
 import 'package:rapp/update.dart';
@@ -52,6 +53,30 @@ void main() {
     ]})!;
     expect(updateView(u).line, contains(en.svcUpdLeftover));
     expect(updateView(UpdateInfo.fromJson({'current': '1.0', 'state': 'failed', 'error': '上次没装完'})!).line, contains('上次没装完'));
+  });
+
+  test('a Host turn at work too long says how long and the line it began with', () {
+    final row = {'level': 'ask', 'text': '森 这一轮已经 12 分钟了：巡检：看一下', 'text_code': 'host_stuck_turn',
+      'text_args': {'name': '森', 'mins': 12, 'cause': '巡检：看一下'}};
+    expect(compNoticeOf(en, row), en.svcHostStuckTurn('森', 12, '巡检：看一下'));
+    expect(compNoticeOf(en, {...row, 'text_args': {'name': '森', 'mins': 12, 'cause': null}}), en.svcHostStuckTurnBare('森', 12));
+  });
+
+  test('a Host device that could not upgrade says so with its reason', () {
+    final row = {
+      'level': 'ask', 'text': '这台没能升级到 0.5.0：rApp 还开着', 'text_code': 'upd_host_failed', 'text_args': {'version': '0.5.0'},
+      'text_why_codes': [{'code': 'still_open', 'args': {}}],
+    };
+    expect(compNoticeOf(en, row), en.svcUpdHostFailed('0.5.0', en.svcStillOpen));
+    final late = {...row, 'text_why_codes': [{'code': 'upd_host_not_yet', 'args': {}}]};
+    expect(compNoticeOf(en, late), en.svcUpdHostFailed('0.5.0', en.svcUpdHostNotYet));
+    final signed = {...row, 'text_why_codes': [{'code': 'upd_host_new_signature', 'args': {}}]};
+    expect(compNoticeOf(en, signed), en.svcUpdHostFailed('0.5.0', en.svcUpdHostNewSignature));
+    final off = {'level': 'info', 'text': '有新版本 0.5.0，自动升级关着，要升就运行 rapp update', 'text_code': 'upd_host_auto_off',
+      'text_args': {'version': '0.5.0'}};
+    expect(compNoticeOf(en, off), en.svcUpdHostAutoOff('0.5.0'));
+    // A reason this app does not know: the service's words.
+    expect(compNoticeOf(en, {...row, 'text_why_codes': [{'code': 'zz_new', 'args': {}}]}), isNull);
   });
 
   test('a diagnosis record, a load warning and a host_act refusal', () {

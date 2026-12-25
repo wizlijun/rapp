@@ -440,6 +440,33 @@
       }
     }
   },
+  "svcHostStuckTurn": "{name} has spent {mins, plural, =1{1 minute} other{{mins} minutes}} on this turn: {cause}",
+  "@svcHostStuckTurn": {
+    "description": "code host_stuck_turn (host/component.rs stuck_notice(): the Host's turn at work too long, and the line it began with)",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "mins": {
+        "type": "int"
+      },
+      "cause": {
+        "type": "String"
+      }
+    }
+  },
+  "svcHostStuckTurnBare": "{name} has spent {mins, plural, =1{1 minute} other{{mins} minutes}} on this turn",
+  "@svcHostStuckTurnBare": {
+    "description": "code host_stuck_turn with no cause (host/component.rs stuck_notice(): the line the turn began with could not be read)",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "mins": {
+        "type": "int"
+      }
+    }
+  },
   "svcNoticeNotStarted": "{name} did not start: {why}",
   "@svcNoticeNotStarted": {
     "description": "code notice_not_started (host/component.rs told_allow_all(); why is filled in by the app from text_why_codes/text_fix_codes (svcCompWhyFix))",
@@ -1712,6 +1739,35 @@
   "svcUpdNoWindowsPkg": "The update list has no Windows version.",
   "@svcUpdNoWindowsPkg": {
     "description": "code upd_no_windows_pkg (rust/svc-windows/src/update.rs run_fetch_with_proxy)"
+  },
+  "svcUpdHostFailed": "This device could not upgrade to {version}: {why}",
+  "@svcUpdHostFailed": {
+    "description": "code upd_host_failed (rust/service/src/update.rs failed_body(), a Host device's notice; why is filled in by the app from text_why_codes)",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "svcUpdHostNotYet": "It is still not installed a day after it came out",
+  "@svcUpdHostNotYet": {
+    "description": "code upd_host_not_yet (rust/service/src/update.rs not_installed_why(): why a Host device has not upgraded, when nothing failed)"
+  },
+  "svcUpdHostNewSignature": "The new version is signed differently from the one before, so it was not installed. To install it, tap 「Install anyway」 in 「Updates」 in rApp, or run rapp update --yes",
+  "@svcUpdHostNewSignature": {
+    "description": "code upd_host_new_signature (rust/service/src/update.rs NEW_SIGNATURE: why a Host device did not upgrade, said at once; the button and section names are pages_en updateApplyAnyway / updateTitle)"
+  },
+  "svcUpdHostAutoOff": "Version {version} is out. 「Update automatically」 is off; to update, run rapp update",
+  "@svcUpdHostAutoOff": {
+    "description": "code upd_host_auto_off (rust/service/src/update.rs auto_off_body(): a plain notice, once a version)",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
   },
   "svcGateSays": "{who} wants to {act}",
   "@svcGateSays": {

@@ -280,6 +280,16 @@ class ServiceL10nZh extends ServiceL10n {
   }
 
   @override
+  String svcHostStuckTurn(String name, int mins, String cause) {
+    return '$name 这一轮已经 $mins 分钟了：$cause';
+  }
+
+  @override
+  String svcHostStuckTurnBare(String name, int mins) {
+    return '$name 这一轮已经 $mins 分钟了';
+  }
+
+  @override
   String svcNoticeNotStarted(String name, String why) {
     return '$name 没有启动：$why';
   }
@@ -1061,6 +1071,22 @@ class ServiceL10nZh extends ServiceL10n {
 
   @override
   String get svcUpdNoWindowsPkg => '清单里没有 Windows 版本';
+
+  @override
+  String svcUpdHostFailed(String version, String why) {
+    return '这台没能升级到 $version：$why';
+  }
+
+  @override
+  String get svcUpdHostNotYet => '一天了还没装上';
+
+  @override
+  String get svcUpdHostNewSignature => '新版本的签名和原来的不一样，所以没装。要装就在 rApp 的「版本与升级」里点「仍然安装」，或运行 rapp update --yes';
+
+  @override
+  String svcUpdHostAutoOff(String version) {
+    return '有新版本 $version，自动升级关着，要升就运行 rapp update';
+  }
 
   @override
   String svcGateSays(String who, String act) {

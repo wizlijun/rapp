@@ -298,6 +298,28 @@ class ServiceL10nEn extends ServiceL10n {
   }
 
   @override
+  String svcHostStuckTurn(String name, int mins, String cause) {
+    String _temp0 = intl.Intl.pluralLogic(
+      mins,
+      locale: localeName,
+      other: '$mins minutes',
+      one: '1 minute',
+    );
+    return '$name has spent $_temp0 on this turn: $cause';
+  }
+
+  @override
+  String svcHostStuckTurnBare(String name, int mins) {
+    String _temp0 = intl.Intl.pluralLogic(
+      mins,
+      locale: localeName,
+      other: '$mins minutes',
+      one: '1 minute',
+    );
+    return '$name has spent $_temp0 on this turn';
+  }
+
+  @override
   String svcNoticeNotStarted(String name, String why) {
     return '$name did not start: $why';
   }
@@ -1103,6 +1125,22 @@ class ServiceL10nEn extends ServiceL10n {
 
   @override
   String get svcUpdNoWindowsPkg => 'The update list has no Windows version.';
+
+  @override
+  String svcUpdHostFailed(String version, String why) {
+    return 'This device could not upgrade to $version: $why';
+  }
+
+  @override
+  String get svcUpdHostNotYet => 'It is still not installed a day after it came out';
+
+  @override
+  String get svcUpdHostNewSignature => 'The new version is signed differently from the one before, so it was not installed. To install it, tap 「Install anyway」 in 「Updates」 in rApp, or run rapp update --yes';
+
+  @override
+  String svcUpdHostAutoOff(String version) {
+    return 'Version $version is out. 「Update automatically」 is off; to update, run rapp update';
+  }
 
   @override
   String svcGateSays(String who, String act) {

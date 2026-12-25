@@ -457,6 +457,8 @@ widget 测试和测试渲染截图已过（截图 `/Users/bruce/rapp/agent/25006
 
 ### 新版本发布就叫醒各台的 Host 升级（SF-261214-03，feat/update-notify，2026-12-14）
 
+> **被可靠性第 1 步 B 取代**（feat/reliability-1，2026-12-25）：有 Host 的设备由本机服务自己装，不再叫醒 Host 运行 `rapp update`。下面 ①②④⑥⑦ 不用再验；③⑤⑧⑨ 并进「可靠性第 1 步」那一节的 B 检查。
+
 两台电脑 A、B 都装了带这次改动的版本，B 开着 Host 组件、巡检开着（Host 设置 › 巡检），B 的「自动升级」照常开着。testkit 已过（`host_component` 的 `a_new_version_wakes_the_host_once`、`a_new_version_wakes_nobody_without_the_patrol`；`rapp-cli` 的 `an_install_under_way_is_waited_for_not_done_again`），下面是真机：
 
 - [ ] ① 发一个新版本。发版后 5 分钟内，B 的 Host 终端里出现一行「巡检：新版本 <新> 发布了（现在 <旧>），运行 rapp update --yes 升级，完了说一句结果」；B 的服务日志有一条 `host_new_version`
@@ -5603,3 +5605,14 @@ rt-desk 12-25 东家追加的（都在 fix/rt-desk）：
 - [ ] 窗口拉宽：Markdown 正文在中间一栏（约 760 宽），两边留白，鼠标在留白处滚轮也能滚；.txt、代码文件和图片照旧用满整个窗口。窗口窄于 760 时正文跟着窗口宽。
 - [ ] 手机、平板：点开文件和以前一样（阅读页没有「用外部程序打开」）。
 - [ ] Finder、资源管理器里双击 .md 和以前一样，rApp 没登记成打开方式。
+
+## 可靠性第 1 步（2026-12-19-rapp-reliability-step1-design.md）真机检查
+
+规格 §11.2。A、B、C 这一轮做了（feat/reliability-1，未合 main，等 Windows 门禁）；D–G 做完再补。
+
+- [ ] 中心服务那台断网 10 秒再连上：别的设备上 `rapp center` 一直显示在用它，`rapp emit` 不报 `no_center`。设备一侧（A1–A4）不靠中继；中继那一侧（A5）要中继镜像重新发布、东家重新部署后才生效。
+- [ ] B：发一个新版本。有 Host 的设备 5 分钟左右自己装上，Host 的终端里没有多出一句话；Host 正在干活的那台，干活没被打断。没开 Host 组件的设备照旧在没人用时装。
+- [ ] B：清单带 `host` 那句（打包时设 `RAPP_HOST_NOTE`）：装完 Host 收到一次「巡检：已升级到 <版本>。要你做：<那句话>」，同一版本不再说。
+- [ ] B：有 Host 的设备「自动升级」关着：不装；收到一条普通通知「有新版本…自动升级关着…」，同一版本一次。（森·太一 12-25 定，等东家看）
+- [ ] B：GitHub 很慢或连不上时，服务日志里看到换了来源 / 用了系统代理（`update_proxy`）。
+- [ ] C：让 Host 跑一条 `sleep 900`：10 分钟后手机「需要你」里有一条「<Host> 这一轮已经 N 分钟了…」；这一轮结束它自己收回。这时从另一台 `rapp host send --on` 它，被拒的话里有多久和起因。

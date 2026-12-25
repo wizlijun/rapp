@@ -280,6 +280,16 @@ class ServiceL10nJa extends ServiceL10n {
   }
 
   @override
+  String svcHostStuckTurn(String name, int mins, String cause) {
+    return '$name はこのターンにもう $mins 分かかっています：$cause';
+  }
+
+  @override
+  String svcHostStuckTurnBare(String name, int mins) {
+    return '$name はこのターンにもう $mins 分かかっています';
+  }
+
+  @override
   String svcNoticeNotStarted(String name, String why) {
     return '$name は起動しませんでした：$why';
   }
@@ -1061,6 +1071,22 @@ class ServiceL10nJa extends ServiceL10n {
 
   @override
   String get svcUpdNoWindowsPkg => 'アップデート一覧に Windows 版がありません。';
+
+  @override
+  String svcUpdHostFailed(String version, String why) {
+    return 'このデバイスは $version にアップグレードできませんでした：$why';
+  }
+
+  @override
+  String get svcUpdHostNotYet => '公開から 1 日たっても、まだインストールされていません';
+
+  @override
+  String get svcUpdHostNewSignature => '新しいバージョンの署名が以前と違うため、インストールしていません。インストールするには、rApp の「アップデート」で「それでもインストール」を押すか、rapp update --yes を実行してください';
+
+  @override
+  String svcUpdHostAutoOff(String version) {
+    return '新しいバージョン $version があります。「自動アップデート」がオフです。アップデートするには rapp update を実行してください';
+  }
 
   @override
   String svcGateSays(String who, String act) {

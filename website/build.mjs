@@ -1,4 +1,4 @@
-import { mkdir, rm, copyFile, readFile, writeFile, cp } from 'node:fs/promises';
+import { mkdir, rm, copyFile, readFile, writeFile, cp, access } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { withPlausible } from './analytics.mjs';
 import { PAGES, withMeta, robotsTxt, sitemapXml, llmsTxt, llmsFullTxt, changelogHtml, latestReleases, asOfDate } from './seo.mjs';
@@ -83,6 +83,14 @@ for (const page of PAGES) {
   const html = withMeta(await readFile(path, 'utf8'), page, { version });
   await writeFile(path, html);
   built.push({ page, html });
+}
+// The update manifests (reliability step 1 §5.3): the release copies dist/latest.json to update/latest.json (Windows':
+// update/windows/latest.json) before building. Passed through unchanged; not there, not served, and apps ask GitHub.
+for (const manifest of ['update/latest.json', 'update/windows/latest.json']) {
+  const source = new URL(manifest, import.meta.url);
+  if (!(await access(source).then(() => true, () => false))) continue;
+  await mkdir(new URL('.', new URL(manifest, destination)), { recursive: true });
+  await copyFile(source, new URL(manifest, destination));
 }
 const lastmod = Object.fromEntries(built.map(({ page, html }) => [page.path, asOfDate(html)]).filter(([, date]) => date));
 const newest = latestReleases(releases, 1)[0];

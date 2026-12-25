@@ -124,6 +124,7 @@
 ```
 
 - 不认识的字段忽略，没有本平台的 key 就当没有更新。
+- 两个可以没有的字段（可靠性第 1 步 §5.2、§5.3，2026-12-25）：每个平台的 `urls`（一组地址，先后就是先试谁；没有就只用 `url`）；顶层的 `host`（一句话，升级以后这台的 Host 要做的事，最多 200 字）。老版本只认 `url`，不受影响。
 - 用 manifest，不直接读 GitHub API：2.1 的三种放法都适用，也不受 GitHub API 匿名限流（每小时 60 次）影响。
 
 ### 4.3 流程
@@ -133,6 +134,7 @@
   - service 启动 30 秒后检查一次；
   - 之后每小时看一次缓存，`last_checked_at` 超过 20 小时才真去拉 manifest；
   - GUI 的「检查更新」按钮立即检查。
+- 清单先问官网（`https://rapphub.com/update/latest.json`，Windows 是 `…/update/windows/latest.json`），取不到、或者官网那份没有比本机新的版本，再问 GitHub（可靠性第 1 步 §5.3）。
 - 缓存：`<configDir>/update.json` = `{latest_version, last_checked_at, dismissed_version}`。拉取失败就不写缓存，只记日志。
 - 版本比较：只比 `x.y.z`，解析失败当作「不是更新」。当前版本取自 bundle 的 `CFBundleShortVersionString`；不在 `.app` 里运行（开发构建）时整个模块不工作。
 - 配置 `auto_update`（默认 true）和 `check_updates`（默认 true，等同 Codex 的 `check_for_update_on_startup`）。
@@ -141,6 +143,8 @@
 - 有新版且可用空间够（size × 3）时，下载到 `~/Library/Caches/rapp/update/rapp-<v>.zip.part`：
   - `curl -fL --retry 3 -C - -o …`，断了下次接着下；
   - 完成后核对 size 和 sha256，对上了才改名为 `.zip`。
+- 清单有 `urls` 时按先后试：连不上、或者连着 30 秒低于 50 KB/s，换下一个，从已经下到的位置接着下；都不行，下一轮再从头一个试（可靠性第 1 步 §5.3）。
+- 没用 `rapp update proxy` 设过代理时读系统的：macOS `scutil --proxy`，Windows 系统代理，Linux 服务环境里的 `HTTPS_PROXY`；日志只记主机和端口（可靠性第 1 步 §5.4）。
 
 **③ 校验**
 - 用 `ditto -x -k` 解到 `~/Library/Caches/rapp/update/<v>/rapp.app`。
@@ -149,6 +153,7 @@
 - 新 app 的 `CFBundleShortVersionString` 必须等于 manifest 的 version。
 
 **④ 安装**（自动：满足 2.3 的「没人在用」；手动：GUI 点「立即升级」）
+- 开着 Host 组件的设备（可靠性第 1 步 §5.1、§5.2，2026-12-25）：下载好就由本机服务自己装，走 `rapp update --yes` 同一段代码，不等「没人在用」，也不叫醒 Host；最近 60 秒有人在输入板或终端里按过键就等，最多等 10 分钟。装好以后清单有 `host` 才叫醒 Host 一次：「巡检：已升级到 <版本>。要你做：<那句话>」。连着 3 次失败，或新版本出来 24 小时还没装上，发一条「需要你」，同一版本只一次。
 1. 手动时，GUI 先发 `update_apply`，然后自己退出。service 等这个 GUI 的 IPC 连接断开（最多 10 秒），再检查一次 rapp.app 里没有别的进程。手动升级和回到上一版**不管远程会话**：常有人从 B 远程连到 A 上点升级，会话随 service 重启断开，之后重连（2026-11-15 改）。自动升级仍等会话结束。
 2. 把新 app 移到 `/Applications/.rapp-new.app`，和目标在同一目录、同一个卷，改名是原子的。
 3. `rename(/Applications/rapp.app → ~/Library/Application Support/rapp/previous/rapp.backup)`（0.15.25 起不带 `.app`，并用 `lsregister -u` 注销；带 `.app` 时系统按 bundle id 会在登录时把旧版和新版一起打开。服务启动时会把老版本留下的 `previous/rapp.app` 改成这个名字），跨目录改名失败时退回 `ditto` 复制再删除。然后 `rename(/Applications/.rapp-new.app → /Applications/rapp.app)`。第二步失败就把第一步移回去，并记 `update_failed`。
@@ -192,7 +197,8 @@
 
 - `scripts/package-macos.sh` 额外输出：
   - `dist/rapp-<v>-macos-arm64.zip`（`ditto -c -k --keepParent rapp.app`）；
-  - `dist/latest.json`：version、size、sha256 自动填，url 按 `RAPP_RELEASE_BASE` 拼，`notes` 取 `RAPP_RELEASE_NOTES`。
+  - `dist/latest.json`：version、size、sha256 自动填，url 按 `RAPP_RELEASE_BASE` 拼，`notes` 取 `RAPP_RELEASE_NOTES`，`host` 取 `RAPP_HOST_NOTE`（没设就不写；Windows 的 `package-windows.ps1` 同样，也可以用 `-HostNote`）。`urls` 这一期不写（第二个存放处还没开通）。
+  - 部署官网前把 `dist/latest.json` 拷成 `website/update/latest.json`（Windows 的拷成 `website/update/windows/latest.json`），`build.mjs` 原样放进 `dist/update/`。没拷也不出事，客户端取不到官网的就问 GitHub（可靠性第 1 步 §5.3）。
 - 发布：
   - `gh release create v<v> --repo <2.1 定的位置> rapp-<v>.pkg rapp-<v>-macos-arm64.zip latest.json`。
   - manifest 地址固定为 `…/releases/latest/download/latest.json`。GitHub 会把它跳转到最新 release 的 `latest.json`，所以不用改客户端。

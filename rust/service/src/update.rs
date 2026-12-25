@@ -61,6 +61,32 @@ pub const UPGRADING_CODE: &str = "upd_upgrading";
 const ERROR_CODES: [&str; 3] = [STILL_OPEN_CODE, NEEDS_ADMIN_CODE, NOT_LAUNCHD_CODE];
 /// How often a manual install looks again for nobody using rApp (K20).
 const MANUAL_POLL: Duration = Duration::from_millis(500);
+/// A Host device puts a new version in once nobody typed here or from far away for this long (reliability step 1 §5.1)…
+pub(crate) const HOST_TYPING_QUIET: Duration = Duration::from_secs(60);
+/// …or once it has waited this long for the typing to stop.
+pub(crate) const HOST_TYPING_MAX: Duration = Duration::from_secs(600);
+/// Why a Host device's install waits.
+const TYPING: &str = "最近 60 秒有人在打字";
+/// Failed downloads and installs of one version after which a Host device tells its owner (§5.2)…
+pub(crate) const HOST_FAILS: u32 = 3;
+/// …or this many seconds after the version was first seen without it going in.
+pub(crate) const HOST_NOT_YET: u64 = 24 * 3600;
+/// The key of the 需要你 row that says a Host device could not upgrade.
+pub(crate) const UPDATE_FAILED_KEY: &str = "host-update-failed";
+/// Code of that row's text, 「这台没能升级到 <version>：<why>」.
+const HOST_FAILED_CODE: &str = "upd_host_failed";
+/// The why of that row when nothing failed and nothing else is known.
+const NOT_YET: &str = "一天了还没装上";
+/// Code of [`NOT_YET`].
+const NOT_YET_CODE: &str = "upd_host_not_yet";
+/// The why of that row at once when the new version's signature changed (森·太一 12-25, §5.2): not put in until confirmed.
+const NEW_SIGNATURE: &str = "新版本的签名和原来的不一样，所以没装。要装就在 rApp 的「版本与升级」里点「仍然安装」，或运行 rapp update --yes";
+/// Code of [`NEW_SIGNATURE`].
+const NEW_SIGNATURE_CODE: &str = "upd_host_new_signature";
+/// The key of the plain notice that a new version waits because automatic upgrades are off (森·太一 12-25, §5.1).
+pub(crate) const UPDATE_OFF_KEY: &str = "host-update-off";
+/// Code of that notice's text, 「有新版本 <version>，自动升级关着，要升就运行 rapp update」.
+const AUTO_OFF_CODE: &str = "upd_host_auto_off";
 
 /// The updater's state machine (K18). `busy`: a pipeline or an install is running.
 #[derive(Clone, PartialEq)]
@@ -99,6 +125,18 @@ pub struct UpdState {
     /// macOS user mode: this account cannot replace the app (another account installed it), so
     /// nothing is checked, downloaded or installed here (multi-account §6.2). Set once at start.
     by_installer: bool,
+    /// Failed downloads and installs of `latest` (reliability step 1 §5.2), kept in the cache too.
+    fails: u32,
+    /// The reason of the last of them.
+    fail_why: Option<String>,
+    /// When `latest` was first fetched (epoch seconds), kept in the cache.
+    first_seen: Option<u64>,
+    /// A Host device: the version found ready to install, and when.
+    host_ready: Option<(String, u64)>,
+    /// A Host device: when the install of the ready version first waited for typing to stop.
+    host_waited: Option<u64>,
+    /// The proxy last logged as in use (`update_proxy`), so that it is logged once.
+    proxy_noted: Option<String>,
 }
 
 impl Default for UpdState {
@@ -125,6 +163,12 @@ impl Default for UpdState {
             auto_after: None,
             failed_auto_version: None,
             by_installer: false,
+            fails: 0,
+            fail_why: None,
+            first_seen: None,
+            host_ready: None,
+            host_waited: None,
+            proxy_noted: None,
         }
     }
 }
@@ -272,16 +316,32 @@ fn parts(reason: &str) -> Option<(String, Vec<Part>)> {
     said::parts_of(reason).map(|p| (reason.to_string(), p))
 }
 
-/// `update_failed {stage, reason}` and state `failed`. `reason` is never a URL (spec §7).
+/// `update_failed {stage, reason}` and state `failed`. `reason` is never a URL (spec §7). A failure of a version newer
+/// than the running one counts towards telling a Host device's owner (reliability step 1 §5.2).
 fn fail(state: &State, stage: Stage, reason: &str) {
     state.log.event(Lvl::Warn, "update_failed", json!({"stage": stage.as_str(), "reason": reason}));
+    let mut counted = None;
     modify(state, |u| {
         u.state = "failed";
         u.error = Some(reason.to_string());
         u.error_parts = parts(reason);
         u.failed_stage = Some(stage);
         u.progress = None;
+        if u.latest.as_deref().zip(u.current.as_deref()).is_some_and(|(l, c)| up::is_newer(l, c)) {
+            u.fails += 1;
+            u.fail_why = Some(reason.to_string());
+            counted = Some((u.latest.clone(), u.fails));
+        }
     });
+    let Some((latest, fails)) = counted else { return };
+    let p = cache_file(state);
+    let mut c = up::load_cache(&p);
+    if c.latest_version == latest {
+        c.fails = fails;
+        if let Err(e) = up::save_cache(&p, &c) {
+            state.log.msg(Lvl::Warn, format!("update: save cache: {e}"));
+        }
+    }
 }
 
 /// A failed check. A verified download still on disk stays `ready` (log only): a transient
@@ -393,7 +453,8 @@ pub async fn on_start(state: &Arc<State>) {
         .await;
         (cur, dr, None)
     };
-    let latest = up::load_cache(&cache_file(state)).latest_version;
+    let cache = up::load_cache(&cache_file(state));
+    let latest = cache.latest_version;
     if own_switcher(&o).is_none() {
         note_signature(state, dr.as_deref());
     }
@@ -413,6 +474,7 @@ pub async fn on_start(state: &Arc<State>) {
         u.current = current.clone();
         u.dr_current = dr;
         u.latest = latest;
+        (u.fails, u.first_seen) = (cache.fails, cache.first_seen);
         if put_back.is_some() {
             u.failed_auto_version = put_back.clone();
         }
@@ -495,7 +557,7 @@ pub fn spawn(state: Arc<State>) -> JoinHandle<()> {
 }
 
 /// Whether this device's Host component is at work: then a release is to be known in minutes (update-notify,
-/// SF-261214-03), so that the Host is woken to upgrade.
+/// SF-261214-03), and this service puts it in itself, without waking the Host (reliability step 1 §5.1, [`try_host`]).
 fn host_waits(state: &State) -> bool {
     state.host_now.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
@@ -518,24 +580,6 @@ fn check_every(state: &State) -> u64 {
     }
 }
 
-/// The version on offer here (newer than the running one, not dismissed) as (latest, current), where `rapp update`
-/// could install it: none when online update is off, the app is another account's, or the service was not started by
-/// launchd / rapp-svc. Reads the cache: call it off the async threads.
-pub fn offered(state: &State) -> Option<(String, String)> {
-    let current = {
-        let u = state.update.lock().unwrap();
-        if u.state == "off" || u.by_installer {
-            return None;
-        }
-        u.current.clone()?
-    };
-    if !state.update_opts.as_ref().is_some_and(|o| o.launchd) {
-        return None;
-    }
-    let latest = up::offer(&up::load_cache(&cache_file(state)), &current)?;
-    Some((latest, current))
-}
-
 async fn run(state: &Arc<State>, o: &UpdateOpts) {
     let start = Instant::now();
     let first = start + o.first_check;
@@ -555,7 +599,11 @@ async fn run(state: &Arc<State>, o: &UpdateOpts) {
             }
             _ = idle.tick() => {
                 if !by_installer(state) {
-                    try_auto(state, o).await;
+                    if host_waits(state) {
+                        try_host(state, o).await;
+                    } else {
+                        try_auto(state, o).await;
+                    }
                 }
                 #[cfg(target_os = "macos")]
                 restart_for_disk_version(state, o).await;
@@ -609,8 +657,10 @@ pub async fn check_now(state: &Arc<State>, proxy: Option<String>) {
 /// Check (when due or `force`), download, verify, and leave the result in `ready` (K8, K11).
 async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
     let Some(o) = opts(state) else { return };
-    // `rapp update --proxy` wins over the one kept by `rapp update proxy`; with neither, straight out.
-    let proxy = proxy.or_else(|| state.cfg.lock().unwrap().update_proxy.clone());
+    // `rapp update --proxy` wins over the one kept by `rapp update proxy`; with neither, the system's (reliability step 1
+    // §5.4), read only when something is to be fetched.
+    let set_proxy = proxy.or_else(|| state.cfg.lock().unwrap().update_proxy.clone());
+    let mut proxy: Option<Option<String>> = None;
     let Some(_busy) = Busy::begin(state) else { return };
     let (current, have) = {
         let u = state.update.lock().unwrap();
@@ -637,14 +687,23 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
         if !url_ok(&url) {
             return check_failed(state, &said(BAD_URL_CODE, BAD_URL), was_ready);
         }
+        // The usual feed is asked at the website first, then GitHub (reliability step 1 §5.3); one set by hand (a test,
+        // `update_url`, rapp-svc's) alone.
+        let urls: Vec<String> = if url == up::DEFAULT_URL {
+            up::MANIFEST_URLS.iter().map(|u| u.to_string()).collect()
+        } else {
+            vec![url]
+        };
         modify(state, |u| {
             u.state = "checking";
             u.error = None;
         });
         let dir = o.cache_dir.clone();
-        let manifest_proxy = proxy.clone();
+        let manifest_proxy = resolve_proxy(state, &set_proxy, &mut proxy).await;
+        let running = current.clone();
         match blocking(state, move |r| {
-            up::fetch_manifest_for_with_proxy(r, &url, &dir, platform, manifest_proxy.as_deref())
+            let urls: Vec<&str> = urls.iter().map(String::as_str).collect();
+            up::fetch_manifest_any(r, &urls, &dir, platform, manifest_proxy.as_deref(), &running)
         })
         .await
         {
@@ -653,9 +712,24 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
                 let latest = m.as_ref().and_then(|m| up::canonical_version(&m.version));
                 let p = cache_file(state);
                 let mut c = up::load_cache(&p);
+                // A new version starts its own count: failures, and the day it may take (§5.2).
+                if c.latest_version != latest {
+                    (c.fails, c.first_seen) = (0, None);
+                    state.update.lock().unwrap().fail_why = None;
+                }
+                if c.first_seen.is_none() && latest.as_deref().is_some_and(|l| up::is_newer(l, &current)) {
+                    c.first_seen = Some(now);
+                }
                 (c.latest_version, c.last_checked_at) = (latest.clone(), Some(now));
+                if let Some(m) = &m {
+                    c.note_host(m);
+                }
                 if let Err(e) = up::save_cache(&p, &c) {
                     state.log.msg(Lvl::Warn, format!("update: save cache: {e}"));
+                }
+                {
+                    let mut u = state.update.lock().unwrap();
+                    (u.fails, u.first_seen) = (c.fails, c.first_seen);
                 }
                 let newer = latest.as_deref().is_some_and(|l| up::is_newer(l, &current));
                 let mut f = json!({"result": if newer { "available" } else { "up_to_date" }});
@@ -698,6 +772,7 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
         (u.progress, u.error, u.failed_stage, u.ready_app) = (Some(0), None, None, None);
         (u.needs_confirm, u.needs_admin) = (false, false);
     });
+    let proxy = resolve_proxy(state, &set_proxy, &mut proxy).await;
     if let Some(sw) = o.switcher.clone() {
         let vv = v.clone();
         let sw_fetch = sw.clone();
@@ -787,6 +862,51 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
                 }
             });
         }
+    }
+}
+
+/// The proxy for this pipeline: the one given or set, else the system's (reliability step 1 §5.4), read once into `got`.
+/// The one in use is logged when it changes, host and port only.
+async fn resolve_proxy(state: &State, set: &Option<String>, got: &mut Option<Option<String>>) -> Option<String> {
+    if let Some(p) = got {
+        return p.clone();
+    }
+    let (p, from) = match set {
+        Some(p) => (Some(p.clone()), "set"),
+        None => (blocking(state, up::system_proxy).await, "system"),
+    };
+    if let Some(url) = &p {
+        note_proxy(state, from, url);
+    }
+    *got = Some(p.clone());
+    p
+}
+
+/// `update_proxy {from, host, port}`, once for each proxy in use: never its account or password.
+fn note_proxy(state: &State, from: &str, url: &str) {
+    let (host, port) = proxy_host_port(url);
+    let key = format!("{from} {host} {port:?}");
+    {
+        let mut u = state.update.lock().unwrap();
+        if u.proxy_noted.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        u.proxy_noted = Some(key);
+    }
+    state.log.event(Lvl::Info, "update_proxy", json!({"from": from, "host": host, "port": port}));
+}
+
+/// The host and port of a proxy URL, without the scheme, the account and the path.
+fn proxy_host_port(url: &str) -> (String, Option<u16>) {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let rest = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, h)| h);
+    if let Some((h, p)) = rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        return (h.to_string(), p.strip_prefix(':').and_then(|p| p.parse().ok()));
+    }
+    match rest.rsplit_once(':') {
+        Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_string(), p.parse().ok()),
+        _ => (rest.to_string(), None),
     }
 }
 
@@ -928,19 +1048,22 @@ async fn in_use(state: &State, o: &UpdateOpts) -> Option<String> {
     if state.activity.windows() > 0 {
         return Some("本机开着远程窗口".into());
     }
-    let idle = if let Some(sw) = own_switcher(o) {
-        tokio::task::spawn_blocking(move || sw.idle()).await.ok().flatten()
-    } else {
-        let args: Vec<String> = up::IOREG_ARGS.iter().map(|a| a.to_string()).collect();
-        match blocking(state, move |r| r.run(IOREG, &args)).await {
-            Ok(out) if out.code == 0 => up::parse_hid_idle(&out.stdout),
-            _ => None,
-        }
-    };
-    match idle {
+    match hid_idle(state, o).await {
         None => Some("读不到本机空闲时间".into()),
         Some(d) if d < o.quiet => Some("最近本机有人操作".into()),
         Some(_) => None,
+    }
+}
+
+/// The time since the last keyboard or mouse input at this machine (`ioreg`, or the switcher's); None when unreadable.
+async fn hid_idle(state: &State, o: &UpdateOpts) -> Option<Duration> {
+    if let Some(sw) = own_switcher(o) {
+        return tokio::task::spawn_blocking(move || sw.idle()).await.ok().flatten();
+    }
+    let args: Vec<String> = up::IOREG_ARGS.iter().map(|a| a.to_string()).collect();
+    match blocking(state, move |r| r.run(IOREG, &args)).await {
+        Ok(out) if out.code == 0 => up::parse_hid_idle(&out.stdout),
+        _ => None,
     }
 }
 
@@ -1009,6 +1132,222 @@ async fn try_auto(state: &Arc<State>, o: &UpdateOpts) {
             state.update.lock().unwrap().auto_after = Some(Instant::now() + o.auto_backoff);
         }
     }
+}
+
+/// Every `idle_poll` on a device whose Host component is at work (reliability step 1 §5.1): a ready version goes in as
+/// `rapp update --yes` puts it in (the GUI quits, the version is swapped, the GUI comes back after the restart), without
+/// waiting for nobody to use rApp. Only typing holds it: see [`host_install_now`]. The Host is not woken for it.
+async fn try_host(state: &Arc<State>, o: &UpdateOpts) {
+    if !auto_allowed(state, o, "ready") {
+        return set_auto_wait(state, None);
+    }
+    let now = up::now_secs();
+    let ready_at = {
+        let mut u = state.update.lock().unwrap();
+        let v = u.latest.clone().unwrap_or_default();
+        match &u.host_ready {
+            Some((was, at)) if *was == v => *at,
+            _ => {
+                (u.host_ready, u.host_waited) = (Some((v, now)), None);
+                now
+            }
+        }
+    };
+    let typing = typing(state, o).await;
+    let waited = state.update.lock().unwrap().host_waited;
+    if !host_install_now(ready_at, typing, waited, now) {
+        if waited.is_none_or(|t| t < ready_at) {
+            state.update.lock().unwrap().host_waited = Some(now);
+        }
+        return set_auto_wait(state, Some(TYPING.into()));
+    }
+    set_auto_wait(state, None);
+    let Some(busy) = Busy::begin(state) else { return };
+    if !auto_allowed(state, o, "ready") {
+        return;
+    }
+    let latest = state.update.lock().unwrap().latest.clone();
+    state.log.event(Lvl::Info, "update_host_install", json!({"version": latest, "typing": typing}));
+    match quit_gui_and_wait(state, o, None, By::Auto).await {
+        Ok(gui_was_open) => put_in_place(state, busy, Mode::Manual, By::Auto, gui_was_open, false).await,
+        Err(_) => fail(state, Stage::Install, &said(STILL_OPEN_CODE, STILL_OPEN)),
+    }
+}
+
+/// Someone typed in the last [`HOST_TYPING_QUIET`]: from far away (`remote_quiet` false), or at this machine
+/// (`hid_idle` under it). An idle time that cannot be read is nobody typing.
+fn typing_now(remote_quiet: bool, hid_idle: Option<Duration>) -> bool {
+    !remote_quiet || hid_idle.is_some_and(|d| d < HOST_TYPING_QUIET)
+}
+
+async fn typing(state: &State, o: &UpdateOpts) -> bool {
+    if !state.activity.quiet_for(HOST_TYPING_QUIET) {
+        return true;
+    }
+    typing_now(true, hid_idle(state, o).await)
+}
+
+/// Whether a Host device puts in the version that became ready at `ready_at`, now (epoch seconds): at once unless
+/// someone is `typing`; else once it has waited [`HOST_TYPING_MAX`] since `first_waited`, the first time this download
+/// waited for typing (a wait from before `ready_at` was for another one).
+pub(crate) fn host_install_now(ready_at: u64, typing: bool, first_waited: Option<u64>, now: u64) -> bool {
+    if !typing {
+        return true;
+    }
+    first_waited.filter(|&t| t >= ready_at).is_some_and(|t| now.saturating_sub(t) >= HOST_TYPING_MAX.as_secs())
+}
+
+/// What the owner is to hear of a Host device's upgrade (reliability step 1 §5.2).
+#[derive(Debug, PartialEq)]
+pub(crate) enum Due {
+    /// 「这台没能升级到 <version>：…」.
+    Tell(String),
+    /// The version told of is in: the row goes.
+    Clear,
+}
+
+/// `offered` (newer than `current`, not dismissed) failed `fails` times or was first seen 24 hours ago, or is
+/// downloaded and `unconfirmed` (its signature changed: at once), and the owner was not `told` of it yet: tell. One
+/// told of that runs now (or older): take it back.
+pub(crate) fn notice_due(
+    offered: Option<&str>,
+    current: &str,
+    fails: u32,
+    first_seen: Option<u64>,
+    unconfirmed: bool,
+    told: Option<&str>,
+    now: u64,
+) -> Option<Due> {
+    if told.is_some_and(|t| !up::is_newer(t, current)) {
+        return Some(Due::Clear);
+    }
+    let v = offered?;
+    if told == Some(v) {
+        return None;
+    }
+    let late = first_seen.is_some_and(|f| now.saturating_sub(f) >= HOST_NOT_YET);
+    (fails >= HOST_FAILS || late || unconfirmed).then(|| Due::Tell(v.to_string()))
+}
+
+/// With automatic upgrades off, the version on offer is told of once (森·太一 12-25, §5.1): the version, unless
+/// `told` already.
+pub(crate) fn auto_off_due(offered: Option<&str>, told: Option<&str>) -> Option<String> {
+    offered.filter(|v| told != Some(*v)).map(str::to_string)
+}
+
+/// The plain notice (`info`, not 需要你) that `version` waits for automatic upgrades to be on, with its code.
+fn auto_off_body(version: &str) -> Value {
+    json!({
+        "level": "info", "text": format!("有新版本 {version}，自动升级关着，要升就运行 rapp update"),
+        "text_code": AUTO_OFF_CODE, "text_args": {"version": version},
+    })
+}
+
+/// Why the version on offer is not in yet: the last failure, else what holds it.
+fn not_installed_why(u: &UpdState) -> String {
+    if let Some(w) = u.fail_why.as_ref().filter(|_| u.fails > 0) {
+        return w.clone();
+    }
+    if let Some(e) = u.error.as_ref().filter(|_| u.state == "failed") {
+        return e.clone();
+    }
+    if u.needs_admin {
+        return said(NEEDS_ADMIN_CODE, NEEDS_ADMIN);
+    }
+    if u.needs_confirm {
+        return said("needs_confirm", "需要确认");
+    }
+    u.auto_wait.clone().unwrap_or_else(|| said(NOT_YET_CODE, NOT_YET))
+}
+
+/// The 需要你 row: 「这台没能升级到 <version>：<why>」, with its code beside it when `why` has codes (i18n spec §2.3).
+fn failed_body(version: &str, why: &str) -> Value {
+    let mut body = json!({"level": "ask", "text": format!("这台没能升级到 {version}：{why}")});
+    if let Some(p) = said::parts_of(why) {
+        (body["text_code"], body["text_args"]) = (json!(HOST_FAILED_CODE), json!({"version": version}));
+        body["text_why_codes"] = said::to_json(&p);
+    }
+    body
+}
+
+/// What a Host device's owner hears of its upgrade: under [`UPDATE_FAILED_KEY`], or [`UPDATE_OFF_KEY`] for `Off`.
+#[derive(Debug)]
+pub(crate) enum OwnerNotice {
+    /// The 需要你 row to send, and the version it is for.
+    Tell { version: String, body: Value },
+    /// Take the row back.
+    Clear,
+    /// The plain notice that `version` waits because automatic upgrades are off.
+    Off { version: String, body: Value },
+}
+
+/// What a Host device's owner is to hear of its upgrade now; None: nothing. Reads the cache: call it off the async
+/// threads.
+pub(crate) fn owner_notice(state: &State, now: u64) -> Option<OwnerNotice> {
+    let (current, fails, first_seen, why, ready, unsigned) = {
+        let u = state.update.lock().unwrap();
+        if u.state == "off" || u.by_installer {
+            return None;
+        }
+        let ready = (u.state == "ready").then(|| u.latest.clone()).flatten();
+        (u.current.clone()?, u.fails, u.first_seen, not_installed_why(&u), ready, u.needs_confirm && !u.needs_admin)
+    };
+    let c = up::load_cache(&cache_file(state));
+    let offered = up::offer(&c, &current);
+    // The version on offer is downloaded and waits for its new signature to be confirmed.
+    let unconfirmed = unsigned && ready.is_some() && ready == offered;
+    let due = notice_due(offered.as_deref(), &current, fails, first_seen, unconfirmed, c.failed_told.as_deref(), now);
+    if matches!(due, Some(Due::Clear)) {
+        return Some(OwnerNotice::Clear);
+    }
+    // Nothing more when this service cannot install by itself (not started by launchd / rapp-svc).
+    if !state.update_opts.as_ref().is_some_and(|o| o.launchd) {
+        return None;
+    }
+    // Automatic upgrades off: nothing goes in, as set; the owner hears of each version once, in a plain notice.
+    if !state.cfg.lock().unwrap().auto_update() {
+        let version = auto_off_due(offered.as_deref(), c.off_told.as_deref())?;
+        return Some(OwnerNotice::Off { body: auto_off_body(&version), version });
+    }
+    match due? {
+        Due::Clear => Some(OwnerNotice::Clear),
+        Due::Tell(version) => {
+            let why = if unconfirmed { said(NEW_SIGNATURE_CODE, NEW_SIGNATURE) } else { why };
+            Some(OwnerNotice::Tell { body: failed_body(&version, &why), version })
+        }
+    }
+}
+
+/// The owner was told of `version` (None: the row was taken back).
+pub(crate) fn told_owner(state: &State, version: Option<String>) {
+    let p = cache_file(state);
+    let mut c = up::load_cache(&p);
+    c.failed_told = version;
+    if let Err(e) = up::save_cache(&p, &c) {
+        state.log.msg(Lvl::Warn, format!("update: save cache: {e}"));
+    }
+}
+
+/// The owner was told `version` waits for automatic upgrades to be on.
+pub(crate) fn told_auto_off(state: &State, version: String) {
+    let p = cache_file(state);
+    let mut c = up::load_cache(&p);
+    c.off_told = Some(version);
+    if let Err(e) = up::save_cache(&p, &c) {
+        state.log.msg(Lvl::Warn, format!("update: save cache: {e}"));
+    }
+}
+
+/// The release's line for the Host and its version, when that version is `current` (reliability step 1 §5.2).
+pub(crate) fn upgraded_line(c: &up::Cache, current: &str) -> Option<(String, String)> {
+    let line = c.host.as_deref().map(str::trim).filter(|h| !h.is_empty())?;
+    let v = up::canonical_version(current)?;
+    (c.host_version.as_deref() == Some(v.as_str())).then(|| (v, line.to_string()))
+}
+
+/// The updater's cache (`update.json`). Call it off the async threads.
+pub(crate) fn cache(state: &State) -> up::Cache {
+    up::load_cache(&cache_file(state))
 }
 
 /// Remembers (and logs once) why the auto install is waiting.
@@ -1577,5 +1916,301 @@ mod tests {
     #[test]
     fn rollback_mode_names() {
         assert_eq!([Mode::Auto, Mode::Manual, Mode::Rollback].map(Mode::as_str), ["auto", "manual", "rollback"]);
+    }
+
+    /// Reliability step 1 §5.1: a key in the last 60 s (here or from far away) holds a Host device's install; it goes
+    /// in once that stops, or 10 minutes after it first waited; an idle time that cannot be read is nobody typing.
+    #[test]
+    fn a_host_device_waits_for_typing_to_stop_at_most_ten_minutes() {
+        let s = Duration::from_secs;
+        assert!(typing_now(true, Some(s(30))), "a key 30 s ago");
+        assert!(!typing_now(true, Some(s(60))), "stopped for 60 s");
+        assert!(typing_now(false, Some(s(3600))), "from far away in the last 60 s");
+        assert!(!typing_now(true, None), "the idle time cannot be read");
+        let (ready, max) = (10_000, HOST_TYPING_MAX.as_secs());
+        assert!(!host_install_now(ready, true, None, ready + 5), "typing: wait");
+        assert!(host_install_now(ready, false, Some(ready + 5), ready + 65), "stopped: in it goes");
+        assert!(host_install_now(ready, false, None, ready), "nobody typing: at once");
+        assert!(!host_install_now(ready, true, Some(ready + 5), ready + 5 + max - 1), "still typing");
+        assert!(host_install_now(ready, true, Some(ready + 5), ready + 5 + max), "typing for 10 minutes: in all the same");
+        assert!(!host_install_now(ready, true, Some(ready - 1), ready + max), "a wait from before this download");
+        assert_eq!((HOST_TYPING_QUIET, HOST_TYPING_MAX), (s(60), s(600)));
+    }
+
+    /// Reliability step 1 §5.2: the third failure of a version tells the owner; the fourth does not; a newer version can
+    /// again; once one told of is in, it is taken back.
+    #[test]
+    fn three_failures_tell_the_owner_once() {
+        let now = 50_000;
+        assert_eq!(notice_due(Some("0.5.0"), "0.4.1", 2, Some(now), false, None, now), None);
+        assert_eq!(notice_due(Some("0.5.0"), "0.4.1", 3, Some(now), false, None, now), Some(Due::Tell("0.5.0".into())));
+        assert_eq!(notice_due(Some("0.5.0"), "0.4.1", 4, Some(now), false, Some("0.5.0"), now), None, "told already");
+        assert_eq!(notice_due(Some("0.5.1"), "0.4.1", 3, Some(now), false, Some("0.5.0"), now), Some(Due::Tell("0.5.1".into())));
+        assert_eq!(notice_due(Some("0.5.1"), "0.4.1", 0, Some(now), false, Some("0.5.0"), now), None, "the older one stays told");
+        assert_eq!(notice_due(None, "0.5.0", 3, Some(now), false, Some("0.5.0"), now), Some(Due::Clear), "it is in");
+        assert_eq!(notice_due(Some("0.5.1"), "0.5.0", 0, Some(now), false, Some("0.5.0"), now), Some(Due::Clear));
+        assert_eq!(notice_due(None, "0.4.1", 9, Some(0), false, None, now), None, "nothing on offer (dismissed, say)");
+        // A new signature waiting for a confirm: at once, no failure and no day needed (森·太一 12-25); once.
+        assert_eq!(notice_due(Some("0.5.0"), "0.4.1", 0, Some(now), true, None, now), Some(Due::Tell("0.5.0".into())));
+        assert_eq!(notice_due(Some("0.5.0"), "0.4.1", 0, Some(now), true, Some("0.5.0"), now), None);
+        // The words: the reason's codes go with them, for the app to say it in its language.
+        let b = failed_body("0.5.0", &said(STILL_OPEN_CODE, STILL_OPEN));
+        assert_eq!(b["text"], "这台没能升级到 0.5.0：rApp 还开着");
+        assert_eq!((&b["level"], &b["text_code"], &b["text_args"]), (&json!("ask"), &json!("upd_host_failed"), &json!({"version": "0.5.0"})));
+        assert_eq!(b["text_why_codes"], json!([{"code": "still_open", "args": {}}]));
+        // A reason without codes: only the Chinese, as the other notices do.
+        let b = failed_body("0.5.0", "没有代码的原因");
+        assert_eq!((b["text"].as_str(), b.get("text_code")), (Some("这台没能升级到 0.5.0：没有代码的原因"), None));
+        assert_eq!(UPDATE_FAILED_KEY, "host-update-failed");
+    }
+
+    /// Reliability step 1 §5.2: a version first seen 24 hours ago and still not in tells the owner, failures or not.
+    #[test]
+    fn a_day_without_installing_tells_the_owner() {
+        let seen = 1_000;
+        assert_eq!(notice_due(Some("0.5.0"), "0.4.1", 0, Some(seen), false, None, seen + HOST_NOT_YET - 1), None);
+        assert_eq!(notice_due(Some("0.5.0"), "0.4.1", 0, Some(seen), false, None, seen + HOST_NOT_YET), Some(Due::Tell("0.5.0".into())));
+        assert_eq!(notice_due(Some("0.5.0"), "0.4.1", 0, None, false, None, u64::MAX), None, "never seen");
+        assert_eq!(HOST_NOT_YET, 24 * 3600);
+        let u = UpdState { state: "ready", ..UpdState::default() };
+        assert_eq!(not_installed_why(&u), said(NOT_YET_CODE, NOT_YET));
+        let u = UpdState { state: "ready", needs_confirm: true, ..UpdState::default() };
+        assert_eq!(said::parts_of(&not_installed_why(&u)).unwrap()[0].code, "needs_confirm");
+        let u = UpdState { state: "downloading", fails: 3, fail_why: Some("下载失败".into()), ..UpdState::default() };
+        assert_eq!(not_installed_why(&u), "下载失败", "the last failure, while it tries again");
+    }
+
+    /// The release's line for the Host goes with the version it came with: only that version running here says it.
+    #[test]
+    fn the_host_line_is_for_its_version() {
+        let mut c = up::Cache { host: Some("重装巡检技能".into()), host_version: Some("0.5.0".into()), ..Default::default() };
+        assert_eq!(upgraded_line(&c, "0.5.0"), Some(("0.5.0".into(), "重装巡检技能".into())));
+        assert_eq!(upgraded_line(&c, "v0.5.0"), Some(("0.5.0".into(), "重装巡检技能".into())));
+        assert_eq!(upgraded_line(&c, "0.4.1"), None, "not running yet");
+        c.host = Some("   ".into());
+        assert_eq!(upgraded_line(&c, "0.5.0"), None);
+        c.host = None;
+        assert_eq!(upgraded_line(&c, "0.5.0"), None, "a release without a line says nothing");
+    }
+
+    #[test]
+    fn a_proxy_is_logged_without_its_account() {
+        assert_eq!(proxy_host_port("http://127.0.0.1:7890"), ("127.0.0.1".into(), Some(7890)));
+        assert_eq!(proxy_host_port("socks5h://user:secret@proxy.lan:1080/"), ("proxy.lan".into(), Some(1080)));
+        assert_eq!(proxy_host_port("http://[::1]:3128"), ("::1".into(), Some(3128)));
+        assert_eq!(proxy_host_port("http://proxy.lan"), ("proxy.lan".into(), None));
+    }
+
+    /// A service on a temp directory whose updater finds 0.5.0 (0.4.1 runs), downloads and can install it; `scutil`
+    /// says the system proxy is 127.0.0.1:7890. Returns the service, its directory, the runner and the Host's directory.
+    #[cfg(target_os = "macos")]
+    async fn updating(cfg: Value) -> (crate::Service, tempfile::TempDir, Arc<rapp_update::fake::FakeRunner>, PathBuf) {
+        updating_signed(cfg, false).await
+    }
+
+    /// [`updating`]; with `other`, the downloaded app is signed by someone else (it waits for a confirm).
+    #[cfg(target_os = "macos")]
+    async fn updating_signed(cfg: Value, other: bool) -> (crate::Service, tempfile::TempDir, Arc<rapp_update::fake::FakeRunner>, PathBuf) {
+        use rapp_update::fake::{arg_after, FakeRunner};
+        use rapp_update::runner::{Out, CODESIGN, DF, DITTO, PLUTIL, SCUTIL};
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let home = root.join("local");
+        std::fs::create_dir_all(&home).unwrap();
+        let mut c = json!({"id": "123456789", "name": "Mac-A", "password": "p", "port": 0, "ipc_port": 0, "update_url": "https://example.invalid/latest.json"});
+        for (k, v) in cfg.as_object().unwrap() {
+            c[k] = v.clone();
+        }
+        std::fs::write(home.join("service.json"), c.to_string()).unwrap();
+        let host = root.join("agent/host");
+        std::fs::create_dir_all(&host).unwrap();
+        let bundle = root.join("Applications/rapp.app");
+        std::fs::create_dir_all(bundle.join("Contents")).unwrap();
+        let cache = root.join("cache");
+        let zip: Vec<u8> = (0..4096u32).map(|i| (i * 13 % 251) as u8).collect();
+        std::fs::write(root.join("probe.zip"), &zip).unwrap();
+        let sha = up::sha256_file(&root.join("probe.zip")).unwrap();
+        let manifest = json!({"version": "0.5.0", "assets": {"macos-arm64": {
+            "url": "https://example.invalid/releases/download/v0.5.0/rapp-0.5.0-macos-arm64.zip", "sha256": sha, "size": zip.len(),
+        }}})
+        .to_string();
+        let (cache_p, cache_s, b) = (cache.clone(), cache.clone(), bundle.display().to_string());
+        let dr = "designated => identifier \"com.rapp.rapp\" and anchor apple generic\n";
+        let runner = FakeRunner::new()
+            .on(PLUTIL, move |a| {
+                let p = PathBuf::from(a.last().unwrap());
+                match p.strip_prefix(&cache_p) {
+                    Ok(rest) => Out::ok(format!("{}\n", rest.iter().next().unwrap().to_string_lossy())),
+                    Err(_) => Out::ok("0.4.1\n"),
+                }
+            })
+            .on(CODESIGN, move |a| match a[0].as_str() {
+                "--verify" => Out::ok(""),
+                _ if other && std::path::Path::new(a.last().unwrap()).starts_with(&cache_s) => {
+                    Out { code: 0, stdout: String::new(), stderr: dr.replace("generic", "generic and certificate leaf[subject.CN] = \"B\"") }
+                }
+                _ => Out { code: 0, stdout: String::new(), stderr: dr.into() },
+            })
+            .on(&rapp_update::runner::curl(), move |a| {
+                let o = arg_after(a, "-o").unwrap();
+                if o.ends_with("latest.json.tmp") {
+                    std::fs::write(o, &manifest).unwrap();
+                    return Out::ok("");
+                }
+                std::fs::OpenOptions::new().create(true).append(true).open(o).unwrap().write_all(&zip).unwrap();
+                Out::ok("")
+            })
+            .on(DITTO, |a| {
+                if a.len() == 4 && a[0] == "-x" {
+                    std::fs::create_dir_all(std::path::Path::new(&a[3]).join("rapp.app/Contents")).unwrap();
+                    return Out::ok("");
+                }
+                Out::fail(1, "")
+            })
+            .on(DF, |_| Out::ok("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 1000000000 50 900000000 1% /\n"))
+            .on(PS, move |_| Out::ok(format!("    1     0 /sbin/launchd\n{} 1 {b}/Contents/MacOS/rapp-service\n", std::process::id())))
+            .on(IOREG, |_| Out::ok("    | |     \"HIDIdleTime\" = 1000000000000\n"))
+            .on(OPEN, |_| Out::ok(""))
+            .on(SCUTIL, |_| Out::ok("<dictionary> {\n  HTTPSEnable : 1\n  HTTPSPort : 7890\n  HTTPSProxy : 127.0.0.1\n}\n"));
+        let runner = Arc::new(runner);
+        let mut o = crate::term_cmd::tests::opts(&root);
+        o.runner = runner.clone();
+        o.update = Some(UpdateOpts {
+            bundle,
+            launchd: true,
+            cache_dir: cache,
+            first_check: Duration::from_millis(50),
+            tick: Duration::from_millis(50),
+            idle_poll: Duration::from_millis(50),
+            healthy_after: Duration::from_secs(60),
+            gui_wait: Duration::from_millis(300),
+            install_level: None,
+            quiet: Duration::from_secs(600),
+            auto_backoff: Duration::ZERO,
+            switcher: None,
+        });
+        (crate::Service::start(o).await.unwrap(), dir, runner, host)
+    }
+
+    /// The `--proxy` of each curl the runner saw.
+    #[cfg(target_os = "macos")]
+    fn proxies(r: &rapp_update::fake::FakeRunner) -> Vec<Option<String>> {
+        let curl = rapp_update::runner::curl();
+        let calls = r.calls().into_iter().filter(|(p, _)| *p == curl);
+        calls.map(|(_, a)| rapp_update::fake::arg_after(&a, "--proxy").map(String::from)).collect()
+    }
+
+    /// Reliability step 1 §5.1, §5.4 (§11.1 items 8, 13): with the Host component at work the service installs a new
+    /// version itself, though a remote window is open (an auto install would wait for that), and the Host is woken for
+    /// nothing. Nobody set a proxy: the system's is used, and logged.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_host_device_installs_without_waking_the_host() {
+        let (svc, _dir, runner, host) = updating(json!({})).await;
+        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), term: None });
+        svc.state.activity.set_windows(1, 1);
+        tokio::time::timeout(Duration::from_secs(20), svc.restart_wanted()).await.expect("installed");
+        let m = up::read_marker(&svc.state.home).expect("marker");
+        assert_eq!((m.from.as_str(), m.to.as_str()), ("0.4.1", "0.5.0"));
+        assert!(rapp_patrol::round::wakes(&host).is_empty(), "the Host is woken for nothing");
+        let p = proxies(&runner);
+        assert!(!p.is_empty() && p.iter().all(|p| p.as_deref() == Some("http://127.0.0.1:7890")), "{p:?}");
+    }
+
+    /// Waits until the updater's state is one of `want`.
+    #[cfg(target_os = "macos")]
+    async fn until_state(svc: &crate::Service, want: &[&str]) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !want.contains(&svc.state.update.lock().unwrap().state) {
+            assert!(Instant::now() < end, "never {want:?}: {}", svc.state.update.lock().unwrap().state);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// 森·太一 12-25 (§5.1): automatic upgrades off on a Host device: nothing goes in; the owner hears once a version, in a
+    /// plain notice (`info`, not 需要你), and the Host is woken for nothing.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn with_automatic_upgrades_off_a_plain_notice_once_a_version() {
+        let (svc, _dir, _runner, host) = updating(json!({"auto_update": false})).await;
+        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), term: None });
+        until_state(&svc, &["ready"]).await;
+        let Some(OwnerNotice::Off { version, body }) = owner_notice(&svc.state, up::now_secs()) else { panic!("no notice") };
+        assert_eq!(version, "0.5.0");
+        assert_eq!(body, json!({"level": "info", "text": "有新版本 0.5.0，自动升级关着，要升就运行 rapp update",
+            "text_code": "upd_host_auto_off", "text_args": {"version": "0.5.0"}}));
+        told_auto_off(&svc.state, version);
+        assert!(owner_notice(&svc.state, up::now_secs()).is_none(), "once a version");
+        // Not even after the day a Host device would otherwise say it did not upgrade.
+        assert!(owner_notice(&svc.state, up::now_secs() + HOST_NOT_YET).is_none());
+        assert!(tokio::time::timeout(Duration::from_millis(400), svc.restart_wanted()).await.is_err(), "nothing went in");
+        assert!(up::read_marker(&svc.state.home).is_none());
+        assert!(rapp_patrol::round::wakes(&host).is_empty(), "the Host is woken for nothing");
+        assert_eq!(auto_off_due(Some("0.5.1"), Some("0.5.0")), Some("0.5.1".into()), "a newer one again");
+        assert_eq!(auto_off_due(None, None), None);
+    }
+
+    /// 森·太一 12-25 (§5.2): the new version is signed by someone else: it does not go in, and the owner hears at once
+    /// (not a day later) why and how to confirm; once a version.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_new_signature_tells_the_owner_at_once() {
+        let (svc, _dir, _runner, host) = updating_signed(json!({}), true).await;
+        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), term: None });
+        until_state(&svc, &["ready"]).await;
+        assert!(svc.state.update.lock().unwrap().needs_confirm);
+        let Some(OwnerNotice::Tell { version, body }) = owner_notice(&svc.state, up::now_secs()) else { panic!("no notice") };
+        assert_eq!(version, "0.5.0");
+        assert_eq!(body["level"], "ask");
+        assert_eq!(
+            body["text"],
+            "这台没能升级到 0.5.0：新版本的签名和原来的不一样，所以没装。要装就在 rApp 的「版本与升级」里点「仍然安装」，或运行 rapp update --yes"
+        );
+        assert_eq!((&body["text_code"], &body["text_why_codes"][0]["code"]), (&json!("upd_host_failed"), &json!("upd_host_new_signature")));
+        told_owner(&svc.state, Some(version));
+        assert!(owner_notice(&svc.state, up::now_secs()).is_none(), "once a version");
+        assert!(tokio::time::timeout(Duration::from_millis(400), svc.restart_wanted()).await.is_err(), "it did not go in");
+        assert!(up::read_marker(&svc.state.home).is_none());
+        assert_eq!(svc.state.update.lock().unwrap().state, "ready", "still waiting for the confirm");
+    }
+
+    /// 森·太一 12-25 (§5.2): checks go on at the usual pace; a later check that finds the same version with the same
+    /// new signature tells nobody again, and a service started again does not either.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_new_signature_is_told_once_however_often_it_is_checked() {
+        let (svc, _dir, _runner, host) = updating_signed(json!({}), true).await;
+        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), term: None });
+        until_state(&svc, &["ready"]).await;
+        let Some(OwnerNotice::Tell { version, .. }) = owner_notice(&svc.state, up::now_secs()) else { panic!("no notice") };
+        told_owner(&svc.state, Some(version));
+        for _ in 0..3 {
+            check_now(&svc.state, None).await;
+            until_state(&svc, &["ready"]).await;
+            assert!(svc.state.update.lock().unwrap().needs_confirm, "still the other signature");
+            assert!(owner_notice(&svc.state, up::now_secs()).is_none(), "the same version again is not told again");
+        }
+        // What was told is kept on disk: read back as a service started again reads it.
+        let cache = up::load_cache(&cache_file(&svc.state));
+        let later = up::now_secs() + 2 * 24 * 3600;
+        assert!(owner_notice(&svc.state, later).is_none(), "nor a day or two later: {cache:?}");
+        assert!(up::read_marker(&svc.state.home).is_none(), "it did not go in");
+    }
+
+    /// Reliability step 1 §5.4: a proxy set with `rapp update proxy` wins over the system's, which is not even asked.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_set_proxy_wins_over_the_system_one() {
+        let (svc, _dir, runner, _host) = updating(json!({"update_proxy": "http://10.0.0.1:3128"})).await;
+        let end = Instant::now() + Duration::from_secs(20);
+        // Downloaded: it may be going in already (nobody uses this Mac).
+        while !matches!(svc.state.update.lock().unwrap().state, "ready" | "installing") {
+            assert!(Instant::now() < end, "never downloaded: {}", svc.state.update.lock().unwrap().state);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let p = proxies(&runner);
+        assert!(!p.is_empty() && p.iter().all(|p| p.as_deref() == Some("http://10.0.0.1:3128")), "{p:?}");
+        assert!(!runner.calls().iter().any(|(prog, _)| prog == rapp_update::runner::SCUTIL));
     }
 }

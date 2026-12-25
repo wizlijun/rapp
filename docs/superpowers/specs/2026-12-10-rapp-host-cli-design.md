@@ -174,6 +174,14 @@ Host 组件的设置加一个字段 `"patrol": true|false`，默认 false。其�
 
 `say` 不变：东家可以把它设成很久一次（比如 240 分钟送“巡检”），当作模型还在的保底。
 
+### 8.5 升级（可靠性第 1 步 B，2026-12-25）
+
+- 有 Host 组件的设备，发现新版本不再叫醒 Host 去运行 `rapp update`：本机服务自己下载、自己装（在线升级规格 §4.3 ④）。
+- 装好以后，清单 `latest.json` 的 `host` 有一句话，就排一条叫醒「已升级到 <版本>。要你做：<那句话>」，同一版本只一次；没有 `host` 就不叫醒。
+- 装不上（连着 3 次失败，或新版本出来 24 小时还没装上），直接发「需要你」给东家，不经过 Host。
+- 清单的 `urls`（多个下载来源）、先问官网再问 GitHub、读系统代理，见在线升级规格 §4.2、§4.3。
+- 技能 `rapp-host-patrol` 跟着改：升级不用 Host 管；Host 以前自己加过的定时任务 `rapp-update` 让它自己删掉（程序不删 Host 目录里的东西）。
+
 ## 9. 技能跨 harness
 
 - 源文件：`integrations/host/rapp-host-patrol.md`、`integrations/host/rapp-host-dispatch.md`。头信息只有 `name`、`description`；正文只用 `rapp …` 命令。CLI 编译时把它们收进去（`include_str!`），所以装哪个版本就生成哪个版本的技能。

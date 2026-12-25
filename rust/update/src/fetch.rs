@@ -2,7 +2,7 @@
 
 use crate::runner::{curl, Runner};
 use crate::said;
-use crate::{canonical_version, parse_manifest_for, Manifest, PLATFORM};
+use crate::{canonical_version, is_newer, parse_manifest_for, Manifest, PLATFORM};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
@@ -160,6 +160,40 @@ pub fn fetch_manifest_for_with_proxy(
     parse_manifest_for(&bytes?, platform)
 }
 
+/// Asks `urls` in order (reliability step 1 §5.3, usually [`crate::MANIFEST_URLS`]). The first manifest newer
+/// than `current` is used and the rest are not asked; one that is not newer (a website not deployed yet, say) is
+/// kept and the next is asked. When none is newer: the newest one fetched; `Ok(None)` when the ones that answered
+/// had no asset for `platform`; the last error when none answered. Errors never carry the URL.
+pub fn fetch_manifest_any(
+    r: &dyn Runner,
+    urls: &[&str],
+    cache_dir: &Path,
+    platform: &str,
+    proxy: Option<&str>,
+    current: &str,
+) -> Result<Option<Manifest>, String> {
+    let mut best: Option<Manifest> = None;
+    let mut answered = false;
+    let mut last_err = None;
+    for url in urls {
+        match fetch_manifest_for_with_proxy(r, url, cache_dir, platform, proxy) {
+            Ok(Some(m)) if is_newer(&m.version, current) => return Ok(Some(m)),
+            Ok(Some(m)) => {
+                if best.as_ref().is_none_or(|b| is_newer(&m.version, &b.version)) {
+                    best = Some(m);
+                }
+            }
+            Ok(None) => answered = true,
+            Err(e) => last_err = Some(e),
+        }
+    }
+    match (best, last_err) {
+        (Some(m), _) => Ok(Some(m)),
+        (None, Some(e)) if !answered => Err(e),
+        _ => Ok(None),
+    }
+}
+
 /// Available bytes on `dir`'s volume (`df -k` on Unix; `GetDiskFreeSpaceExW` on Windows `SystemRunner`).
 pub fn free_bytes(r: &dyn Runner, dir: &Path) -> Option<u64> {
     r.free_bytes(dir)
@@ -202,7 +236,9 @@ fn len_of(p: &Path) -> u64 {
 }
 
 /// Downloads into `<dir>/rapp-<v>.zip.part` (resuming), checks size and sha256, then renames
-/// to `.zip`. Returns the zip and the bytes fetched by this call. Progress is the `.part` size.
+/// to `.zip`. The asset's sources are tried in order (reliability step 1 §5.3): one that fails, or stays under
+/// 50 KB/s for 30 s (curl exit 28), hands over to the next, which goes on from the `.part`. When all fail this call
+/// fails with the last one's reason; the next call starts again at the first. Returns the zip and the bytes fetched by this call. Progress is the `.part` size.
 pub fn download(r: &dyn Runner, dir: &Path, m: &Manifest) -> Result<(PathBuf, u64), Failure> {
     download_with_proxy(r, dir, m, None)
 }
@@ -241,36 +277,22 @@ pub fn download_with_proxy(
         before = 0;
     }
     if before < a.size {
-        let mut args: Vec<String> = [
-            "-fL",
-            "--proto-redir",
-            "=https",
-            "--retry",
-            "3",
-            "-C",
-            "-",
-            "--speed-limit",
-            "1024",
-            "--speed-time",
-            "60",
-        ]
-        .iter()
-        .map(|a| a.to_string())
-        .collect();
-        if let Some(p) = &valid_proxy {
-            args.push("--proxy".to_string());
-            args.push(p.clone());
-        }
-        args.push("-o".to_string());
-        args.push(s(&part));
-        args.push(a.url.clone());
-        let curl_prog = curl();
-        let o = r.run(&curl_prog, &args).map_err(|_| fail(d, say("upd_no_curl", "无法运行 curl")))?;
-        if o.code != 0 {
+        let sources = a.sources();
+        let mut failed = None;
+        for (i, url) in sources.iter().enumerate() {
+            let o = curl_part(r, &part, url, valid_proxy.as_deref(), i + 1 == sources.len())
+                .map_err(|_| fail(d, say("upd_no_curl", "无法运行 curl")))?;
+            if o.code == 0 {
+                failed = None;
+                break;
+            }
             if o.code == 33 {
                 let _ = std::fs::remove_file(&part);
             }
-            return Err(fail(d, curl_reason(&o)));
+            failed = Some(fail(d, curl_reason(&o)));
+        }
+        if let Some(f) = failed {
+            return Err(f);
         }
     }
     let after = len_of(&part);
@@ -286,6 +308,30 @@ pub fn download_with_proxy(
     }
     std::fs::rename(&part, &zip).map_err(|_| fail(d, say("upd_rename_failed", "下载完了但改名失败")))?;
     Ok((zip, after.saturating_sub(before)))
+}
+
+/// Under [`SLOW_BYTES_PER_SEC`] (50 KB/s) for [`SLOW_SECS`], curl gives up with exit 28 and the next source is
+/// tried (reliability step 1 §5.3).
+const SLOW_BYTES_PER_SEC: &str = "51200";
+const SLOW_SECS: &str = "30";
+
+/// One curl run appending `url` to `part` (`-C -`). Only the last source retries by itself; the others hand over.
+fn curl_part(r: &dyn Runner, part: &Path, url: &str, proxy: Option<&str>, last: bool) -> io::Result<crate::runner::Out> {
+    let mut args: Vec<String> = ["-fL", "--proto-redir", "=https"].iter().map(|a| a.to_string()).collect();
+    if last {
+        args.extend(["--retry".to_string(), "3".to_string()]);
+    }
+    args.extend(
+        ["-C", "-", "--speed-limit", SLOW_BYTES_PER_SEC, "--speed-time", SLOW_SECS].iter().map(|a| a.to_string()),
+    );
+    if let Some(p) = proxy {
+        args.push("--proxy".to_string());
+        args.push(p.to_string());
+    }
+    args.push("-o".to_string());
+    args.push(s(part));
+    args.push(url.to_string());
+    r.run(&curl(), &args)
 }
 
 #[cfg(test)]
@@ -319,8 +365,15 @@ mod tests {
             version: version.into(),
             published_at: None,
             notes: None,
-            asset: Asset { url: url.into(), sha256: hex(d), size: d.len() as u64 },
+            host: None,
+            asset: Asset { url: url.into(), urls: vec![url.into()], sha256: hex(d), size: d.len() as u64 },
         }
+    }
+
+    fn manifest_from(version: &str, urls: &[&str], d: &[u8]) -> Manifest {
+        let mut m = manifest(version, urls[0], d);
+        m.asset.urls = urls.iter().map(|u| u.to_string()).collect();
+        m
     }
 
     fn has(args: &[String], s: &str) -> bool {
@@ -448,8 +501,9 @@ mod tests {
             }
             assert_eq!(arg_after(a, "--proto-redir"), Some("=https"));
             assert_eq!(arg_after(a, "--retry"), Some("3"));
-            assert_eq!(arg_after(a, "--speed-limit"), Some("1024"));
-            assert_eq!(arg_after(a, "--speed-time"), Some("60"));
+            // Reliability step 1 §5.3: under 50 KB/s for 30 s is too slow (was 1024 B/s for 60 s).
+            assert_eq!(arg_after(a, "--speed-limit"), Some("51200"));
+            assert_eq!(arg_after(a, "--speed-time"), Some("30"));
             assert!(!has(a, "--proto"));
         });
         let (zip, bytes) = download(&r, d.path(), &manifest("0.5.0", "https://x/a.zip", &body)).unwrap();
@@ -532,6 +586,135 @@ mod tests {
         assert_eq!(f.stage, Stage::Download);
         assert!(f.reason.starts_with("可用空间不够"), "{}", f.reason);
         assert!(curl_calls(&r).is_empty());
+    }
+
+    /// Reliability step 1 §11.1 item 11: a source under 50 KB/s hands over to the next, which goes on from the
+    /// `.part`; the sha256 still has to match.
+    #[test]
+    fn a_slow_first_source_hands_over_and_resumes() {
+        let d = tempfile::tempdir().unwrap();
+        let body = data();
+        let half = body.len() / 2;
+        let (b, h) = (body.clone(), half);
+        let r = FakeRunner::new().on(DF, |_| Out::ok(DF_PLENTY)).on(&curl(), move |a| {
+            assert_eq!(arg_after(a, "-C"), Some("-"));
+            assert_eq!(arg_after(a, "--speed-limit"), Some("51200"));
+            assert_eq!(arg_after(a, "--speed-time"), Some("30"));
+            let part = arg_after(a, "-o").unwrap();
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(part).unwrap();
+            if a.last().unwrap() == "https://one.example/a.zip" {
+                f.write_all(&b[..h]).unwrap();
+                return Out::fail(28, "curl: (28) Operation too slow");
+            }
+            assert_eq!(std::fs::metadata(part).unwrap().len(), h as u64, "the second source goes on from the .part");
+            f.write_all(&b[h..]).unwrap();
+            Out::ok("")
+        });
+        let m = manifest_from("0.5.0", &["https://one.example/a.zip", "https://two.example/a.zip"], &body);
+        let (zip, bytes) = download(&r, d.path(), &m).unwrap();
+        assert_eq!(sha256_file(&zip).unwrap(), hex(&body));
+        assert_eq!(bytes, body.len() as u64);
+        let urls: Vec<String> = curl_calls(&r).iter().map(|a| a.last().unwrap().clone()).collect();
+        assert_eq!(urls, ["https://one.example/a.zip", "https://two.example/a.zip"]);
+        // Only the last source retries on its own; the others hand over.
+        assert!(!has(&curl_calls(&r)[0], "--retry"));
+        assert_eq!(arg_after(&curl_calls(&r)[1], "--retry"), Some("3"));
+
+        // Both too slow: this round fails, the .part stays for the next one, which starts again at the first.
+        let d = tempfile::tempdir().unwrap();
+        let r = FakeRunner::new().on(DF, |_| Out::ok(DF_PLENTY)).on(&curl(), |a| {
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(arg_after(a, "-o").unwrap()).unwrap();
+            f.write_all(b"xy").unwrap();
+            Out::fail(28, "curl: (28) Operation too slow https://two.example/a.zip")
+        });
+        let f = download(&r, d.path(), &m).unwrap_err();
+        assert_eq!(f, Failure { stage: Stage::Download, reason: "curl 退出码 28".into() });
+        assert_eq!(curl_calls(&r).len(), 2);
+        assert_eq!(len_of(&part_path(d.path(), "0.5.0")), 4);
+        download(&r, d.path(), &m).unwrap_err();
+        assert_eq!(curl_calls(&r)[2].last().map(String::as_str), Some("https://one.example/a.zip"));
+
+        // A wrong file from a later source is still caught by the sha256.
+        let d = tempfile::tempdir().unwrap();
+        let wrong = vec![0u8; body.len()];
+        let r = FakeRunner::new().on(DF, |_| Out::ok(DF_PLENTY)).on(&curl(), move |a| {
+            if a.last().unwrap() == "https://one.example/a.zip" {
+                return Out::fail(7, "curl: (7) Failed to connect");
+            }
+            std::fs::write(arg_after(a, "-o").unwrap(), &wrong).unwrap();
+            Out::ok("")
+        });
+        let f = download(&r, d.path(), &m).unwrap_err();
+        assert_eq!(f.reason, "sha256 不对");
+        assert!(!part_path(d.path(), "0.5.0").exists());
+    }
+
+    fn manifest_json(version: &str) -> String {
+        format!(
+            r#"{{"version":"{version}","assets":{{"{PLATFORM}":{{"url":"https://x/rapp-{version}.zip","sha256":"{}","size":1}}}}}}"#,
+            "0".repeat(64)
+        )
+    }
+
+    /// Plan review focus 5: a website manifest that is behind must not stop the device from seeing GitHub's.
+    #[test]
+    fn a_stale_first_manifest_does_not_hide_a_newer_one() {
+        const SITE: &str = "https://site.example/update/latest.json";
+        const GH: &str = "https://gh.example/latest.json";
+        // `None`: the source cannot be reached; `Some("")`: a manifest without this platform.
+        let runner = |site: Option<&'static str>, gh: Option<&'static str>| {
+            FakeRunner::new().on(&curl(), move |a| {
+                let v = if a.last().unwrap() == SITE { site } else { gh };
+                match v {
+                    None => Out::fail(7, "curl: (7) Failed to connect"),
+                    Some("") => {
+                        std::fs::write(arg_after(a, "-o").unwrap(), r#"{"version":"9.9.9","assets":{}}"#).unwrap();
+                        Out::ok("")
+                    }
+                    Some(v) => {
+                        std::fs::write(arg_after(a, "-o").unwrap(), manifest_json(v)).unwrap();
+                        Out::ok("")
+                    }
+                }
+            })
+        };
+        let d = tempfile::tempdir().unwrap();
+        let ask = |r: &FakeRunner| {
+            fetch_manifest_any(r, &[SITE, GH], d.path(), PLATFORM, None, "0.5.0").map(|m| m.map(|m| m.version))
+        };
+        let asked = |r: &FakeRunner| curl_calls(r).iter().map(|a| a.last().unwrap().clone()).collect::<Vec<_>>();
+
+        let r = runner(Some("0.5.0"), Some("0.6.0"));
+        assert_eq!(ask(&r), Ok(Some("0.6.0".into())), "the website has this version, GitHub a newer one");
+        assert_eq!(asked(&r), [SITE, GH]);
+
+        let r = runner(None, Some("0.6.0"));
+        assert_eq!(ask(&r), Ok(Some("0.6.0".into())), "the website cannot be reached");
+
+        let r = runner(Some("0.7.0"), Some("0.6.0"));
+        assert_eq!(ask(&r), Ok(Some("0.7.0".into())), "the website is newer");
+        assert_eq!(asked(&r), [SITE], "GitHub is not asked");
+
+        let r = runner(Some("0.5.0"), Some("0.4.0"));
+        assert_eq!(ask(&r), Ok(Some("0.5.0".into())), "nothing newer: the newest one seen");
+
+        let r = runner(Some("0.5.0"), None);
+        assert_eq!(ask(&r), Ok(Some("0.5.0".into())), "GitHub cannot be reached: what the website said");
+
+        let r = runner(Some(""), Some("0.6.0"));
+        assert_eq!(ask(&r), Ok(Some("0.6.0".into())), "the website has nothing for this platform");
+
+        let r = runner(Some(""), None);
+        assert_eq!(ask(&r), Ok(None), "no asset for this platform is not an error");
+
+        let r = FakeRunner::new().on(&curl(), |a| {
+            if a.last().unwrap() == SITE {
+                Out::fail(7, "curl: (7) Failed to connect")
+            } else {
+                Out::fail(56, "curl: (56) The requested URL returned error: 503")
+            }
+        });
+        assert_eq!(ask(&r), Err("升级源返回 HTTP 503".into()), "all failed: the last error");
     }
 
     #[test]

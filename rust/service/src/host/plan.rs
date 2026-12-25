@@ -325,8 +325,15 @@ pub const STARTING: &str = "starting";
 pub const DOWN: &str = "down";
 pub const BLOCKED: &str = "blocked";
 
-/// A wake waits for the Host's work to end, but no longer than this: its status may be stuck.
-pub const WAKE_WORKING_MAX: u64 = 30 * 60;
+/// A wake waits for the Host's work to end, but no longer than this: its status may be stuck (reliability step 1 §6.2).
+pub const WAKE_WORKING_MAX: u64 = 15 * 60;
+
+/// How long the turn of `row` has been at work at `now` (reliability step 1 §6.1): from when its status began, as the
+/// program says it; none unless it is at work.
+pub fn working_for(row: &TermRow, now: u64) -> Option<u64> {
+    let ps = row.ps.as_ref().filter(|ps| ps.state == WORKING)?;
+    Some(now.saturating_sub(ps.since))
+}
 
 /// This many failed starts in a row, and the next waits for `Waits::starts_failed`.
 const STARTS: u32 = 3;
@@ -1309,6 +1316,16 @@ mod tests {
         row(json!({"fg": "claude", "shell": false, "ps": {"state": state, "seq": seq, "since": since}}))
     }
 
+    /// How long a turn has been at work (reliability step 1 §6.1): from its `since`; none unless it is at work.
+    #[test]
+    fn working_for_counts_from_since() {
+        assert_eq!(working_for(&host("working", 4, T0), T0 + 660), Some(660));
+        assert_eq!(working_for(&host("idle", 4, T0), T0 + 660), None);
+        assert_eq!(working_for(&host("blocked", 4, T0), T0 + 660), None);
+        assert_eq!(working_for(&host_without_status(), T0 + 660), None);
+        assert_eq!(working_for(&host("working", 4, T0 + 5), T0), Some(0), "a status from a clock a little ahead");
+    }
+
     fn host_without_status() -> TermRow {
         row(json!({"fg": "claude", "shell": false}))
     }
@@ -1511,13 +1528,13 @@ mod tests {
     }
 
     #[test]
-    fn a_wake_waits_while_working_then_goes_after_30_min() {
+    fn a_wake_waits_while_working_then_goes_after_15_min() {
         let mut s = Sim::new(cfg_of(json!({"say": null, "patrol": true})));
         s.at(0, &[host("idle", 3, T0)]);
         s.mem.wake = Some("巡检：x".into());
         assert_eq!(s.at(60, &[host("working", 4, T0 + 60)]), []);
-        assert_eq!(s.at(29 * MIN, &[host("working", 4, T0 + 60)]), []);
-        assert_eq!(s.at(31 * MIN + 60, &[host("working", 4, T0 + 60)]), [wake(4)]);
+        assert_eq!(s.at(14 * MIN, &[host("working", 4, T0 + 60)]), []);
+        assert_eq!(s.at(16 * MIN + 60, &[host("working", 4, T0 + 60)]), [wake(4)]);
         assert_eq!(s.at(32 * MIN, &[host("done", 5, T0 + 32 * MIN)]), [wake(5)]);
     }
 
@@ -2117,9 +2134,9 @@ mod tests {
         s.at(0, &[host("idle", 3, T0)]);
         s.queue();
         assert_eq!(s.at(60, &[host("working", 4, T0 + 60)]), []);
-        assert_eq!(s.at(29 * MIN, &[host("working", 4, T0 + 60)]), []);
-        // A status stuck at work: after 30 minutes it goes all the same.
-        assert_eq!(s.at(31 * MIN + 60, &[host("working", 4, T0 + 60)]), [push(4)]);
+        assert_eq!(s.at(14 * MIN, &[host("working", 4, T0 + 60)]), []);
+        // A status stuck at work: after 15 minutes it goes all the same (reliability step 1 §6.2).
+        assert_eq!(s.at(16 * MIN + 60, &[host("working", 4, T0 + 60)]), [push(4)]);
         // It stops: at once.
         let mut s = Sim::new(cfg_of(json!({"say": null})));
         s.at(0, &[host("idle", 3, T0)]);

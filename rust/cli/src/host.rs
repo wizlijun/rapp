@@ -231,7 +231,7 @@ pub(crate) fn sent_not(r: &Value) -> (String, String) {
         "starting" => "Host 刚启动，过一会再送".into(),
         "down" => "Host 的程序没在跑；在「Host」设置里点「重新上岗」，或者看看那台电脑".into(),
         "blocked" => "Host 在等人回答，现在不收；等它答完再送".into(),
-        "working" => "Host 在忙，现在不收；加 --wait 秒 可以等它停下".into(),
+        "working" => at_work(r),
         "typed" => "有人正在 Host 的终端里打字，现在不送，免得插话".into(),
         "queue full" => format!("有人正在 Host 的终端里打字，排着的已经有 {QUEUE_MAX} 句，这句没排上；过一会再送"),
         "expired" => "排了 30 分钟，那边一直有人在打字，这句话没送，已经丢掉了".into(),
@@ -248,6 +248,15 @@ pub(crate) fn sent_not(r: &Value) -> (String, String) {
     (code.into(), crate::term::named(r, &line))
 }
 
+/// Why the Host at work does not take a line now: how long its turn has been at work and the line it began with, when the
+/// service says them (reliability step 1 §6.2; an older one does not).
+fn at_work(r: &Value) -> String {
+    let Some(secs) = r["working_secs"].as_u64() else { return "Host 在忙，现在不收；加 --wait 秒 可以等它停下".into() };
+    let long = if secs < 60 { "不到 1 分钟".to_string() } else { format!(" {} 分钟", secs / 60) };
+    let cause = r["working_on"].as_str().map(|c| format!("，起因是「{}」", crate::say::plain(c))).unwrap_or_default();
+    format!("Host 在忙，现在不收：这一轮已经{long}{cause}。加 --wait 秒 可以等它停下")
+}
+
 /// What a person reads when the line went: to which device's Host, its terminal's name and number.
 fn sent_to(r: &Value) -> String {
     let device = r["device_name"].as_str().map(|d| format!("{} ", crate::say::plain(d))).unwrap_or_default();
@@ -259,16 +268,27 @@ fn sent_to(r: &Value) -> String {
 fn send_failed(json: bool, r: &Value) -> ! {
     let (code, line) = sent_not(r);
     if json {
-        let mut v = json!({"ok": false, "error": code, "message": line});
-        for k in ["device", "device_name"] {
-            if !r[k].is_null() {
-                v[k] = r[k].clone();
-            }
-        }
-        crate::term::put(&crate::term::one_line(&v));
+        crate::term::put(&crate::term::one_line(&failed_json(&code, &line, r)));
     }
     eprintln!("{line}");
     std::process::exit(send_exit(&code))
+}
+
+/// What `--json` prints of the refusal `r`, its `code` and `line`: the device it was, and how long the Host's turn has been
+/// at work and why (`working_secs`, `working_on`), as they came.
+fn failed_json(code: &str, line: &str, r: &Value) -> Value {
+    let mut v = json!({"ok": false, "error": code, "message": line});
+    for k in ["device", "device_name"] {
+        if !r[k].is_null() {
+            v[k] = r[k].clone();
+        }
+    }
+    if r.get("working_secs").is_some() {
+        for k in ["working_secs", "working_on"] {
+            v[k] = r[k].clone();
+        }
+    }
+    v
 }
 
 /// `rapp host send`: asks the service until the Host takes the line, or says why not; with `wait`, a Host that cannot
@@ -1168,6 +1188,17 @@ mod tests {
         assert_eq!(said(json!({"error": "down"})), "Host 的程序没在跑；在「Host」设置里点「重新上岗」，或者看看那台电脑");
         assert_eq!(said(json!({"error": "down", "device": "234567891", "device_name": "mini"})), "mini：Host 的程序没在跑；在「Host」设置里点「重新上岗」，或者看看那台电脑");
         assert_eq!(said(json!({"error": "working"})), "Host 在忙，现在不收；加 --wait 秒 可以等它停下");
+        // How long, and the line the turn began with (reliability step 1 §6.2).
+        let busy = json!({"error": "working", "working_secs": 720, "working_on": "巡检：看一下"});
+        assert_eq!(said(busy.clone()), "Host 在忙，现在不收：这一轮已经 12 分钟，起因是「巡检：看一下」。加 --wait 秒 可以等它停下");
+        let quick = json!({"error": "working", "working_secs": 59, "working_on": null, "device": "234567891", "device_name": "mini"});
+        assert_eq!(said(quick), "mini：Host 在忙，现在不收：这一轮已经不到 1 分钟。加 --wait 秒 可以等它停下");
+        let (code, line) = sent_not(&busy);
+        assert_eq!(
+            failed_json(&code, &line, &busy),
+            json!({"ok": false, "error": "working", "message": line, "working_secs": 720, "working_on": "巡检：看一下"})
+        );
+        assert_eq!(failed_json("typed", "x", &json!({"error": "typed"})), json!({"ok": false, "error": "typed", "message": "x"}));
         assert_eq!(said(json!({"error": "changed"})), said(json!({"error": "busy"})));
         assert_eq!(sent_not(&json!({"error": "not_running"})), ("not_running".into(), crate::NOT_RUNNING.into()));
     }
