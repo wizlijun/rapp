@@ -8,6 +8,7 @@ import 'package:rapp/chat/everyone_model.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/chat_list_page.dart';
 import 'package:rapp/phone/phone_nav.dart';
+import 'package:rapp/ui/host_avatar.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/tokens.dart';
@@ -132,5 +133,19 @@ void main() {
     expect(find.byKey(const Key('chat-stop')), findsNothing);
     await tester.tap(find.byKey(const Key('everyone-close')));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('each row has the Host\'s avatar (its maze without a picture), not its first letter', (tester) async {
+    await show(tester, FakeSource([h('a', 0), h('b', 1, status: 'needs_you', since: 5)]));
+    for (final d in ['a', 'b']) {
+      final av = tester.widget<HostAvatar>(find.descendant(of: find.byKey(Key('chat-mark-$d')), matching: find.byType(HostAvatar)));
+      expect(av.id, d);
+      expect(av.name, 'Host$d');
+    }
+    expect(find.descendant(of: find.byKey(const Key('chat-mark-a')), matching: find.text('H')), findsNothing);
+    // As big whatever the ring says.
+    expect(tester.getSize(find.descendant(of: find.byKey(const Key('chat-mark-a')), matching: find.byType(HostAvatar))),
+        tester.getSize(find.descendant(of: find.byKey(const Key('chat-mark-b')), matching: find.byType(HostAvatar))));
+    await tester.pumpWidget(const SizedBox());
   });
 }

@@ -4,6 +4,7 @@
 // question out on a card. A narrow window gets a plain list instead (spec §17). On Windows and Linux the canvas is a native
 // window over Flutter, so what would lie over it goes beside it.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -29,6 +30,7 @@ import 'roundtable_controller.dart';
 import 'roundtable_next.dart';
 import 'roundtable_overlay.dart';
 import 'roundtable_scene.dart';
+import 'rt_avatars.dart';
 import 'rt_chat_slot.dart';
 
 /// Under this width the table is a list (the phone's way, spec §17).
@@ -59,6 +61,9 @@ class _RoundtablePageState extends State<RoundtablePage> {
   RtVoiceInput? _voice;
   Map<String, String>? _theme;
 
+  /// The Hosts' avatars for the canvas (rt_avatars.dart); made with the first theme.
+  RtAvatars? _avatars;
+
   @override
   void initState() {
     super.initState();
@@ -82,6 +87,7 @@ class _RoundtablePageState extends State<RoundtablePage> {
       theme: () => _theme ?? const {},
       touch: defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android,
       callOf: (d) => _s.hostProfiles.profileOf(d)?.call,
+      avatarOf: (d, name) => _avatars?.of(d, name),
     );
     c.addListener(_askProfiles);
     _s.hostProfiles.addListener(c.refresh);
@@ -107,15 +113,25 @@ class _RoundtablePageState extends State<RoundtablePage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // The app theme's own look ([CanvasLook.rapp]), whatever 画布 is set to (prefs.canvasLook): that is the project canvas's.
-    final t = canvasTheme(RappTokens.of(context));
+    final tokens = RappTokens.of(context);
+    final t = canvasTheme(tokens);
     final was = _theme;
     _theme = t;
+    // The Hosts' avatars, drawn in the app's theme (the mazes again when it changes).
+    final sig = jsonEncode(t);
+    final a = _avatars;
+    if (a != null) {
+      a.theme(tokens, sig);
+    } else if (_c != null) {
+      _avatars = RtAvatars(profiles: _s.hostProfiles, tokens: tokens, themeSig: sig)..addListener(_c!.refresh);
+    }
     if (was != null && !mapEquals(was, t)) unawaited(_c?.themeChanged());
   }
 
   @override
   void dispose() {
     final c = _c;
+    _avatars?.dispose();
     if (c != null) {
       _s.hostProfiles.removeListener(c.refresh);
       c.removeListener(_askProfiles);

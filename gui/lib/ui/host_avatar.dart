@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../host_profile_model.dart' show HostProfilesScope;
 import 'lamp.dart';
 import 'tokens.dart';
 import 'working_line.dart' show PantingLamp, Strain, WorkingLine;
@@ -81,6 +82,21 @@ class HostAvatar extends StatelessWidget {
     final w = working;
     if (w != null) l = PantingLamp(active: w.strain == Strain.hard, pace: w.pace, child: l);
     return l;
+  }
+}
+
+/// [HostAvatar] of device [id]'s Host with its picture from [HostProfilesScope] (asked for, at most every 10 minutes,
+/// when it shows): the round table's and the chat list's avatars, the same picture as on the Host card.
+class ProfileHostAvatar extends StatelessWidget {
+  const ProfileHostAvatar({super.key, required this.name, required this.id, required this.size});
+  final String name, id;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final profiles = HostProfilesScope.maybeOf(context);
+    profiles?.touch(id);
+    return HostAvatar(name: name, id: id, bytes: profiles?.avatarOf(id), size: size);
   }
 }
 

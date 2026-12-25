@@ -13,6 +13,7 @@ import '../chat/chat_source.dart';
 import '../chat/chat_words.dart';
 import '../chat/everyone_page.dart';
 import '../l10n/words.dart';
+import '../ui/host_avatar.dart' show ProfileHostAvatar;
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import 'card_kit.dart';
@@ -362,7 +363,8 @@ class ChatListRow extends StatelessWidget {
                 height: 40,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: mark, width: loud ? 3 : 1.5)),
-                child: Text(h.name.characters.firstOrNull ?? '?', style: style.copyWith(color: t.text)),
+                // The Host's own picture, or its maze, as everywhere else; as big whatever the ring.
+                child: ProfileHostAvatar(name: h.name, id: h.device, size: 40 - 2 * 4.5),
               ),
             ),
             const SizedBox(width: 12),

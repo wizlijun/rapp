@@ -35,6 +35,11 @@ export interface Seat {
   kind: 'host' | 'me' | 'summary'
   status?: 'needs_you' | 'news' | 'working' | 'idle' | 'offline'
   initial?: string
+  /** A Host's avatar: the key of its picture among the patches' images (the app draws it: the Host's own picture, or its
+   *  maze). Without it, or before its picture came, the ring and the mark only. */
+  avatar?: string
+  /** The avatar is the Host's own picture (not the maze): a small well goes under the mark so it reads on any picture. */
+  photo?: boolean
   name?: string
   line?: string
   strong?: boolean

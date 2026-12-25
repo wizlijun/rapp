@@ -222,7 +222,14 @@ a.node { text-decoration: none; color: inherit; }
 .flat .seat .av::before { content: none; }
 .seat .ring { position: absolute; inset: 0; box-sizing: border-box; border-radius: 50%; border: calc(var(--stroke) * 2) solid var(--on); opacity: .55; }
 .seat .ini { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 26px; line-height: 1; color: var(--text); }
-.seat .mark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.seat .mark { position: absolute; z-index: 1; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+/* A Host's picture inside the ring, as the app drew it (rt_avatars.dart rtAvatarSize: 76 px): its own, or its maze. Its own
+   picture gets a small well of the ground under the mark, so the mark reads on any picture. */
+.seat .pic { position: absolute; left: 6px; top: 6px; width: 76px; height: 76px; display: block; border-radius: 50%; object-fit: cover; pointer-events: none; -webkit-user-drag: none; }
+.seat.photo .av::after { content: ""; position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--bg); opacity: .8; }
+.flat .seat.photo .av::after { opacity: 1; }
+.seat.st-offline .pic { opacity: .45; }
+.flat .seat.st-offline .pic { opacity: 1; filter: grayscale(1); }
 .mark.needs_you { width: 14px; height: 14px; background: var(--attention); transform: translate(-50%, -50%) rotate(45deg); box-shadow: 0 0 10px var(--attention); }
 .mark.news { display: flex; gap: 3px; }
 .mark.news i { display: block; width: 5px; height: 5px; border-radius: 50%; background: var(--on); box-shadow: 0 0 5px var(--glow); }

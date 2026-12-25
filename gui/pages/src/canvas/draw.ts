@@ -22,6 +22,8 @@ export interface DrawCtx {
   theme: CanvasTheme
   /** A node of the scene by its id (a card's container). */
   node?: (id: string) => CanvasNode | undefined
+  /** A picture the app gave (images.ts) by its key: its address, why there is none, or nothing yet. */
+  picture?: (key: string) => { src: string } | { error: string } | undefined
 }
 
 const SVG = 'http://www.w3.org/2000/svg'
