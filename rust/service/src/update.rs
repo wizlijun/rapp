@@ -2175,6 +2175,29 @@ mod tests {
         assert_eq!(svc.state.update.lock().unwrap().state, "ready", "still waiting for the confirm");
     }
 
+    /// 森·太一 12-25 (§5.2): checks go on at the usual pace; a later check that finds the same version with the same
+    /// new signature tells nobody again, and a service started again does not either.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_new_signature_is_told_once_however_often_it_is_checked() {
+        let (svc, _dir, _runner, host) = updating_signed(json!({}), true).await;
+        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), term: None });
+        until_state(&svc, &["ready"]).await;
+        let Some(OwnerNotice::Tell { version, .. }) = owner_notice(&svc.state, up::now_secs()) else { panic!("no notice") };
+        told_owner(&svc.state, Some(version));
+        for _ in 0..3 {
+            check_now(&svc.state, None).await;
+            until_state(&svc, &["ready"]).await;
+            assert!(svc.state.update.lock().unwrap().needs_confirm, "still the other signature");
+            assert!(owner_notice(&svc.state, up::now_secs()).is_none(), "the same version again is not told again");
+        }
+        // What was told is kept on disk: read back as a service started again reads it.
+        let cache = up::load_cache(&cache_file(&svc.state));
+        let later = up::now_secs() + 2 * 24 * 3600;
+        assert!(owner_notice(&svc.state, later).is_none(), "nor a day or two later: {cache:?}");
+        assert!(up::read_marker(&svc.state.home).is_none(), "it did not go in");
+    }
+
     /// Reliability step 1 §5.4: a proxy set with `rapp update proxy` wins over the system's, which is not even asked.
     #[cfg(target_os = "macos")]
     #[tokio::test]
