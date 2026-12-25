@@ -331,7 +331,11 @@ async fn to_host(state: &Arc<State>, sender: &Sender<'_>, target: audit::Term, l
     let target = audit::Term { id: out["term"].as_str().unwrap_or(&target.id).to_string(), ..target };
     let noted = record(state, sender, Some(target.clone()), &line, code.unwrap_or(SENT));
     let v = match code {
-        Some(code) => err(code),
+        Some(code) => {
+            let mut v = err(code);
+            keep_work(&mut v, &out);
+            v
+        }
         None => json!({"ok": true, "term": target.id, "name": target.name, "seq": out["seq"], "how": out["how"]}),
     };
     (v, noted)
@@ -718,6 +722,23 @@ impl Queue {
     }
 }
 
+/// The refusal `plan::WORKING` (host-send spec §4, rule 7) with how long the Host's turn has been at work and the line it
+/// began with (reliability step 1 §6.2): `working_secs`, and `working_on` (null: none known).
+pub(crate) fn at_work(secs: u64, on: Option<String>) -> Value {
+    let mut v = err(super::plan::WORKING);
+    (v["working_secs"], v["working_on"]) = (json!(secs), json!(on));
+    v
+}
+
+/// The refusal `v` made of the answer `from` (the component's, or another device's): with [`at_work`]'s two when it is
+/// `plan::WORKING` and they came with it. Another device's are checked: a number, and a line of no control characters
+/// cut as this one cuts it.
+pub(crate) fn keep_work(v: &mut Value, from: &Value) {
+    let Some(secs) = from["working_secs"].as_u64().filter(|_| v["error"] == super::plan::WORKING) else { return };
+    let on = from["working_on"].as_str().filter(|s| !s.contains(char::is_control)).and_then(super::stuck::cut);
+    (v["working_secs"], v["working_on"]) = (json!(secs), json!(on));
+}
+
 fn refused(state: &State, sender: &Sender, target: Option<audit::Term>, line: &str, code: &str) -> (Value, bool) {
     (err(code), record(state, sender, target, line, code))
 }
@@ -976,6 +997,31 @@ mod tests {
         assert_eq!(state.host_queue.len(), 0);
         assert_eq!(look(&state)["done"][0]["result"], MOVED);
         assert!(!state.home.join(HELD_FILE).exists());
+    }
+
+    /// Refused for work (reliability step 1 §6.2): how long the turn has been at work and the line it began with go with
+    /// the refusal, here and as another device's answer comes back; with no other refusal.
+    #[tokio::test]
+    async fn a_refusal_at_work_says_how_long_and_why() {
+        let d = crate::term_cmd::tests::dev(|_| None).await;
+        let state = d.svc.state.clone();
+        let (_, mut orders) = state.host_ctl.open();
+        let target = audit::Term { id: "term:pty:00000000000000bb".into(), name: "host".into(), cwd: None };
+        let from = From::Owner;
+        let sender = Sender { from: &from, device: Some("iPhone"), to: None, again: false };
+        let ask = to_host(&state, &sender, target, line("看一下日志", &from, None).unwrap(), false, false, std::future::pending());
+        let answer = async {
+            let o = orders.recv().await.unwrap();
+            o.reply.send(at_work(720, Some("巡检：看一下".into()))).unwrap();
+        };
+        let ((r, _), ()) = tokio::join!(ask, answer);
+        assert_eq!(r, json!({"ok": false, "error": "working", "working_secs": 720, "working_on": "巡检：看一下"}));
+        let mut far = err(super::super::plan::WORKING);
+        keep_work(&mut far, &json!({"ok": false, "error": "working", "working_secs": 45, "working_on": null}));
+        assert_eq!(far, json!({"ok": false, "error": "working", "working_secs": 45, "working_on": null}));
+        let mut typed = err(super::super::plan::TYPED);
+        keep_work(&mut typed, &at_work(720, None));
+        assert_eq!(typed, err(super::super::plan::TYPED));
     }
 
     /// A card marked 外部风险 sees its own lines in the queue only.

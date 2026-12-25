@@ -202,10 +202,13 @@ pub async fn host_send(
         },
     };
     if r["ok"] != true {
-        return err(match refusal(&r) {
+        let mut v = err(match refusal(&r) {
             OLD_DEVICE => NO_HOST,
             e => e,
         });
+        // Refused for work: how long, and the line the turn began with (reliability step 1 §6.2).
+        crate::host::send::keep_work(&mut v, &r);
+        return v;
     }
     let Some(term) = term_id(&r["term"]) else { return err(code::UNSURE) };
     let name = r["name"].as_str().filter(|n| !n.contains(char::is_control)).unwrap_or_default();

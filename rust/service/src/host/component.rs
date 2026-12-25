@@ -307,6 +307,7 @@ impl Component<State> for HostComponent {
                 maze: None,
                 stuck_told: None,
                 stuck_read: None,
+                refused_at_work: None,
             };
             let (gen, mut orders) = host.state.host_ctl.open();
             // What an earlier run was still to tell the Host (new settings start a new run).
@@ -442,6 +443,8 @@ struct Host {
     stuck_told: Option<u64>,
     /// `stuck_minutes` of the Host's rules, and when it was read.
     stuck_read: Option<(u64, u64)>,
+    /// The Host's terminal as `deliver` saw it when it refused a line for work: for how long, and why.
+    refused_at_work: Option<TermRow>,
 }
 
 /// The component item's `detail`: `{cron_pending?, models?}`, Null when it has neither.
@@ -1329,6 +1332,15 @@ impl Host {
         };
         Some(match self.deliver(ctx, line, &stop, behind, external, queue).await? {
             Ok((term, seq, how)) => json!({"ok": true, "term": term, "seq": seq, "how": how.word()}),
+            // At work: how long, and the line the turn began with (reliability step 1 §6.2).
+            Err((e, _)) if e == plan::WORKING => {
+                let at = now();
+                let row = self.refused_at_work.take();
+                let Some((row, secs)) = row.and_then(|r| plan::working_for(&r, at).map(|s| (r, s))) else { return Some(rapp_net::line::err(&e)) };
+                let since = row.ps.as_ref().map_or(at, |p| p.since);
+                let on = unless_stopped(ctx, stuck::turn_cause(&self.state, &row.id, since)).await?;
+                send::at_work(secs, on)
+            }
             Err((e, _)) => rapp_net::line::err(&e),
         })
     }
@@ -1379,6 +1391,7 @@ impl Host {
     ) -> Option<Result<(String, Option<u64>, plan::SendHow), (String, bool)>> {
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         // A look that could not tell is no answer that there is no Host.
+        self.refused_at_work = None;
         let Some(row) = terms.into_iter().find(|r| r.host_agent) else { return Some(Err((send::no_row(busy).into(), false))) };
         let asked = now();
         // Antigravity's keys follow its setting, read here, where it runs: only when it is the one at work.
@@ -1390,6 +1403,9 @@ impl Host {
             Ok(how) => how,
             Err(e) => {
                 self.ended("host_send", &Err(e.into()));
+                if e == plan::WORKING {
+                    self.refused_at_work = Some(row);
+                }
                 return Some(Err((e.into(), false)));
             }
         };
