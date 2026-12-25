@@ -2,7 +2,8 @@
 //   flutter test test/ui/rt_entry_shots_test.dart --dart-define=RAPP_SHOTS_DIR=<a directory>
 // 1. 需要你 open on a Mac with things waiting: 「圆桌 ›」 first, above a blocked terminal and an offline device.
 // 2. 需要你 open in a project with nothing waiting: 「圆桌 ›」, then 没有需要你处理的事 (the button no longer hides).
-// 3. The app in Paper, its 需要你 open (3a), and the round table opened from there (3): the table in the dark default theme.
+// 3. The app in Paper, its 需要你 open (3a), and the round table opened from there (3): the table in Paper too (rt-theme).
+// 4. The round table over a Hologram app: Hologram too.
 // Real fonts (paper_screens.dart's loadShotFonts), so the text reads as in the app.
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -191,9 +192,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(RoundtablePage), findsOneWidget);
       final inside = tester.element(find.byKey(const Key('rt-no-source')));
-      expect(RappTokens.of(inside).bg, tokensFor(defaultTheme).bg);
+      expect(RappTokens.of(inside).bg, tokensFor(RappTheme.paper).bg);
       await pumps(tester);
       await shot(tester, '03-paper-roundtable');
+      await tester.tap(find.byKey(const Key('rt-back')));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('04 the round table over a Hologram app', skip: skip != null, (tester) async {
+    await onMac(() async {
+      size(tester, const Size(900, 560));
+      final tmp = Directory.systemTemp.createTempSync('rt_entry_shots');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final s = MainState(hub: null, data: DataDir(tmp.path), prefs: UiPrefs()..theme = RappTheme.avatar);
+      addTearDown(s.dispose);
+      await tester.pumpWidget(app(s, s.prefs.theme));
+      s.toggleCorner(Corner.needs);
+      await pumps(tester);
+      await tester.tap(find.byKey(const Key('needs-roundtable')));
+      await tester.pumpAndSettle();
+      final inside = tester.element(find.byKey(const Key('rt-no-source')));
+      expect(RappTokens.of(inside).bg, tokensFor(RappTheme.avatar).bg);
+      await pumps(tester);
+      await shot(tester, '04-hologram-roundtable');
       await tester.tap(find.byKey(const Key('rt-back')));
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox());
