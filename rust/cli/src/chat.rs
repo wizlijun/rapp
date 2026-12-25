@@ -19,6 +19,8 @@ pub enum Seat {
     Rm(String),
     Honor(String),
     Lead(String),
+    /// How many the first ring holds (3…8).
+    First(usize),
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -157,6 +159,10 @@ pub fn parse(rest: &[String]) -> Result<(What, bool), String> {
                 "rm" => Seat::Rm(one(r, "要写设备")?),
                 "honor" => Seat::Honor(one(r, "要写设备")?),
                 "lead" => Seat::Lead(one(r, "要写设备")?),
+                "first" => {
+                    let n = one(r, FIRST_USAGE)?;
+                    Seat::First(n.parse().ok().filter(|n| (rapp_canvas::RING_FIRST_MIN..=rapp_canvas::RING_FIRST_MAX).contains(n)).ok_or(FIRST_USAGE)?)
+                }
                 w => return Err(format!("不认识的命令：chat seat {w}")),
             },
         }),
@@ -164,6 +170,8 @@ pub fn parse(rest: &[String]) -> Result<(What, bool), String> {
     };
     Ok((what, json))
 }
+
+const FIRST_USAGE: &str = "第一圈坐几位：要写 3 到 8 之间的数";
 
 /// The word for a state, as the round table says it (spec §2).
 pub fn status_word(s: &str) -> &'static str {
@@ -191,6 +199,8 @@ pub fn ls_line(h: &Value) -> String {
     cells.push(h["unseen"].as_u64().unwrap_or(0).to_string());
     let last = if h["status"] == "needs_you" {
         h["ask"]["msg"].as_str().map(|m| format!("等你：{}", plain(m))).unwrap_or_default()
+    } else if h["error"] == "unknown device" {
+        "这台设备没连过它，连上才能说话".to_string()
     } else if let Some(e) = h["error"].as_str().filter(|e| *e != "no host") {
         plain(e)
     } else {
@@ -338,10 +348,15 @@ fn seat_line(r: &Value) -> String {
         if r["lead"].as_str() == Some(id.as_str()) {
             cells.push("接话".into());
         }
+        if let Some(d) = s["joined"].as_str() {
+            cells.push(format!("入职 {}", plain(d)));
+        }
         out.push(cells.join("\t"));
     }
     if out.is_empty() {
         out.push("还没有座位：有 Host 在岗的设备会自己排上".into());
+    } else if let Some(f) = r["first"].as_u64() {
+        out.push(format!("（第一圈坐 {f} 位，照你摆的；后面的按入职先后，早的靠里）"));
     }
     if r["where"] == "local" {
         out.push("（没有中心服务：座位只存在这台设备上）".into());
@@ -357,6 +372,7 @@ pub fn failure(code: &str) -> (&'static str, String) {
         "no host" => ("no_host", "那台没有在岗的 Host".into()),
         "duplicate" => ("usage", "同一台设备写了两遍".into()),
         "unknown seat" => ("usage", "这台设备没有座位".into()),
+        "bad first" => ("usage", FIRST_USAGE.into()),
         "usage" => ("usage", "写法不对".into()),
         e if e.contains("unknown cmd") => ("unsupported", "本机的 rApp 服务太旧，不认 rapp chat；先升级".into()),
         e => ("failed", format!("没有成功：{}", plain(e))),
@@ -478,6 +494,7 @@ pub async fn run(what: What, json_out: bool) -> ! {
             Seat::Rm(d) => json!({"cmd": "chat_seat", "op": "rm", "device": d}),
             Seat::Honor(d) => json!({"cmd": "chat_seat", "op": "honor", "device": d}),
             Seat::Lead(d) => json!({"cmd": "chat_seat", "op": "lead", "device": d}),
+            Seat::First(n) => json!({"cmd": "chat_seat", "op": "first", "first": n}),
         },
         What::Say { .. } | What::Stop { .. } | What::Note { .. } => unreachable!(),
     };
@@ -530,6 +547,10 @@ mod tests {
         assert_eq!(p("seat set a b c").unwrap().0, What::Seat(Seat::Set(vec!["a".into(), "b".into(), "c".into()])));
         assert_eq!(p("seat").unwrap().0, What::Seat(Seat::Ls));
         assert_eq!(p("seat honor mini").unwrap().0, What::Seat(Seat::Honor("mini".into())));
+        assert_eq!(p("seat first 5").unwrap().0, What::Seat(Seat::First(5)));
+        for bad in ["seat first", "seat first 2", "seat first 9", "seat first x"] {
+            assert_eq!(p(bad).unwrap_err(), FIRST_USAGE, "{bad}");
+        }
         assert_eq!(p("seen mini --json").unwrap(), (What::Seen { device: "mini".into() }, true));
         for (bad, why) in [
             ("log --limit 0 mini", "--limit 要在 1 到 200 之间"),

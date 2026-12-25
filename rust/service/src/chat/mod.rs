@@ -162,7 +162,8 @@ fn entry(f: &Found, seat: Option<usize>, s: &Seats, roles: &Value) -> Value {
     let seen = s.seen.get(&f.dev.id).copied();
     let mut v = json!({"device": f.dev.id, "device_name": f.dev.name, "local": f.dev.local, "seat": seat,
         "honor": s.honor() == Some(f.dev.id.as_str()), "lead": s.lead() == Some(f.dev.id.as_str()),
-        "roles": roles.get(&f.dev.id).cloned().unwrap_or(json!([])), "seen_at": seen, "old_device": f.old});
+        "roles": roles.get(&f.dev.id).cloned().unwrap_or(json!([])), "seen_at": seen, "old_device": f.old,
+        "joined": s.joined.get(&f.dev.id)});
     match &f.row {
         Ok(Some(row)) => {
             let ps = Ps::of(row);
@@ -211,6 +212,73 @@ async fn roles(state: &Arc<State>, devs: &[Dev]) -> Value {
     out
 }
 
+/// A seat whose device this one does not know (rt-ring 12-25): another device seated it. Offline, with the names the
+/// seats keep for it (else the device's id), `error` `unknown device`: nothing can be said to it from here.
+fn unknown_entry(state: &State, id: &str, seat: usize, s: &Seats) -> Value {
+    let (name, dname) = s.names.get(id).cloned().unwrap_or_default();
+    let cached = fetch::cached(&state.home, id);
+    let name = if !name.is_empty() { name } else { cached.as_ref().map_or_else(|| id.to_string(), |c| c.name.clone()) };
+    let dname = if dname.is_empty() { Value::Null } else { json!(dname) };
+    json!({"device": id, "device_name": dname, "local": false, "seat": seat, "name": name,
+        "honor": s.honor() == Some(id), "lead": s.lead() == Some(id), "roles": [], "seen_at": s.seen.get(id),
+        "old_device": false, "joined": s.joined.get(id), "status": Status::Offline.as_str(), "error": "unknown device",
+        "stale_at": cached.as_ref().map(|c| c.at), "last": Value::Null})
+}
+
+/// How often a device's Host's profile is read again for when it started (it hardly changes).
+const SINCE_EVERY: u64 = 6 * 3600;
+/// How soon after a read that failed it is tried again.
+const SINCE_RETRY: u64 = 10 * 60;
+
+/// When each device's Host's profile was last asked for, in this run.
+fn since_asked() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> = std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// The devices of `on_duty` whose Host's start is to be read now: not known yet and not asked for within
+/// [`SINCE_RETRY`], or known and not read within [`SINCE_EVERY`]. Marked as asked.
+fn to_ask(on_duty: &[String], s: &Seats, t: u64) -> Vec<String> {
+    let mut asked = since_asked().lock().unwrap_or_else(|e| e.into_inner());
+    on_duty
+        .iter()
+        .filter(|d| {
+            let wait = if s.joined.contains_key(*d) { SINCE_EVERY } else { SINCE_RETRY };
+            let due = asked.get(*d).is_none_or(|at| t.saturating_sub(*at) >= wait);
+            if due {
+                asked.insert((*d).clone(), t);
+            }
+            due
+        })
+        .cloned()
+        .collect()
+}
+
+/// Reads when each of `devs`' Hosts started from its profile (`host_profile`), off the request, and writes what is new
+/// into the seats: the next `chat_ls` has it.
+fn learn_since(state: &Arc<State>, devs: Vec<String>) {
+    if devs.is_empty() {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        let mut known = Vec::new();
+        for d in devs {
+            let r = crate::ipc::host_profile_at(&state, &json!({"device": d})).await;
+            if let Some(day) = r["since"].as_str().filter(|s| seats::is_day(s)) {
+                known.push((d, String::new(), String::new(), Some(day.to_string())));
+            }
+        }
+        if known.is_empty() {
+            return;
+        }
+        let (s, _) = load(&state).await;
+        if s.with_known(&known).1 {
+            let _ = edit(&state, |s| Ok(s.with_known(&known).0)).await;
+        }
+    });
+}
+
 async fn ls(state: &Arc<State>) -> Value {
     let devs = fetch::devices(state);
     let asks: Vec<_> = devs.iter().cloned().map(|d| tokio::spawn({
@@ -224,38 +292,56 @@ async fn ls(state: &Arc<State>) -> Value {
         }
     }
     let on_duty: Vec<String> = found.iter().filter(|f| matches!(f.row, Ok(Some(_)))).map(|f| f.dev.id.clone()).collect();
+    // What the seats keep of each Host on duty here, for the devices that do not know it: its name and its device's.
+    let named: Vec<(String, String, String, Option<String>)> = found
+        .iter()
+        .filter_map(|f| match &f.row {
+            Ok(Some(row)) => Some((f.dev.id.clone(), row["name"].as_str().unwrap_or(&f.dev.name).to_string(), f.dev.name.clone(), None)),
+            _ => None,
+        })
+        .collect();
+    let change = |s: Seats| {
+        let (s, a) = s.with_hosts(&on_duty);
+        let (s, b) = s.with_known(&named);
+        (s, a || b)
+    };
     let (s, at) = load(state).await;
-    let (s, at) = match s.clone().with_hosts(&on_duty) {
+    let (s, at) = match change(s.clone()) {
         (_, false) => (s, at),
-        (_, true) => match edit(state, |s| Ok(s.with_hosts(&on_duty).0)).await {
+        (_, true) => match edit(state, |s| Ok(change(s).0)).await {
             Ok(x) => x,
-            Err(_) => (s.with_hosts(&on_duty).0, at),
+            Err(_) => (change(s).0, at),
         },
     };
+    learn_since(state, to_ask(&on_duty, &s, now()));
+    // The order as it is to be, even when the document was last written by an older version.
+    let (s, _) = s.ordered();
     let roles = roles(state, &devs).await;
     let t = now();
     let mut hosts = Vec::new();
     // Seated, nearest first; then a Host with no seat (taken away by hand).
     for (n, id) in s.seats.iter().enumerate() {
-        if let Some(f) = found.iter().find(|f| &f.dev.id == id) {
-            let mut v = entry(f, Some(n), &s, &roles);
-            if matches!(f.row, Ok(Some(_))) {
-                fetch::keep(&state.home, id, v["name"].as_str().unwrap_or(&f.dev.name), &f.rows.iter().map(Row::to_json).collect::<Vec<_>>(), t);
-            } else if let Some(c) = fetch::cached(&state.home, id) {
-                v["name"] = json!(c.name);
-                v["stale_at"] = json!(c.at);
-                v["last"] = c.rows.iter().rev().find(|r| r["kind"] == "turn").map(|r| json!({"at": r["at"], "text": r["answer"]["text"].as_str().or(r["text"].as_str())})).unwrap_or(Value::Null);
-            }
-            if v["name"].is_null() {
-                v["name"] = json!(f.dev.name);
-            }
-            hosts.push(v);
+        let Some(f) = found.iter().find(|f| &f.dev.id == id) else {
+            hosts.push(unknown_entry(state, id, n, &s));
+            continue;
+        };
+        let mut v = entry(f, Some(n), &s, &roles);
+        if matches!(f.row, Ok(Some(_))) {
+            fetch::keep(&state.home, id, v["name"].as_str().unwrap_or(&f.dev.name), &f.rows.iter().map(Row::to_json).collect::<Vec<_>>(), t);
+        } else if let Some(c) = fetch::cached(&state.home, id) {
+            v["name"] = json!(c.name);
+            v["stale_at"] = json!(c.at);
+            v["last"] = c.rows.iter().rev().find(|r| r["kind"] == "turn").map(|r| json!({"at": r["at"], "text": r["answer"]["text"].as_str().or(r["text"].as_str())})).unwrap_or(Value::Null);
         }
+        if v["name"].is_null() {
+            v["name"] = json!(s.names.get(id).map_or(f.dev.name.as_str(), |n| n.0.as_str()));
+        }
+        hosts.push(v);
     }
     for f in found.iter().filter(|f| matches!(f.row, Ok(Some(_))) && !s.seats.contains(&f.dev.id)) {
         hosts.push(entry(f, None, &s, &roles));
     }
-    ok(json!({"hosts": hosts, "honor": s.honor(), "lead": s.lead(), "where": at.as_str()}))
+    ok(json!({"hosts": hosts, "honor": s.honor(), "lead": s.lead(), "first": s.first(), "where": at.as_str()}))
 }
 
 fn limit_of(cmd: &Value) -> usize {
@@ -537,6 +623,10 @@ async fn seat(state: &Arc<State>, cmd: &Value) -> Value {
             }
             edit(state, |s| s.set(&order)).await
         }
+        "first" => {
+            let Some(n) = cmd["first"].as_u64() else { return err("usage") };
+            edit(state, |s| s.set_first(n as usize)).await
+        }
         op @ ("rm" | "honor" | "lead") => {
             let Some(d) = dev_of(&cmd["device"]) else { return err("usage") };
             edit(state, |s| match op {
@@ -550,8 +640,9 @@ async fn seat(state: &Arc<State>, cmd: &Value) -> Value {
     };
     match r {
         Ok((s, at)) => {
-            let names: Vec<Value> = s.seats.iter().map(|id| json!({"device": id, "name": fetch::devices(state).into_iter().find(|d| &d.id == id).map(|d| d.name)})).collect();
-            ok(json!({"seats": names, "honor": s.honor(), "lead": s.lead(), "gone": s.gone, "where": at.as_str()}))
+            let (s, _) = s.ordered();
+            let names: Vec<Value> = s.seats.iter().map(|id| json!({"device": id, "name": fetch::devices(state).into_iter().find(|d| &d.id == id).map(|d| d.name).or_else(|| s.names.get(id).map(|n| n.1.clone()).filter(|n| !n.is_empty())), "joined": s.joined.get(id)})).collect();
+            ok(json!({"seats": names, "honor": s.honor(), "lead": s.lead(), "gone": s.gone, "first": s.first(), "where": at.as_str()}))
         }
         Err(e) => err(&e),
     }

@@ -94,7 +94,11 @@ pub fn derive(input: &Input) -> Derived {
             data.insert("error".into(), json!(why));
             problems.push(Problem { node: Some(node.id.clone()), why: why.clone() });
         }
-        scene.nodes.push(with_data(node, data));
+        let mut container = with_data(node, data);
+        if let Some(p) = drawn.frame {
+            (container.x, container.y, container.width, container.height) = (p.x, p.y, p.w, p.h);
+        }
+        scene.nodes.push(container);
         scene.nodes.extend(drawn.nodes);
         edges.extend(drawn.edges);
     }
@@ -110,6 +114,9 @@ struct Drawn {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
     error: Option<String>,
+    /// The container's new box when what is drawn in it does not fit in the one the source gives it (a round table of
+    /// more rings): it grows round its own middle.
+    frame: Option<Place>,
 }
 
 /// The container as the source has it, its `rapp.data` with the derived keys added.
@@ -397,7 +404,7 @@ fn cards(f: &Frame, filter: &Filter, input: &Input) -> Drawn {
         // Only a template with `edges` draws them (A7).
         None => Vec::new(),
     };
-    Drawn { data, nodes, edges, error: None }
+    Drawn { data, nodes, edges, error: None, frame: None }
 }
 
 /// A time axis's range (A11, A24), over all the cards, folded or not.

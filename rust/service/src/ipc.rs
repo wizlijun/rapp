@@ -893,7 +893,7 @@ async fn ai_usage_at(state: &Arc<State>, cmd: &Value) -> Value {
 
 /// `host_profile` with `device`: the Host's profile on this device or on the other one, with the device's `device` and
 /// `device_name` (`name` is the Host's).
-async fn host_profile_at(state: &Arc<State>, cmd: &Value) -> Value {
+pub(crate) async fn host_profile_at(state: &Arc<State>, cmd: &Value) -> Value {
     let have = cmd["avatar"].as_str();
     let op = rapp_net::msg::Op::HostProfile { avatar: have.map(String::from) };
     let Some((mut r, id, dname)) = at_device(state, cmd, crate::host::serve::reply(state, have), op).await else {
