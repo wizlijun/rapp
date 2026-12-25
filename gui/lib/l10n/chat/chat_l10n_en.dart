@@ -244,11 +244,6 @@ class ChatL10nEn extends ChatL10n {
   }
 
   @override
-  String chatRolePm(String project) {
-    return 'PM of $project';
-  }
-
-  @override
   String get chatRoleGardener => 'Gardener';
 
   @override
@@ -310,11 +305,6 @@ class ChatL10nEn extends ChatL10n {
   }
 
   @override
-  String rtWaitsForYou(String name) {
-    return '$name is waiting for you';
-  }
-
-  @override
   String get rtSeeAll => 'See all';
 
   @override
@@ -322,11 +312,11 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String rtTalkTo(String name) {
-    return 'Talking to $name';
+    return 'Talking to $name:';
   }
 
   @override
-  String get rtHoldHint => 'Let go to send. Move off to cancel';
+  String get rtHoldHint => 'Let go to send · Slide off to cancel';
 
   @override
   String get rtNoVoice => 'Hold to talk is off on this device';
@@ -480,4 +470,58 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get chatUnsayFailed => 'Couldn\'t take it back · it may have gone in already';
+
+  @override
+  String rtHere(int n) {
+    return '$n here';
+  }
+
+  @override
+  String rtAway(int n) {
+    return '$n offline';
+  }
+
+  @override
+  String get chatSetHonor => 'Seat of honor';
+
+  @override
+  String chatHonorNot(String why) {
+    return 'Couldn\'t make it the seat of honor: $why';
+  }
+
+  @override
+  String rtHonorSide(String side) {
+    return 'Seat of honor: $side';
+  }
+
+  @override
+  String get rtLeftHand => 'on your left';
+
+  @override
+  String get rtRightHand => 'on your right';
+
+  @override
+  String get rtSettings => 'Round table settings';
+
+  @override
+  String get rtTidy => 'Tidy up';
+
+  @override
+  String get rtTidyTip => 'Put everyone back in the ring, nearest place first. The seat order changes to match';
+
+  @override
+  String get rtUndo => 'Undo';
+
+  @override
+  String rtTidyNot(String why) {
+    return 'Couldn\'t tidy up: $why';
+  }
+
+  @override
+  String get chatRolePmShort => 'PM';
+
+  @override
+  String rtSwapNot(String why) {
+    return 'Couldn\'t swap seats: $why';
+  }
 }

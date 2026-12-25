@@ -178,4 +178,120 @@ void main() {
     expect(rtOnRight(s, 'seat:c'), isTrue);
     expect(rtOnRight(s, 'seat:d'), isNull);
   });
+
+  // ---- rt-desk: where the page has a seat when it fits the window, the card's place, the bar's line ----
+
+  Map<String, Object?> table() => {
+        'nodes': [
+          {'id': 'rt', 'type': 'group', 'x': 0, 'y': 0, 'width': 1480, 'height': 1140, 'rapp': {'v': 1, 'role': 'frame', 'template': 'roundtable'}},
+          {'id': 'rt/k/seat:a', 'type': 'text', 'x': 100, 'y': 400, 'width': 220, 'height': 216,
+            'rapp': {'v': 1, 'role': 'card', 'key': 'seat:a', 'data': {'ring': {'side': 'left'}}}},
+          {'id': 'rt/k/seat:b', 'type': 'text', 'x': 1160, 'y': 400, 'width': 220, 'height': 216,
+            'rapp': {'v': 1, 'role': 'card', 'key': 'seat:b', 'data': {'ring': {'side': 'right'}}}},
+        ],
+      };
+
+  test("the view that fits is the page's fitView (24 round it, never above 100 %, in the middle)", () {
+    final v = rtFitView(table(), const Size(1194, 786))!;
+    // min((1194 - 48) / 1480, (786 - 48) / 1140) = 0.6474
+    expect(v.scale, closeTo(738 / 1140, 1e-9));
+    expect(v.x, closeTo((1194 - 1480 * v.scale) / 2, 1e-9));
+    expect(v.y, closeTo(24, 1e-9));
+    // A big window: 100 %, in the middle.
+    final big = rtFitView(table(), const Size(3000, 2000))!;
+    expect(big.scale, 1);
+    expect(big.x, 760);
+    expect(big.y, 430);
+    expect(rtFitView({'nodes': <Object?>[]}, const Size(100, 100)), isNull);
+    expect(rtFitView(table(), Size.zero), isNull);
+  });
+
+  test('the card leans out of its seat towards the middle and stays in the window', () {
+    const size = Size(1194, 786), card = Size(300, 200);
+    final a = rtOnScreen(table(), 'seat:a', size)!;
+    expect(rtCardSpot(table(), 'a', size, card), Offset(a.right + rtCardGap, a.top));
+    final b = rtOnScreen(table(), 'seat:b', size)!;
+    expect(rtCardSpot(table(), 'b', size, card), Offset(b.left - rtCardGap - 300, b.top));
+    // Too low for the whole card: up as far as it must.
+    expect(rtCardSpot(table(), 'a', size, const Size(300, 500))!.dy, 786 - rtCardEdge - 500);
+    // Not drawn, or no room: none.
+    expect(rtCardSpot(table(), 'zz', size, card), isNull);
+    expect(rtCardSpot(table(), 'a', const Size(200, 150), card), isNull);
+  });
+
+  test('the bar: how many are here, and how many offline when any are', () {
+    ChatBoard board(List<String> statuses) =>
+        ChatBoard.fromJson({'hosts': [for (final (i, s) in statuses.indexed) hostJson('d$i', i, status: s)]});
+    expect(rtPresence(w, board(['idle', 'offline', 'news', 'working', 'needs_you', 'offline'])), '4 位在 · 2 位离线');
+    expect(rtPresence(w, board(['idle'])), '1 位在');
+    expect(rtPresence(w, const ChatBoard()), isNull);
+  });
+
+  test("the held seat has rings of sound; the card's place goes on its seat only", () {
+    final b = ChatBoard.fromJson({'hosts': [hostJson('a', 0, status: 'needs_you'), hostJson('b', 1, lead: true)], 'lead': 'b'});
+    Map<String, Object?> seat(Map<String, Object?> s, String key) =>
+        Map<String, Object?>.from(((s['nodes'] as List).cast<Map>().firstWhere((n) => (n['rapp'] as Map)['key'] == key)['rapp'] as Map)['seat'] as Map);
+    final scene = {
+      ...table(),
+      'nodes': [...table()['nodes'] as List, {'id': 'rt/k/me', 'type': 'text', 'x': 640, 'y': 900, 'width': 220, 'height': 216, 'rapp': {'v': 1, 'role': 'card', 'key': 'me'}}],
+    };
+    final now = DateTime.fromMillisecondsSinceEpoch(1000 * 1000);
+    final held = rtWithSeats(scene, w: w, board: b, metrics: const MetricBoard(), call: '你', now: now, holding: 'a',
+        card: (device: 'a', x: 10, y: 20, width: 300, height: 180));
+    expect(seat(held, 'seat:a')['talk'], isTrue);
+    expect(seat(held, 'seat:a')['card'], {'x': 10, 'y': 20, 'width': 300, 'height': 180});
+    expect(seat(held, 'seat:b').containsKey('card'), isFalse);
+    expect(seat(held, 'seat:b')['dim'], isTrue);
+    expect(seat(held, 'me')['dim'], isTrue);
+    final me = rtWithSeats(scene, w: w, board: b, metrics: const MetricBoard(), call: '你', now: now, holding: 'b', holdingMe: true);
+    expect(seat(me, 'me')['talk'], isTrue);
+    expect(seat(me, 'me').containsKey('dim'), isFalse);
+    expect(seat(me, 'seat:b')['dim'], isTrue);
+    expect(seat(me, 'seat:b').containsKey('talk'), isFalse);
+    final none = rtWithSeats(scene, w: w, board: b, metrics: const MetricBoard(), call: '你', now: now);
+    for (final k in ['seat:a', 'seat:b', 'me']) {
+      expect(seat(none, k).keys.toSet().intersection({'talk', 'dim', 'card'}), isEmpty);
+    }
+  });
+
+  test('上位在右手: the ring mirrored about the table, the sides of seats and lines turned; twice is as before', () {
+    final s = {
+      ...table(),
+      'edges': [
+        {'id': 'rt/l/x', 'fromNode': 'rt/k/seat:a', 'toNode': 'rt/k/seat:b', 'fromSide': 'right', 'toSide': 'left', 'toEnd': 'none'},
+      ],
+    };
+    final m = rtMirrored(s);
+    final nodes = (m['nodes'] as List).cast<Map>();
+    final a = nodes.firstWhere((n) => n['id'] == 'rt/k/seat:a');
+    expect(a['x'], 1480 - 100 - 220);
+    expect(((a['rapp'] as Map)['data'] as Map)['ring'], {'side': 'right'});
+    expect(rtOnRight(m, 'seat:a'), isTrue);
+    expect(rtOnRight(m, 'seat:b'), isFalse);
+    expect(nodes.firstWhere((n) => n['id'] == 'rt').containsKey('x'), isTrue);
+    expect(nodes.firstWhere((n) => n['id'] == 'rt')['x'], 0, reason: 'the table itself stays');
+    final e = (m['edges'] as List).single as Map;
+    expect((e['fromSide'], e['toSide']), ('left', 'right'));
+    expect(jsonEncode(rtMirrored(m)), jsonEncode(s));
+    // The source untouched.
+    expect(((s['nodes'] as List).cast<Map>().firstWhere((n) => n['id'] == 'rt/k/seat:a'))['x'], 100);
+  });
+
+  test("a seat's roles: one PM tag with the projects by their names, then 畅想家; never a project's id", () {
+    const uuid = '03a2e4b0-1111-2222-3333-444455556666';
+    final b = ChatBoard.fromJson({
+      'hosts': [
+        {...hostJson('a', 0), 'roles': [{'role': 'pm', 'project': uuid}, {'role': 'pm', 'project': 'x'}, {'role': 'gardener'}]},
+        hostJson('b', 1),
+      ],
+    });
+    Map seatData(Map<String, Object?> s, String d) =>
+        ((s['nodes'] as List).cast<Map>().firstWhere((n) => n['id'] == 'rt/k/seat:$d')['rapp'] as Map)['seat'] as Map;
+    final named = rtWithSeats(table(), w: w, board: b, metrics: const MetricBoard(), call: '东家', now: DateTime(2026),
+        projectName: (p) => p == uuid ? 'rApp' : null);
+    expect(seatData(named, 'a')['roles'], ['PM · rApp', '畅想家']);
+    expect(seatData(named, 'b').containsKey('roles'), isFalse);
+    final bare = rtWithSeats(table(), w: w, board: b, metrics: const MetricBoard(), call: '东家', now: DateTime(2026));
+    expect(seatData(bare, 'a')['roles'], ['PM', '畅想家']);
+  });
 }

@@ -8,6 +8,8 @@ import 'package:rapp/chat/metric_bar.dart';
 import 'package:rapp/l10n/chat/chat_l10n.dart';
 import 'package:rapp/roundtable/roundtable_controller.dart';
 import 'package:rapp/roundtable/roundtable_page.dart';
+import 'package:rapp/roundtable/rt_spots.dart';
+import 'package:rapp/roundtable/roundtable_scene.dart';
 import 'package:rapp/ui/tokens.dart';
 
 import '../canvas/fake_canvas.dart';
@@ -16,8 +18,11 @@ import 'fake_rt.dart';
 final w = lookupChatL10n(const Locale('zh'));
 
 class Rig {
-  Rig(List<Map<String, Object?>> hosts) : chat = FakeChat(hosts) {
+  Rig(List<Map<String, Object?>> hosts, {String? Function(String device)? callOf}) : chat = FakeChat(hosts) {
     c = RoundtableController(
+      callOf: callOf ?? (_) => null,
+      honorRight: () => honorRight,
+      spotsOf: () => spots.spots,
       source: chat,
       metrics: () async => const MetricBoard(),
       link: link,
@@ -38,9 +43,22 @@ class Rig {
   int taps = 0;
   bool queueFirst = false;
 
+  /// 上位在右手, as the view's bar menu sets it.
+  bool honorRight = false;
+
+  /// Where seats were put by hand.
+  final spots = MemSpots();
+
   /// The chat page's last answer slot, and what went the answer way (device, status number, words).
   Future<bool> Function(ChatHost host, String text)? chatAnswer;
   final answered = <(String, int?, String)>[];
+
+  /// The chat page's last hold-to-talk and top slots.
+  Widget Function(BuildContext context, void Function(String text) say)? chatHold;
+  Widget? chatTop;
+
+  /// What the view is given for hold to talk on a chat page; null: none.
+  Widget Function(BuildContext context, String device, void Function(String text) say)? hold;
 
   Widget chatPage({
     Key? key,
@@ -56,9 +74,12 @@ class Rig {
     bool Function()? onTerminal,
     MetricBoard? metrics,
     bool Function()? queueFirst,
+    Widget Function(BuildContext context, void Function(String text) say)? hold,
   }) {
     chats.add((device: device, draft: draft, why: draftWhy));
     chatAnswer = answer;
+    chatHold = hold;
+    chatTop = top;
     return Material(key: Key('chat-$device'), child: Column(children: [?top, Text('chat of $device')]));
   }
 
@@ -76,6 +97,10 @@ class Rig {
           tell: told.add,
           chatPage: chatPage,
           queueFirst: () => queueFirst,
+          hold: hold,
+          honorRight: () => honorRight,
+          setHonorRight: (v) => honorRight = v,
+          spots: spots,
         ),
       );
 
@@ -84,6 +109,17 @@ class Rig {
     await tester.pumpWidget(app());
     await tester.pump();
   }
+}
+
+class MemSpots implements RtSpotStore {
+  @override
+  Map<String, RtSpot> spots = {};
+  @override
+  void put(String device, RtSpot at) => spots = {...spots, device: at};
+  @override
+  void clear() => spots = {};
+  @override
+  void restore(Map<String, RtSpot> s) => spots = {...s};
 }
 
 Map<String, Object?> waiting(String d, int seat, String name, String msg, int since, {int seq = 1}) =>
@@ -101,7 +137,7 @@ void main() {
     await r.pump(tester);
     expect(find.byKey(const Key('rt-card-b')), findsOneWidget, reason: 'the one waiting longest');
     expect(find.byKey(const Key('rt-card-a')), findsNothing);
-    expect(find.byKey(const Key('chat-answering')), findsOneWidget);
+    expect(find.byKey(const Key('rt-card-ask')), findsOneWidget);
     // Answered: the next comes out by itself.
     r.chat.hosts = [waiting('a', 0, '阿树', '删掉旧备份？', 500), hostJson('b', 1, name: '阿远')];
     await r.c.round();
@@ -119,7 +155,7 @@ void main() {
     r.link.titles['summary'] = '都没事';
     await r.pump(tester);
     final card = find.byKey(const Key('rt-card-a'));
-    expect(find.descendant(of: card, matching: find.text(w.rtWaitsForYou('森·太一'))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text(w.chatWaitsFor('森·太一'))), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('要发 0.15.260 吗？')), findsOneWidget, reason: 'the question itself, in large words');
     // Nobody has begun to answer: not 「你在回答：…」.
     expect(find.textContaining(w.chatAnswering('')), findsNothing);
@@ -300,6 +336,317 @@ void main() {
     await hold('rt%2Fk%2Fseat%3Aa', '做完看看日志');
     expect(r.chat.said, [('a', '大家看一下'), ('a', '做完看看日志')]);
     expect(r.chat.queued, [false, true]);
+    r.c.dispose();
+  });
+
+  /// The rapp.seat the page was last given for [key]'s node.
+  Map<String, Object?> seatOf(Rig r, String key) {
+    final n = (r.c.shown!['nodes'] as List).cast<Map>().firstWhere((n) => (n['rapp'] as Map?)?['key'] == key);
+    return Map<String, Object?>.from((n['rapp'] as Map)['seat'] as Map);
+  }
+
+  testWidgets('the card leans out of its seat towards the middle, and the page is told where (it draws the line)', (tester) async {
+    final r = Rig([waiting('a', 0, '森·太一', '发 0.15.240？', 100), hostJson('b', 1, name: '小红B')]);
+    await r.pump(tester);
+    await tester.pump();
+    final canvas = tester.getRect(find.byKey(const Key('rt-canvas')));
+    final card = find.byKey(const Key('rt-card-a'));
+    final box = tester.getRect(card);
+    final spot = rtCardSpot(r.c.shown, 'a', canvas.size, box.size)!;
+    expect(box.topLeft - canvas.topLeft, spot);
+    // Seat a sits on the left: the card is to the right of it, its top level with the seat's.
+    final seat = rtOnScreen(r.c.shown, rtSeatKey('a'), canvas.size)!;
+    expect(spot.dx, seat.right + rtCardGap);
+    expect(spot.dy, seat.top);
+    // Out of its seat: who it is, no device and no avatar of its own (the seat has them).
+    expect(find.descendant(of: card, matching: find.text(w.chatWaitsFor('森·太一'))), findsOneWidget);
+    expect(find.byKey(const Key('rt-card-device')), findsNothing);
+    // The page has where it is, as the card came out (its height as drawn).
+    expect(seatOf(r, rtSeatKey('a'))['card'],
+        {'x': spot.dx.round(), 'y': spot.dy.round(), 'width': box.width.round(), 'height': box.height.round()});
+    expect(seatOf(r, rtSeatKey('b')).containsKey('card'), isFalse);
+    // A chat over the table: no card, and the page is told. (The small avatar of the one waiting blinks: no settling.)
+    r.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fk%2Fseat%3Ab'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(card, findsNothing);
+    expect(seatOf(r, rtSeatKey('a')).containsKey('card'), isFalse);
+    r.c.dispose();
+  });
+
+  testWidgets('a card for a seat on the right leans out to its left', (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树'), waiting('b', 1, '阿远', '删吗？', 100)]);
+    await r.pump(tester);
+    await tester.pump();
+    final canvas = tester.getRect(find.byKey(const Key('rt-canvas')));
+    final box = tester.getRect(find.byKey(const Key('rt-card-b')));
+    final seat = rtOnScreen(r.c.shown, rtSeatKey('b'), canvas.size)!;
+    expect(box.right - canvas.left, moreOrLessEquals(seat.left - rtCardGap));
+    await tester.pump(chatAskSettle);
+    r.c.dispose();
+  });
+
+  testWidgets("the card is one frame: no frame of the chat page's pinned question inside it; the question in large words", (tester) async {
+    final r = Rig([waiting('a', 0, '森·太一', '发 0.15.240？', 100)]);
+    await r.pump(tester);
+    expect(find.byKey(const Key('chat-pinned-ask')), findsNothing);
+    final q = tester.widget<Text>(find.byKey(const Key('rt-card-ask')));
+    final body = Theme.of(tester.element(find.byKey(const Key('rt-card-ask')))).textTheme.bodyMedium!.fontSize!;
+    expect(q.style!.fontSize, greaterThan(body));
+    await tester.pump(chatAskSettle);
+    r.c.dispose();
+  });
+
+  testWidgets('the top bar says how many are here and how many are offline', (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树'), hostJson('b', 1, name: '阿远', status: 'offline'), hostJson('c', 2, name: '小红')]);
+    await r.pump(tester);
+    expect(find.text(w.rtSummaryJoin(w.rtHere(2), w.rtAway(1))), findsOneWidget);
+    r.chat.hosts = [hostJson('a', 0, name: '阿树')];
+    await r.c.round();
+    await tester.pump();
+    expect(find.text(w.rtHere(1)), findsOneWidget, reason: 'no offline half when none is');
+    r.c.dispose();
+  });
+
+  testWidgets('a narrow window with a chat open has the summary once, in the bar', (tester) async {
+    tester.view.physicalSize = const Size(600, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final r = Rig([hostJson('a', 0, name: '阿树', status: 'news', last: {'at': 5, 'text': 'x', 'who': 'host'})]);
+    await r.pump(tester);
+    await tester.tap(find.byKey(const Key('rt-row-a')));
+    await tester.pump();
+    expect(r.chats.last.device, 'a');
+    expect(r.chatTop, isNull);
+    expect(find.byKey(const Key('rt-summary')), findsOneWidget);
+    r.c.dispose();
+  });
+
+  testWidgets('a chat page over the table has hold to talk where the view is given it', (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树')]);
+    final said = <String>[];
+    r.hold = (context, device, say) {
+      say('to $device');
+      return Text('hold $device');
+    };
+    await r.pump(tester);
+    r.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fk%2Fseat%3Aa'));
+    await tester.pumpAndSettle();
+    final hold = r.chatHold!;
+    final made = hold(tester.element(find.byKey(const Key('chat-a'))), said.add) as Text;
+    expect(made.data, 'hold a');
+    expect(said, ['to a'], reason: 'the words go the way the chat page says');
+    r.c.dispose();
+    // None given: none.
+    final r2 = Rig([hostJson('a', 0, name: '阿树')]);
+    await r2.pump(tester);
+    r2.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fk%2Fseat%3Aa'));
+    await tester.pumpAndSettle();
+    expect(r2.chatHold, isNull);
+    r2.c.dispose();
+  });
+
+  testWidgets('the hold layer stands over the held seat; that avatar has rings of sound, the others are dimmed', (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树'), hostJson('b', 1, name: '阿远', lead: true)]);
+    await r.pump(tester);
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fseat%3Aa&x=40&y=300&width=220&height=216'));
+    await tester.pump();
+    await tester.pump();
+    final canvas = tester.getRect(find.byKey(const Key('rt-canvas')));
+    final layer = tester.getRect(find.byKey(const Key('rt-talk')));
+    expect(layer.left - canvas.left, 40);
+    expect(layer.bottom - canvas.top, 300 - rtCardGap, reason: 'just over the seat');
+    expect(seatOf(r, rtSeatKey('a'))['talk'], isTrue);
+    expect(seatOf(r, rtSeatKey('a')).containsKey('dim'), isFalse);
+    expect(seatOf(r, rtSeatKey('b'))['dim'], isTrue);
+    expect(seatOf(r, rtMeKey)['dim'], isTrue);
+    r.pane.emit(const CanvasHoldEnded(cancelled: true));
+    await tester.pump();
+    await tester.pump();
+    expect(seatOf(r, rtSeatKey('a')).containsKey('talk'), isFalse);
+    // Near the top: under the seat.
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fseat%3Aa&x=40&y=20&width=220&height=216'));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.getRect(find.byKey(const Key('rt-talk'))).top - canvas.top, 20 + 216 + rtCardGap);
+    r.pane.emit(const CanvasHoldEnded(cancelled: true));
+    await tester.pump();
+    await tester.pump();
+    // The owner's own seat: that one has the rings; the one who takes it up is dimmed with the rest.
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fme&x=300&y=300&width=220&height=216'));
+    await tester.pump();
+    await tester.pump();
+    expect(seatOf(r, rtMeKey)['talk'], isTrue);
+    expect(seatOf(r, rtSeatKey('b'))['dim'], isTrue);
+    expect(seatOf(r, rtSeatKey('b')).containsKey('talk'), isFalse);
+    r.pane.emit(const CanvasHoldEnded(cancelled: true));
+    await tester.pump();
+    await tester.pump();
+    r.c.dispose();
+  });
+
+  testWidgets("a long press off a Host's avatar is its seat's menu: 设为上位, and the owner's seat takes its call", (tester) async {
+    final calls = {'a': '东家', 'b': '峻哥'};
+    final r = Rig([hostJson('a', 0, name: '阿树', honor: true), hostJson('b', 1, name: '阿远')], callOf: (d) => calls[d]);
+    await r.pump(tester);
+    expect(seatOf(r, rtMeKey)['name'], '东家');
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fseat%3Ab&x=600&y=200&width=220&height=216&menu=1'));
+    await tester.pumpAndSettle();
+    expect(r.voice.starts, 0, reason: 'not to talk');
+    expect(r.c.holding, isNull);
+    expect(tester.widget<CheckedPopupMenuItem<String>>(find.byKey(const Key('chat-seat-honor-b'))).checked, isFalse);
+    // The press ends under the menu: nothing is said.
+    r.pane.emit(const CanvasHoldEnded(x: 700, y: 300));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat-seat-honor-b')));
+    await tester.pumpAndSettle();
+    expect(r.chat.honored, ['b']);
+    expect(r.chat.said, isEmpty);
+    expect(r.c.board!.honor, 'b');
+    expect(seatOf(r, rtMeKey)['name'], '峻哥', reason: "the call of the one in the seat of honour now");
+    // The one in the seat of honour: ticked; nothing to do.
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fseat%3Ab&x=600&y=200&width=220&height=216&menu=1'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckedPopupMenuItem<String>>(find.byKey(const Key('chat-seat-honor-b'))).checked, isTrue);
+    await tester.tap(find.byKey(const Key('chat-seat-honor-b')));
+    await tester.pumpAndSettle();
+    expect(r.chat.honored, ['b']);
+    // Refused: says why.
+    r.chat.honorFails = 'offline';
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fseat%3Aa&x=10&y=200&width=220&height=216&menu=1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('chat-seat-honor-a')));
+    await tester.pumpAndSettle();
+    expect(r.told.last, w.chatHonorNot(w.chatWhyOffline('dev-a')));
+    // The owner's own seat has no menu.
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fme&x=10&y=200&width=220&height=216&menu=1'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CheckedPopupMenuItem<String>), findsNothing);
+    r.c.dispose();
+  });
+
+  testWidgets("a narrow window's row: a long press is the seat's menu too", (tester) async {
+    tester.view.physicalSize = const Size(600, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final r = Rig([hostJson('a', 0, name: '阿树', honor: true), hostJson('b', 1, name: '阿远')]);
+    await r.pump(tester);
+    await tester.longPress(find.byKey(const Key('rt-row-b')));
+    await tester.pumpAndSettle();
+    expect(r.chats, isEmpty, reason: 'a long press does not open its chat');
+    await tester.tap(find.byKey(const Key('chat-seat-honor-b')));
+    await tester.pumpAndSettle();
+    expect(r.chat.honored, ['b']);
+    r.c.dispose();
+  });
+
+  testWidgets("the bar's settings: 上位在右手 mirrors the ring, the nearest seat on the owner's right", (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树'), hostJson('b', 1, name: '阿远')]);
+    await r.pump(tester);
+    expect(r.c.onRight(rtSeatKey('a')), isFalse, reason: 'on the left by default');
+    final x0 = ((r.c.shown!['nodes'] as List).cast<Map>().firstWhere((n) => n['id'] == 'rt/k/seat:a'))['x'] as num;
+    await tester.tap(find.byKey(const Key('rt-settings')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckedPopupMenuItem<bool>>(find.byKey(const Key('rt-honor-left'))).checked, isTrue);
+    expect(find.text(w.rtHonorSide(w.rtRightHand)), findsOneWidget);
+    await tester.tap(find.byKey(const Key('rt-honor-right')));
+    await tester.pumpAndSettle();
+    expect(r.honorRight, isTrue);
+    expect(r.c.onRight(rtSeatKey('a')), isTrue);
+    expect(r.c.onRight(rtSeatKey('b')), isFalse);
+    final x1 = ((r.c.shown!['nodes'] as List).cast<Map>().firstWhere((n) => n['id'] == 'rt/k/seat:a'))['x'] as num;
+    expect(x1, 1480 - x0 - 220, reason: 'mirrored about the table');
+    // A seat on the right now opens its chat from the left.
+    r.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fk%2Fseat%3Aa'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byKey(const Key('rt-chat'))).dx, 0);
+    r.c.dispose();
+  });
+
+  Map nodeOf(Rig r, String d) => (r.c.shown!['nodes'] as List).cast<Map>().firstWhere((n) => n['id'] == 'rt/k/seat:$d');
+  String placeOf(String d, int x, int y) => 'rapp-do:place?node=rt%2Fk%2Fseat%3A$d&x=$x&y=$y&width=220&height=216';
+
+  testWidgets('a seat let go is kept there (in the left-hand units), off the others, and drawn there', (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树'), hostJson('b', 1, name: '阿远')]);
+    await r.pump(tester);
+    expect(find.byKey(const Key('rt-tidy')), findsNothing, reason: 'nothing put by hand yet');
+    r.pane.emit(CanvasDoUrl(placeOf('a', 500, 40)));
+    await tester.pumpAndSettle();
+    expect(r.spots.spots, {'a': (x: 500, y: 40)});
+    expect([nodeOf(r, 'a')['x'], nodeOf(r, 'a')['y']], [500, 40]);
+    expect(find.byKey(const Key('rt-tidy')), findsOneWidget);
+    // On b: off it.
+    r.pane.emit(CanvasDoUrl(placeOf('a', 1000, 300)));
+    await tester.pumpAndSettle();
+    final a = r.spots.spots['a']!;
+    expect(a.x + 220 + rtSpotGap <= 1000 || a.x >= 1000 + 220 + rtSpotGap || a.y + 216 + rtSpotGap <= 300 || a.y >= 300 + 216 + rtSpotGap, isTrue);
+    // The right hand: shown mirrored, kept as on the left.
+    r.honorRight = true;
+    r.pane.emit(CanvasDoUrl(placeOf('b', 500, 40)));
+    await tester.pumpAndSettle();
+    expect(r.spots.spots['b'], (x: 1480 - 500 - 220, y: 40));
+    expect(nodeOf(r, 'b')['x'], 500);
+    // The owner's seat is never kept anywhere.
+    r.pane.emit(const CanvasDoUrl('rapp-do:place?node=rt%2Fk%2Fme&x=10&y=10&width=220&height=216'));
+    await tester.pumpAndSettle();
+    expect(r.spots.spots.keys, unorderedEquals(['a', 'b']));
+    r.c.dispose();
+  });
+
+  testWidgets('排整齐: the seat order as they sit now, the spots gone; 撤销 for a few seconds brings both back', (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树'), hostJson('b', 1, name: '阿远')]);
+    await r.pump(tester);
+    // a over on b's side, b on a's.
+    r.pane.emit(CanvasDoUrl(placeOf('a', 1000, 560)));
+    r.pane.emit(CanvasDoUrl(placeOf('b', 300, 560)));
+    await tester.pumpAndSettle();
+    final put = r.spots.spots;
+    await tester.tap(find.byKey(const Key('rt-tidy')));
+    await tester.pumpAndSettle();
+    expect(r.chat.orders.last, ['b', 'a']);
+    expect(r.spots.spots, isEmpty);
+    expect(r.c.board!.hosts.firstWhere((h) => h.device == 'b').seat, 0);
+    expect(find.byKey(const Key('rt-tidy')), findsNothing);
+    await tester.tap(find.byKey(const Key('rt-undo')));
+    await tester.pumpAndSettle();
+    expect(r.chat.orders.last, ['a', 'b']);
+    expect(r.spots.spots, put);
+    expect(find.byKey(const Key('rt-undo')), findsNothing);
+    // Not taken up in time: gone.
+    await tester.tap(find.byKey(const Key('rt-tidy')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('rt-undo')), findsOneWidget);
+    await tester.pump(rtUndoFor);
+    await tester.pump();
+    expect(find.byKey(const Key('rt-undo')), findsNothing);
+    // Refused: says why, keeps the spots.
+    r.pane.emit(CanvasDoUrl(placeOf('a', 300, 560)));
+    r.pane.emit(CanvasDoUrl(placeOf('b', 1000, 560)));
+    await tester.pumpAndSettle();
+    r.chat.seatFails = 'offline';
+    await tester.tap(find.byKey(const Key('rt-tidy')));
+    await tester.pumpAndSettle();
+    expect(r.told.last, startsWith(w.rtTidyNot('').substring(0, 2)));
+    expect(r.spots.spots, isNotEmpty);
+    r.c.dispose();
+  });
+
+  testWidgets('dragged from behind into the full first ring: the two change seats, neither kept where it was dragged', (tester) async {
+    final r = Rig([for (var i = 0; i < 7; i++) hostJson('h$i', i, name: 'H$i')]);
+    await r.pump(tester);
+    // h6 sits behind; let go by h1's place (x 1000, y 300).
+    r.pane.emit(CanvasDoUrl(placeOf('h6', 990, 310)));
+    await tester.pumpAndSettle();
+    expect(r.chat.orders.last, ['h0', 'h6', 'h2', 'h3', 'h4', 'h5', 'h1']);
+    expect(r.spots.spots, isEmpty);
+    expect(r.c.board!.hosts.firstWhere((h) => h.device == 'h6').seat, 1);
+    // Refused: says why; kept where it was let go instead.
+    r.chat.seatFails = 'offline';
+    r.pane.emit(CanvasDoUrl(placeOf('h1', 300, 310)));
+    await tester.pumpAndSettle();
+    expect(r.told.last, contains(w.rtSwapNot('').substring(0, 3)));
+    expect(r.spots.spots.keys, ['h1']);
     r.c.dispose();
   });
 }

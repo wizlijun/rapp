@@ -248,4 +248,6 @@ class _Source implements ChatSource {
   Future<void> unsay(String device, int heldId) async {}
   @override
   Future<void> seat(List<String> order) async {}
+  @override
+  Future<void> honor(String device) async {}
 }

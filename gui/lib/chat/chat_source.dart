@@ -39,6 +39,10 @@ abstract class ChatSource {
 
   /// The seats, nearest first.
   Future<void> seat(List<String> order);
+
+  /// Puts [device]'s Host in the seat of honour (`chat_seat` op honor, spec §5.1): the owner's seat's call follows it
+  /// (§5.2).
+  Future<void> honor(String device);
 }
 
 List<Map<String, Object>> _sent(List<ChatSend> sent) => [for (final s in sent) {'text': s.text, 'sent_at': s.at}];
@@ -96,6 +100,9 @@ class HubChatSource implements ChatSource {
 
   @override
   Future<void> seat(List<String> order) => _ask(_via(), 'seat', {'op': 'set', 'order': order});
+
+  @override
+  Future<void> honor(String device) => _ask(_via(), 'seat', {'op': 'honor', 'device': device});
 }
 
 /// By this computer's service (`rapp chat`'s IPC).
@@ -148,4 +155,7 @@ class ServiceChatSource implements ChatSource {
 
   @override
   Future<void> seat(List<String> order) => _ask({'cmd': 'chat_seat', 'op': 'set', 'order': order});
+
+  @override
+  Future<void> honor(String device) => _ask({'cmd': 'chat_seat', 'op': 'honor', 'device': device});
 }

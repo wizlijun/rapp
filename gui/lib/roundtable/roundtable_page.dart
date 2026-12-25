@@ -12,6 +12,9 @@ import 'package:flutter/material.dart';
 
 import '../canvas/canvas_link.dart' show CanvasRect;
 import '../canvas/canvas_pane.dart';
+import '../chat/chat_honor_menu.dart';
+import 'rt_spots.dart';
+import '../chat/chat_words.dart' show chatWhyWord;
 import '../chat/chat_model.dart';
 import '../chat/chat_source.dart';
 import '../chat/everyone_page.dart';
@@ -19,11 +22,13 @@ import '../hub_client.dart' show TermRow;
 import '../l10n/chat/chat_l10n.dart';
 import '../l10n/words.dart';
 import '../phone/home_model.dart';
+import '../phone/phone_voice.dart' show PhoneVoice, phoneVoiceSquare;
 import '../phone/replies.dart';
 import '../phone/reply_card.dart';
 import '../phone/reply_model.dart';
 import '../platform_caps.dart';
 import '../ui/lamp.dart';
+import '../ui/popup_motion.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import 'roundtable_controller.dart';
@@ -38,6 +43,12 @@ const rtNarrowWidth = 700.0;
 
 /// The chat over the table: half the window, at least this wide.
 const rtChatMinWidth = 380.0;
+
+/// The card of a question, as wide as in sketch 04 (narrower in a narrow window).
+const rtCardWidth = 300.0;
+
+/// How long 撤销 is offered after 排整齐.
+const rtUndoFor = Duration(seconds: 8);
 
 /// Opens the round table over the window (「圆桌 ›」, the first row of 需要你's list).
 Future<void> openRoundtable(BuildContext context, MainState state) =>
@@ -87,6 +98,9 @@ class _RoundtablePageState extends State<RoundtablePage> {
       theme: () => _theme ?? const {},
       touch: defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android,
       callOf: (d) => _s.hostProfiles.profileOf(d)?.call,
+      honorRight: () => _s.prefs.rtHonorRight,
+      spotsOf: () => _s.rtSpots.spots,
+      projectName: _s.projectNameOf,
       avatarOf: (d, name) => _avatars?.of(d, name),
     );
     c.addListener(_askProfiles);
@@ -225,6 +239,25 @@ class _RoundtablePageState extends State<RoundtablePage> {
       onTerminal: _terminal,
       onBack: back,
       queueFirst: () => _s.prefs.chatQueueBusy,
+      honorRight: () => _s.prefs.rtHonorRight,
+      setHonorRight: _s.setRtHonorRight,
+      spots: _s.rtSpots,
+      // Hold to talk on a Host's chat page (spec §6, sketch 06): as the phone's chat has it; the words are said, or answer
+      // what it waits on (the chat page decides). None without a recogniser.
+      hold: _s.voice == null
+          ? null
+          : (context, device, say) => PhoneVoice(
+                key: ValueKey('rt-hold-$device'),
+                state: _s,
+                key2: 'rt\n$device',
+                send: (text, _) {
+                  say(text);
+                  return null;
+                },
+                edit: say,
+                builder: (context, hold) =>
+                    phoneVoiceSquare(hold, context.chatWords.chatHold, context.chatWords.chatHold, around: context),
+              ),
     );
   }
 }
@@ -253,7 +286,9 @@ class RtBar extends StatelessWidget {
             onPressed: onBack,
           ),
         const SizedBox(width: 4),
-        Text(context.chatWords.rtTitle, style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+        // The page's name large, the line after it small (sketch 03).
+        Text(context.chatWords.rtTitle,
+            key: const Key('rt-title'), style: style.copyWith(color: t.text, fontSize: (style.fontSize ?? t.textSize) * 1.4, height: 1.2)),
         if (line != null) ...[
           const SizedBox(width: 12),
           Expanded(
@@ -282,7 +317,22 @@ class RoundtableView extends StatefulWidget {
     this.chatPage = rtChatPage,
     this.queueFirst,
     this.everyone,
+    this.hold,
+    this.honorRight,
+    this.setHonorRight,
+    this.spots,
   });
+
+  /// Where the owner put seats by hand (自由拖放, rt-desk); null: seats are not kept where they are dragged.
+  final RtSpotStore? spots;
+
+  /// 上位在 (spec §5.1, 全局设置): whether the seat of honour is on the owner's right, and how the bar's menu sets it;
+  /// null: no such menu.
+  final bool Function()? honorRight;
+  final void Function(bool right)? setHonorRight;
+
+  /// Hold to talk on a Host's chat page, given its device and what to do with the words; null: none.
+  final Widget Function(BuildContext context, String device, void Function(String text) say)? hold;
 
   /// 全局设置 「干活时发的话」 (spec §12): true, a hold on a working Host's avatar and 「说」 on its chat go behind its turn.
   final bool Function()? queueFirst;
@@ -338,6 +388,8 @@ class _RoundtableViewState extends State<RoundtableView> {
     _c.onOpen = _onOpen;
     _c.onHold = _onHold;
     _c.onHoldEnd = (e) => unawaited(_talk.end(e));
+    _c.onMenu = _onMenu;
+    _c.onPlace = _onPlace;
     _c.addListener(_changed);
     _talk.addListener(_talked);
   }
@@ -349,6 +401,9 @@ class _RoundtableViewState extends State<RoundtableView> {
     _c.onOpen = null;
     _c.onHold = null;
     _c.onHoldEnd = null;
+    _c.onMenu = null;
+    _c.onPlace = null;
+    _undoTimer?.cancel();
     unawaited(_talk.drop());
     _talk.dispose();
     super.dispose();
@@ -359,7 +414,7 @@ class _RoundtableViewState extends State<RoundtableView> {
   }
 
   void _talked() {
-    _c.holding = _talk.device;
+    _c.hold(_talk.device, me: _talk.everyone);
     if (mounted) setState(() {});
   }
 
@@ -415,6 +470,180 @@ class _RoundtableViewState extends State<RoundtableView> {
     }
   }
 
+  /// A long press on a Host's seat off its avatar (the page's), or on its row of the narrow list: the seat's menu
+  /// (设为上位), at [global]. The table is fetched again after, so the owner's seat takes the new call.
+  void _onMenu(String key, CanvasRect r) {
+    final box = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
+    final at = box == null ? Offset(r.x.toDouble(), r.y.toDouble()) : box.localToGlobal(Offset((r.x + r.width / 2).toDouble(), (r.y + r.height / 2).toDouble()));
+    final dev = rtSeatDevice(key);
+    if (dev != null) _seatMenu(dev, at);
+  }
+
+  void _seatMenu(String device, Offset global) {
+    final h = _c.hostOf(device);
+    if (h == null || !mounted) return;
+    unawaited(chatSeatMenu(context, host: h, source: widget.source, at: chatMenuAt(context, global), tell: widget.tell, done: _c.round));
+  }
+
+  final _canvasKey = GlobalKey();
+
+  /// A seat let go at [r] (the page's, as shown): kept where it lands, in the table's units as with the seat of honour on
+  /// the left; on no one else and inside the table ([rtFreeSpot]). Not kept anywhere: the scene puts it back.
+  void _onPlace(String key, CanvasRect r) {
+    final store = widget.spots, dev = rtSeatDevice(key), base = _c.laidOut;
+    if (store == null || dev == null || base == null) {
+      _c.refresh();
+      return;
+    }
+    final box = rtTableBox(base);
+    var x = r.x;
+    if ((widget.honorRight?.call() ?? false) && box != null) x = (2 * box.x + box.width - r.x - r.width).round();
+    // Into a full first ring from behind: swaps seats with the one there nearest where it was let go.
+    final b = _c.board;
+    final swap = b == null ? null : rtSwapInto(base, store.spots, dev, x, r.y);
+    if (swap != null) {
+      unawaited(_swap(b!, store, dev, swap, key, x, r.y));
+      return;
+    }
+    _keepAt(store, base, dev, key, x, r.y);
+  }
+
+  void _keepAt(RtSpotStore store, Map<String, Object?> base, String dev, String key, int x, int y) {
+    final others = Map.of(store.spots)..remove(dev);
+    store.put(dev, rtFreeSpot(rtPlaced(base, others), key, x, y));
+    _c.refresh();
+    if (mounted) setState(() {});
+  }
+
+  /// [dev] and [other] change seats (chat_seat set; the service sorts those behind by when they joined); both sit in
+  /// their new places, not where they were dragged. Refused: says why, and [dev] stays where it was let go.
+  Future<void> _swap(ChatBoard b, RtSpotStore store, String dev, String other, String key, int x, int y) async {
+    final order = [for (final h in rtSeated(b)) h.device];
+    final i = order.indexOf(dev), j = order.indexOf(other);
+    if (i < 0 || j < 0) return _keepAt(store, _c.laidOut!, dev, key, x, y);
+    order
+      ..[i] = other
+      ..[j] = dev;
+    try {
+      await widget.source.seat(order);
+    } catch (e) {
+      if (!mounted) return;
+      final w = context.chatWords;
+      widget.tell(w.rtSwapNot(chatWhyWord(w, e is ChatException ? e.code : '$e', device: '')));
+      final base = _c.laidOut;
+      if (base != null) _keepAt(store, base, dev, key, x, y);
+      return;
+    }
+    if (store.spots.containsKey(dev) || store.spots.containsKey(other)) {
+      store.restore(Map.of(store.spots)
+        ..remove(dev)
+        ..remove(other));
+    }
+    await _c.round();
+    if (mounted) setState(() {});
+  }
+
+  /// 排整齐 just now: the order and spots before it, while 撤销 is offered ([rtUndoFor]).
+  ({List<String> order, Map<String, RtSpot> spots})? _undo;
+  Timer? _undoTimer;
+
+  /// 排整齐: each seat to the place in the ring nearest to where it is, the seat order as that says (chat_seat set, so
+  /// the phone's list too), and the spots taken away. 撤销 for a few seconds after.
+  Future<void> _tidy() async {
+    final store = widget.spots, base = _c.laidOut, b = _c.board;
+    if (store == null || base == null || b == null) return;
+    final w = context.chatWords;
+    final seated = [for (final h in rtSeated(b)) h.device];
+    final before = (order: seated, spots: store.spots);
+    final order = rtTidyOrder(base, seated, before.spots);
+    if (!listEquals(order, seated)) {
+      try {
+        await widget.source.seat(order);
+      } on ChatException catch (e) {
+        widget.tell(w.rtTidyNot(chatWhyWord(w, e.code, device: '')));
+        return;
+      } catch (e) {
+        widget.tell(w.rtTidyNot(chatWhyWord(w, '$e', device: '')));
+        return;
+      }
+    }
+    store.clear();
+    _undoTimer?.cancel();
+    _undoTimer = Timer(rtUndoFor, () {
+      if (mounted) setState(() => _undo = null);
+    });
+    if (mounted) setState(() => _undo = before);
+    await _c.round();
+  }
+
+  Future<void> _undoTidy() async {
+    final u = _undo;
+    _undoTimer?.cancel();
+    setState(() => _undo = null);
+    if (u == null) return;
+    final b = _c.board;
+    final now = b == null ? const <String>[] : [for (final h in rtSeated(b)) h.device];
+    if (!listEquals(now, u.order)) {
+      try {
+        await widget.source.seat(u.order);
+      } catch (e) {
+        if (mounted) {
+          final w = context.chatWords;
+          widget.tell(w.rtTidyNot(chatWhyWord(w, e is ChatException ? e.code : '$e', device: '')));
+        }
+        return;
+      }
+    }
+    widget.spots?.restore(u.spots);
+    await _c.round();
+  }
+
+  /// The bar's 排整齐 (when a seat was put by hand) or, just after, 撤销.
+  Widget? _tidyButton(BuildContext context) {
+    final store = widget.spots;
+    if (store == null) return null;
+    final w = context.chatWords;
+    if (_undo != null) {
+      return TextButton(key: const Key('rt-undo'), onPressed: () => unawaited(_undoTidy()), child: Text(w.rtUndo));
+    }
+    if (store.spots.isEmpty) return null;
+    return Tooltip(
+      message: w.rtTidyTip,
+      child: TextButton.icon(
+        key: const Key('rt-tidy'),
+        onPressed: () => unawaited(_tidy()),
+        icon: const Icon(Icons.auto_awesome_mosaic_outlined, size: 18),
+        label: Text(w.rtTidy),
+      ),
+    );
+  }
+
+  /// The round table's own settings, on its bar: 上位在 左手 / 右手 (spec §5.1). The ring turns at once; the owner's seat
+  /// takes the call of whoever sits nearest on that side when the seat of honour was never set (§5.2).
+  Widget? _settings(BuildContext context) {
+    final get = widget.honorRight, set = widget.setHonorRight;
+    if (get == null || set == null) return null;
+    final w = context.chatWords;
+    final t = RappTokens.of(context);
+    final right = get();
+    return PopupMenuButton<bool>(
+      key: const Key('rt-settings'),
+      tooltip: w.rtSettings,
+      icon: Icon(Icons.tune, color: t.muted),
+      popUpAnimationStyle: popupMotion(context),
+      onSelected: (v) {
+        if (v == get()) return;
+        set(v);
+        _c.refresh();
+        setState(() {});
+      },
+      itemBuilder: (context) => [
+        for (final (v, hand) in [(false, w.rtLeftHand), (true, w.rtRightHand)])
+          CheckedPopupMenuItem<bool>(key: Key('rt-honor-${v ? 'right' : 'left'}'), value: v, checked: v == right, child: Text(w.rtHonorSide(hand))),
+      ],
+    );
+  }
+
   void _next() {
     final b = _c.board;
     final h = b == null ? null : rtNext(b, after: _chat);
@@ -446,8 +675,8 @@ class _RoundtableViewState extends State<RoundtableView> {
     final b = _c.board;
     final e = _c.error;
     if (b == null) return e == null ? w.rtLoading : w.rtLoadFailed(e);
-    if (b.hosts.where((h) => h.seat != null).isEmpty) return w.rtNoHosts;
-    return null;
+    // 「5 位在 · 1 位离线」 (sketch 03).
+    return rtPresence(w, b) ?? w.rtNoHosts;
   }
 
   Widget _chatPage(BuildContext context, ChatBoard b, String device, {required bool narrow}) {
@@ -458,12 +687,16 @@ class _RoundtableViewState extends State<RoundtableView> {
             for (final h in rtSeated(b))
               if (h.device != device && (_c.onRight(rtSeatKey(h.device)) ?? true) == _fromRight) h,
           ];
-    final top = RtTopRow(
-      covered: covered,
-      onPick: _openChat,
-      summary: rtSummary(_w, b),
-      onSummary: _next,
-    );
+    // A narrow window's chat covers the whole list and the bar above it has the summary already: no row of its own.
+    final top = narrow
+        ? null
+        : RtTopRow(
+            covered: covered,
+            onPick: _openChat,
+            summary: rtSummary(_w, b),
+            onSummary: _next,
+          );
+    final hold = widget.hold;
     return widget.chatPage(
       key: ValueKey(('rt-chat', device, _opened)),
       source: widget.source,
@@ -483,17 +716,33 @@ class _RoundtableViewState extends State<RoundtableView> {
       },
       onTerminal: widget.onTerminal == null || host == null ? null : () => widget.onTerminal!(_c.hostOf(device) ?? host),
       metrics: _c.metricBoard,
+      hold: hold == null ? null : (context, say) => hold(context, device, say),
     );
   }
 
-  Widget? _card(BuildContext context, ChatBoard b) {
-    final h = rtCardHost(b);
-    if (h == null || _chat != null || _group) return null;
-    return RtAskCard(
-      host: h,
-      actions: (context) => widget.actions(context, h),
-      onSeeAll: () => _openChat(h.device),
-    );
+  /// The Host whose question is out on a card: the one waiting longest, while no chat covers the table.
+  ChatHost? _cardHost(ChatBoard b) => _chat != null || _group ? null : rtCardHost(b);
+
+  Widget _card(ChatHost h, {required bool attached}) => RtAskCard(
+        host: h,
+        attached: attached,
+        actions: (context) => widget.actions(context, h),
+        onSeeAll: () => _openChat(h.device),
+      );
+
+  /// The card as last laid out: how high it came out (the line meets it within that), and where the page was last told it
+  /// is.
+  final _cardKey = GlobalKey();
+  double? _cardHeight;
+
+  /// After this frame: the card's height as drawn, and where it is for the page's line ([at]; null: none over the page).
+  void _cardLaidOut(RtCardAt? at) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _c.card = at;
+      final s = _cardKey.currentContext?.size;
+      if (s != null && ((_cardHeight ?? -1) - s.height).abs() > .5) setState(() => _cardHeight = s.height);
+    });
   }
 
   /// What covers part of the table: the group chat, or one Host's chat; null: none.
@@ -542,13 +791,31 @@ class _RoundtableViewState extends State<RoundtableView> {
             RtBar(
               onBack: widget.onBack,
               line: _line(w),
-              trailing: narrow ? RtSummaryButton(summary: rtSummary(w, b), onTap: _next) : null,
+              trailing: narrow
+                  ? RtSummaryButton(summary: rtSummary(w, b), onTap: _next)
+                  : switch ((_tidyButton(context), _settings(context))) {
+                      (null, final s) => s,
+                      (final t?, null) => t,
+                      (final t?, final s?) => Row(mainAxisSize: MainAxisSize.min, children: [t, const SizedBox(width: 4), s]),
+                    },
             ),
             Expanded(child: narrow ? _narrow(context, b, chat) : _wide(context, b, chat, box.maxWidth)),
           ]);
         }),
       ),
     );
+  }
+
+  /// The layer of a hold by the held avatar (sketch 05): over its seat where there is room, else under it, from the seat's
+  /// left edge; the seat not known: low in the middle.
+  Widget _talkAt(Widget talk, Size size) {
+    final r = _talk.at;
+    if (r == null) return Positioned(left: 16, right: 16, bottom: 24, child: Center(child: talk));
+    const edge = rtCardEdge, room = 140.0;
+    final left = r.x.toDouble().clamp(edge, math.max(edge, size.width - edge - RtTalkLayer.width)).toDouble();
+    return r.y > room
+        ? Positioned(left: left, bottom: (size.height - r.y + rtCardGap).toDouble(), child: talk)
+        : Positioned(left: left, top: (r.y + r.height + rtCardGap).toDouble(), child: talk);
   }
 
   Widget _narrow(BuildContext context, ChatBoard b, String? chat) {
@@ -561,22 +828,28 @@ class _RoundtableViewState extends State<RoundtableView> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (seated.isNotEmpty)
             EveryoneRow(onDuty: seated.where((h) => h.status != ChatStatus.offline).length, onTap: _openGroup),
-          Expanded(child: RtNarrowList(hosts: seated, onOpen: _openChat)),
+          Expanded(child: RtNarrowList(hosts: seated, onOpen: _openChat, onMenu: _seatMenu)),
         ]),
       ),
       if (panel != null) Positioned.fill(child: panel),
     ]);
   }
 
-  Widget _wide(BuildContext context, ChatBoard b, String? chat, double width) {
+  Widget _wide(BuildContext context, ChatBoard b, String? chat, double width) =>
+      LayoutBuilder(builder: (context, box) => _wideIn(context, b, box.biggest));
+
+  Widget _wideIn(BuildContext context, ChatBoard b, Size size) {
+    final width = size.width;
     final chatWidth = math.min(math.max(rtChatMinWidth, width / 2), math.max(rtChatMinWidth, width - 120));
-    final cardWidth = math.min(360.0, width * .4);
-    final card = _card(context, b);
+    final cardWidth = math.min(rtCardWidth, width * .4);
+    final asking = _cardHost(b);
     final talk = _talkLayer();
     final panel = _panel(context, b, narrow: false);
-    final canvas = KeyedSubtree(key: const Key('rt-canvas'), child: _c.pane.view());
+    final canvas = KeyedSubtree(key: const Key('rt-canvas'), child: KeyedSubtree(key: _canvasKey, child: _c.pane.view()));
     if (canvasNativeChild) {
-      // The web view is a window over Flutter: nothing can lie over it, so the rest goes beside it.
+      // The web view is a window over Flutter: nothing can lie over it, so the rest goes beside it, and no line.
+      _cardLaidOut(null);
+      final card = asking == null ? null : _card(asking, attached: false);
       final side = panel ??
           ((card != null || talk != null)
               ? ListView(padding: const EdgeInsets.all(12), children: [
@@ -590,11 +863,21 @@ class _RoundtableViewState extends State<RoundtableView> {
         if (side != null) SizedBox(width: panel != null ? chatWidth : cardWidth + 24, child: side),
       ]);
     }
+    // The card leans out of its seat towards the table's middle, where the page has the seat when it fits the window
+    // (spec §5.4); the page joins the two with a line. The seat not drawn yet: bottom left, saying who.
+    final cardHeight = _cardHeight ?? 200;
+    final spot = asking == null ? null : rtCardSpot(_c.shown, asking.device, size, Size(cardWidth, cardHeight));
+    _cardLaidOut(asking == null || spot == null
+        ? null
+        : (device: asking.device, x: spot.dx.round(), y: spot.dy.round(), width: cardWidth.round(), height: cardHeight.round()));
+    final card = asking == null ? null : KeyedSubtree(key: _cardKey, child: _card(asking, attached: spot != null));
     return Stack(children: [
       Positioned.fill(child: canvas),
-      // The card leans out above the owner's seat, on its left (the seat of honour's side).
-      if (card != null) Positioned(left: 16, bottom: 16, width: cardWidth, child: card),
-      if (talk != null) Positioned(left: 16, right: 16, bottom: 24, child: Center(child: talk)),
+      if (card != null)
+        spot == null
+            ? Positioned(left: 16, bottom: 16, width: cardWidth, child: card)
+            : Positioned(left: spot.dx, top: spot.dy, width: cardWidth, child: card),
+      if (talk != null) _talkAt(talk, size),
       if (panel != null)
         Positioned(
           top: 0,

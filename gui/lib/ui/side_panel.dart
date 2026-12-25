@@ -305,6 +305,21 @@ class _Footer extends StatelessWidget {
               ],
               onSelected: state.setChatQueueBusy,
             ),
+            const SizedBox(height: 6),
+            // 上位在 (round-table spec §5.1): which hand of the owner the seat of honour is on at the round table.
+            RappDropdown<bool>(
+              key: const Key('rt-honor-dropdown'),
+              expand: true,
+              current: state.prefs.rtHonorRight,
+              textStyle: small,
+              label: Text(context.chatWords
+                  .rtHonorSide(state.prefs.rtHonorRight ? context.chatWords.rtRightHand : context.chatWords.rtLeftHand)),
+              items: [
+                RappMenuItem<bool>(value: false, label: context.chatWords.rtLeftHand),
+                RappMenuItem<bool>(value: true, label: context.chatWords.rtRightHand),
+              ],
+              onSelected: state.setRtHonorRight,
+            ),
             const SizedBox(height: 4),
             toggle(const Key('start-fullscreen'), w.sidePanelStartFullscreen, state.prefs.startFullscreen, state.setStartFullscreen),
             toggle(const Key('auto-save-traffic'), w.sidePanelAutoSaveTraffic, state.prefs.autoSaveTraffic,

@@ -41,6 +41,8 @@ export interface Seat {
   /** The avatar is the Host's own picture (not the maze): a small well goes under the mark so it reads on any picture. */
   photo?: boolean
   name?: string
+  /** What the Host is for (PM · rApp · wiz, 畅想家), the app's words: a tag each under its name, plainer than the marks. */
+  roles?: string[]
   line?: string
   strong?: boolean
   note?: string
@@ -54,6 +56,11 @@ export interface Seat {
   enabled?: boolean
   /** The summary: how many rings of seats are round the table (its size). */
   rings?: 1 | 2
+  /** The avatar is held and listened to (roundtable spec §5.6): rings of sound round it. */
+  talk?: boolean
+  /** Where the app put the card of what this Host asks (spec §5.4), in the page's window, CSS pixels: a line runs from the
+   *  avatar to it. The card itself is the app's; the page only draws the line. */
+  card?: { x: number; y: number; width: number; height: number }
 }
 
 export interface NodeExt {

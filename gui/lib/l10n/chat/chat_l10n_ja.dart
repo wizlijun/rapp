@@ -226,11 +226,6 @@ class ChatL10nJa extends ChatL10n {
   }
 
   @override
-  String chatRolePm(String project) {
-    return '$project の PM';
-  }
-
-  @override
   String get chatRoleGardener => 'ガーデナー';
 
   @override
@@ -274,11 +269,6 @@ class ChatL10nJa extends ChatL10n {
   }
 
   @override
-  String rtWaitsForYou(String name) {
-    return '$name があなたを待っています';
-  }
-
-  @override
   String get rtSeeAll => '全文を見る';
 
   @override
@@ -286,11 +276,11 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String rtTalkTo(String name) {
-    return '$name に話しています';
+    return '$name に話しています：';
   }
 
   @override
-  String get rtHoldHint => '離すと送信、外へずらすと取り消し';
+  String get rtHoldHint => '離すと送信 · ずらすと取り消し';
 
   @override
   String get rtNoVoice => 'この端末では長押しで話す機能がオフです';
@@ -438,4 +428,58 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get chatUnsayFailed => '取り消せませんでした · もう送られたかもしれません';
+
+  @override
+  String rtHere(int n) {
+    return '$n 人在席';
+  }
+
+  @override
+  String rtAway(int n) {
+    return '$n 人オフライン';
+  }
+
+  @override
+  String get chatSetHonor => '上座にする';
+
+  @override
+  String chatHonorNot(String why) {
+    return '上座にできませんでした：$why';
+  }
+
+  @override
+  String rtHonorSide(String side) {
+    return '上座：$side';
+  }
+
+  @override
+  String get rtLeftHand => '左手側';
+
+  @override
+  String get rtRightHand => '右手側';
+
+  @override
+  String get rtSettings => '円卓の設定';
+
+  @override
+  String get rtTidy => '整列';
+
+  @override
+  String get rtTidyTip => '今の近さと左右のまま、みんなを輪に戻します。席順もそれに合わせて変わります';
+
+  @override
+  String get rtUndo => '元に戻す';
+
+  @override
+  String rtTidyNot(String why) {
+    return '整列できませんでした：$why';
+  }
+
+  @override
+  String get chatRolePmShort => 'PM';
+
+  @override
+  String rtSwapNot(String why) {
+    return '席を入れ替えられませんでした：$why';
+  }
 }
