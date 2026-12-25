@@ -170,7 +170,7 @@ class MetricBarPainter extends CustomPainter {
     }
     final w = metricFillWidth(size.width, fraction);
     if (outline) {
-      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, size.height), r), Paint()..color = color);
+      // The frame first, the fill over it: what is left is solid, the rest an empty frame.
       canvas.drawRRect(
         whole.deflate(stroke / 2),
         Paint()
@@ -178,6 +178,7 @@ class MetricBarPainter extends CustomPainter {
           ..strokeWidth = stroke
           ..color = track,
       );
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, size.height), r), Paint()..color = color);
       return;
     }
     canvas.drawRRect(whole, Paint()..color = track);
