@@ -251,7 +251,7 @@
 - Produces:
   - `WAKE_WORKING_MAX` 改成 `15 * 60`；现有测试里 29/31 分钟的断言跟着改成 14/16 分钟（规格 §11.1 第 18 条）。
   - `pub fn working_for(row: &TermRow, now: u64) -> Option<u64>`：Host 终端 `ps.state == WORKING` 时 `now - since`，否则 None。
-  - `rapp-host.json` 加 `"stuckMinutes": 10`（`config.rs`，可以没有，默认 10，0 是关）。`HostCfg` 里叫 `stuck_minutes: u64`。
+  - `rapp-host.json` 加 `"stuck_minutes": 10`（`config.rs`，可以没有，默认 10，0 是关；实现时从 `stuckMinutes` 改成下划线，和文件里 `every_minutes` 等别的键一致）。`rapp_patrol::config::Config` 里叫 `stuck_minutes: u64`（`HostCfg` 是组件自己的设置，不读这个文件）。
   - `pub(crate) fn turn_cause(state: &State, term: &str, since: u64) -> Option<String>`（放 `host/plan.rs` 旁边，或新文件 `host/stuck.rs`）：取终端历史里这一轮的输入，照圆桌用的同一份（调 `chat::turns` 现成的函数，不改 `chat/`），去掉来源标记，最多 60 个字（按字符数，超了截断加「…」）；密钥照终端历史现有的打码；取不到 None。
 
 - [ ] **Step 1: 写失败的测试**：`working_for_counts_from_since`（在干活 660 秒 → `Some(660)`；空闲 → None）；`stuck_minutes_defaults_to_ten`（没写、写 0、写 25）；`the_cause_is_cut_at_sixty_chars`。

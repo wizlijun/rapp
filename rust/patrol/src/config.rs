@@ -145,7 +145,12 @@ pub struct Config {
     pub profile: Option<Profile>,
     pub lessons: LessonRules,
     pub maze: MazeRules,
+    /// Minutes one turn of the Host at work may take before the owner is told (reliability step 1 §6.1); 0 is off.
+    pub stuck_minutes: u64,
 }
+
+/// [`Config::stuck_minutes`] where the file says none.
+pub const STUCK_MINUTES: u64 = 10;
 
 impl Default for Config {
     fn default() -> Config {
@@ -166,6 +171,7 @@ impl Default for Config {
             profile: None,
             lessons: LessonRules::default(),
             maze: MazeRules::default(),
+            stuck_minutes: STUCK_MINUTES,
         }
     }
 }
@@ -299,6 +305,9 @@ impl Config {
                     }
                 }
                 "maze" => c.maze = MazeRules::parse(v)?,
+                "stuck_minutes" => {
+                    c.stuck_minutes = v.as_u64().filter(|n| *n <= 1440).ok_or("stuck_minutes 要是 0 到 1440 的整数")?;
+                }
                 // Where builds of the model tier branch kept the confirmed rows before they moved to
                 // `.rapp-host/models-confirmed` (`models::CONFIRMED`); never released: read as nothing.
                 "models_confirmed" => {}
@@ -439,6 +448,21 @@ mod tests {
             assert!(Config::parse(&bad).is_err(), "{bad}");
         }
         assert_eq!(Config::parse(&json!({"maze": {"share": 15}})).unwrap_err(), "maze.share 只能是 0、5、10、20、30");
+    }
+
+    /// `stuck_minutes` (reliability step 1 §6.1): how long one turn of the Host at work is before the owner is told; 0 is
+    /// off. `rapp host init` writes none.
+    #[test]
+    fn stuck_minutes_defaults_to_ten() {
+        assert_eq!(Config::default().stuck_minutes, 10);
+        assert_eq!(Config::parse(&json!({})).unwrap().stuck_minutes, 10);
+        assert_eq!(Config::parse(&json!({"stuck_minutes": 0})).unwrap().stuck_minutes, 0);
+        assert_eq!(Config::parse(&json!({"stuck_minutes": 25})).unwrap().stuck_minutes, 25);
+        for bad in [json!({"stuck_minutes": -1}), json!({"stuck_minutes": "10"}), json!({"stuck_minutes": 1441}), json!({"stuck_minutes": 2.5})] {
+            assert_eq!(Config::parse(&bad).unwrap_err(), "stuck_minutes 要是 0 到 1440 的整数", "{bad}");
+        }
+        let init: Value = serde_json::from_str(&Config::default_json()).unwrap();
+        assert!(init.get("stuck_minutes").is_none(), "{init}");
     }
 
     #[test]
