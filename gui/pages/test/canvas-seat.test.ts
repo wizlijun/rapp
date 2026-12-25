@@ -492,3 +492,71 @@ describe('holding a seat', () => {
     expect(f.defaultPrevented).toBe(false)
   })
 })
+
+describe('avatars (U4)', () => {
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  const withAvatar = (id: string, over: Partial<Seat>) => {
+    const i = Object.keys(HOSTS).indexOf(id)
+    return seatNode(id, 40 + (i % 3) * 380, 60 + Math.floor(i / 3) * 280, { ...HOSTS[id], ...over })
+  }
+
+  it('a Host\'s picture goes inside the ring, its mark over it; the seat names it, the patch\'s images carry it', () => {
+    const { api } = mountTable()
+    expect(q('rt/k/seat:mac2', '.pic')).toBeNull()
+    // The images first (as the app sends them before a set), then the seat that names one.
+    api.patch({ v: 1, seq: 2, images: { 'avatar:mac2:p-t1': { type: 'image/png', data: PNG } } })
+    api.patch({ v: 1, seq: 3, upsert: { nodes: [withAvatar('rt/k/seat:mac2', { avatar: 'avatar:mac2:p-t1', photo: true })] } })
+    const e = el('rt/k/seat:mac2')!
+    const kids = [...e.querySelector('.av')!.children].map((c) => c.className)
+    expect(kids).toEqual(['ring', 'pic', 'mark needs_you'])
+    expect(e.querySelector<HTMLImageElement>('.pic')!.getAttribute('src')).toBe(`data:image/png;base64,${PNG}`)
+    expect(e.querySelector<HTMLImageElement>('.pic')!.alt).toBe('')
+    expect(e.classList.contains('photo')).toBe(true)
+    // Still no initial on a Host's seat.
+    expect(e.querySelector('.ini')).toBeNull()
+  })
+
+  it('a seat that names a picture not come yet has the ring and the mark; the picture coming draws it', () => {
+    const { api } = mountTable()
+    api.patch({ v: 1, seq: 2, upsert: { nodes: [withAvatar('rt/k/seat:mac4', { avatar: 'avatar:mac4:m-x' })] } })
+    expect(q('rt/k/seat:mac4', '.pic')).toBeNull()
+    expect(q('rt/k/seat:mac4', '.mark.working')).not.toBeNull()
+    // Only images in the patch: the seat that names it is drawn again with it. A maze is no photo: no well.
+    api.patch({ v: 1, seq: 3, images: { 'avatar:mac4:m-x': { type: 'image/png', data: PNG } } })
+    expect(q('rt/k/seat:mac4', '.pic')).not.toBeNull()
+    expect(el('rt/k/seat:mac4')!.classList.contains('photo')).toBe(false)
+    // The others are left alone.
+    expect(q('rt/k/seat:nas1', '.pic')).toBeNull()
+  })
+
+  it('the pictures stay through a set of the same table; a broken one leaves the ring and the mark', () => {
+    const { api } = mountTable()
+    api.patch({ v: 1, seq: 2, images: { 'avatar:nas1:m-x': { type: 'image/png', data: PNG }, 'avatar:mac3:m-x': { error: 'decode' } } })
+    const scene = tableScene()
+    scene.nodes = scene.nodes.map((n) => n.id === 'rt/k/seat:nas1' ? withAvatar(n.id, { avatar: 'avatar:nas1:m-x' })
+      : n.id === 'rt/k/seat:mac3' ? withAvatar(n.id, { avatar: 'avatar:mac3:m-x' }) : n)
+    api.set(scene)
+    expect(q('rt/k/seat:nas1', '.pic')).not.toBeNull()
+    expect(q('rt/k/seat:mac3', '.pic')).toBeNull()
+    expect(q('rt/k/seat:mac3', '.mark.offline')).not.toBeNull()
+    // Bytes the web view cannot draw.
+    q('rt/k/seat:nas1', '.pic')!.dispatchEvent(new Event('error'))
+    expect(q('rt/k/seat:nas1', '.pic')).toBeNull()
+    expect(q('rt/k/seat:nas1', '.mark.idle')).not.toBeNull()
+  })
+
+  it('your seat keeps your initial, whatever it names', () => {
+    const { api } = mountTable()
+    api.patch({ v: 1, seq: 2, images: { 'avatar:me:x': { type: 'image/png', data: PNG } } })
+    api.patch({ v: 1, seq: 3, upsert: { nodes: [seatNode('rt/k/me', 490, 660, { ...ME, avatar: 'avatar:me:x' })] } })
+    expect(q('rt/k/me', '.pic')).toBeNull()
+    expect(q('rt/k/me', '.ini')!.textContent).toBe('东')
+  })
+
+  it('the picture is as big on every seat, inside the ring: 76 px in the 88 px avatar', () => {
+    expect(css).toMatch(/\.seat \.pic \{[^}]*left: 6px; top: 6px; width: 76px; height: 76px;/)
+    expect(css).toMatch(/\.seat \.av \{[^}]*width: 88px; height: 88px;/)
+    // The mark lies over the picture.
+    expect(css).toMatch(/\.seat \.mark \{[^}]*z-index: 1;/)
+  })
+})

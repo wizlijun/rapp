@@ -77,7 +77,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   }
 
   const layerOf = (n: CanvasNode) => (n.type === 'group' ? frames : nodes)
-  const ctx = (): DrawCtx => ({ document, ref: now(), drag: page.drag, theme, node: (id) => store.nodes.get(id) })
+  const ctx = (): DrawCtx => ({ document, ref: now(), drag: page.drag, theme, node: (id) => store.nodes.get(id), picture: (key) => pictures.of(key) })
 
   /** What is drawn in a frame: its lanes, its text diagram, whether older records are folded into a "+N". */
   const inside = (frameId: string) => {
@@ -427,7 +427,14 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     patch(p) {
       const wasEmpty = store.nodes.size === 0
       const changed = store.apply(p)
-      pictures.put(p.images)
+      const gotPictures = new Set(pictures.put(p.images))
+      // A seat whose avatar came (or changed) in this patch is drawn again with it, named by the patch or not.
+      if (gotPictures.size) {
+        for (const n of store.nodes.values()) {
+          const key = n.rapp?.seat?.avatar
+          if (typeof key === 'string' && gotPictures.has(key) && !changed.nodes.includes(n.id)) changed.nodes.push(n.id)
+        }
+      }
       const c = ctx()
       // Every edge the patch named, and every edge one of whose ends it moved, changed or took away.
       const redo = new Set(changed.edges)

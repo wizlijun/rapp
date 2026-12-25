@@ -1,6 +1,6 @@
 // The round table's seats (roundtable spec §5, §10; rt-s4 contract §3): what the app puts on a node as rapp.seat, drawn as
-// it says. A Host's seat and yours: two bars over the avatar, the avatar (its initial, the mark of its status in the middle,
-// the ring round it), the name, its marks, its last line. The summary in the middle of the table: a button with its words.
+// it says. A Host's seat and yours: two bars over the avatar, the avatar (a Host's picture as the app drew it, the mark of
+// its status in the middle, the ring round it; your initial), the name, its marks, its last line. The summary in the middle of the table: a button with its words.
 // The page works nothing out: what is urgent, the words, the levels are the app's. Everything a seat says is text.
 import { make, type DrawCtx } from './draw'
 import type { CanvasNode, Seat, SeatBar } from './types'
@@ -24,11 +24,12 @@ export function holdable(n: CanvasNode | undefined): boolean {
 /** A seat or the summary, by its kind. */
 export function drawSeat(node: CanvasNode, ctx: DrawCtx): HTMLElement {
   const seat = node.rapp!.seat!
-  return seat.kind === 'summary' ? drawSummary(node, seat, ctx) : drawPlace(node, seat, ctx.document)
+  return seat.kind === 'summary' ? drawSummary(node, seat, ctx) : drawPlace(node, seat, ctx)
 }
 
 /** A Host's seat or yours: a link the shell opens (a tap is open, as every card's). */
-function drawPlace(node: CanvasNode, seat: Seat, document: Document): HTMLElement {
+function drawPlace(node: CanvasNode, seat: Seat, ctx: DrawCtx): HTMLElement {
+  const { document } = ctx
   const me = seat.kind === 'me'
   const status = me ? undefined : statusOf(seat.status)
   const e = make(document, 'a', `node seat ${me ? 'me' : 'host'}`) as HTMLAnchorElement
@@ -44,11 +45,29 @@ function drawPlace(node: CanvasNode, seat: Seat, document: Document): HTMLElemen
   const bars = Array.isArray(seat.bars) ? seat.bars.slice(0, 2) : []
   if (bars.length) e.append(drawBars(bars, status === 'offline', document))
 
-  // The avatar: the ring, and in the middle a Host's mark (a shape for each status, not only a colour) or your initial.
+  // The avatar: the ring; a Host's picture inside it (the app's: its own, or its maze) and its mark in the middle (a shape
+  // for each status, not only a colour), or your initial.
   const av = make(document, 'div', 'av')
   av.append(make(document, 'div', 'ring'))
   if (me) av.append(make(document, 'div', 'ini', [...str(seat.initial)].slice(0, 2).join('')))
-  else if (status) av.append(drawMark(status, document))
+  else {
+    const key = str(seat.avatar)
+    const got = key ? ctx.picture?.(key) : undefined
+    if (got && 'src' in got) {
+      const img = make(document, 'img', 'pic') as HTMLImageElement
+      img.alt = ''
+      img.draggable = false
+      img.src = got.src
+      // Bytes the web view cannot draw: the ring and the mark, as before the picture came.
+      img.addEventListener('error', () => {
+        img.remove()
+        e.classList.remove('photo')
+      })
+      av.append(img)
+      if (seat.photo === true) e.classList.add('photo')
+    }
+    if (status) av.append(drawMark(status, document))
+  }
   e.append(av)
 
   e.append(make(document, 'div', 'nm', name))

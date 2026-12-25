@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart' show StringCharacters;
 import '../chat/chat_model.dart';
 import '../chat/metric_bar.dart';
 import '../l10n/chat/chat_l10n.dart';
+import 'rt_avatars.dart' show RtPicture;
 
 /// The records' scope: the round table belongs to no project.
 const rtScope = '~roundtable';
@@ -171,8 +172,9 @@ List<Map<String, Object?>> rtBars(ChatL10n w, MetricBoard m, String who, DateTim
         },
     ];
 
-/// The rapp.seat of the Host [h] (contract §3). [dim]: another seat is held.
-Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime now, {bool dim = false}) {
+/// The rapp.seat of the Host [h] (contract §3). [dim]: another seat is held. [avatar]: its picture as the page was given
+/// it (rt_avatars.dart), by its key; without one yet the page draws the ring and the mark only.
+Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime now, {bool dim = false, RtPicture? avatar}) {
   final offline = h.status == ChatStatus.offline;
   final seen = h.staleAt ?? h.last?.at;
   final line = h.last?.text;
@@ -180,6 +182,8 @@ Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime 
     'kind': 'host',
     'status': rtStatusJson(h.status),
     'initial': rtInitial(h.name),
+    if (avatar != null) 'avatar': avatar.key,
+    if (avatar != null && avatar.photo) 'photo': true,
     'name': h.name,
     // The device by the name it is shown with everywhere.
     'device': h.deviceName,
@@ -193,7 +197,8 @@ Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime 
 }
 
 /// [scene] with rapp.seat on the seat, owner and summary nodes (found by their rapp.key): what the page draws them with.
-/// [holding]: the device whose avatar is held; every other seat, and the owner's, is dimmed. [scene] is not changed.
+/// [holding]: the device whose avatar is held; every other seat, and the owner's, is dimmed. [avatarOf]: each Host's
+/// avatar (rt_avatars.dart); the owner's seat keeps its initial. [scene] is not changed.
 Map<String, Object?> rtWithSeats(
   Map<String, Object?> scene, {
   required ChatL10n w,
@@ -202,6 +207,7 @@ Map<String, Object?> rtWithSeats(
   required String call,
   required DateTime now,
   String? holding,
+  RtPicture? Function(ChatHost h)? avatarOf,
 }) {
   final nodes = scene['nodes'];
   if (nodes is! List) return Map<String, Object?>.of(scene);
@@ -225,7 +231,7 @@ Map<String, Object?> rtWithSeats(
     } else if (key == rtSummaryKey) {
       seat = {'kind': 'summary', 'initial': '', 'name': '', 'text': sum.text, 'enabled': sum.enabled, 'rings': rings};
     } else if (dev != null && hosts[dev] != null) {
-      seat = rtHostSeat(w, hosts[dev]!, metrics, now, dim: holding != null && holding != dev);
+      seat = rtHostSeat(w, hosts[dev]!, metrics, now, dim: holding != null && holding != dev, avatar: avatarOf?.call(hosts[dev]!));
     }
     if (seat == null || n is! Map || rapp is! Map) {
       out.add(n);

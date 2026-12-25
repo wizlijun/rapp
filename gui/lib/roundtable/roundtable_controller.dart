@@ -15,6 +15,7 @@ import '../chat/metric_bar.dart';
 import '../l10n/chat/chat_l10n.dart';
 import '../l10n/language.dart';
 import 'roundtable_scene.dart';
+import 'rt_avatars.dart' show RtPicture;
 
 /// Where the bars over the avatars come from (metric_ls).
 typedef RtMetrics = Future<MetricBoard> Function();
@@ -33,6 +34,7 @@ class RoundtableController extends ChangeNotifier {
     required this.theme,
     this.touch = false,
     this.callOf = _noCall,
+    this.avatarOf,
     this.words = _wordsNow,
     this.clock = DateTime.now,
     this.poll = const Duration(seconds: 3),
@@ -54,6 +56,10 @@ class RoundtableController extends ChangeNotifier {
 
   /// How device's Host calls the owner (its profile.call); null when not known.
   final String? Function(String device) callOf;
+
+  /// Each Host's avatar (rt_avatars.dart), by its device and name; null while it is not drawn yet. Null: the seats have
+  /// the ring and the mark only.
+  final RtPicture? Function(String device, String name)? avatarOf;
   final ChatL10n Function() words;
   final DateTime Function() clock;
   final Duration poll, timeout;
@@ -83,6 +89,11 @@ class RoundtableController extends ChangeNotifier {
   String? _holding;
   Map<String, Object?>? _base, _shown;
   String? _sig;
+
+  /// The avatars the seats shown name, by key, and the keys the page has been given (images, kept by the page across
+  /// patches and sets of the same canvas): each is sent once, again only to a page that loaded anew.
+  Map<String, RtPicture> _pictures = const {};
+  final _sentPictures = <String>{};
   Future<void> _chain = Future.value();
 
   /// The package of this computer's `~roundtable` files as last read, its digest and when; null: the built-in source.
@@ -203,9 +214,19 @@ class RoundtableController extends ChangeNotifier {
       _notify();
       return;
     }
-    final next = rtWithSeats(base, w: w, board: b, metrics: _metrics, call: call, now: clock(), holding: _holding);
+    final pictures = <String, RtPicture>{};
+    final pick = avatarOf;
+    final next = rtWithSeats(base, w: w, board: b, metrics: _metrics, call: call, now: clock(), holding: _holding,
+        avatarOf: pick == null
+            ? null
+            : (h) {
+                final p = pick(h.device, h.name);
+                if (p != null) pictures[p.key] = p;
+                return p;
+              });
     final prev = _shown;
     _shown = next;
+    _pictures = pictures;
     _notify();
     if (!_ready) return;
     if (prev == null || !_painted) return _set();
@@ -216,14 +237,32 @@ class RoundtableController extends ChangeNotifier {
       if (_disposed) return;
       return _set();
     }
-    if (_disposed || _emptyPatch(patch)) return;
-    await _call(() => pane.patch(patch));
+    if (_disposed) return;
+    final images = _unsentPictures();
+    if (_emptyPatch(patch) && images.isEmpty) return;
+    // The pictures in the same patch as the seats that name them: the page has them when it draws the seats.
+    await _call(() => pane.patch(images.isEmpty ? patch : {...patch, 'images': images}));
+  }
+
+  /// The avatars the page has not been given yet, as a patch's `images`; taken as given.
+  Map<String, Object?> _unsentPictures() {
+    final out = <String, Object?>{};
+    for (final p in _pictures.values) {
+      if (_sentPictures.add(p.key)) out[p.key] = p.answer;
+    }
+    return out;
   }
 
   Future<void> _set() async {
     final s = _shown;
     if (s == null || !_ready || _disposed) return;
     _painted = true;
+    // The pictures first: the page keeps them through the set, which draws the seats with them.
+    final images = _unsentPictures();
+    if (images.isNotEmpty) {
+      final seq = (s['rapp'] as Map?)?['seq'];
+      await _call(() => pane.patch({'v': 1, 'seq': seq is int ? seq : 0, 'images': images}));
+    }
     await _call(() => pane.set(s, CanvasOpts(theme: theme(), drag: false, touch: touch)));
   }
 
@@ -245,6 +284,8 @@ class RoundtableController extends ChangeNotifier {
       case CanvasReady():
         _ready = true;
         _painted = false;
+        // A page loaded anew has none of the pictures.
+        _sentPictures.clear();
         unawaited(_chain = _chain.then((_) => _set()));
       case CanvasDoUrl(:final url):
         switch (CanvasDo.parse(url)) {
