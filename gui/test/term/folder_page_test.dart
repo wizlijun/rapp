@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/view/viewer_page.dart' show ViewerPage;
 import 'package:rapp/phone/widgets.dart' show phoneWhen;
 import 'package:rapp/term/files_api.dart';
 import 'package:rapp/term/folder_page.dart';
@@ -202,7 +203,8 @@ void main() {
     expect(find.textContaining('正在取 a.png'), findsOneWidget, reason: 'the opener says how far it is, at the bottom');
     api.gets.single.got('/c/a.png');
     await tester.pumpAndSettle();
-    expect(opened, ['/c/a.png']);
+    expect(find.byType(ViewerPage), findsOneWidget, reason: 'a computer shows a picture on the app\'s own page');
+    expect(opened, isEmpty);
     expect(meant, isEmpty);
   });
 

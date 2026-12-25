@@ -504,6 +504,9 @@ class PhoneL10nZh extends PhoneL10n {
   String get viewDocBrowser => '在浏览器打开';
 
   @override
+  String get viewDocOutside => '用外部程序打开';
+
+  @override
   String get viewDocFit => '适合窗口';
 
   @override

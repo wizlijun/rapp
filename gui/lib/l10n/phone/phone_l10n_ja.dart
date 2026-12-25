@@ -504,6 +504,9 @@ class PhoneL10nJa extends PhoneL10n {
   String get viewDocBrowser => 'ブラウザで開く';
 
   @override
+  String get viewDocOutside => '外部アプリで開く';
+
+  @override
   String get viewDocFit => 'ウィンドウに合わせる';
 
   @override

@@ -237,6 +237,14 @@ Future<bool> _hasRunBit(String path) async => (await FileStat.stat(path)).mode &
 @visibleForTesting
 Future<bool> Function(String path) textEditor = (p) => openInTextEditor(p, os: Platform.operatingSystem);
 
+/// Has this computer's app for it open a file; tests put their own in, so that none opens on the screen.
+@visibleForTesting
+Future<bool> Function(String path) systemApp = (p) => openWithSystem(p, OpenKind.file);
+
+/// Shows a file in its folder on this computer; tests put their own in.
+@visibleForTesting
+Future<bool> Function(String path) showInFolder = (p) => revealInFolder(p);
+
 bool _readable(String path) {
   try {
     _head(path);
@@ -246,9 +254,10 @@ bool _readable(String path) {
   }
 }
 
-/// Opens [f] on this device: with [showCopy] on a phone or tablet, by the system on a computer, where what could run is only
-/// shown in its folder. Gives what to tell the person about that, if anything, in [words]' language (else
-/// [phoneWordsNow]). Never throws.
+/// Opens [f] on this device: with [showCopy] on a phone or tablet. On a computer Markdown, text and pictures with [view]
+/// too (desk-reader), whose page has 「用外部程序打开」; what could run is only shown in its folder, and the rest is the
+/// system's ([openOutside]): a computer has no web view of the app's for a web page. Gives what to tell the person about
+/// that, if anything, in [words]' language (else [phoneWordsNow]). Never throws.
 Future<String?> openCopy(ViewFile f,
     {required Future<void> Function(ViewFile f) view,
     String? os,
@@ -266,14 +275,35 @@ Future<String?> openCopy(ViewFile f,
     }
     // A copy never has the bit; the file of a session on this very computer can.
     if (runnable(path, os, executable: os != 'windows' && await (executable ?? _hasRunBit)(path))) {
-      await (reveal ?? revealInFolder)(path);
+      await (reveal ?? showInFolder)(path);
       return w.viewRunnable;
     }
-    if (await (openLocal?.call(path) ?? openWithSystem(path, OpenKind.file))) return null;
-    // No app has it (SF-261212-08): text to the text editor, anything else to its folder, to be saved.
+    // A picture too high for a phone's page is the page's here all the same: a computer's screen is large.
+    if (shownKindOf(path) case ViewKind.markdown || ViewKind.image || ViewKind.text) {
+      await view(f);
+      return null;
+    }
+  } catch (_) {
+    return w.viewNotOpened;
+  }
+  return openOutside(path, os: os, words: w, openLocal: openLocal, reveal: reveal);
+}
+
+/// Has this computer's app for [path] open it; with none (SF-261212-08), text goes to the text editor and anything else to
+/// its folder, to be saved. Gives what to tell the person about that, if anything, in [words]' language (else
+/// [phoneWordsNow]). Never throws.
+Future<String?> openOutside(String path,
+    {String? os,
+    PhoneL10n? words,
+    Future<bool> Function(String path)? openLocal,
+    Future<bool> Function(String path)? reveal}) async {
+  final w = words ?? phoneWordsNow;
+  os ??= Platform.operatingSystem;
+  try {
+    if (await (openLocal ?? systemApp)(path)) return null;
     final text = (os == 'macos' || os == 'windows') && File(path).existsSync() && _readable(path) && isPlainText(path);
     if (text && await textEditor(path)) return null;
-    return await (reveal ?? revealInFolder)(path) ? w.viewRevealed : w.viewNoApp;
+    return await (reveal ?? showInFolder)(path) ? w.viewRevealed : w.viewNoApp;
   } catch (_) {
     return w.viewNotOpened;
   }

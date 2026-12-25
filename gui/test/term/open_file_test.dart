@@ -258,8 +258,8 @@ void main() {
         expect(api.asked, [('111', 'rapp://111/t/w/a.md')]);
         api.gets.single.got(const GotFile('/c/a.md'));
         a.elapse(const Duration(seconds: 1));
-        expect(opened, ['/c/a.md']);
-        expect(viewed, isEmpty, reason: 'a computer has its own apps');
+        expect([for (final f in viewed) f.path], ['/c/a.md'], reason: 'a computer shows it on the app\'s own page too');
+        expect(opened, isEmpty);
         expect(confirms, isEmpty);
         expect(o.note.value, isNull);
       }));
@@ -672,11 +672,11 @@ void main() {
 
   test('a late word of an earlier open does not cover a newer note', () => fakeAsync((a) {
         openHeld = Completer();
-        tap(file('a.xyz'));
+        tap(file('a.pdf'));
         a.flushMicrotasks();
-        api.gets.last.got(const GotFile('/c/a.xyz'));
+        api.gets.last.got(const GotFile('/c/a.pdf'));
         a.flushMicrotasks();
-        expect(opened, ['/c/a.xyz']);
+        expect(opened, ['/c/a.pdf']);
         tap(file('b.md'));
         a.flushMicrotasks();
         api.gets.last.fail('gone');
@@ -768,7 +768,7 @@ void main() {
         api.gets.single.got(const GotFile('/c/a.png'));
         a.elapse(const Duration(seconds: 1));
         expect(o.note.value, isNull);
-        expect(opened, ['/c/a.png']);
+        expect([for (final f in viewed) f.path], ['/c/a.png']);
       }));
 
   test('told before the quiet time is up: what it says then is how far it is', () => fakeAsync((a) {
@@ -837,7 +837,7 @@ void main() {
         expect((lists, api.gets.length, o.note.value), (1, 2, null));
         api.gets.last.got(const GotFile('/c/a.md'));
         a.flushMicrotasks();
-        expect(opened, ['/c/a.md']);
+        expect([for (final f in viewed) f.path], ['/c/a.md']);
         // Only once.
         tap(file('a.md'));
         a.flushMicrotasks();
@@ -875,7 +875,7 @@ void main() {
         final at = DateTime(2026, 12, 8, 13, 20).millisecondsSinceEpoch;
         api.gets.last.got(GotFile('/c/a.md', stale: true, why: 'offline', at: at));
         a.flushMicrotasks();
-        expect(opened, ['/c/a.md']);
+        expect([for (final f in viewed) f.path], ['/c/a.md']);
         expect(o.note.value, '连不上对方，这是 12月8日 13:20 取的');
         tap(file('a.md'));
         a.flushMicrotasks();
@@ -930,7 +930,8 @@ void main() {
     final p = '${dir.path}/tool-x';
     File(p).writeAsStringSync('x');
     o = make();
-    for (final (mode, into) in [('644', () => opened), ('755', () => shown)]) {
+    // Text that may not run is the app's page's.
+    for (final (mode, into) in [('644', () => [for (final f in viewed) f.path]), ('755', () => shown)]) {
       Process.runSync('chmod', [mode, p]);
       final f = tap(file('tool-x'));
       await Future<void>.delayed(Duration.zero);
@@ -943,12 +944,12 @@ void main() {
 
   test('no app for it is said', () async {
     opens = false;
-    final f = tap(file('a.xyz'));
+    final f = tap(file('a.pdf'));
     await Future<void>.delayed(Duration.zero);
-    api.gets.last.got(const GotFile('/c/a.xyz'));
+    api.gets.last.got(const GotFile('/c/a.pdf'));
     await f;
     expect(o.note.value, '这个格式打不开，已在文件夹里显示，可以另存到别处');
-    expect(shown, ['/c/a.xyz']);
+    expect(shown, ['/c/a.pdf']);
     o.dispose();
   });
 
