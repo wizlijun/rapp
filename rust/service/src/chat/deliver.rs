@@ -5,8 +5,12 @@ use serde_json::Value;
 
 /// When a line that went in is read, from the answer of `host_send`: `now` (it was free), `step` (at work: once the
 /// tools it runs are done), `turn` (at work: once the turn is over), `typing` (it waits until nobody types in the Host's
-/// terminal). By its `how`; an answer without one, by whether it went to a status.
+/// terminal), `held` (not in yet: rApp keeps it for the end of the turn, its program having no way for that). By its
+/// `how`; an answer without one, by whether it went to a status.
 pub fn when(sent: &Value) -> &'static str {
+    if sent["held"] == true {
+        return "held";
+    }
     if sent["queued"] == true {
         return "typing";
     }
@@ -89,5 +93,6 @@ mod tests {
         assert_eq!(when(&json!({"ok": true, "seq": null, "how": "say"})), "step");
         assert_eq!(when(&json!({"ok": true, "seq": null, "how": "queue"})), "turn");
         assert_eq!(when(&json!({"ok": true, "queued": true, "how": "queue"})), "typing");
+        assert_eq!(when(&json!({"ok": true, "queued": true, "held": true})), "held");
     }
 }

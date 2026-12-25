@@ -275,7 +275,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "auth_log" => crate::auth::log_lines(state),
                     "load" => crate::load::serve::reply(state, cmd["history"] == true, cmd["top"] == true),
                     "load_all" => load_all(state, &cmd).await,
-                    "chat_ls" | "chat_log" | "chat_seen" | "chat_seat" => crate::chat::ipc(state, &cmd).await,
+                    "chat_ls" | "chat_log" | "chat_seen" | "chat_seat" | "chat_unsay" => crate::chat::ipc(state, &cmd).await,
                     "trust_ls" => crate::trust_cmd::list(state),
                     "trust_close" => crate::trust_cmd::close(state, &cmd),
                     "components" if cmd["device"].is_string() => components_at(state, &cmd).await,

@@ -676,6 +676,8 @@ impl Service {
                 state.log.event(Lvl::Warn, "data_error", json!({"step": "device.json", "err": format!("{e:#}")}));
             }
         }
+        // Lines held for the Host's turn by the run before go nowhere now; they are told of (round-table spec §9).
+        host::send::void_after_restart(&state);
         // The components that are on (系统资源 by default); `stop` cuts them off.
         state.components.start_all(&state);
         #[cfg(target_os = "macos")]
