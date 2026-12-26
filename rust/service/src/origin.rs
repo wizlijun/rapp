@@ -129,12 +129,13 @@ pub async fn gate(state: &Arc<State>, origin: &mut Origin, cmd: &Value) -> Resul
 }
 
 /// The `rapp term` command `cmd` as it is asked, and the process it is asked for (external-risk card spec §4.3). An answer to
-/// a card or a question (`--allow-once`, `--deny`, a card's keys) is the terminal's the process runs in, whatever it says:
+/// a card or a question (`--allow-once`, `--deny`, a card's keys, the keys of approve-tier spec §3.6) is the terminal's the process runs in, whatever it says:
 /// never a person's when it runs in one. Taking a mark off goes with that process however it was reached (TCP too). Any other
 /// as it was.
 pub async fn by_process(state: &Arc<State>, origin: &mut Origin, cmd: &Value, peer_pid: Option<u32>) -> (Value, Option<u32>) {
     let keys: Vec<String> = serde_json::from_value(cmd["keys"].clone()).unwrap_or_default();
-    let answers = cmd["cmd"] == "term_send" && (cmd["allow_once"] == true || cmd["deny"] == true || rapp_term::serve::gate::is_card_key(&keys));
+    let answers = cmd["cmd"] == "term_send"
+        && (cmd["allow_once"] == true || cmd["deny"] == true || rapp_term::serve::gate::is_card_key(&keys) || rapp_term::serve::approve::is_tier_key(&keys));
     if !answers && cmd["cmd"] != "term_risk" {
         return (cmd.clone(), peer_pid);
     }
