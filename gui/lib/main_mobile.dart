@@ -114,7 +114,9 @@ Future<void> mainMobile({
   HubClient? hubClient;
   String? hubError;
   try {
-    hubClient = HubClient(hub(data, root, name));
+    hubClient = HubClient(hub(data, root, name))
+      // The in-app hub that ends by itself starts again (awake spec §3.2 A), under the name saved by then.
+      ..respawn = () => hub(data, root, savedDeviceName(data.localDir) ?? name);
   } catch (e) {
     hubError = rootNow.mainMobileHubFailed('$e');
   }

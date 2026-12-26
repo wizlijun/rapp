@@ -151,7 +151,9 @@ Future<void> main(List<String> args) async {
     hubError = rootNow.mainHubNotFound(bin);
   } else {
     try {
-      hub = HubClient(await ProcessHubTransport.start(hubExe));
+      hub = HubClient(await ProcessHubTransport.start(hubExe))
+        // A hub that exits by itself comes back, and the sessions with it (awake spec §3.2 A).
+        ..respawn = () => ProcessHubTransport.start(hubExe);
     } catch (e) {
       hubError = 'failed to start rapp-hub: $e';
     }
