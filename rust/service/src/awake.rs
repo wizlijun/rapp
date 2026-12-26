@@ -91,30 +91,17 @@ pub fn spawn(state: Arc<State>) -> JoinHandle<()> {
     })
 }
 
-/// Every `POLL` while the switch is on (and at once when it flips): how many terminals work, and whether to hold.
+/// Every `POLL` while the switch is on, the first a `POLL` after the start (and at once when it flips): how many
+/// terminals work, and whether to hold.
 /// Dropping `tx` once stopping tells the holder to let go and end.
 async fn look(state: Arc<State>, tx: watch::Sender<bool>) {
     let mut changed = state.changed.subscribe();
     let mut last_busy: Option<u64> = None;
+    let mut on = state.cfg.lock().unwrap().awake();
+    // The first look waits a `POLL` too: a service just started has better things to ask rapp-term first.
+    let mut next = tokio::time::Instant::now() + POLL;
     loop {
-        if state.awake.stopping.load(Ordering::SeqCst) {
-            return;
-        }
-        let on = state.cfg.lock().unwrap().awake();
-        let now = now_secs();
-        let busy = if on && crate::term::usable(&state) {
-            busy_terms(&crate::term::local(&state, &json!({"op": "told"}), TOLD_WAIT).await, now)
-        } else {
-            0
-        };
-        last_busy = if !on { None } else if busy > 0 { Some(now) } else { last_busy };
-        if state.awake.busy.swap(busy, Ordering::SeqCst) != busy {
-            state.notify();
-        }
-        let w = want(on, busy, last_busy, now);
-        tx.send_if_modified(|v| std::mem::replace(v, w) != w);
         // Until the next look: only the switch flipping or the service stopping comes sooner, not every change.
-        let next = tokio::time::Instant::now() + if on { POLL } else { Duration::from_secs(3600) };
         loop {
             tokio::select! {
                 _ = tokio::time::sleep_until(next) => break,
@@ -128,6 +115,23 @@ async fn look(state: Arc<State>, tx: watch::Sender<bool>) {
                 }
             }
         }
+        if state.awake.stopping.load(Ordering::SeqCst) {
+            return;
+        }
+        on = state.cfg.lock().unwrap().awake();
+        let now = now_secs();
+        let busy = if on && crate::term::usable(&state) {
+            busy_terms(&crate::term::local(&state, &json!({"op": "told"}), TOLD_WAIT).await, now)
+        } else {
+            0
+        };
+        last_busy = if !on { None } else if busy > 0 { Some(now) } else { last_busy };
+        if state.awake.busy.swap(busy, Ordering::SeqCst) != busy {
+            state.notify();
+        }
+        let w = want(on, busy, last_busy, now);
+        tx.send_if_modified(|v| std::mem::replace(v, w) != w);
+        next = tokio::time::Instant::now() + if on { POLL } else { Duration::from_secs(3600) };
     }
 }
 

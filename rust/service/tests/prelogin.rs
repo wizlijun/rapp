@@ -64,6 +64,7 @@ fn seed_data_root(home: &Path, extra_update_url: Option<&str>) -> Identity {
         check_updates: Some(true),
         auto_lock: Some(true),
         no_lock: Some(true),
+        awake: Some(false),
         relay: None,
         key: None,
         forward_log: Some("each".into()),
@@ -170,6 +171,7 @@ fn allowed_config_drops_everything_runnable() {
         check_updates: Some(true),
         auto_lock: Some(true),
         no_lock: Some(true),
+        awake: Some(false),
         relay: Some("relay.example:22026".into()),
         key: Some(key.clone()),
         forward_log: Some("each".into()),
@@ -190,6 +192,7 @@ fn allowed_config_drops_everything_runnable() {
         check_updates,
         auto_lock,
         no_lock,
+        awake,
         relay,
         key: kept_key,
         forward_log,
@@ -212,6 +215,7 @@ fn allowed_config_drops_everything_runnable() {
     assert_eq!(check_updates, None);
     assert_eq!(auto_lock, None);
     assert_eq!(no_lock, None);
+    assert_eq!(awake, None);
     assert_eq!(forward_log, None);
     assert!(!legacy_dropped);
     assert!(!name_defaulted);
