@@ -40,6 +40,7 @@ Claude Code、Codex、Antigravity（agy）、OpenCode、dsh-tui（预发布版�
 - 在 Mac 上、你平时用的终端里（「终端」、iTerm、Ghostty）：运行 `/Applications/rapp.app/Contents/MacOS/rapp-term run -- claude`。它还在这个窗口里，rApp 也看得到。`rapp-term` 不在 PATH 里，要写完整路径
 - 之前在 iTerm、tmux 或别处开着的会话，rApp 看不到。要在 rApp 终端里重开；`claude --continue` 能接着原来的对话
 - 在 tmux 里跑的 Agent 不报状态，在 rApp 终端里也一样
+- 这台电脑有 Host 时，在 rApp 终端里开的 `claude`、`codex` 会被告知怎么找它（`rapp host send`）、怎么看哪台设备能做什么（`rapp who ls`）。Host 自己的终端不带。不要就在 `local/term.json` 写 `"hostHint": false`；要给自己的工具也带上，在 `"hostHintTools"` 里加一行，比如 `{"tool": "mytool", "how": "arg", "name": "--system-prompt"}`。agy、OpenCode、dsh-tui 还没有正式的办法收这句话，所以不带
 
 中文等需要输入法的文字在控制端输入：输入板在本机组字后整段发送，被控端始终保持英文输入。想要最流畅的输入体验，推荐使用 [Fcitx5](https://github.com/fcitx/fcitx5) 输入法；在 macOS 上，候选词会直接显示在输入板下方，字体与正文一致。详见[输入板设计说明](docs/writing-panel.md)。
 
@@ -87,6 +88,13 @@ Linux 支持内嵌会话、拆分及合回原生窗口、独立 GTK 客户端，
 - 别的账户第一次出现在屏幕上时，要在那个账户里允许 rApp 录屏一次；那边的人只会看到菜单栏的录屏标志
 - 别的账户仍然只看到自己的桌面
 - 只支持 macOS
+
+### 一条命令看这台电脑哪里坏了
+
+- 运行 `rapp doctor`。一项一行：本机服务、升级、数据目录、磁盘、中继、中心服务、终端、Host 和它的技能
+- 不好的那行，箭头后面写着怎么办
+- `rapp doctor --net` 再问一声本机认识的每台设备：在不在线、走哪条路、什么版本、钟差多少
+- 退出码 0 是都好，8 是有要留意的，1 是有不能用的。`--json` 给脚本用
 
 ### Windows 11 / Server 2022（x64）说明
 

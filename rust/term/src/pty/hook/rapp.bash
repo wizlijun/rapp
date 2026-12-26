@@ -159,12 +159,60 @@ _rapp_ai_login() {
   "$RAPP_AI_CHECK" ai-login "$@" </dev/null >/dev/null 2>&1
 }
 
+# rApp's line about this device's Host (reliability step 1 §10): an AI tool started for a session gets RAPP_AI_HINT the
+# way it takes one (the variable named first: 'arg <flag>' or 'config <key>'; _SUBS beside it, its subcommands), unless
+# the person wrote that flag or key. --help, --version or a subcommand: nothing. Leaves the words to add in _rapp_h.
+_rapp_ai_hint() {
+  _rapp_h=()
+  local hv=$1; shift
+  [ -n "${RAPP_AI_HINT-}" ] || return 0
+  local how=${!hv-}
+  [ -n "$how" ] || return 0
+  local kind=${how%% *} name=${how#* } sv=${hv}_SUBS
+  local subs=" ${!sv-} "
+  if [ $# -gt 0 ]; then
+    case $subs in *" $1 "*) return 0 ;; esac
+  fi
+  local a rest prev=
+  for a in "$@"; do
+    case $a in
+      --) break ;;
+      -h|--help|-v|-V|--version) return 0 ;;
+    esac
+    if [ "$kind" = arg ]; then
+      case $a in "$name"|"$name="*) return 0 ;; esac
+    else
+      rest=
+      case $prev in -c|--config) rest=$a ;; esac
+      case $a in --config=*) rest=${a#--config=} ;; -c?*) rest=${a#-c} ;; esac
+      rest=${rest// /}
+      case $rest in "$name="*) return 0 ;; esac
+    fi
+    prev=$a
+  done
+  if [ "$kind" = arg ]; then
+    _rapp_h=("$name" "$RAPP_AI_HINT")
+  else
+    _rapp_h=(-c "$name=$RAPP_AI_HINT")
+  fi
+}
+
+# A tool of the person's own rows (RAPP_AI_HINT_TOOLS): only the line.
+_rapp_ai_plain() {
+  local cli=$1 hv=$2; shift 2
+  _rapp_ai_hint "$hv" "$@"
+  command "$cli" ${_rapp_h[@]+"${_rapp_h[@]}"} "$@"
+}
+
 # Runs the CLI $1 (its defaults in the variable $2) with the rest of the arguments. When this computer cannot use the
 # default (_STOP), it says why and does not start it.
 _rapp_ai() {
   local cli=$1 v=$2; shift 2
   local d=${!v-} sv=${v}_STOP yv=${v}_SAY
   local in=0 why
+  local -a h
+  _rapp_ai_hint "${v}_HINT" "$@"
+  h=(${_rapp_h[@]+"${_rapp_h[@]}"})
   # Opened by another terminal: nobody is here to sign in, so it says so and waits for the person (OSC 7502 need).
   if [ -n "${RAPP_AI_CREW-}" ]; then
     _rapp_ai_login "$cli" "$@" || in=$?
@@ -177,13 +225,13 @@ _rapp_ai() {
     fi
   fi
   if [ -z "$d" ] || _rapp_ai_own "$v" "$@"; then
-    command "$cli" "$@"
+    command "$cli" ${h[@]+"${h[@]}"} "$@"
     return
   fi
   if [ -z "${RAPP_AI_CREW-}" ]; then _rapp_ai_login "$cli" "$@" || in=$?; fi
   if [ "$in" = 10 ]; then
     printf '%s\n' "rApp：$cli 还没登录，先登录；登录后下次再用 ${!yv-}" >&2
-    command "$cli" "$@"
+    command "$cli" ${h[@]+"${h[@]}"} "$@"
     return
   fi
   if [ -n "${!sv-}" ]; then
@@ -194,26 +242,35 @@ _rapp_ai() {
   fi
   if [ "$in" = 11 ]; then
     printf '%s\n' "rApp：没查出 $cli 登录了没有，这次照原样启动，没有指定模型" >&2
-    command "$cli" "$@"
+    command "$cli" ${h[@]+"${h[@]}"} "$@"
     return
   fi
   printf '%s\n' "rApp：这次用 ${!yv-}（默认）" >&2
   # Split at spaces into words that are never globbed.
   local -a da
   IFS=' ' read -ra da <<< "$d"
-  command "$cli" "${da[@]}" "$@"
+  command "$cli" "${da[@]}" ${h[@]+"${h[@]}"} "$@"
 }
 
 # After the user's files: a function of the user's own of the same name stays.
-if [ -n "${RAPP_AI_CLAUDE-}" ] && ! declare -F claude >/dev/null; then
+if [ -n "${RAPP_AI_CLAUDE-}${RAPP_AI_CLAUDE_HINT-}" ] && ! declare -F claude >/dev/null; then
   function claude { _rapp_ai claude RAPP_AI_CLAUDE "$@"; }
 fi
-if [ -n "${RAPP_AI_CODEX-}" ] && ! declare -F codex >/dev/null; then
+if [ -n "${RAPP_AI_CODEX-}${RAPP_AI_CODEX_HINT-}" ] && ! declare -F codex >/dev/null; then
   function codex { _rapp_ai codex RAPP_AI_CODEX "$@"; }
 fi
-if [ -n "${RAPP_AI_AGY-}" ] && ! declare -F agy >/dev/null; then
+if [ -n "${RAPP_AI_AGY-}${RAPP_AI_AGY_HINT-}" ] && ! declare -F agy >/dev/null; then
   function agy { _rapp_ai agy RAPP_AI_AGY "$@"; }
 fi
+for _rapp_t in ${RAPP_AI_HINT_TOOLS-}; do
+  _rapp_n=${_rapp_t%%:*}
+  _rapp_hv=${_rapp_t#*:}
+  case $_rapp_n in ''|-*|*[!A-Za-z0-9_-]*) continue ;; esac
+  case $_rapp_hv in ''|*[!A-Z0-9_]*) continue ;; esac
+  declare -F "$_rapp_n" >/dev/null && continue
+  eval "function $_rapp_n { _rapp_ai_plain $_rapp_n $_rapp_hv \"\$@\"; }"
+done
+unset _rapp_t _rapp_n _rapp_hv
 
 # Beside the user's own prompt commands, never instead of them. bash 5.1 runs every element of an array.
 if [ "${#PROMPT_COMMAND[@]}" -gt 1 ] && { [ "${BASH_VERSINFO[0]}" -gt 5 ] || { [ "${BASH_VERSINFO[0]}" -eq 5 ] && [ "${BASH_VERSINFO[1]}" -ge 1 ]; }; }; then

@@ -264,6 +264,9 @@ impl Component<State> for HostComponent {
             let mem = Mem::new(opts.waits.clone(), now());
             *state.host_now.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(super::HostNow { dir: cfg.dir.clone(), name: cfg.name.clone(), program: program_of(&cfg.start), term: None });
+            // Terminals started from now on tell their AI tools how to reach the Host, except the Host's own (reliability
+            // step 1 §10.7).
+            super::skills::mark_host_now(&state.home, Some(&cfg.name));
             let books = Arc::new(std::sync::Mutex::new(Books::new(opts.minute)));
             let mut host = Host {
                 state,
@@ -314,6 +317,8 @@ impl Component<State> for HostComponent {
                 stuck_told: None,
                 stuck_read: None,
                 refused_at_work: None,
+                skills_note: None,
+                wake_noted: false,
             };
             let (gen, mut orders) = host.state.host_ctl.open();
             // What an earlier run was still to tell the Host (new settings start a new run).
@@ -321,6 +326,21 @@ impl Component<State> for HostComponent {
             let left = off_thread(move || load_reread(&dir)).await.unwrap_or_default();
             if !left.is_empty() {
                 host.queue_reread(left).await;
+            }
+            // Reliability step 1 §8: this version's skills, at the start of every run (the service's start, the component
+            // switched on, new settings: another program too).
+            let (dir, program) = (host.cfg.dir.clone(), program_of(&host.cfg.start));
+            if let Some((done, note)) = off_thread(move || super::skills::at_start(&dir, &program)).await {
+                match done {
+                    Some(Ok(d)) => {
+                        if let Some(f) = super::skills::log_fields(&d) {
+                            host.state.log.event(Lvl::Info, "host_skills", f);
+                        }
+                    }
+                    Some(Err(e)) => host.state.log.event(Lvl::Warn, "host_skills", json!({"ok": false, "err": e})),
+                    None => {}
+                }
+                host.skills_note = note;
             }
             host.watch(&ctx, &mut orders).await;
             host.state.host_ctl.close(gen);
@@ -335,6 +355,8 @@ impl Component<State> for HostComponent {
             let unmark = host.ask(json!({"op": "mark_host", "term": null}), LAST_REPLY);
             let _ = tokio::time::timeout(LAST_REPLY, unmark).await;
             *host.state.host_now.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            host.state.host_down.store(false, Ordering::Relaxed);
+            super::skills::mark_host_now(&host.state.home, None);
             Ok(())
         })
     }
@@ -454,6 +476,10 @@ struct Host {
     stuck_read: Option<(u64, u64)>,
     /// The Host's terminal as `deliver` saw it when it refused a line for work: for how long, and why.
     refused_at_work: Option<TermRow>,
+    /// What the next wake says of the skills this version wrote (reliability step 1 §8.6), once.
+    skills_note: Option<String>,
+    /// The wake waiting to go carries [`Self::skills_note`].
+    wake_noted: bool,
 }
 
 /// The component item's `detail`: `{cron_pending?, models?}`, Null when it has neither.
@@ -822,6 +848,7 @@ impl Host {
         }
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         self.seen.clone_from(&terms);
+        self.state.host_down.store(plan::down(&self.mem, now()), Ordering::Relaxed);
         let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
         if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref(), self.cfg.patrol && dir_ok, &self.mem) {
             let r = unless_stopped(ctx, self.ask(json!({"op": "mark_host", "term": want}), term::ASK_WAIT)).await?;
@@ -1296,6 +1323,11 @@ impl Host {
                         self.state.log.event(Lvl::Warn, "host_wake_kept", json!({}));
                     }
                     (self.mem.wake, self.wake_n) = (None, 0);
+                    if std::mem::take(&mut self.wake_noted) {
+                        let dir = self.cfg.dir.clone();
+                        let _ = off_thread(move || rapp_patrol::install::clear_refreshed_note(&dir)).await;
+                        self.skills_note = None;
+                    }
                 }
                 self.mem.pushed(r, asked, now());
             }
@@ -2061,7 +2093,8 @@ impl Host {
     /// What is queued to wake the Host.
     fn set_wake(&mut self, queued: Vec<String>) {
         let (line, n) = wake_line(&queued);
-        self.wake_n = n;
+        let (line, noted) = if n > 0 { super::skills::with_note(line, self.skills_note.as_deref()) } else { (line, false) };
+        (self.wake_n, self.wake_noted) = (n, noted);
         self.mem.wake = (n > 0).then_some(line);
     }
 

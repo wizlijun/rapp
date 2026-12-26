@@ -243,6 +243,8 @@ Host 组件每一轮巡检顺手跑一次 `rapp who check` 的同一段代码，
 
 写成一个新技能 `integrations/host/rapp-host-who.md`（`rapp host install` 和别的技能一起拷进 Host 目录），并在 `rapp-host-dispatch.md` 开头加一句指向它。技能要短，只放通用的原则（东家的规矩：产品只给原语和简短样板，个人的用法写在各自 Host 目录里）。内容：
 
+（2026-12-27 补，可靠性第 1 步 E）这些规矩写在技能里；技能跟着 rApp 版本自己换（`2026-12-19-rapp-reliability-step1-design.md` §8），升级以后不用再手动 `rapp host install`。你改过的技能文件不换。
+
 ### 8.1 派活前先查
 
 1. 东家交来一件事，或者你自己要开始一件事：先 `rapp who ls`。先按各台的 `scope` 看这件事归哪一摊，再看那台的职责和服务。

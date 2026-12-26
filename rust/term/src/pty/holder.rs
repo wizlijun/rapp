@@ -163,6 +163,10 @@ fn hook_launch(opts: &RunOpts, restore: Option<&super::shell::Restore>) -> Optio
     let crew = opts.by.is_some() || crate::by::from_env().is_some();
     let mut env = crate::ai_start::env(codex.as_deref());
     env.extend(crate::ai_start::check_env(crew));
+    // The line about this device's Host for AI tools started in here (reliability step 1 §10), read once at the start.
+    let cfg = crate::config::load(&crate::config::beside(&opts.dir)).unwrap_or_default();
+    let host = opts.dir.parent().and_then(crate::ai_start::host_now);
+    env.extend(crate::ai_start::host_hint_env(&cfg, host.as_deref(), opts.name.as_deref()));
     Some(l.with_env(env, &crate::ai_start::vars()))
 }
 

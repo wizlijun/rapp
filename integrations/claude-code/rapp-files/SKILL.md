@@ -1,6 +1,6 @@
 ---
 name: rapp-files
-description: 给人看的文档写完，或者别人派来的活做完时，用 rapp res 把文件交到手机上；长文档再配一张 100 字以内的卡片。人在手机上批注了文档、看到「有新批注」时，用 rapp doc 读和回答。只在 rapp 的终端里用。
+description: 给人看的文档写完，或者别人派来的活做完时，用 rapp res 把文件交到手机上；长文档再配一张 100 字以内的卡片。人在手机上批注了文档、看到「有新批注」时，用 rapp doc 读和回答。要本机的 Host 或别的设备帮忙时，用 rapp host send 给 Host 送一句话。只在 rapp 的终端里用。
 ---
 
 # 文档和结果交到手机
@@ -72,6 +72,19 @@ rapp doc put <文件> --base <rev> < /tmp/a.md
 - 别的电脑上的文档加 `--on <设备>`。先在那台电脑上 `rapp doc open` 登记过才行。`rapp doc ls --on <设备>` 看那台登记了哪些。
 - 说「这篇现在以某台为主」：照它说的加 `--on` 再交。
 - `rapp doc diff <文件> --from <第几版>` 看两版差在哪里。
+
+## 6 要本机的 Host 或别的设备帮忙
+
+这台电脑有 Host 时，它管着东家各台设备上的活。要它帮忙、要找另一台设备，就给它送一句话，不要干等：
+
+```
+rapp who ls                          先看哪台设备能做什么
+rapp host send '<一句话>'             给本机的 Host
+rapp host send --on <设备> '<一句话>'  给那台设备的 Host
+```
+
+- 说「Host 在忙」：照它说的加 `--wait 秒` 再送，或者过一会儿再送。
+- 说没有 Host：这台没开 Host，照常做事。
 
 ## 规则
 

@@ -116,6 +116,50 @@ _rapp_ai_login() {
   "$RAPP_AI_CHECK" ai-login "$@" </dev/null >/dev/null 2>&1
 }
 
+# rApp's line about this device's Host (reliability step 1 §10): an AI tool started for a session gets RAPP_AI_HINT the
+# way it takes one (the variable named first: 'arg <flag>' or 'config <key>'; _SUBS beside it, its subcommands), unless
+# the person wrote that flag or key. --help, --version or a subcommand: nothing. Leaves the words to add in _rapp_h.
+_rapp_ai_hint() {
+  emulate -L zsh
+  _rapp_h=()
+  local hv=$1; shift
+  [[ -n ${RAPP_AI_HINT-} ]] || return 0
+  local how=${(P)hv}
+  [[ -n $how ]] || return 0
+  local kind=${how%% *} name=${how#* } sv=${hv}_SUBS
+  local -a subs
+  subs=(${=${(P)sv}})
+  if (( $# )) && (( ${subs[(Ie)$1]} )); then return 0; fi
+  local a rest prev=
+  for a in "$@"; do
+    [[ $a == -- ]] && break
+    case $a in (-h|--help|-v|-V|--version) return 0 ;; esac
+    if [[ $kind == arg ]]; then
+      [[ $a == $name || $a == ${name}=* ]] && return 0
+    else
+      rest=
+      [[ $prev == (-c|--config) ]] && rest=$a
+      [[ $a == --config=* ]] && rest=${a#--config=}
+      [[ $a == -c?* ]] && rest=${a#-c}
+      rest=${rest// /}
+      [[ -n $rest && $rest == ${name}=* ]] && return 0
+    fi
+    prev=$a
+  done
+  if [[ $kind == arg ]]; then
+    _rapp_h=($name "$RAPP_AI_HINT")
+  else
+    _rapp_h=(-c "${name}=$RAPP_AI_HINT")
+  fi
+}
+
+# A tool of the person's own rows (RAPP_AI_HINT_TOOLS): only the line.
+_rapp_ai_plain() {
+  local cli=$1 hv=$2; shift 2
+  _rapp_ai_hint $hv "$@"
+  command $cli "${_rapp_h[@]}" "$@"
+}
+
 # Runs the CLI $1 (its defaults in the variable $2) with the rest of the arguments. When this computer cannot use the
 # default (_STOP), it says why and does not start it.
 _rapp_ai() {
@@ -123,6 +167,9 @@ _rapp_ai() {
   local cli=$1 v=$2; shift 2
   local d=${(P)v} sv=${v}_STOP yv=${v}_SAY
   local in=0 why
+  local -a h
+  _rapp_ai_hint ${v}_HINT "$@"
+  h=("${_rapp_h[@]}")
   # Opened by another terminal: nobody is here to sign in, so it says so and waits for the person (OSC 7502 need).
   if [ -n "${RAPP_AI_CREW-}" ]; then
     _rapp_ai_login "$cli" "$@" || in=$?
@@ -135,13 +182,13 @@ _rapp_ai() {
     fi
   fi
   if [[ -z $d ]] || _rapp_ai_own $v "$@"; then
-    command $cli "$@"
+    command $cli "${h[@]}" "$@"
     return
   fi
   if [ -z "${RAPP_AI_CREW-}" ]; then _rapp_ai_login "$cli" "$@" || in=$?; fi
   if [ "$in" = 10 ]; then
     print -ru2 -- "rApp：$cli 还没登录，先登录；登录后下次再用 ${(P)yv}"
-    command $cli "$@"
+    command $cli "${h[@]}" "$@"
     return
   fi
   if [[ -n ${(P)sv} ]]; then
@@ -152,25 +199,34 @@ _rapp_ai() {
   fi
   if [ "$in" = 11 ]; then
     print -ru2 -- "rApp：没查出 $cli 登录了没有，这次照原样启动，没有指定模型"
-    command $cli "$@"
+    command $cli "${h[@]}" "$@"
     return
   fi
   print -ru2 -- "rApp：这次用 ${(P)yv}（默认）"
   # Split at spaces, never globbed: emulate -L zsh has GLOB_SUBST off.
-  command $cli ${=d} "$@"
+  command $cli ${=d} "${h[@]}" "$@"
 }
 
 # The functions, at the first prompt: a function of the user's own of the same name stays.
 _rapp_ai_define() {
-  if [[ -n "${RAPP_AI_CLAUDE-}" ]] && (( ! $+functions[claude] )); then
+  if [[ -n "${RAPP_AI_CLAUDE-}${RAPP_AI_CLAUDE_HINT-}" ]] && (( ! $+functions[claude] )); then
     function claude { _rapp_ai claude RAPP_AI_CLAUDE "$@" }
   fi
-  if [[ -n "${RAPP_AI_CODEX-}" ]] && (( ! $+functions[codex] )); then
+  if [[ -n "${RAPP_AI_CODEX-}${RAPP_AI_CODEX_HINT-}" ]] && (( ! $+functions[codex] )); then
     function codex { _rapp_ai codex RAPP_AI_CODEX "$@" }
   fi
-  if [[ -n "${RAPP_AI_AGY-}" ]] && (( ! $+functions[agy] )); then
+  if [[ -n "${RAPP_AI_AGY-}${RAPP_AI_AGY_HINT-}" ]] && (( ! $+functions[agy] )); then
     function agy { _rapp_ai agy RAPP_AI_AGY "$@" }
   fi
+  local t n hv
+  for t in ${=RAPP_AI_HINT_TOOLS-}; do
+    n=${t%%:*}
+    hv=${t#*:}
+    [[ $n =~ '^[A-Za-z0-9_][A-Za-z0-9_-]*$' ]] || continue
+    [[ $hv =~ '^[A-Z0-9_]+$' ]] || continue
+    (( $+functions[$n] )) && continue
+    functions[$n]="_rapp_ai_plain $n $hv \"\$@\""
+  done
 }
 
 # Once, at the first prompt: zsh copies the hook list before running it, so this one also reports the first prompt.

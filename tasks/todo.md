@@ -217,7 +217,7 @@
 
 自动测试在分支上过了（rapp-who、center 的 `who` 块、rapp-cli `who`、rapp-patrol `scope`、rapp-service `who`、flutter 能力目录页和 Host 设置页「范围」）。中心服务、本机服务、CLI 和界面没有一起在真机上跑过。东家已经有第二台带 Host 的设备（规格 D16），下面两台之间的验收直接用它：A 开中心服务，B 没开，两台都装带这次改动的版本。
 
-- [ ] ⓪ 先重装 Host 的技能（只升级不会装：`rapp host install` 只在东家手动运行、Host 入职和设置页换 AI 程序时才跑）。两台升级以后，在各自的 Host 目录里跑 `rapp host install --harness <程序名>`，再看 `.claude/skills/rapp-host-who/SKILL.md`（不是 claude 的看 `.agents/skills/` 或 `AGENTS.md` 里 rapp-host-who 那一节）在，`rapp-host-dispatch` 开头有「派活前先照 rapp-host-who 查能力目录」。③ 的「服务 … 停了」和 ⑨ 都要先做完这一步。发版说明要单独一条「需要你动手：每台 Host 重装一次技能」
+- [x] ⓪ ~~先重装 Host 的技能~~ 由可靠性第 1 步 E 代替（feat/rel-dg）：本机服务每次启动、Host 组件开、换 AI 程序时自己换 rApp 写的技能，你改过的不动；验收见「可靠性第 1 步」那一节的 E。原来的话：先重装 Host 的技能（只升级不会装：`rapp host install` 只在东家手动运行、Host 入职和设置页换 AI 程序时才跑）。两台升级以后，在各自的 Host 目录里跑 `rapp host install --harness <程序名>`，再看 `.claude/skills/rapp-host-who/SKILL.md`（不是 claude 的看 `.agents/skills/` 或 `AGENTS.md` 里 rapp-host-who 那一节）在，`rapp-host-dispatch` 开头有「派活前先照 rapp-host-who 查能力目录」。③ 的「服务 … 停了」和 ⑨ 都要先做完这一步。发版说明要单独一条「需要你动手：每台 Host 重装一次技能」
 - [ ] ⓪′ 重装以后 Host 第一次读 rapp-host-who（派活前、或者被叫醒时），会加上每天盘点的定时任务：`rapp host cron list` 里有一条 id 是 `who-inventory` 的，只有一条；过一天它叫醒 Host 盘点一次。再让 Host 读一次技能，不多出第二条
 - [ ] ① B 上 `rapp who duty add` 一条职责、`rapp who put` 一条服务，A 上 `rapp who ls` 马上看得到
 - [ ] ② B 改那条服务，A 的 `ls` 是新的一版；`rapp who log svc:<B>:<短名>` 有两版，新的在前，带时间和是哪台写的
@@ -5608,7 +5608,7 @@ rt-desk 12-25 东家追加的（都在 fix/rt-desk）：
 
 ## 可靠性第 1 步（2026-12-19-rapp-reliability-step1-design.md）真机检查
 
-规格 §11.2。A、B、C 这一轮做了（feat/reliability-1，未合 main，等 Windows 门禁）；D–G 做完再补。
+规格 §11.2。A、B、C 做了（feat/reliability-1，已合 main）；D、E、G 做了（feat/rel-dg，2026-12-27，未合 main，等 Windows 门禁）；F 归 rel-f。
 
 - [ ] 中心服务那台断网 10 秒再连上：别的设备上 `rapp center` 一直显示在用它，`rapp emit` 不报 `no_center`。设备一侧（A1–A4）不靠中继；中继那一侧（A5）要中继镜像重新发布、东家重新部署后才生效。
 - [ ] B：发一个新版本。有 Host 的设备 5 分钟左右自己装上，Host 的终端里没有多出一句话；Host 正在干活的那台，干活没被打断。没开 Host 组件的设备照旧在没人用时装。
@@ -5616,3 +5616,11 @@ rt-desk 12-25 东家追加的（都在 fix/rt-desk）：
 - [ ] B：有 Host 的设备「自动升级」关着：不装；收到一条普通通知「有新版本…自动升级关着…」，同一版本一次。（森·太一 12-25 定，等东家看）
 - [ ] B：GitHub 很慢或连不上时，服务日志里看到换了来源 / 用了系统代理（`update_proxy`）。
 - [ ] C：让 Host 跑一条 `sleep 900`：10 分钟后手机「需要你」里有一条「<Host> 这一轮已经 N 分钟了…」；这一轮结束它自己收回。这时从另一台 `rapp host send --on` 它，被拒的话里有多久和起因。
+- [ ] D：一台真机上 `rapp doctor` 的输出读得懂，每行「→」后面的话照着能做；拔网线再跑一次，指的是中继或出去的路那一行，退出码 1。`rapp doctor --net` 一台一行，离线那台写「离线」，不影响退出码。
+- [ ] D：Host 跑一条 `sleep 900` 的那 10 分钟里跑 `rapp doctor`：Host 那行「这一轮已经 N 分钟：「…」」，退出码 8。
+- [ ] E：升级后不动手，`rapp host status` 的「技能」全是「是这个版本的」；服务日志有一条 `host_skills`（换了哪几个）；Host 下一次被叫醒的话尾有「rApp 升级后更新了技能：…，用到时重新读」，只一次。
+- [ ] E：先手改一个技能文件，再升级：那个文件一字没动，`rapp host status` 写「是旧的，你改过所以没换」，`rapp doctor` 的「Host 的技能」是「!」。
+- [ ] G：表里每一种工具各起一次（claude、codex；agy、opencode、dsh-tui 是 `none`，看它们不带），对它说「让本机 Host 去问另一台设备一件事」：它运行了 `rapp host send`。（看的是模型的表现，用来决定这一行进不进表，不算门禁。规格 §10.7 这五行只查过 `--help`，没真起过会话。）
+- [ ] G：Host 自己的终端里起 claude，不带那句话（`ps -o command` 里没有 `--append-system-prompt`）；`local/term.json` 写 `"hostHint": false` 后新开的终端也不带。
+- [ ] G：有 Host 时 `rapp --help` 头三行是「这台设备：…，Host「…」在岗」等三行；关掉 Host 组件后没有。
+- [ ] G：fish 用户（本机没装 fish，钩子的 fish 那份没跑过）：装上 fish、把它设成 rApp 终端的 shell，起一次 claude，参数里有那句话。

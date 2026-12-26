@@ -7,6 +7,7 @@ pub(crate) mod check;
 pub(crate) mod component;
 pub(crate) mod cron;
 pub(crate) mod harness_models;
+pub(crate) mod health;
 mod ledger;
 pub(crate) mod login;
 pub mod maze;
@@ -14,6 +15,7 @@ pub(crate) mod plan;
 pub(crate) mod send;
 pub(crate) mod serve;
 pub(crate) mod settings;
+pub(crate) mod skills;
 pub(crate) mod stuck;
 mod upgrade;
 

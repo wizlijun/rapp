@@ -31,6 +31,23 @@ pub struct TermConfig {
     /// ordered. Anything in it that is no name is passed over: an order never makes terminals unusable.
     #[serde(deserialize_with = "names", skip_serializing_if = "Vec::is_empty")]
     pub apps: Vec<String>,
+    /// AI tools started in a terminal are told how to reach this device's Host (reliability step 1 §10). On unless false.
+    #[serde(rename = "hostHint")]
+    pub host_hint: bool,
+    /// The person's own words for it, in place of rApp's (`ai_start::HOST_HINT`); none that is not a string.
+    #[serde(rename = "hostHintText", deserialize_with = "text", skip_serializing_if = "Option::is_none")]
+    pub host_hint_text: Option<String>,
+    /// The person's own rows of the table (`ai_start::hint_row`), kept as written: one that is no row is passed over there.
+    #[serde(rename = "hostHintTools", deserialize_with = "rows", skip_serializing_if = "Vec::is_empty")]
+    pub host_hint_tools: Vec<serde_json::Value>,
+}
+
+fn text<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_str().map(String::from))
+}
+
+fn rows<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<serde_json::Value>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_array().cloned().unwrap_or_default())
 }
 
 fn names<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -40,7 +57,17 @@ fn names<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
 
 impl Default for TermConfig {
     fn default() -> TermConfig {
-        TermConfig { allow: true, program_status: true, program_resume: true, shell_hook: true, history: true, apps: Vec::new() }
+        TermConfig {
+            allow: true,
+            program_status: true,
+            program_resume: true,
+            shell_hook: true,
+            history: true,
+            apps: Vec::new(),
+            host_hint: true,
+            host_hint_text: None,
+            host_hint_tools: Vec::new(),
+        }
     }
 }
 
@@ -124,6 +151,23 @@ mod tests {
         assert!(!serde_json::to_string(&TermConfig::default()).unwrap().contains("apps"));
     }
 
+    /// Reliability step 1 §10.7: on unless false; the person's words and rows kept as written, through a save too.
+    #[test]
+    fn the_host_line_is_on_and_kept_as_written() {
+        let (_d, p) = write(r#"{"hostHint":false,"hostHintText":"Ask.","hostHintTools":[{"tool":"x","how":"arg","name":"--s"},5]}"#);
+        let c = load(&p).unwrap();
+        assert!(!c.host_hint && c.allow);
+        assert_eq!(c.host_hint_text.as_deref(), Some("Ask."));
+        assert_eq!(c.host_hint_tools.len(), 2);
+        let back: TermConfig = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back, c);
+        // Not a string, not a list: as if not written, the file still good.
+        let (_d, p) = write(r#"{"hostHintText":3,"hostHintTools":{"a":1}}"#);
+        let c = load(&p).unwrap();
+        assert!(c.host_hint && c.host_hint_text.is_none() && c.host_hint_tools.is_empty());
+        assert!(!serde_json::to_string(&TermConfig::default()).unwrap().contains("hostHintText"));
+    }
+
     #[test]
     fn beside_is_next_to_the_term_dir() {
         assert_eq!(beside(Path::new("/r/local/term")), PathBuf::from("/r/local/term.json"));
@@ -140,7 +184,8 @@ mod tests {
     fn a_missing_file_is_the_default_and_the_default_allows() {
         let d = tempfile::tempdir().unwrap();
         let c = load(&d.path().join("term.json")).unwrap();
-        assert_eq!(c, TermConfig { allow: true, program_status: true, program_resume: true, shell_hook: true, history: true, apps: Vec::new() });
+        assert_eq!(c, TermConfig::default());
+        assert!(c.allow && c.program_status && c.program_resume && c.shell_hook && c.history && c.host_hint && c.apps.is_empty());
     }
 
     #[test]

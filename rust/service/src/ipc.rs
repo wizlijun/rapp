@@ -257,6 +257,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "lease" => crate::share_cmds::lease(state, &cmd).await,
                     "unlease" => crate::share_cmds::unlease(state, &cmd).await,
                     "hosts" => hosts(state).await,
+                    "hosts_ping" => hosts_ping(state).await,
                     "relay_check" => crate::relay_out::check(state).await,
                     "state" => crate::companion::ipc(state, &cmd).await,
                     "emit" => emit_reply(&state.outbox, &cmd),
@@ -287,6 +288,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "tokens_all" => tokens_all(state, &cmd).await,
                     // `rapp metric` (roundtable spec §10).
                     c if c.starts_with("metric_") => crate::metric::ipc(state, &cmd).await,
+                    "host_health" => crate::host::health::reply(state).await,
                     "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
                     "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
@@ -747,6 +749,51 @@ async fn hosts(state: &Arc<State>) -> Value {
         }
     }
     ok(json!({"hosts": hosts}))
+}
+
+/// How long `hosts_ping` waits for each device (reliability step 1 §7.4).
+const PING_WAIT: Duration = Duration::from_secs(5);
+
+/// `hosts_ping` (`rapp doctor --net`, reliability step 1 §7.4, §7.7): a `Ping` to each device of `hosts.json`, all at once,
+/// each for at most `PING_WAIT`. A row: `id`, `name`, `ok`; with `path`, `ms`, and the other's `v` and `skew_ms` (its
+/// clock less this one's, at the middle of the wait) when it said them; else `error`.
+async fn hosts_ping(state: &Arc<State>) -> Value {
+    let asks: Vec<_> = crate::pipe::known_hosts(&state.home)
+        .into_iter()
+        .map(|h| {
+            let state = state.clone();
+            tokio::spawn(async move {
+                let start = std::time::Instant::now();
+                let got = tokio::time::timeout(PING_WAIT, crate::pipe::ping(&state, &h.id)).await;
+                let mut v = json!({"id": h.id, "name": h.name});
+                match got {
+                    Ok(Ok((r, _))) if r["ok"] != true => (v["ok"], v["error"]) = (json!(false), json!(r["error"].as_str().unwrap_or("bad reply"))),
+                    Ok(Ok((r, path))) => {
+                        let ms = start.elapsed().as_millis() as i64;
+                        (v["ok"], v["path"], v["ms"], v["v"]) = (json!(true), json!(path), json!(ms), r["v"].clone());
+                        if let Some(there) = r["now"].as_i64() {
+                            v["skew_ms"] = json!(there - (now_ms() - ms / 2));
+                        }
+                    }
+                    Ok(Err(e)) => (v["ok"], v["error"]) = (json!(false), json!(e.as_str())),
+                    Err(_) => (v["ok"], v["error"]) = (json!(false), json!(crate::relay_out::unreached(&state))),
+                }
+                v
+            })
+        })
+        .collect();
+    let mut hosts = Vec::new();
+    for ask in asks {
+        if let Ok(v) = ask.await {
+            hosts.push(v);
+        }
+    }
+    ok(json!({"hosts": hosts}))
+}
+
+/// This computer's clock, Unix milliseconds.
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
 /// `load_all`: this device first, then each one in `hosts.json`, all asked at the same time. `devices` keeps

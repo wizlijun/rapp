@@ -1088,7 +1088,7 @@ pub fn draft(page: &Value) -> Option<bool> {
 /// after them is over), its directory is not there, or neither the component, a start command, a new terminal nor the
 /// end of a run (a restart, say) came within `Waits::ran` and `Waits::settle` (a start that shows no Host by then has
 /// failed, and the component types none at a busy line).
-fn down(mem: &Mem, now: u64) -> bool {
+pub(crate) fn down(mem: &Mem, now: u64) -> bool {
     let wait = mem.waits.ran + mem.waits.settle;
     let begun = [Some(mem.started), mem.typed, mem.opened, mem.stopped].into_iter().any(|t| within(t, wait, now));
     let failing = mem.start_fails >= STARTS && within(mem.start_failed, mem.waits.starts_failed, now);

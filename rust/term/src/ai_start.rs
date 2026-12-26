@@ -227,7 +227,10 @@ pub fn check_env(crew: bool) -> Vec<(String, String)> {
 
 /// Every variable [`env`] and [`check_env`] may set: those it does not set this time are taken away, so a stray one is never taken for ours.
 pub fn vars() -> Vec<String> {
-    CLIS.iter().flat_map(|c| ["", "_SAY", "_PICK", "_SUBS", "_SETS", "_ENV", "_ON", "_STOP"].map(|s| format!("{}{s}", var(c)))).chain([CHECK.into(), CREW.into()]).collect()
+    CLIS.iter()
+        .flat_map(|c| ["", "_SAY", "_PICK", "_SUBS", "_SETS", "_ENV", "_ON", "_STOP", "_HINT", "_HINT_SUBS"].map(|s| format!("{}{s}", var(c))))
+        .chain([CHECK.into(), CREW.into(), HINT.into(), HINT_TOOLS.into()])
+        .collect()
 }
 
 /// What the hook's functions are given, for a shell started now: each CLI's default (its words split at spaces, none with a
@@ -368,9 +371,183 @@ pub fn crew_words() -> String {
     format!("派小弟要写明模型和深度，比如：{}", ex.join("；"))
 }
 
+// ---------- The line about this device's Host (reliability step 1 §10, §10.7) ----------
+
+/// How a tool takes a line at its start (§10.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    /// A start argument, the line after it.
+    Arg,
+    /// One of its settings, set for this start the tool's way: `-c <key>=<line>`.
+    Config,
+    /// No official way: it is given nothing.
+    None,
+}
+
+/// One row of the table: the tool, how, and the argument or setting.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HintRow {
+    pub tool: String,
+    pub how: How,
+    pub name: String,
+}
+
+/// The rows rApp ships, each looked up in the tool's own `--help` on 2026-12-26 (versions and sources in the spec's §10.7).
+pub const HINTS: [(&str, How, &str); 5] = [
+    ("claude", How::Arg, "--append-system-prompt"),
+    ("codex", How::Config, "developer_instructions"),
+    ("agy", How::None, ""),
+    ("opencode", How::None, ""),
+    ("dsh-tui", How::None, ""),
+];
+
+/// The line, for the model to read (§10.2).
+pub const HOST_HINT: &str = "This terminal runs inside rApp, and this device has a Host agent that coordinates work across the owner's devices. To ask the Host for help or to reach another device, run `rapp host send '<one sentence>'`. To see which device can do what, run `rapp who ls`. If you are told to ask the Host, use these commands instead of waiting.";
+
+/// The variable with the line, for the hook.
+pub const HINT: &str = "RAPP_AI_HINT";
+/// The tools of the person's own rows with a way, `<tool>:<variable>`, for the hook to give a function each.
+pub const HINT_TOOLS: &str = "RAPP_AI_HINT_TOOLS";
+/// Where the Host component says which terminal is the Host's while it runs one, in rApp's `local/`.
+pub const HOST_NOW: &str = "host-now.json";
+
+/// A tool's name as the table has it: letters, digits, `_` and `-`, in lower case; none for anything else.
+fn tool_name(s: &str) -> Option<String> {
+    let ok = !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') && !s.starts_with('-');
+    ok.then(|| s.to_ascii_lowercase())
+}
+
+/// One row of `hostHintTools` in term.json (`{"tool","how","name"}`); none when it is not one.
+pub fn hint_row(v: &serde_json::Value) -> Option<HintRow> {
+    let tool = tool_name(v["tool"].as_str()?)?;
+    let name = v["name"].as_str().unwrap_or("").trim().to_string();
+    let how = match v["how"].as_str()? {
+        "none" => return Some(HintRow { tool, how: How::None, name: String::new() }),
+        "arg" if name.starts_with('-') => How::Arg,
+        "config" if !name.starts_with('-') => How::Config,
+        _ => return None,
+    };
+    let word = !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b));
+    word.then_some(HintRow { tool, how, name })
+}
+
+/// rApp's rows with `own` over them: a row of the same tool takes the place of rApp's, others are added.
+pub fn hint_rows(own: &[serde_json::Value]) -> Vec<HintRow> {
+    let mut rows: Vec<HintRow> = HINTS.iter().map(|(t, how, name)| HintRow { tool: t.to_string(), how: *how, name: name.to_string() }).collect();
+    for r in own.iter().filter_map(hint_row) {
+        match rows.iter_mut().find(|x| x.tool == r.tool) {
+            Some(x) => *x = r,
+            None => rows.push(r),
+        }
+    }
+    rows
+}
+
+/// The variable with how `tool` takes the line: `RAPP_AI_<TOOL>_HINT`, `-` as `_`.
+fn hint_var(tool: &str) -> String {
+    format!("RAPP_AI_{}_HINT", tool.to_ascii_uppercase().replace('-', "_"))
+}
+
+/// What the hook is given for `rows` and `text`: [`HINT`]; each tool's way (`arg <flag>` or `config <key>`), for those of
+/// [`CLIS`] with their subcommands beside it (`_SUBS`); and [`HINT_TOOLS`] for the others. Control characters of the line
+/// are spaces. Nothing without a tool to give it to.
+pub fn hint_env(rows: &[HintRow], text: &str) -> Vec<(String, String)> {
+    let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string();
+    let mut out = Vec::new();
+    let mut tools = Vec::new();
+    for r in rows.iter().filter(|r| r.how != How::None) {
+        let v = hint_var(&r.tool);
+        out.push((v.clone(), format!("{} {}", if r.how == How::Arg { "arg" } else { "config" }, r.name)));
+        match CLIS.iter().find(|c| **c == r.tool) {
+            Some(c) => out.push((format!("{v}_SUBS"), subcommands(c).join(" "))),
+            None => tools.push(format!("{}:{v}", r.tool)),
+        }
+    }
+    if out.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+    out.push((HINT.into(), text));
+    if !tools.is_empty() {
+        out.push((HINT_TOOLS.into(), tools.join(" ")));
+    }
+    out
+}
+
+/// The variables of the line for a terminal started now, `me` its name (§10.2): none when term.json switches it off
+/// (`hostHint`), when no Host runs here (`host`: the Host's terminal as [`HOST_NOW`] has it), or when this is the Host's own
+/// terminal, which has its skills.
+pub fn host_hint_env(cfg: &crate::config::TermConfig, host: Option<&str>, me: Option<&str>) -> Vec<(String, String)> {
+    let Some(host) = host.filter(|_| cfg.host_hint) else { return Vec::new() };
+    if me == Some(host) {
+        return Vec::new();
+    }
+    let text = cfg.host_hint_text.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(HOST_HINT);
+    hint_env(&hint_rows(&cfg.host_hint_tools), text)
+}
+
+/// The name of the Host's terminal in `<local>/host-now.json`; none when no Host runs here.
+pub fn host_now(local: &Path) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(local.join(HOST_NOW)).ok()?).ok()?;
+    v["name"].as_str().filter(|n| !n.is_empty()).map(String::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tc(text: &str) -> crate::config::TermConfig {
+        serde_json::from_str(text).unwrap()
+    }
+
+    /// Items 35–38 without a shell: the rows with a way, the five conditions that are rApp-term's, the person's own rows.
+    #[test]
+    fn the_host_line_goes_to_tools_with_a_way() {
+        let e: std::collections::BTreeMap<String, String> = host_hint_env(&tc("{}"), Some("host"), Some("work")).into_iter().collect();
+        assert_eq!(e["RAPP_AI_HINT"], HOST_HINT);
+        assert_eq!(e["RAPP_AI_CLAUDE_HINT"], "arg --append-system-prompt");
+        assert_eq!(e["RAPP_AI_CODEX_HINT"], "config developer_instructions");
+        assert!(e["RAPP_AI_CLAUDE_HINT_SUBS"].split(' ').any(|s| s == "mcp"));
+        assert!(e["RAPP_AI_CODEX_HINT_SUBS"].split(' ').any(|s| s == "exec"));
+        // `none` rows, and tools not in the table, get nothing.
+        for k in ["RAPP_AI_AGY_HINT", "RAPP_AI_OPENCODE_HINT", "RAPP_AI_DSH_TUI_HINT", "RAPP_AI_HINT_TOOLS"] {
+            assert!(!e.contains_key(k), "{k}");
+        }
+        // No Host here, the Host's own terminal, switched off: nothing.
+        assert!(host_hint_env(&tc("{}"), None, Some("work")).is_empty());
+        assert!(host_hint_env(&tc("{}"), Some("host"), Some("host")).is_empty());
+        assert!(host_hint_env(&tc(r#"{"hostHint":false}"#), Some("host"), Some("work")).is_empty());
+        // The person's own rows and line: a tool of their own, one of rApp's changed, the line their own.
+        let cfg = tc(r#"{"hostHintText":"Ask the Host.\nNow.","hostHintTools":[
+            {"tool":"mytool","how":"arg","name":"--system"},
+            {"tool":"agy","how":"config","name":"rules"},
+            {"tool":"claude","how":"none"},
+            {"tool":"bad name","how":"arg","name":"--x"},
+            {"tool":"x","how":"arg","name":"no-dash"},
+            {"tool":"y","how":"sometimes","name":"--y"},
+            7]}"#);
+        let e: std::collections::BTreeMap<String, String> = host_hint_env(&cfg, Some("host"), None).into_iter().collect();
+        assert_eq!(e["RAPP_AI_HINT"], "Ask the Host. Now.");
+        assert_eq!(e["RAPP_AI_MYTOOL_HINT"], "arg --system");
+        assert_eq!(e["RAPP_AI_AGY_HINT"], "config rules");
+        assert!(!e.contains_key("RAPP_AI_CLAUDE_HINT"), "taken off by the person");
+        assert_eq!(e["RAPP_AI_HINT_TOOLS"], "mytool:RAPP_AI_MYTOOL_HINT");
+        assert!(!e.contains_key("RAPP_AI_X_HINT") && !e.contains_key("RAPP_AI_Y_HINT"));
+        // Every variable of rApp's own tools is one the holder takes away when it does not set it.
+        let all = vars();
+        for k in ["RAPP_AI_HINT", "RAPP_AI_HINT_TOOLS", "RAPP_AI_CLAUDE_HINT", "RAPP_AI_CLAUDE_HINT_SUBS", "RAPP_AI_CODEX_HINT"] {
+            assert!(all.iter().any(|v| v == k), "{k}");
+        }
+    }
+
+    #[test]
+    fn the_host_now_file() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(host_now(d.path()), None);
+        std::fs::write(d.path().join(HOST_NOW), r#"{"name":"host"}"#).unwrap();
+        assert_eq!(host_now(d.path()).as_deref(), Some("host"));
+        std::fs::write(d.path().join(HOST_NOW), "nope").unwrap();
+        assert_eq!(host_now(d.path()), None);
+    }
 
     fn v(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()

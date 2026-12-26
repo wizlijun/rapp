@@ -112,6 +112,9 @@ pub struct Sinks {
     log: std::sync::OnceLock<Log>,
     /// `SWITCH_AFTER`, unless a test set a shorter one (`set_switch_after`).
     switch_after: Mutex<Duration>,
+    /// The last switch from the sink in use to another, for `rapp doctor` (reliability step 1 §7.7): from, to, why, and
+    /// when (Unix seconds). In memory only.
+    switched: Mutex<Option<(String, String, String, u64)>>,
 }
 
 /// What `Sinks::switch_check` found.
@@ -153,7 +156,7 @@ impl Sinks {
         let other = saved.iter().filter(|s| s.other).map(|s| s.id.clone()).collect();
         let remote = saved.into_iter().map(|s| (s.id, s.port)).collect();
         let inner = Inner { remote, relayed, other, ..Default::default() };
-        let sinks = Sinks { path: (!readonly).then_some(path), inner: Mutex::new(inner), changed: watch::channel(0).0, log: Default::default(), switch_after: Mutex::new(SWITCH_AFTER) };
+        let sinks = Sinks { path: (!readonly).then_some(path), inner: Mutex::new(inner), changed: watch::channel(0).0, log: Default::default(), switch_after: Mutex::new(SWITCH_AFTER), switched: Mutex::default() };
         (sinks, why)
     }
 
@@ -423,9 +426,16 @@ impl Sinks {
             Key::Local => own_id.unwrap_or("local").to_string(),
             Key::Remote(id) => id.clone(),
         };
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        *self.switched.lock().unwrap() = Some((name(from), name(to), reason.to_string(), at));
         if let Some(log) = self.log.get() {
             log.event(Lvl::Info, "state_sink_switch", json!({"from": name(from), "to": name(to), "reason": reason}));
         }
+    }
+
+    /// The last switch (`{"from","to","reason","at"}`), none before any.
+    pub fn switched(&self) -> Option<Value> {
+        self.switched.lock().unwrap().as_ref().map(|(from, to, reason, at)| json!({"from": from, "to": to, "reason": reason, "at": at}))
     }
 
     /// The IPC `state` list: every sink, smallest ID first, whether it is the one in use (`chosen`), whether the
@@ -692,7 +702,11 @@ pub fn chosen(state: &State) -> Option<Dest> {
 
 /// The IPC `state` reply: every sink known here, and which one is chosen (`Sinks::ipc_list`).
 pub fn ipc(state: &State) -> Value {
-    ok(json!({"sinks": state.sinks.ipc_list(own_id(state).as_deref())}))
+    let mut v = ok(json!({"sinks": state.sinks.ipc_list(own_id(state).as_deref())}));
+    if let Some(s) = state.sinks.switched() {
+        v["switched"] = s;
+    }
+    v
 }
 
 /// What to tell each of `hosts`: the sinks of `sinks` not on that host that it was not told
@@ -1088,6 +1102,12 @@ mod tests {
         assert_eq!(sinks.dest(me), remote("111111111", 8103));
         assert_eq!(sinks.would_switch(me), None);
         assert!(!sinks.switch_to(Key::Remote("333333333".into())), "not known: not switched to");
+        // The last switch is kept for `rapp doctor` (reliability step 1 §7.7).
+        assert_eq!(sinks.switched(), None);
+        sinks.log_switch(&Key::Remote("222222222".into()), &Key::Remote("111111111".into()), me, "smaller");
+        let s = sinks.switched().unwrap();
+        assert_eq!((&s["from"], &s["to"], &s["reason"]), (&json!("222222222"), &json!("111111111"), &json!("smaller")));
+        assert!(s["at"].as_u64().is_some_and(|t| t > 1_700_000_000));
         // This device's own one in use: kept too.
         let dir = tempfile::tempdir().unwrap();
         let (sinks, _) = Sinks::load(dir.path());
