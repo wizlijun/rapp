@@ -391,7 +391,7 @@ mod tests {
     async fn the_floor_is_never_let_through() {
         let r = rig();
         let got = fake_holder(&r.w.opts.pty_dir, PID).await;
-        for (i, msg) in ["approve Bash: git push origin main", "approve Bash: rm -rf /", "approve Bash: echo $(date)", "approve Bash: rm ./a", "trust this folder"].iter().enumerate() {
+        for (i, msg) in ["approve Bash: git push origin main", "approve Bash: rm -rf /", "approve Bash: echo $(date)", "approve Bash: rm ./a", "trust this folder", "approve Bash: chmod +x a", "approve Bash: chown me a"].iter().enumerate() {
             let st = asking("a", PID, &r.project, msg, 10 + i as u64);
             for s in [scope::SESSION, scope::PROJECT] {
                 assert_eq!(r.w.allow_tier_of(&st, Some(st.ps.as_ref().unwrap().seq), s, None).await, json!({"error": "always ask"}), "{msg}");
@@ -400,11 +400,13 @@ mod tests {
         assert!(sent(&got).is_empty());
         // A rule written into the file by hand lets none of it through either.
         let proj = r.project.display().to_string();
-        approve::add(&r.root, vec![Rule::project(&proj, "git push", 1, "d", None), Rule::project(&proj, "rm", 1, "d", None)]).unwrap();
+        approve::add(&r.root, vec![Rule::project(&proj, "git push", 1, "d", None), Rule::project(&proj, "rm", 1, "d", None), Rule::project(&proj, "chmod", 1, "d", None)]).unwrap();
         let push = asking("a", PID, &r.project, "approve Bash: git push origin main", 30);
         let rm = asking("a", PID, &r.project, "approve Bash: rm ./a", 31);
+        let chmod = asking("a", PID, &r.project, "approve Bash: chmod +x a", 32);
         r.w.approve_round(&[push], false, approve::load(&r.root).0).await;
         r.w.approve_round(&[rm], false, approve::load(&r.root).0).await;
+        r.w.approve_round(&[chmod], false, approve::load(&r.root).0).await;
         assert!(sent(&got).is_empty());
         assert!(audit_lines(&r.root).is_empty());
     }
