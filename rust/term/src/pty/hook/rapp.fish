@@ -126,6 +126,55 @@ function _rapp_ai_login
     $RAPP_AI_CHECK ai-login $argv </dev/null >/dev/null 2>&1
 end
 
+# rApp's line about this device's Host (reliability step 1 §10): an AI tool started for a session gets RAPP_AI_HINT the
+# way it takes one (the variable named first: 'arg <flag>' or 'config <key>'; _SUBS beside it, its subcommands), unless
+# the person wrote that flag or key. --help, --version or a subcommand: nothing. Prints the words to add, one a line.
+function _rapp_ai_hint
+    set -l hv $argv[1]
+    set -l args $argv[2..-1]
+    test -n "$RAPP_AI_HINT"; or return 0
+    set -q $hv; or return 0
+    set -l how (string split -m 1 ' ' -- "$$hv")
+    test (count $how) -eq 2; or return 0
+    set -l kind $how[1]
+    set -l name $how[2]
+    set -l sv {$hv}_SUBS
+    set -l subs
+    set -q $sv; and set subs (string split -n ' ' -- "$$sv")
+    if set -q args[1]; and contains -- $args[1] $subs
+        return 0
+    end
+    set -l prev
+    for a in $args
+        test "$a" = --; and break
+        contains -- $a -h --help -v -V --version; and return 0
+        if test "$kind" = arg
+            test "$a" = "$name"; and return 0
+            string match -q -- "$name=*" $a; and return 0
+        else
+            set -l rest
+            contains -- "$prev" -c --config; and set rest $a
+            string match -q -- '--config=*' $a; and set rest (string replace -- --config= '' $a)
+            string match -q -r -- '^-c.' $a; and set rest (string sub -s 3 -- $a)
+            set rest (string replace -a ' ' '' -- "$rest")
+            test -n "$rest"; and string match -q -- "$name=*" $rest; and return 0
+        end
+        set prev $a
+    end
+    if test "$kind" = arg
+        printf '%s\n' $name "$RAPP_AI_HINT"
+    else
+        printf '%s\n' -c "$name=$RAPP_AI_HINT"
+    end
+end
+
+# A tool of the person's own rows (RAPP_AI_HINT_TOOLS): only the line.
+function _rapp_ai_plain
+    set -l cli $argv[1]
+    set -l h (_rapp_ai_hint $argv[2] $argv[3..-1])
+    command $cli $h $argv[3..-1]
+end
+
 # Runs the CLI (its defaults in the variable named second) with the rest of the arguments. When this computer cannot use
 # the default (_STOP), it says why and does not start it.
 function _rapp_ai
@@ -136,6 +185,7 @@ function _rapp_ai
     set -l sv {$v}_STOP
     set -l yv {$v}_SAY
     set -l in 0
+    set -l h (_rapp_ai_hint {$v}_HINT $rest)
     # Opened by another terminal: nobody is here to sign in, so it says so and waits for the person (OSC 7502 need).
     if test -n "$RAPP_AI_CREW"
         _rapp_ai_login $cli $rest; or set in $status
@@ -151,7 +201,7 @@ function _rapp_ai
         end
     end
     if test -z "$d"; or _rapp_ai_own $v $rest
-        command $cli $rest
+        command $cli $h $rest
         return
     end
     if test -z "$RAPP_AI_CREW"
@@ -159,7 +209,7 @@ function _rapp_ai
     end
     if test "$in" = 10
         echo "rApp：$cli 还没登录，先登录；登录后下次再用 $$yv" >&2
-        command $cli $rest
+        command $cli $h $rest
         return
     end
     if test -n "$$sv"
@@ -172,21 +222,33 @@ function _rapp_ai
     end
     if test "$in" = 11
         echo "rApp：没查出 $cli 登录了没有，这次照原样启动，没有指定模型" >&2
-        command $cli $rest
+        command $cli $h $rest
         return
     end
     echo "rApp：这次用 $$yv（默认）" >&2
     # fish never globs a variable's words.
-    command $cli $d $rest
+    command $cli $d $h $rest
 end
 
 # After the user's config: a function of the user's own of the same name stays.
 for _rapp_c in claude codex agy
     set -l _rapp_v RAPP_AI_(string upper $_rapp_c)
-    if test -n "$$_rapp_v"; and not functions -q $_rapp_c
+    set -l _rapp_hv {$_rapp_v}_HINT
+    if test -n "$$_rapp_v$$_rapp_hv"; and not functions -q $_rapp_c
         function $_rapp_c --inherit-variable _rapp_c --inherit-variable _rapp_v
             _rapp_ai $_rapp_c $_rapp_v $argv
         end
     end
 end
 set -q _rapp_c; and set -e _rapp_c
+for _rapp_t in (string split -n ' ' -- "$RAPP_AI_HINT_TOOLS")
+    set -l _rapp_n (string split -m 1 : -- $_rapp_t)[1]
+    set -l _rapp_hv (string split -m 1 : -- $_rapp_t)[2]
+    string match -qr '^[A-Za-z0-9_][A-Za-z0-9_-]*$' -- "$_rapp_n"; or continue
+    string match -qr '^[A-Z0-9_]+$' -- "$_rapp_hv"; or continue
+    functions -q $_rapp_n; and continue
+    function $_rapp_n --inherit-variable _rapp_n --inherit-variable _rapp_hv
+        _rapp_ai_plain $_rapp_n $_rapp_hv $argv
+    end
+end
+set -q _rapp_t; and set -e _rapp_t
