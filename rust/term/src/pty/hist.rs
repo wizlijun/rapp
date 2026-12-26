@@ -320,6 +320,24 @@ pub(crate) fn page_with_starts(term_dir: &Path, key: &str, from: u64, max: u64) 
     f.seek(SeekFrom::Start(start))?;
     let mut buf = Vec::new();
     f.take(max).read_to_end(&mut buf)?;
+    Ok(window(&buf, start, from, max))
+}
+
+/// [`page_with_starts`] of a whole timeline `data` held in memory (one from the archive), the bytes counted as in its file.
+pub(crate) fn page_in(data: &[u8], from: u64, max: u64) -> Starts {
+    let at = usize::try_from(from).unwrap_or(usize::MAX);
+    if at >= data.len() {
+        return (Vec::new(), None);
+    }
+    let start = from.saturating_sub(1);
+    let first = at.saturating_sub(1);
+    let end = first.saturating_add(usize::try_from(max).unwrap_or(usize::MAX)).min(data.len());
+    window(&data[first..end], start, from, max)
+}
+
+/// The page in `buf`, the bytes of a timeline from `start` on, at most `max` of them, for a page that begins at `from`: `start`
+/// is the byte before it, unless it is the first.
+fn window(buf: &[u8], start: u64, from: u64, max: u64) -> Starts {
     let end = start + buf.len() as u64;
     let skip = if from == 0 { 0 } else { buf.iter().position(|&b| b == b'\n').map_or(buf.len(), |n| n + 1) };
     let (mut lines, first) = (&buf[skip..], start + skip as u64);
@@ -340,7 +358,7 @@ pub(crate) fn page_with_starts(term_dir: &Path, key: &str, from: u64, max: u64) 
         }
         at += l.len() as u64 + 1;
     }
-    Ok((out, next))
+    (out, next)
 }
 
 /// What a timeline keeps of a screen ([`Emu::plain`](super::grid::Emu::plain)), and whether something is missing at its
@@ -385,6 +403,25 @@ mod tests {
 
     fn shot(rows: Vec<(String, bool)>, above: usize) -> (String, bool) {
         super::shot(rows, above, &Unkept::default())
+    }
+
+    /// A timeline from the archive is paged as its file was: the same lines, at the same bytes, the same next page.
+    #[test]
+    fn a_timeline_in_memory_pages_as_its_file() {
+        let d = tempfile::tempdir().unwrap();
+        let key = "1796734500T00";
+        let long = format!("{{\"t\":\"in\",\"at\":3,\"text\":\"{}\"}}\n", "y".repeat(300));
+        let data = format!("{{\"t\":\"open\",\"at\":1}}\nnot json\n{{\"t\":\"in\",\"at\":2,\"text\":\"x\"}}\n{long}[1]\n{{\"t\":\"end\",\"at\":4,\"how\":\"ended\"}}\n{{\"t\":\"lo");
+        std::fs::create_dir_all(d.path().join("hist")).unwrap();
+        std::fs::write(path(d.path(), key), &data).unwrap();
+        for max in [1, 20, 64, 200, 400, 1 << 20] {
+            for from in 0..=data.len() as u64 + 2 {
+                let file = page_with_starts(d.path(), key, from, max).unwrap();
+                assert_eq!(page_in(data.as_bytes(), from, max), file, "from {from}, max {max}");
+            }
+        }
+        assert_eq!(page_in(data.as_bytes(), u64::MAX / 2, PAGE), (vec![], None));
+        assert_eq!(page_in(b"", 0, PAGE), (vec![], None));
     }
 
     #[test]
