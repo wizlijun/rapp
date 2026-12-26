@@ -1085,7 +1085,7 @@ mod tests {
     }
 
     fn the_host() -> HostNow {
-        HostNow { dir: "/h".into(), name: "host".into(), term: Some("term:pty:h".into()) }
+        HostNow { dir: "/h".into(), name: "host".into(), program: String::new(), term: Some("term:pty:h".into()) }
     }
 
     /// A store with one Claude task per `(session, cwd)`, each active a minute ago.

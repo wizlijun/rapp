@@ -28,6 +28,9 @@ pub struct HostNow {
     pub dir: std::path::PathBuf,
     /// Its terminal's name.
     pub name: String,
+    /// The program it runs (`claude`, `codex`, `agy`, …: the first word of its start line, lowercase): whose quota its
+    /// `TK` bar shows (roundtable spec §10.3).
+    pub program: String,
     /// Its terminal's whole id (`term:pty:<key>`), while it has one.
     pub term: Option<String>,
 }

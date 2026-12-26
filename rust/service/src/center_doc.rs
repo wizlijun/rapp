@@ -26,9 +26,14 @@ pub(crate) fn has_center(state: &Arc<State>) -> bool {
 }
 
 /// A checked connection to the service `d` reaches.
-async fn open<D: Dial>(d: &D) -> Result<Conn, &'static str> {
+pub(crate) async fn open<D: Dial>(d: &D) -> Result<Conn, &'static str> {
     let pipe = timeout(WAIT, d.dial()).await.map_err(|_| "timeout")?.map_err(|_| "dial")?;
     timeout(WAIT, connect(pipe)).await.map_err(|_| "timeout")?
+}
+
+/// A checked connection to the chosen center service, for several requests in a row; `no_center` without one.
+pub(crate) async fn conn(state: &Arc<State>) -> Result<Conn, &'static str> {
+    open(&dest(state).ok_or("no_center")?).await
 }
 
 /// Document `name` as (at, data); one that is not there is (0, null). `no_center` without a center service.

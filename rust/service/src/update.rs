@@ -2108,7 +2108,7 @@ mod tests {
     #[tokio::test]
     async fn a_host_device_installs_without_waking_the_host() {
         let (svc, _dir, runner, host) = updating(json!({})).await;
-        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), term: None });
+        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), program: String::new(), term: None });
         svc.state.activity.set_windows(1, 1);
         tokio::time::timeout(Duration::from_secs(20), svc.restart_wanted()).await.expect("installed");
         let m = up::read_marker(&svc.state.home).expect("marker");
@@ -2134,7 +2134,7 @@ mod tests {
     #[tokio::test]
     async fn with_automatic_upgrades_off_a_plain_notice_once_a_version() {
         let (svc, _dir, _runner, host) = updating(json!({"auto_update": false})).await;
-        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), term: None });
+        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), program: String::new(), term: None });
         until_state(&svc, &["ready"]).await;
         let Some(OwnerNotice::Off { version, body }) = owner_notice(&svc.state, up::now_secs()) else { panic!("no notice") };
         assert_eq!(version, "0.5.0");
@@ -2157,7 +2157,7 @@ mod tests {
     #[tokio::test]
     async fn a_new_signature_tells_the_owner_at_once() {
         let (svc, _dir, _runner, host) = updating_signed(json!({}), true).await;
-        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), term: None });
+        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), program: String::new(), term: None });
         until_state(&svc, &["ready"]).await;
         assert!(svc.state.update.lock().unwrap().needs_confirm);
         let Some(OwnerNotice::Tell { version, body }) = owner_notice(&svc.state, up::now_secs()) else { panic!("no notice") };
@@ -2181,7 +2181,7 @@ mod tests {
     #[tokio::test]
     async fn a_new_signature_is_told_once_however_often_it_is_checked() {
         let (svc, _dir, _runner, host) = updating_signed(json!({}), true).await;
-        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), term: None });
+        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), program: String::new(), term: None });
         until_state(&svc, &["ready"]).await;
         let Some(OwnerNotice::Tell { version, .. }) = owner_notice(&svc.state, up::now_secs()) else { panic!("no notice") };
         told_owner(&svc.state, Some(version));

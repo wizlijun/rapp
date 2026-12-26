@@ -8,6 +8,7 @@ import '../chat/chat_model.dart';
 import '../chat/chat_page.dart';
 import '../chat/chat_source.dart';
 import '../chat/metric_bar.dart';
+import '../chat/metric_source.dart' show metricLsArgs;
 import '../service_client.dart';
 import 'roundtable_controller.dart' show RtMetrics;
 
@@ -71,7 +72,7 @@ Widget rtChatPage({
 RtMetrics serviceMetrics(Future<ServiceConnection> Function() connect) => () async {
       final c = await connect();
       try {
-        final m = await c.requestRaw({'cmd': 'metric_ls'});
+        final m = await c.requestRaw({'cmd': 'metric_ls', ...metricLsArgs});
         if (m['ok'] == false) throw ChatException('${m['error'] ?? 'unknown'}');
         return MetricBoard.fromJson(m);
       } finally {
@@ -79,5 +80,5 @@ RtMetrics serviceMetrics(Future<ServiceConnection> Function() connect) => () asy
       }
     };
 
-/// No way to the bars (a tablet: the hub has no metric_ls yet): two empty places over each avatar.
+/// No way to the bars (no service and no hub): two empty places over each avatar.
 Future<MetricBoard> noMetrics() async => const MetricBoard();
