@@ -13,7 +13,7 @@ pub fn settings_path(p: Provider, home: &Path) -> Option<PathBuf> {
     match p {
         Provider::Claude => Some(home.join(".claude").join("settings.json")),
         Provider::Agy => Some(home.join(".gemini").join("antigravity-cli").join("settings.json")),
-        Provider::Codex => None,
+        Provider::Codex | Provider::Gemini => None,
     }
 }
 

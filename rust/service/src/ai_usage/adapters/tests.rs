@@ -51,6 +51,64 @@ fn claude_counts_a_message_once_and_takes_the_title() {
     assert_eq!(b.evs.iter().filter(|e| e.usage.is_some()).count(), 1);
 }
 
+/// A reply as Gemini CLI 0.74.1 writes it into `~/.gemini/tmp/<project>/chats/session-*.jsonl`: once when it comes, and
+/// again with its tool calls.
+fn gemini_reply(id: &str, at: &str, out: u64, calls: bool) -> Value {
+    let mut v = json!({"id":id,"timestamp":at,"type":"gemini","content":"","thoughts":[],
+        "tokens":{"input":1200,"output":out,"cached":200,"thoughts":30,"tool":5,"total":1235 + out},"model":"gemini-3.1-pro-preview"});
+    if calls {
+        v["toolCalls"] = json!([{"id":"run_shell_command_1","name":"run_shell_command","args":{"command":"ls"},"status":"scheduled"}]);
+    }
+    v
+}
+
+#[test]
+fn gemini_counts_a_reply_once_and_takes_the_title_and_the_directory() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("notes")).unwrap();
+    std::fs::write(d.path().join("notes/.project_root"), "/w/notes").unwrap();
+    let p = file(d.path(), "notes/chats/session-2026-12-26T16-30-2bd9b73e.jsonl", &[
+        json!({"sessionId":"2bd9b73e-4114-48f0-89df-338bbcb8615e","projectHash":"d009","startTime":"2026-12-26T16:30:18.557Z","lastUpdated":"2026-12-26T16:30:18.557Z","kind":"main"}),
+        json!({"id":"u0","timestamp":"2026-12-26T16:30:18.557Z","type":"user","content":[{"text":"<session_context>\nThis is the Gemini CLI.\n</session_context>"}]}),
+        json!({"$set":{"lastUpdated":"2026-12-26T16:30:18.558Z"}}),
+        json!({"id":"u1","timestamp":"2026-12-26T16:30:20.969Z","type":"user","content":[{"text":"整理一下笔记\n细节如下"}]}),
+        gemini_reply("g1", "2026-12-26T16:30:22.358Z", 7, false),
+        gemini_reply("g1", "2026-12-26T16:30:22.358Z", 7, true),
+        gemini_reply("g2", "2026-12-26T16:30:25.000Z", 9, false),
+    ]);
+    assert_eq!(gemini_files(d.path()), [p.clone()]);
+    let mut seen = Seen::default();
+    let mut b = Batch::default();
+    gemini_scan(&p, &mut seen, &mut b);
+    let used: Vec<&Ev> = b.evs.iter().filter(|e| e.usage.is_some()).collect();
+    assert_eq!(used.len(), 2, "{:?}", b.evs);
+    let session = "2bd9b73e-4114-48f0-89df-338bbcb8615e";
+    assert!(b.evs.iter().all(|e| e.provider == Provider::Gemini && e.session == session && !e.sub));
+    let (model, t) = used[0].usage.clone().unwrap();
+    assert_eq!(model, "gemini-3.1-pro-preview");
+    // What it read from a cache is in its input; what it thought, and its tools' input, count as output and input.
+    assert_eq!(t, Tokens { input: 1005, cache_write: 0, write_1h: 0, cache_read: 200, output: 37 });
+    assert!(b.metas.iter().any(|(p, s, m)| *p == Provider::Gemini && s == session && m.title.as_deref() == Some("整理一下笔记")));
+    assert!(b.metas.iter().any(|(_, _, m)| m.cwd.as_deref() == Some("/w/notes")));
+    assert!(!b.metas.iter().any(|(_, _, m)| m.title.as_deref().is_some_and(|t| t.starts_with('<'))));
+    // Written again, and a new one: only the new one counts, in the same session.
+    append(&p, &(gemini_reply("g2", "2026-12-26T16:30:25.000Z", 9, true).to_string() + "\n"));
+    append(&p, &(gemini_reply("g3", "2026-12-26T16:31:00.000Z", 3, false).to_string() + "\n"));
+    let mut b = Batch::default();
+    gemini_scan(&p, &mut seen, &mut b);
+    let used: Vec<&Ev> = b.evs.iter().filter(|e| e.usage.is_some()).collect();
+    assert_eq!((used.len(), used[0].session.as_str()), (1, session));
+    assert_eq!(used[0].usage.as_ref().unwrap().1.output, 33);
+}
+
+#[test]
+fn gemini_is_counted_now() {
+    assert_eq!(Provider::of("gemini"), Some(Provider::Gemini));
+    assert!(ALL.contains(&Provider::Gemini) && !LATER.iter().any(|(id, _)| *id == "gemini"));
+    assert_eq!((Provider::Gemini.name(), Provider::Gemini.exe(), Provider::Gemini.linkable()), ("Gemini CLI", "gemini", false));
+    assert!(!Provider::Gemini.caps().contains(&"quota"), "its quota needs its sign-in, which is not read");
+}
+
 #[test]
 fn a_half_written_line_waits() {
     let d = tempfile::tempdir().unwrap();

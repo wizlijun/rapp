@@ -20,12 +20,13 @@ pub enum Provider {
     Claude,
     Codex,
     Agy,
+    Gemini,
 }
 
-pub const ALL: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Agy];
+pub const ALL: [Provider; 4] = [Provider::Claude, Provider::Codex, Provider::Agy, Provider::Gemini];
 
 /// The CLIs the settings page lists without counting them yet (§7.5).
-pub const LATER: &[(&str, &str)] = &[("gemini", "Gemini CLI"), ("opencode", "opencode"), ("dsh-tui", "DeepSeek Harness")];
+pub const LATER: &[(&str, &str)] = &[("opencode", "opencode"), ("dsh-tui", "DeepSeek Harness")];
 
 impl Provider {
     pub fn id(self) -> &'static str {
@@ -33,6 +34,7 @@ impl Provider {
             Provider::Claude => "claude",
             Provider::Codex => "codex",
             Provider::Agy => "agy",
+            Provider::Gemini => "gemini",
         }
     }
 
@@ -41,6 +43,7 @@ impl Provider {
             Provider::Claude => "Claude Code",
             Provider::Codex => "Codex",
             Provider::Agy => "agy",
+            Provider::Gemini => "Gemini CLI",
         }
     }
 
@@ -54,6 +57,8 @@ impl Provider {
             Provider::Claude => &["quota", "usage", "activity", "model"],
             Provider::Codex => &["quota", "usage", "activity", "model", "plan"],
             Provider::Agy => &["quota", "usage", "activity", "model", "plan"],
+            // Its quota is asked for with its sign-in, which rapp does not read.
+            Provider::Gemini => &["usage", "activity", "model"],
         }
     }
 
@@ -746,6 +751,84 @@ pub fn agy_conversations(dir: &Path, mtimes: &mut BTreeMap<String, i64>, out: &m
             out.evs.push(Ev { provider: Provider::Agy, session: stem.to_string(), at: mt, sub: false, usage: None, wake: None });
         }
     }
+}
+
+// ---- Gemini CLI ----
+
+/// `<tmp>/*/chats/session-*.jsonl` (`tmp` is `~/.gemini/tmp`, a directory for each project): a file for each session, as
+/// Gemini CLI 0.74.1 writes them (`docs/superpowers/specs/2026-12-27-rapp-gemini-cli-design.md` §3.4).
+pub fn gemini_files(tmp: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let Ok(projects) = std::fs::read_dir(tmp) else { return out };
+    for p in projects.flatten() {
+        let Ok(chats) = std::fs::read_dir(p.path().join("chats")) else { continue };
+        let session = |f: &Path| f.extension().is_some_and(|x| x == "jsonl") && f.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("session-"));
+        out.extend(chats.flatten().map(|e| e.path()).filter(|f| session(f)));
+    }
+    out.sort();
+    out
+}
+
+/// A Gemini CLI session file: a first line with its `sessionId`, then its messages (`type` `user` or `gemini`), a reply
+/// written again when its tool calls are added, and `$set` lines between. A reply's `tokens` are counted once.
+pub fn gemini_scan(path: &Path, seen: &mut Seen, out: &mut Batch) {
+    let Some((lines, skip)) = new_lines(path, seen) else { return };
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+    let mut session = seen.x["session"].as_str().map_or(stem, String::from);
+    let mut keys: Vec<String> =
+        seen.x["keys"].as_array().map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()).unwrap_or_default();
+    let mut titled = seen.x["titled"] == true;
+    // The project's directory, in `.project_root` beside `chats/`.
+    let root = path.parent().and_then(Path::parent).map(|d| d.join(".project_root"));
+    let cwd = root.and_then(|r| std::fs::read_to_string(r).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    for line in lines {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        if let Some(id) = v["sessionId"].as_str() {
+            session = id.to_string();
+            continue;
+        }
+        let ty = v["type"].as_str().unwrap_or("");
+        if ty != "user" && ty != "gemini" {
+            continue;
+        }
+        let Some(at) = time::parse(&v["timestamp"]) else { continue };
+        if skip.is_some_and(|s| at <= s) {
+            continue;
+        }
+        let mut usage = None;
+        if ty == "user" {
+            // Its first message is the context it gives the model (`<session_context>`), which is no title.
+            let text = v["content"].as_array().and_then(|a| a.iter().find_map(|b| b["text"].as_str())).or(v["content"].as_str());
+            let title = if titled { None } else { text.and_then(title_of) };
+            titled |= title.is_some();
+            out.meta(Provider::Gemini, &session, Meta { title, cwd: cwd.clone() });
+        } else {
+            let id = v["id"].as_str().unwrap_or("").to_string();
+            usage = (!id.is_empty() && !keys.contains(&id)).then(|| gemini_usage(&v)).flatten();
+            if usage.is_some() {
+                keys.push(id);
+                if keys.len() > KEYS {
+                    keys.remove(0);
+                }
+            }
+        }
+        out.evs.push(Ev { provider: Provider::Gemini, session: session.clone(), at, sub: false, usage, wake: None });
+        seen.last_at = seen.last_at.max(at);
+    }
+    seen.x = json!({"keys": keys, "titled": titled, "session": session});
+}
+
+/// A Gemini CLI reply's `tokens`: `input` holds what was read from the cache (`cached`) and leaves out its tools' prompt
+/// (`tool`); `thoughts` are paid as output.
+fn gemini_usage(v: &Value) -> Option<(String, Tokens)> {
+    let t = &v["tokens"];
+    if !t.is_object() {
+        return None;
+    }
+    let n = |k: &str| t[k].as_u64().unwrap_or(0);
+    let cached = n("cached").min(n("input"));
+    let tokens = Tokens { input: n("input") - cached + n("tool"), cache_write: 0, write_1h: 0, cache_read: cached, output: n("output") + n("thoughts") };
+    Some((v["model"].as_str().unwrap_or("").to_string(), tokens))
 }
 
 #[cfg(test)]

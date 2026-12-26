@@ -90,7 +90,9 @@ rApp 认得 Claude Code、Codex、agy、OpenCode、dsh-tui 在干活、在等你
 
 能读就读：Gemini CLI 把每条回答的 token 数和模型写在 `~/.gemini/tmp/<项目>/chats/session-*.jsonl` 里（实测，字段 `tokens.input/output/cached/thoughts/tool/total`、`model`）。
 
-- 这一期【我定的】：先做状态和批准；用量放在本期最后一步，做得完就接进 `ai_usage`（只读这个目录下的会话文件，不碰凭据），做不完就照旧留在「暂不支持」名单里，报告里写「没接入」。
+- **做了**：`ai_usage` 加 `Provider::Gemini`，只读 `~/.gemini/tmp/*/chats/session-*.jsonl`，不碰凭据和别的文件。每条回答按 `id` 只算一次（它带上工具调用时会把同一条再写一遍）。`input` 里含读缓存的部分，算成 `cache_read`；`thoughts` 算输出，`tool` 算输入【我定的】。会话名取第一句真话（开头那条 `<session_context>` 不算），目录取 `.project_root`。
+- 设置页上它从「暂不支持」挪到能统计的一栏，名字叫「Gemini CLI」。没有可选的套餐，只有自动、按量、不算钱三种。
+- Gemini 的新模型（`gemini-3.1-pro-preview` 这类）价格表里没有，只记 token、不估钱【我定的】：价格要照官方价目表核过才能加，本期没查。
 - 订阅额度（还剩多少）不做：要用 Google 账号的凭据去问，规矩不碰凭据。
 
 ## 4. 不做
