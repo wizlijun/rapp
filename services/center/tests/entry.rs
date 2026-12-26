@@ -21,6 +21,9 @@ async fn health_is_v2_and_says_it_has_routes() {
     let (c, mut h) = get(addr, "/v1/health").await;
     assert_eq!(c, 200);
     let size = h.as_object_mut().unwrap().remove("size").unwrap();
+    // The backups' part (api/backup.md): in memory there is nothing held yet.
+    let backup = h.as_object_mut().unwrap().remove("backup").unwrap();
+    assert_eq!((backup["held"].clone(), backup["tiers"]["light"].is_u64(), backup["store"].is_string()), (json!([]), true, true), "{backup}");
     assert_eq!(h, json!({"name":"rapp-state","service":"rapp-center","v":2,"routes":true}));
     let names: Vec<&String> = size.as_object().unwrap().keys().collect();
     assert_eq!(names, ["devices", "gather", "inputs", "pins", "pos", "prefs", "rules", "state", "who"]);
