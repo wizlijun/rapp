@@ -71,12 +71,14 @@ final _url = RegExp(r'\b[a-z][a-z0-9+.-]*://\S+', caseSensitive: false);
 final _space = RegExp(r'\s+');
 final _beforeMark = RegExp(r' ([，。；：、！？）,.;:!?)])');
 final _empty = RegExp(r'[（(]\s*[）)]');
+// A space with CJK (or its marks) on both sides: what was taken out between them, or a line break; Chinese has none there.
+final _wideSpace = RegExp(r'(?<=[\u{2E80}-\u{A4CF}\u{AC00}-\u{D7A3}\u{F900}-\u{FAFF}\u{FE30}-\u{FE4F}\u{FF00}-\u{FF60}]) (?=[\u{2E80}-\u{A4CF}\u{AC00}-\u{D7A3}\u{F900}-\u{FAFF}\u{FE30}-\u{FE4F}\u{FF00}-\u{FF60}])', unicode: true);
 
 /// [s] as the card says it: no 「（来自 … #…/term:pty:…）」 source, no task id, no path, on one line. A web address stays.
 String rtLineClean(String s) {
   final t = s.replaceAll(_source, ' ').replaceAll(_term, ' ').replaceAll(_task, ' ');
   final out = t.splitMapJoin(_url, onMatch: (m) => m[0]!, onNonMatch: (p) => p.replaceAll(_path, ' '));
-  return out.replaceAll(_empty, ' ').replaceAll(_space, ' ').replaceAllMapped(_beforeMark, (m) => m[1]!).trim();
+  return out.replaceAll(_empty, ' ').replaceAll(_space, ' ').replaceAllMapped(_beforeMark, (m) => m[1]!).replaceAll(_wideSpace, '').trim();
 }
 
 /// How wide [c] is: 2 for CJK, kana, Hangul, full-width forms and pictures, else 1.

@@ -86,15 +86,18 @@ void main() {
 
     test('task ids, terminals and paths are taken off; a /command and a web address stay', () {
       expect(rtLineShort('task_id: bx3k9q2 跑完了'), '跑完了');
-      expect(rtLineShort('看 /Users/bruce/git/rapp/docs/a.md 第三节'), '看 第三节');
+      expect(rtLineShort('看 /Users/bruce/git/rapp/docs/a.md 第三节'), '看第三节', reason: 'no space left between two Chinese words');
+      expect(rtLineShort('帮看一下 /Users/bruce/git/rapp 里 relay 的日志'), '帮看一下里 relay 的日志');
       expect(rtLineShort('改了 gui/lib/x.dart，你看看'), '改了，你看看');
       expect(rtLineShort('先 /compact 再说'), '先 /compact 再说');
       expect(rtLineShort('见 https://rapp.example/a/b'), '见 https://rapp.example/a/b');
-      expect(rtLineShort('在 term:pty:1796734500T00 里'), '在 里');
+      expect(rtLineShort('在 term:pty:1796734500T00 里'), '在里');
     });
 
     test('one line', () {
-      expect(rtLineShort('第一行\n\n第二行\t  完'), '第一行 第二行 完');
+      expect(rtLineShort('第一行\n\n第二行\t  完'), '第一行第二行完');
+      expect(rtLineShort('换掉了。\n今晚再看'), '换掉了。今晚再看');
+      expect(rtLineShort('line one\nline two'), 'line one line two');
     });
 
     test('about 20 Chinese characters or 40 letters, then …', () {

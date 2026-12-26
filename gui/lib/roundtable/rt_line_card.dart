@@ -16,7 +16,7 @@ import '../ui/tokens.dart';
 import 'rt_line.dart';
 
 /// How wide the card is (narrower in a narrow window).
-const rtLineCardWidth = 300.0;
+const rtLineCardWidth = 320.0;
 
 /// How long the card waits for the two's lines.
 const rtLineWait = Duration(seconds: 6);
@@ -144,7 +144,7 @@ class _RtLineCardState extends State<RtLineCard> {
           else
             for (final (i, r) in rows!.indexed)
               Padding(
-                padding: EdgeInsets.only(top: i == 0 ? 0 : 4, right: 6),
+                padding: EdgeInsets.only(top: i == 0 ? 0 : 8, right: 6),
                 child: _row(context, i, r, style, w),
               ),
           if (widget.onAll != null && rows != null && rows.isNotEmpty)
@@ -165,7 +165,8 @@ class _RtLineCardState extends State<RtLineCard> {
 
   Widget _name(BuildContext context, String device, String name, TextStyle style) {
     final t = RappTokens.of(context);
-    final text = Text(name, key: Key('rt-line-name-$device'), style: style.copyWith(color: t.text, fontWeight: FontWeight.w600));
+    // The name in the secondary colour, the words in the text's: who said it reads apart from what was said.
+    final text = Text(name, key: Key('rt-line-name-$device'), style: style.copyWith(color: t.muted, fontWeight: FontWeight.w600));
     final tap = widget.onName;
     if (tap == null) return text;
     return InkWell(onTap: () => tap(device), borderRadius: BorderRadius.circular(4), child: text);
