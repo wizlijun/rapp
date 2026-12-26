@@ -575,5 +575,9 @@
   "homeHoldGroup": "按住说话，在大群里说",
   "homeGroupShort": "大群",
   "homeGroupSaid": "说给了 {name} · {how}",
-  "assistantMoved": "以后的话在大群里：首页按住说话，就是在大群里说。这里留着以前记在手机上的。"
+  "assistantMoved": "以后的话在大群里：首页按住说话，就是在大群里说。这里留着以前记在手机上的。",
+  "replyAllowSession": "这个会话都允许",
+  "replyAllowProject": "在 {project} 里都允许",
+  "replyAllowedSession": "这个会话都允许了",
+  "replyAllowedProject": "在 {project} 里都允许了"
 }

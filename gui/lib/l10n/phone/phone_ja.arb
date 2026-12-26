@@ -576,5 +576,9 @@
   "homeHoldGroup": "長押しで全員に話す",
   "homeGroupShort": "全員",
   "homeGroupSaid": "{name} に話しました · {how}",
-  "assistantMoved": "これからの話は全員へ：ホームで長押しすると全員に話します。以前この端末に残したメモはここにあります。"
+  "assistantMoved": "これからの話は全員へ：ホームで長押しすると全員に話します。以前この端末に残したメモはここにあります。",
+  "replyAllowSession": "このセッション中は許可",
+  "replyAllowProject": "{project} では許可",
+  "replyAllowedSession": "このセッション中は許可しました",
+  "replyAllowedProject": "{project} では許可しました"
 }

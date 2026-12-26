@@ -2017,4 +2017,20 @@ class PhoneL10nJa extends PhoneL10n {
 
   @override
   String get assistantMoved => 'これからの話は全員へ：ホームで長押しすると全員に話します。以前この端末に残したメモはここにあります。';
+
+  @override
+  String get replyAllowSession => 'このセッション中は許可';
+
+  @override
+  String replyAllowProject(String project) {
+    return '$project では許可';
+  }
+
+  @override
+  String get replyAllowedSession => 'このセッション中は許可しました';
+
+  @override
+  String replyAllowedProject(String project) {
+    return '$project では許可しました';
+  }
 }

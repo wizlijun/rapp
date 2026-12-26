@@ -2043,4 +2043,20 @@ class PhoneL10nEn extends PhoneL10n {
 
   @override
   String get assistantMoved => 'What you say now goes to Everyone: hold to talk on the home page. Notes kept on this phone before stay here.';
+
+  @override
+  String get replyAllowSession => 'Allow for this session';
+
+  @override
+  String replyAllowProject(String project) {
+    return 'Allow in $project';
+  }
+
+  @override
+  String get replyAllowedSession => 'Allowed for this session';
+
+  @override
+  String replyAllowedProject(String project) {
+    return 'Allowed in $project';
+  }
 }

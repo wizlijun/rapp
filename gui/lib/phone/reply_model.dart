@@ -1,7 +1,7 @@
 import 'dart:ui' show Locale;
 
 import '../embed/strip_tools.dart';
-import '../hub_client.dart' show TermAsk, TermPs, TermRow;
+import '../hub_client.dart' show TermAsk, TermPs, TermRow, TermTier;
 import '../l10n/common/common_l10n.dart';
 import '../l10n/phone/phone_l10n.dart';
 import '../l10n/phone/phone_now.dart';
@@ -58,7 +58,8 @@ class CardReply {
       this.voice = false,
       this.denySays = false,
       this.lasting = false,
-      this.allowWord});
+      this.allowWord,
+      this.tiers = const []});
 
   const CardReply.none() : this(ReplyKind.none);
 
@@ -96,6 +97,10 @@ class CardReply {
   /// What 「允许」 says, where the card says it (a card of rapp's `ask`: 「允许使用」, 「允许发送」); null: the usual word.
   final String? allowWord;
 
+  /// Beside 「允许」: let the question through, and the same kind from then on, in this session or in this project
+  /// (approve-tier spec §3.9). Only where the device says it may be.
+  final List<ReplyButton> tiers;
+
   /// This, with [lines] added to [note].
   CardReply withNotes(List<String> lines) => lines.isEmpty
       ? this
@@ -117,7 +122,8 @@ class CardReply {
           voice: voice,
           denySays: denySays,
           lasting: lasting,
-          allowWord: allowWord);
+          allowWord: allowWord,
+          tiers: tiers);
 
   /// The keys that pick option [index] (0-based): the program numbers them from 1.
   List<String> optionKeys(int index) => ['${index + 1}'];
@@ -170,10 +176,10 @@ CardReply _rapp(ReplyTarget target, int? seq, TermRow row, PhoneL10n w) {
 
 CardReply _ofTool(List<String>? points, TermRow row, ReplyTarget target, int? seq, PhoneL10n w) {
   final tool = toolOf(row);
-  if (tool?.id == 'opencode') return _opencode(target, row.ps!, w);
-  if (tool?.id == 'codex' && row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command') return _codex(target, seq, row.ps!.ask!, w);
+  if (tool?.id == 'opencode') return _opencode(target, row.ps!, w, row.tier);
+  if (tool?.id == 'codex' && row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command') return _codex(target, seq, row.ps!.ask!, w, row.tier);
   if (tool?.id == 'dsh') {
-    return row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command' ? _dsh(target, seq, row.ps!.ask!, w) : const CardReply.none();
+    return row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command' ? _dsh(target, seq, row.ps!.ask!, w, row.tier) : const CardReply.none();
   }
   final keys = toolKeysOf(tool);
   if (tool == null || keys == null) return const CardReply.none();
@@ -184,14 +190,16 @@ CardReply _ofTool(List<String>? points, TermRow row, ReplyTarget target, int? se
       final allow = keys.allow;
       if (allow == null) return const CardReply.none();
       final deny = keys.deny ?? denyKeysFor(tool, row.ps?.msg ?? '');
+      final risk = _risk(a.target, w);
       return CardReply(ReplyKind.approve,
           target: target,
           seq: seq,
           allow: allow,
           deny: deny.isEmpty ? null : deny,
           plain: plainWords(a.target, words: w) ?? plainWordsForTool(a.tool, words: w),
-          risk: _risk(a.target, w),
-          quote: a.target);
+          risk: risk,
+          quote: a.target,
+          tiers: _tiers(row.tier, w, risky: risk != null));
     case AskOptions o:
       if (!keys.options) return const CardReply.none();
       return CardReply(ReplyKind.options, target: target, seq: seq, options: o.options);
@@ -207,7 +215,7 @@ CardReply _ofTool(List<String>? points, TermRow row, ReplyTarget target, int? se
 
 /// Codex's request to run a command, read off its screen by the device (measured with 0.172.0): `y` runs it once, Esc
 /// refuses and ends Codex's turn. A command that may go on gets no 「允许」.
-CardReply _codex(ReplyTarget target, int? seq, TermAsk ask, PhoneL10n w) => CardReply(ReplyKind.approve,
+CardReply _codex(ReplyTarget target, int? seq, TermAsk ask, PhoneL10n w, TermTier? tier) => CardReply(ReplyKind.approve,
     target: target,
     seq: seq,
     allow: ask.whole ? const ['y'] : null,
@@ -216,12 +224,13 @@ CardReply _codex(ReplyTarget target, int? seq, TermAsk ask, PhoneL10n w) => Card
     risk: _risk(ask.text, w),
     quote: ask.text,
     quoteAll: true,
-    note: ask.whole ? null : w.replyMaybeCut);
+    note: ask.whole ? null : w.replyMaybeCut,
+    tiers: ask.whole ? _tiers(tier, w, risky: _risk(ask.text, w) != null) : const []);
 
 /// dsh-tui's request, read off its screen by the device (measured with 0.3.0-rc.3): `a` allows it once, `r` refuses it.
 /// The box has no 「总是允许」. A command that may go on, or another tool's request, gets no 「允许」. Its questions move
 /// with the arrows, not digits: they are answered in the session.
-CardReply _dsh(ReplyTarget target, int? seq, TermAsk ask, PhoneL10n w) => CardReply(ReplyKind.approve,
+CardReply _dsh(ReplyTarget target, int? seq, TermAsk ask, PhoneL10n w, TermTier? tier) => CardReply(ReplyKind.approve,
     target: target,
     seq: seq,
     allow: ask.whole ? const ['a'] : null,
@@ -230,7 +239,8 @@ CardReply _dsh(ReplyTarget target, int? seq, TermAsk ask, PhoneL10n w) => CardRe
     risk: _risk(ask.text, w),
     quote: ask.text,
     quoteAll: true,
-    note: ask.whole ? null : w.replyMaybeCut);
+    note: ask.whole ? null : w.replyMaybeCut,
+    tiers: ask.whole ? _tiers(tier, w, risky: _risk(ask.text, w) != null) : const []);
 
 /// What Claude Code reports while it asks 「信任这个目录吗」 at its start (measured with 2.1.340).
 const trustFolderMsg = 'trust this folder';
@@ -269,7 +279,7 @@ ReplyButton _button(String label, PhoneL10n w, {required bool risky}) => switch 
     };
 
 /// OpenCode's buttons come from what the device read off its screen, never from its message.
-CardReply _opencode(ReplyTarget target, TermPs ps, PhoneL10n w) {
+CardReply _opencode(ReplyTarget target, TermPs ps, PhoneL10n w, TermTier? tier) {
   final ask = ps.ask;
   if (ps.state != 'blocked' || ask == null) return const CardReply.none();
   switch (ask.kind) {
@@ -287,7 +297,8 @@ CardReply _opencode(ReplyTarget target, TermPs ps, PhoneL10n w) {
           risk: risk,
           quote: ask.text,
           quoteAll: true,
-          note: sure ? w.replyDenyAllNote : '${command ? w.replyCutNote : w.replyEditNote}\n${w.replyDenyAllNote}');
+          note: sure ? w.replyDenyAllNote : '${command ? w.replyCutNote : w.replyEditNote}\n${w.replyDenyAllNote}',
+          tiers: sure ? _tiers(tier, w, risky: risk != null) : const []);
     case 'scope':
       final of = ask.of;
       final risk =
@@ -323,6 +334,20 @@ Iterable<String> _unwrapped(String text) {
     ];
   }
   return out;
+}
+
+/// The keys of approve-tier (spec §3.6): not keys, the device lets the question through and keeps a rule.
+const tierSessionKeys = ['Rapp-Allow-Session'];
+const tierProjectKeys = ['Rapp-Allow-Project'];
+
+/// 「这个会话都允许」 and, where the device names the project, 「在 <project> 里都允许」 (approve-tier spec §3.9): only where the
+/// device says the question may be let through beyond once. What the card warns cannot be undone gets none here either.
+List<ReplyButton> _tiers(TermTier? tier, PhoneL10n w, {required bool risky}) {
+  if (tier == null || risky) return const [];
+  return [
+    ReplyButton(w.replyAllowSession, tierSessionKeys, w.replyAllowedSession),
+    if (tier.project case final p?) ReplyButton(w.replyAllowProject(p), tierProjectKeys, w.replyAllowedProject(p)),
+  ];
 }
 
 /// The card's warning: the label is always 撤不回, the reason comes from the table.

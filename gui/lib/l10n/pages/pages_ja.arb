@@ -499,5 +499,13 @@
   "rimeError": "エラー：{message}",
   "rimeBundled": "内蔵の雾凇",
   "rimeMine": "自分のフォルダー",
-  "rimeRedeploy": "再デプロイ"
+  "rimeRedeploy": "再デプロイ",
+  "trustApproveHeading": "承認の許可",
+  "trustApproveNote": "AI ツールのこれらの種類のリクエストは、確認なしで許可されます。危険なコマンドは毎回確認します。",
+  "trustApproveSession": "このセッション · {term}",
+  "trustApproveProject": "このプロジェクト · {project}",
+  "trustDecisionAllowedSession": "セッション中は許可",
+  "trustDecisionAllowedProject": "プロジェクトで許可",
+  "trustDecisionAllowedByRule": "承認の許可で自動許可",
+  "trustWhoRule": "承認の許可"
 }

@@ -1719,4 +1719,32 @@ class PagesL10nJa extends PagesL10n {
 
   @override
   String get rimeRedeploy => '再デプロイ';
+
+  @override
+  String get trustApproveHeading => '承認の許可';
+
+  @override
+  String get trustApproveNote => 'AI ツールのこれらの種類のリクエストは、確認なしで許可されます。危険なコマンドは毎回確認します。';
+
+  @override
+  String trustApproveSession(String term) {
+    return 'このセッション · $term';
+  }
+
+  @override
+  String trustApproveProject(String project) {
+    return 'このプロジェクト · $project';
+  }
+
+  @override
+  String get trustDecisionAllowedSession => 'セッション中は許可';
+
+  @override
+  String get trustDecisionAllowedProject => 'プロジェクトで許可';
+
+  @override
+  String get trustDecisionAllowedByRule => '承認の許可で自動許可';
+
+  @override
+  String get trustWhoRule => '承認の許可';
 }

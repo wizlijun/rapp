@@ -394,7 +394,8 @@ class TermRow {
       this.projects = const [],
       this.risk = false,
       this.externalRound = false,
-      this.restarted = 0});
+      this.restarted = 0,
+      this.tier});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -472,6 +473,10 @@ class TermRow {
   /// Unix seconds this kept terminal was opened again by its device after it was taken away (kept-restart spec §7); 0 when
   /// it was not, or a person opened it since, and from an old device.
   final int restarted;
+
+  /// Its question may be let through beyond once (approve-tier spec §3.9): 「这个会话都允许」, and 「在 <project> 里都允许」
+  /// where [TermTier.project] says one. Null when it may only be allowed once, and from an old device.
+  final TermTier? tier;
 
   /// What to show for the session: the program's title (without a spinner in front), else its name.
   String get shown {
@@ -721,6 +726,16 @@ int _int(Object? v) => v is num ? v.toInt() : 0;
 int? _next(Object? v) => v is num ? v.toInt() : null;
 String? _str(Object? v) => v is String ? v : null;
 
+/// What a row says of a question that may be let through beyond once (approve-tier spec §3.9): its project's name, where
+/// the project may be (none for the Host Agent terminal: the session only).
+class TermTier {
+  const TermTier({this.project});
+  final String? project;
+
+  static TermTier? parse(Object? v) =>
+      v is Map ? TermTier(project: switch (v['project']) { String s when s.isNotEmpty => s, _ => null }) : null;
+}
+
 /// A `TermList` as a device (or this machine's service, `term_watch`) sends it; [fallbackId] when it carries no `id`.
 TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
   final id = '${m['id'] ?? fallbackId}';
@@ -741,7 +756,8 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started']),
             ai: aiRunOfRow(r['ai'], r['fg']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null },
             projects: [for (final p in (r['projects'] is List ? r['projects'] as List : const [])) if (p is String && p.isNotEmpty) p],
-            risk: r['risk'] == true, externalRound: r['external_round'] == true, restarted: _int(r['restarted'])),
+            risk: r['risk'] == true, externalRound: r['external_round'] == true, restarted: _int(r['restarted']),
+            tier: TermTier.parse(r['tier'])),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
@@ -1341,6 +1357,10 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   Future<TrustView> setTrust(String id, String kind, {required bool open, String? text, String? mark, int? of}) async =>
       _trustOf(await _request(
           {'cmd': 'set_trust', 'id': id, 'kind': kind, 'open': open, 'text': ?text, 'mark': ?mark, 'of': ?of}, 'trust'));
+
+  /// Takes the rule [rule] of approve-tier away on device [id] (approve-tier spec §3.8); the page as it is then.
+  Future<TrustView> setApprove(String id, String rule) async =>
+      _trustOf(await _request({'cmd': 'set_approve', 'id': id, 'rule': rule}, 'trust'));
 
   TrustView _trustOf(Map<String, dynamic> m) {
     if (m['unsupported'] == true) return const TrustView(unsupported: true);

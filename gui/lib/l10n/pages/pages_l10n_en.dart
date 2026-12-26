@@ -1775,4 +1775,32 @@ class PagesL10nEn extends PagesL10n {
 
   @override
   String get rimeRedeploy => 'Redeploy';
+
+  @override
+  String get trustApproveHeading => 'Approvals you allowed';
+
+  @override
+  String get trustApproveNote => 'AI tools get these kinds of requests allowed without asking you. Dangerous commands are still asked every time.';
+
+  @override
+  String trustApproveSession(String term) {
+    return 'This session · $term';
+  }
+
+  @override
+  String trustApproveProject(String project) {
+    return 'This project · $project';
+  }
+
+  @override
+  String get trustDecisionAllowedSession => 'allowed for the session';
+
+  @override
+  String get trustDecisionAllowedProject => 'allowed in the project';
+
+  @override
+  String get trustDecisionAllowedByRule => 'allowed by your approval';
+
+  @override
+  String get trustWhoRule => 'Approval';
 }

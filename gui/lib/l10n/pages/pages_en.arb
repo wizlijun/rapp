@@ -1757,5 +1757,49 @@
   "rimeRedeploy": "Redeploy",
   "@rimeRedeploy": {
     "description": "Button"
+  },
+  "trustApproveHeading": "Approvals you allowed",
+  "@trustApproveHeading": {
+    "description": "放行页一节的标题（审批分档）：人在卡片上按了「这个会话都允许」「在项目里都允许」留下的规则"
+  },
+  "trustApproveNote": "AI tools get these kinds of requests allowed without asking you. Dangerous commands are still asked every time.",
+  "@trustApproveNote": {
+    "description": "审批放行一节的说明"
+  },
+  "trustApproveSession": "This session · {term}",
+  "@trustApproveSession": {
+    "description": "一条会话规则的范围；term 是终端名",
+    "placeholders": {
+      "term": {
+        "type": "String",
+        "example": "rapp"
+      }
+    }
+  },
+  "trustApproveProject": "This project · {project}",
+  "@trustApproveProject": {
+    "description": "一条项目规则的范围；project 是项目目录名",
+    "placeholders": {
+      "project": {
+        "type": "String",
+        "example": "rapp"
+      }
+    }
+  },
+  "trustDecisionAllowedSession": "allowed for the session",
+  "@trustDecisionAllowedSession": {
+    "description": "记录：人按了「这个会话都允许」"
+  },
+  "trustDecisionAllowedProject": "allowed in the project",
+  "@trustDecisionAllowedProject": {
+    "description": "记录：人按了「在项目里都允许」"
+  },
+  "trustDecisionAllowedByRule": "allowed by your approval",
+  "@trustDecisionAllowedByRule": {
+    "description": "记录：审批放行的规则自动放行了这一问"
+  },
+  "trustWhoRule": "Approval",
+  "@trustWhoRule": {
+    "description": "记录里「谁」：审批放行的规则"
   }
 }
