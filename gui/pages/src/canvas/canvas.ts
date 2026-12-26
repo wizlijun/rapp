@@ -5,7 +5,7 @@ import { applyCanvasTheme, DEFAULT_THEME, type CanvasTheme } from '../theme'
 import { wireDrag } from './drag'
 import { arrowDefs, drawEdge, drawFrame, drawNode, isMore, redecorate, type DrawCtx } from './draw'
 import { wireHold } from './hold'
-import { lineAt } from './lines'
+import { edgeMiddle, HANDLE_BOX, HANDLE_BOX_TOUCH, HANDLE_DOT, handleOpacity, lineAt } from './lines'
 import { wireSeatDrag } from './seatdrag'
 import { LOADING, picturePath, Pictures, whyWords } from './images'
 import { cardOf, holdable, leashLine } from './seat'
@@ -42,6 +42,8 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   const nodes = el('div', { className: 'nodes' })
   world.append(frames, edges, nodes)
   const labels = el('div', { className: 'labels' })
+  // The handles of the lines between two Hosts (rt-handle): over the world, in window terms, so they keep their size.
+  const handles = el('div', { className: 'knobs' })
   // The line from a seat to the app's card of what that Host asks (round table): over the world, in window terms.
   const leash = document.createElementNS(SVG, 'svg')
   leash.setAttribute('class', 'leash')
@@ -51,7 +53,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
   hint.append(el('div', { textContent: '两指张开放大，拖动平移' }), el('div', { textContent: '点卡片看汇报；正在干活的卡片点了进终端' }))
   // Only the page knows a scene has nothing on it (B2).
   const empty = el('div', { className: 'empty', hidden: true, textContent: '这张画布上还没有图。在电脑上运行 rapp canvas add 加一个。' })
-  stage.append(world, labels, leash, zoom, hint, empty)
+  stage.append(world, labels, handles, leash, zoom, hint, empty)
   document.body.append(stage)
 
   const store = new Store()
@@ -276,6 +278,77 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     leash.replaceChildren(l)
   }
 
+  /** Each line's handle (rt-handle): a button in the middle of each line between two Hosts, a dot drawn HANDLE_DOT across
+   *  with an arrow from who spoke to whom, in a box a tap falls in (HANDLE_BOX, a finger's HANDLE_BOX_TOUCH). Again whenever
+   *  the view or the scene moves; an element is kept while its line is there, so a pointer over it stays over it. */
+  const handleEls = new Map<string, HTMLButtonElement>()
+  /** Where each handle's middle is now, in the page's window. */
+  const handleAt = new Map<string, { x: number; y: number }>()
+  const newHandle = (id: string) => {
+    const b = el('button', { type: 'button', className: 'knob' })
+    b.dataset.edge = id
+    b.setAttribute('aria-label', '看这两位说了什么')
+    const dot = el('span', { className: 'dot' })
+    Object.assign(dot.style, { width: `${HANDLE_DOT}px`, height: `${HANDLE_DOT}px` })
+    const svg = document.createElementNS(SVG, 'svg')
+    svg.setAttribute('viewBox', '0 0 10 10')
+    svg.setAttribute('aria-hidden', 'true')
+    const arrow = document.createElementNS(SVG, 'path')
+    arrow.setAttribute('d', 'M 3.5 2 L 6.5 5 L 3.5 8')
+    svg.append(arrow)
+    dot.append(svg)
+    b.append(dot)
+    // Its line, as a tap by the line opens it (lineAt below): where the handle is says where the card goes.
+    b.addEventListener('click', (e) => {
+      if (e.defaultPrevented) return
+      e.preventDefault()
+      const at = handleAt.get(id)
+      if (at) go(lineOpenUrl(id, at.x, at.y))
+    })
+    return b
+  }
+  const drawHandles = () => {
+    const v = control.get()
+    const box = page.touch ? HANDLE_BOX_TOUCH : HANDLE_BOX
+    const seen = new Set<string>()
+    for (const e of store.edges.values()) {
+      if (e.rapp?.rel !== 'says') continue
+      const from = store.nodes.get(e.fromNode)
+      const to = store.nodes.get(e.toNode)
+      const on = e.rapp.on === true
+      const opacity = handleOpacity(e.rapp.fade, on)
+      if (!from || !to || opacity === null) continue
+      seen.add(e.id)
+      let b = handleEls.get(e.id)
+      if (!b) {
+        b = newHandle(e.id)
+        handleEls.set(e.id, b)
+        handles.append(b)
+      }
+      const m = edgeMiddle(e, from, to)
+      const at = { x: v.x + m.x * v.scale, y: v.y + m.y * v.scale }
+      handleAt.set(e.id, at)
+      Object.assign(b.style, {
+        left: `${at.x}px`, top: `${at.y}px`, width: `${box}px`, height: `${box}px`, marginLeft: `${-box / 2}px`, marginTop: `${-box / 2}px`,
+        opacity: on || opacity === 1 ? '' : String(opacity),
+      })
+      b.classList.toggle('on', on)
+      b.setAttribute('aria-pressed', String(on))
+      const svg = b.querySelector<SVGSVGElement>('svg')!
+      const angle = String(Math.round(m.angle * 10) / 10)
+      if (svg.dataset.angle !== angle) {
+        svg.dataset.angle = angle
+        svg.style.transform = `rotate(${angle}deg)`
+      }
+    }
+    for (const [id, b] of handleEls) {
+      if (seen.has(id)) continue
+      b.remove()
+      handleEls.delete(id)
+      handleAt.delete(id)
+    }
+  }
+
   /** The scene changed: the labels' words again. */
   const relabel = () => {
     labelsFresh = false
@@ -292,6 +365,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     drawLabels()
     showPictures()
     drawLeash()
+    drawHandles()
   }
   const control = createView(stage, world, (v) => onView(v))
   const fitAll = () => control.fitTo(bounds())
@@ -365,6 +439,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       for (const id of redo) redrawEdge(id)
       drawLabels()
       showPictures()
+      drawHandles()
     },
     resize(id, w, h) {
       const n = store.nodes.get(id)
@@ -378,6 +453,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       nodeEls.set(id, next)
       for (const edge of store.edgesOf(id)) redrawEdge(edge)
       drawLabels()
+      drawHandles()
     },
     go: (url) => go(url),
     tip(text, sx = 0, sy = 0) {
@@ -437,6 +513,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       for (const edge of store.edgesOf(id)) redrawEdge(edge)
       drawLabels()
       drawLeash()
+      drawHandles()
     },
     go: (url) => go(url),
   })
@@ -500,6 +577,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       } else drawLabels()
       showPictures()
       drawLeash()
+      drawHandles()
     },
     patch(p) {
       const wasEmpty = store.nodes.size === 0
@@ -546,6 +624,7 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
       // A drag goes on through a patch (B13): what was drawn again is put where the drag has it.
       dragger.again()
       drawLeash()
+      drawHandles()
     },
     theme(t) {
       theme = t

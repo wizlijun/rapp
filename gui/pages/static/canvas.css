@@ -336,6 +336,24 @@ a.node { text-decoration: none; color: inherit; }
 .flat .edge.says path { opacity: 1; }
 /* The line whose card is out (rt-line): as plain as a line gets, a little wider. */
 .edge.says.on path { opacity: 1; stroke-width: calc(var(--stroke) * 2); }
+/* Each line's handle (rt-handle, 东家 12-26): a small dot in its middle with an arrow from who spoke to whom, over the
+   world at its size whatever the zoom; the box a tap falls in is bigger than the dot (the page sizes both). The line's card
+   out: filled, darker. The pointer over it: a hand, the dot a little bigger (not on Paper, not with 减少动画). */
+.knobs { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.knob { position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; margin: 0; padding: 0; border: 0; background: none; color: var(--muted); pointer-events: auto; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.knob:focus { outline: none; }
+.knob:focus-visible .dot { outline: var(--stroke) solid var(--select); outline-offset: 2px; }
+.knob .dot { display: flex; align-items: center; justify-content: center; box-sizing: border-box; border: calc(var(--stroke) * 1.5) solid currentColor; border-radius: 50%; background: var(--bg); transition: transform .12s ease-out; }
+.knob .dot svg { width: 10px; height: 10px; overflow: visible; }
+.knob .dot path { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.knob:hover .dot, .knob:focus-visible .dot { transform: scale(1.25); }
+.knob.on { color: var(--text); }
+.knob.on .dot { background: var(--text); border-color: var(--text); }
+.knob.on .dot path { stroke: var(--bg); }
+.flat .knob { color: var(--text); }
+.flat .knob .dot { transition: none; }
+.flat .knob:hover .dot, .flat .knob:focus-visible .dot { transform: none; }
+@media (prefers-reduced-motion: reduce) { .knob .dot { transition: none; } .knob:hover .dot, .knob:focus-visible .dot { transform: none; } }
 
 /* The card the app marked (select): its report is open. Over every border a card may have. */
 .node.picked { border: calc(var(--stroke) * 2) solid var(--select) !important; }
