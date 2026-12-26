@@ -172,6 +172,9 @@ fn allow_keys(ps: &crate::pty::ps::Ps, verdict: &Verdict) -> Option<Vec<String>>
         Some("codex") if ps.ask.is_some() => Some(vec!["y".into()]),
         // dsh-tui's request (`pty::ask::dsh`): its `[a] Allow once`. Nothing for a box not read as one.
         Some("dsh") if ps.ask.as_ref().is_some_and(|a| a.kind == "command") => Some(vec!["a".into()]),
+        // Gemini CLI's command read whole off its screen (`pty::ask::gemini`): `1. Allow once`, by its digit. Enter is not it
+        // when the box opens on "for all future sessions" (`security.autoAddToPolicyByDefault`).
+        Some(crate::pty::ps::GEMINI) if ps.ask.as_ref().is_some_and(|a| a.kind == "command" && a.whole) => Some(vec!["1".into()]),
         _ => None,
     }
 }
@@ -1239,6 +1242,10 @@ mod tests {
         ag_edit.msg = Some("Approve Edit: Write: /w/p/a.rs".into());
         assert_eq!(person_decision(&ag_edit, &kinds(&["write-in-dir"]), &keys(&["1"])), audit::decision::ALLOWED_ONCE);
         assert_eq!(person_decision(&ag_edit, &kinds(&["write-in-dir"]), &keys(&["2"])), audit::decision::DENIED);
+        // Gemini CLI: `1. Allow once` by its digit (Enter may be on "for all future sessions"); Esc refuses.
+        let gm = ps(crate::pty::ps::GEMINI, true);
+        assert_eq!(person_decision(&gm, &bash, &keys(&["1"])), audit::decision::ALLOWED_ONCE);
+        assert_eq!(person_decision(&gm, &bash, &keys(&["Esc"])), audit::decision::DENIED);
     }
 
     #[test]
@@ -1251,6 +1258,19 @@ mod tests {
         assert_eq!(person_decision(&ps("codex", false), &bash, &keys(&["y"])), audit::decision::ANSWERED, "nothing read");
         assert_eq!(person_decision(&ps("opencode", true), &bash, &keys(&["Esc"])), audit::decision::ANSWERED);
         assert_eq!(person_decision(&ps("agy", false), &bash, &keys(&["1"])), audit::decision::ANSWERED, "no keys known");
+        // Gemini CLI's box: only a command read whole is allowed by its digit.
+        let gemini = |ask: serde_json::Value| {
+            let mut p = ps(crate::pty::ps::GEMINI, false);
+            p.ask = serde_json::from_value(ask).unwrap();
+            p
+        };
+        assert_eq!(person_decision(&gemini(json!(null)), &bash, &keys(&["1"])), audit::decision::ANSWERED, "nothing read");
+        for ask in [json!({"kind": "edit", "text": "Writing to a.txt", "whole": false}), json!({"kind": "command", "text": "touch a b", "whole": false})] {
+            assert_eq!(person_decision(&gemini(ask.clone()), &bash, &keys(&["1"])), audit::decision::ANSWERED, "{ask}");
+        }
+        for k in [&["2"][..], &["Enter"]] {
+            assert_eq!(person_decision(&ps(crate::pty::ps::GEMINI, true), &bash, &keys(k)), audit::decision::ANSWERED, "{k:?}: for longer than once");
+        }
     }
 
     /// Antigravity's CLI, started as `agy`, is in front as `antigravity` on some installs (one-host-terminal spec).
