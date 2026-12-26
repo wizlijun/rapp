@@ -228,6 +228,9 @@ class UiML10nJa extends UiML10n {
   String get msHubExited => 'rapp-hub が終了しました。rApp を再起動してください';
 
   @override
+  String get msHubRestarting => 'rapp-hub が終了しました。自動で再起動しています…';
+
+  @override
   String get msAnotherDevice => '別のデバイス';
 
   @override

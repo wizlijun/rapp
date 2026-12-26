@@ -1006,6 +1006,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   Duration Function(int n) respawnWait = respawnDelay;
 
   bool _closing = false;
+  /// The lines of the hub now running ended.
+  bool _ended = false;
   int _respawns = 0;
   Timer? _respawnTimer;
   DateTime _upSince = DateTime.now();
@@ -1759,7 +1761,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// hub is down ([alive] false, [lastError] is [hubRestartFailed]) and the error, with the reason, is thrown on.
   Future<void> restart(FutureOr<HubTransport> Function() start) async {
     final old = _t;
-    await _sub.cancel();
+    // A hub whose lines already ended has nothing left to cancel: its cancel need not be waited for.
+    final cancelled = _sub.cancel();
+    if (!_ended) await cancelled;
     alive = false; // nothing more goes to the old hub while it ends
     _forget('rapp-hub restarted');
     _docsNow('catching');
@@ -1783,6 +1787,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     }
     _t = next;
     _sub = _t.lines.listen(_onLine, onDone: _onDone);
+    _ended = false;
     alive = true;
     lastError = null;
     // The new hub waits for the list before it dials anything by itself.
@@ -2120,6 +2125,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   }
 
   void _onDone() {
+    _ended = true;
     alive = false;
     lastError = 'rapp-hub exited';
     _forget('rapp-hub exited');

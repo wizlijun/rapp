@@ -3528,6 +3528,37 @@ void main() {
       }, sessions: 2);
     });
 
+    test('a hub that comes back by itself reopens the sessions it dropped (awake spec §3.2 A)', () {
+      env((a, t, port, st, hints) {
+        final t2 = FakeTransport();
+        t2.onSend = (m) {
+          if (m['cmd'] == 'open') {
+            t2.emit({
+              'event': 'opened', 'sid': 77, 'id': m['id'], 'app': m['app'], 'path': 'lan',
+              if (m['embed'] == true) ...{'port': 5077, 'token': 'tk'},
+              'req': m['req'],
+            });
+          }
+        };
+        st.hub!
+          ..respawn = (() => t2)
+          ..respawnWait = ((_) => const Duration(seconds: 3));
+        t.die();
+        a.flushMicrotasks();
+        a.elapse(const Duration(seconds: 1));
+        expect(st.current!.lamp, Lamp.disconnected);
+        expect(st.hubProblem, 'rapp-hub 已退出，正在自动重启…');
+        a.elapse(const Duration(seconds: 3));
+        a.flushMicrotasks();
+        a.elapse(const Duration(seconds: 2));
+        a.flushMicrotasks();
+        final opens = t2.sent.where((m) => m['cmd'] == 'open').toList();
+        expect(opens.length, 1, reason: '$opens');
+        expect((opens.single['id'], opens.single['app'], opens.single['reconnect']), ('111', 'a', true));
+        expect(st.current!.lamp, isNot(Lamp.disconnected));
+      });
+    });
+
     test('hub exiting disconnects embedded sessions', () {
       env((a, t, port, st, hints) {
         t.die();

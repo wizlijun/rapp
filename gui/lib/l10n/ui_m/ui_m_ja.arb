@@ -58,6 +58,7 @@
   "msDetachFailed": "切り離せませんでした：{error}",
   "msHubUnavailable": "rapp-hub を使えません",
   "msHubExited": "rapp-hub が終了しました。rApp を再起動してください",
+  "msHubRestarting": "rapp-hub が終了しました。自動で再起動しています…",
   "msAnotherDevice": "別のデバイス",
   "msNeedRappRun": "{by} が {title} で {what} を実行しようとしています · 許可が必要です",
   "msNeedSessionDropped": "{app} @ {device} が切断されました：{why}",

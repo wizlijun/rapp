@@ -439,6 +439,12 @@ abstract class UiML10n {
   /// **'rapp-hub has quit. Restart rApp to get it back.'**
   String get msHubExited;
 
+  /// No description provided for @msHubRestarting.
+  ///
+  /// In en, this message translates to:
+  /// **'rapp-hub has quit. Starting it again…'**
+  String get msHubRestarting;
+
   /// No description provided for @msAnotherDevice.
   ///
   /// In en, this message translates to:
