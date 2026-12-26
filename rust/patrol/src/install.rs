@@ -194,7 +194,10 @@ pub fn install(dir: &Path, harness: &Harness, local: Option<&Path>) -> Result<In
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
                 Err(e) => return Err(format!("读不了 {}：{e}", p.display())),
             };
-            store::write_atomic(&p, agents_md(&old, &skills).as_bytes())?;
+            let new = agents_md(&old, &skills);
+            store::write_atomic(&p, new.as_bytes())?;
+            // So that a block taken out later is told from one never written (reliability step 1 §8.6).
+            record.insert(AGENTS_KEY.into(), digest(new.as_bytes()));
             wrote.push(p);
         }
     }
@@ -216,6 +219,7 @@ pub fn install(dir: &Path, harness: &Harness, local: Option<&Path>) -> Result<In
         }
     }
     if to != Skills::AgentsMd {
+        record.remove(AGENTS_KEY);
         let p = dir.join("AGENTS.md");
         if let Some(rest) = std::fs::read_to_string(&p).ok().and_then(|t| without_block(&t)) {
             match rest.trim().is_empty() {
@@ -242,6 +246,176 @@ pub fn install(dir: &Path, harness: &Harness, local: Option<&Path>) -> Result<In
     touched.extend(wrote.iter().chain(&removed).cloned());
     crate::round::refresh_rules(dir, &touched)?;
     Ok(Installed { wrote, removed, guarded, warnings })
+}
+
+/// The key of `skills.json` that says install wrote the block of `AGENTS.md`.
+const AGENTS_KEY: &str = "AGENTS.md";
+
+/// What one skill is, where the Host's program reads it (reliability step 1 §8.2, §8.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillState {
+    /// As this version has it.
+    Current,
+    /// As an older rApp wrote it: [`refresh`] puts this version's in its place.
+    Old,
+    /// The user changed it: left as it is.
+    Changed,
+    /// rApp wrote it and it is gone: the user's doing, so it is not put back.
+    Deleted,
+    /// Never written: [`refresh`] writes it.
+    Missing,
+}
+
+impl SkillState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SkillState::Current => "current",
+            SkillState::Old => "old",
+            SkillState::Changed => "changed",
+            SkillState::Deleted => "deleted",
+            SkillState::Missing => "missing",
+        }
+    }
+}
+
+/// One skill and what it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillRow {
+    pub name: String,
+    pub state: SkillState,
+}
+
+/// What [`refresh`] did, by the skills' names.
+#[derive(Debug, Default, PartialEq)]
+pub struct Refreshed {
+    /// Older ones of rApp's, now this version's.
+    pub replaced: Vec<String>,
+    /// Never there, now written.
+    pub installed: Vec<String>,
+    /// Changed by the user: left.
+    pub kept: Vec<String>,
+    /// Taken away by the user: not put back.
+    pub deleted: Vec<String>,
+}
+
+impl Refreshed {
+    /// Whether it wrote anything.
+    pub fn wrote(&self) -> bool {
+        !self.replaced.is_empty() || !self.installed.is_empty()
+    }
+}
+
+/// What each skill is now in `dir`, for `harness`; nothing is written. A file that cannot be read counts as changed: it is
+/// not touched.
+pub fn skills_state(dir: &Path, harness: &Harness) -> Vec<SkillRow> {
+    let record: std::collections::BTreeMap<String, String> = crate::store::Store::of(dir).load(WRITTEN).unwrap_or_default();
+    states(dir, harness, &record).into_iter().map(|(name, state, _)| SkillRow { name, state }).collect()
+}
+
+/// Each skill's name, state and where it goes, against `record`.
+fn states(dir: &Path, harness: &Harness, record: &std::collections::BTreeMap<String, String>) -> Vec<(String, SkillState, PathBuf)> {
+    let skills: Vec<(Skill, &str)> = SKILLS.iter().filter_map(|s| skill(s).map(|k| (k, *s))).collect();
+    let key = |p: &Path| p.strip_prefix(dir).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+    match harness.skills() {
+        k @ (Skills::ClaudeSkills | Skills::AgentsSkills) => skills
+            .iter()
+            .map(|(s, src)| {
+                let p = dir.join(k.place()).join(s.name).join("SKILL.md");
+                let state = match std::fs::read(&p) {
+                    Ok(t) => {
+                        let d = digest(&t);
+                        if d == digest(src.as_bytes()) {
+                            SkillState::Current
+                        } else if record.get(&key(&p)) == Some(&d) || SHIPPED.contains(&d.as_str()) {
+                            SkillState::Old
+                        } else {
+                            SkillState::Changed
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && record.contains_key(&key(&p)) => SkillState::Deleted,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => SkillState::Missing,
+                    Err(_) => SkillState::Changed,
+                };
+                (s.name.to_string(), state, p)
+            })
+            .collect(),
+        Skills::AgentsMd => {
+            let p = dir.join("AGENTS.md");
+            let state = match std::fs::read_to_string(&p) {
+                // Between the two marks it is rApp's (§8.2): another text there is an older one.
+                Ok(t) if has_block(&t) => {
+                    let all: Vec<Skill> = skills.iter().map(|(s, _)| Skill { name: s.name, description: s.description, body: s.body }).collect();
+                    if agents_md(&t, &all) == t { SkillState::Current } else { SkillState::Old }
+                }
+                Ok(_) if record.contains_key(AGENTS_KEY) => SkillState::Deleted,
+                Ok(_) => SkillState::Missing,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && record.contains_key(AGENTS_KEY) => SkillState::Deleted,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => SkillState::Missing,
+                Err(_) => SkillState::Changed,
+            };
+            skills.iter().map(|(s, _)| (s.name.to_string(), state, p.clone())).collect()
+        }
+    }
+}
+
+/// Whether `text` has the block of the skills, its marks in order.
+fn has_block(text: &str) -> bool {
+    matches!((text.find(BEGIN), text.find(END)), (Some(b), Some(e)) if b < e)
+}
+
+/// After an upgrade (reliability step 1 §8): this version's skills in `dir` for `harness`, in place of those an older rApp
+/// wrote, and those never written; what the user changed or took away is left. Only the skills: the program's settings
+/// and `watch` are install's. What it wrote wakes nobody (`refresh_rules`).
+pub fn refresh(dir: &Path, harness: &Harness) -> Result<Refreshed, String> {
+    if !dir.is_dir() {
+        return Err(format!("{} 不是目录", dir.display()));
+    }
+    let store = crate::store::Store::of(dir);
+    let mut record: std::collections::BTreeMap<String, String> = store.load(WRITTEN).unwrap_or_default();
+    let key = |p: &Path| p.strip_prefix(dir).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+    let mut done = Refreshed::default();
+    let mut touched: Vec<PathBuf> = Vec::new();
+    let rows = states(dir, harness, &record);
+    if harness.skills() == Skills::AgentsMd {
+        let p = dir.join("AGENTS.md");
+        let state = rows.first().map(|r| r.1);
+        if matches!(state, Some(SkillState::Old | SkillState::Missing)) {
+            let old = std::fs::read_to_string(&p).unwrap_or_default();
+            let skills: Vec<Skill> = SKILLS.iter().filter_map(|s| skill(s)).collect();
+            let new = agents_md(&old, &skills);
+            store::write_atomic(&p, new.as_bytes())?;
+            record.insert(AGENTS_KEY.into(), digest(new.as_bytes()));
+            touched.push(p);
+        }
+        for (name, state, _) in rows {
+            sort(&mut done, name, state);
+        }
+    } else {
+        for ((name, state, p), src) in rows.into_iter().zip(SKILLS) {
+            if matches!(state, SkillState::Old | SkillState::Missing) {
+                store::write_atomic(&p, src.as_bytes())?;
+                record.insert(key(&p), digest(src.as_bytes()));
+                touched.push(p);
+            }
+            sort(&mut done, name, state);
+        }
+    }
+    if !touched.is_empty() {
+        store.save(WRITTEN, &record)?;
+        crate::round::refresh_rules(dir, &touched)?;
+    }
+    Ok(done)
+}
+
+/// Puts `name` where [`refresh`] says what it did with it.
+fn sort(done: &mut Refreshed, name: String, state: SkillState) {
+    match state {
+        SkillState::Old => done.replaced.push(name),
+        SkillState::Missing => done.installed.push(name),
+        SkillState::Changed => done.kept.push(name),
+        SkillState::Deleted => done.deleted.push(name),
+        SkillState::Current => {}
+    }
 }
 
 /// `p` with forward slashes (OpenCode matches them on Windows too).
@@ -543,6 +717,103 @@ mod tests {
         }
         let patrol = skill(SKILLS[0]).unwrap().body;
         assert!(patrol.contains("rapp-host-maze") && patrol.contains("里的 `maze`"), "patrol skill points to it and keeps maze off-limits");
+    }
+
+    /// Reliability step 1 §8.2: each of the six cases, and the bytes of what is not to be touched stay as they were.
+    #[test]
+    fn refresh_replaces_only_what_rapp_wrote() {
+        let h = |p: &str| Harness::parse(p).unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        let p = |n: &str| d.join(".claude/skills").join(n).join("SKILL.md");
+        let names: Vec<String> = SKILLS.iter().map(|s| skill(s).unwrap().name.to_string()).collect();
+        // Never installed: all are written.
+        assert!(skills_state(d, &h("claude")).iter().all(|r| r.state == SkillState::Missing));
+        let got = refresh(d, &h("claude")).unwrap();
+        assert_eq!(got.installed, names);
+        assert!(skills_state(d, &h("claude")).iter().all(|r| r.state == SkillState::Current));
+        // As this version has them: nothing is written.
+        let before: Vec<Vec<u8>> = names.iter().map(|n| std::fs::read(p(n)).unwrap()).collect();
+        assert_eq!(refresh(d, &h("claude")).unwrap(), Refreshed::default());
+        assert_eq!(names.iter().map(|n| std::fs::read(p(n)).unwrap()).collect::<Vec<_>>(), before);
+        // An older one of rApp's (in the record): this version's in its place.
+        let store = crate::store::Store::of(d);
+        let mut record: std::collections::BTreeMap<String, String> = store.load(WRITTEN).unwrap();
+        std::fs::write(p(&names[0]), "旧版的巡检").unwrap();
+        record.insert(format!(".claude/skills/{}/SKILL.md", names[0]), digest("旧版的巡检".as_bytes()));
+        store.save(WRITTEN, &record).unwrap();
+        // One the user changed; one the user took away.
+        std::fs::write(p(&names[1]), "我自己改的派活").unwrap();
+        std::fs::remove_file(p(&names[2])).unwrap();
+        let states: Vec<SkillState> = skills_state(d, &h("claude")).into_iter().map(|r| r.state).collect();
+        assert_eq!(states, [SkillState::Old, SkillState::Changed, SkillState::Deleted, SkillState::Current]);
+        let got = refresh(d, &h("claude")).unwrap();
+        assert_eq!(got, Refreshed { replaced: vec![names[0].clone()], installed: vec![], kept: vec![names[1].clone()], deleted: vec![names[2].clone()] });
+        assert_eq!(std::fs::read_to_string(p(&names[0])).unwrap(), SKILLS[0]);
+        assert_eq!(std::fs::read_to_string(p(&names[1])).unwrap(), "我自己改的派活");
+        assert!(!p(&names[2]).exists(), "taken away: not put back");
+        assert_eq!(std::fs::read(p(&names[3])).unwrap(), before[3]);
+    }
+
+    /// A text an older rApp shipped (`SHIPPED`), with no record of it, is rApp's too.
+    #[test]
+    fn refresh_knows_what_rapp_shipped_without_a_record() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        install(d, &Harness::parse("agy").unwrap(), None).unwrap();
+        let _ = std::fs::remove_file(d.join(".rapp-host").join(WRITTEN));
+        // No record: what is there now is this version's, and stays.
+        assert!(skills_state(d, &Harness::parse("agy").unwrap()).iter().all(|r| r.state == SkillState::Current));
+        // A text whose digest is not shipped and not recorded is the user's.
+        std::fs::write(d.join(".agents/skills/rapp-host-who/SKILL.md"), "x").unwrap();
+        let s = skills_state(d, &Harness::parse("agy").unwrap());
+        assert_eq!(s.iter().find(|r| r.name == "rapp-host-who").unwrap().state, SkillState::Changed);
+    }
+
+    /// The block of `AGENTS.md` is rApp's: another text there is replaced, the rest of the file is not touched; a block the
+    /// user took out is not put back.
+    #[test]
+    fn refresh_replaces_the_agents_md_block_only() {
+        let h = Harness::parse("codex").unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        std::fs::write(d.join("AGENTS.md"), "# 我的说明\n").unwrap();
+        assert!(skills_state(d, &h).iter().all(|r| r.state == SkillState::Missing));
+        assert_eq!(refresh(d, &h).unwrap().installed.len(), 4);
+        let a = std::fs::read_to_string(d.join("AGENTS.md")).unwrap();
+        assert!(a.starts_with("# 我的说明\n\n") && a.contains(BEGIN));
+        // An older block between the marks, words around it.
+        let old = format!("前面的话\n\n{BEGIN}\n旧的技能\n{END}\n\n后面的话\n");
+        std::fs::write(d.join("AGENTS.md"), &old).unwrap();
+        assert!(skills_state(d, &h).iter().all(|r| r.state == SkillState::Old));
+        assert_eq!(refresh(d, &h).unwrap().replaced.len(), 4);
+        let b = std::fs::read_to_string(d.join("AGENTS.md")).unwrap();
+        assert!(b.starts_with("前面的话\n\n") && b.ends_with(&format!("{END}\n\n后面的话\n")) && !b.contains("旧的技能"), "{b}");
+        assert!(skills_state(d, &h).iter().all(|r| r.state == SkillState::Current));
+        // Taken out by the user: not put back.
+        std::fs::write(d.join("AGENTS.md"), "只有我的\n").unwrap();
+        assert!(skills_state(d, &h).iter().all(|r| r.state == SkillState::Deleted));
+        assert_eq!(refresh(d, &h).unwrap().deleted.len(), 4);
+        assert_eq!(std::fs::read_to_string(d.join("AGENTS.md")).unwrap(), "只有我的\n");
+    }
+
+    /// Item 27: what refresh writes is not taken by the patrol for a change of the rules.
+    #[test]
+    fn refresh_does_not_wake_the_host() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        std::fs::write(d.join("rapp-host.json"), "{}").unwrap();
+        crate::round::init(d, &[], "host", chrono::Local::now().date_naive()).unwrap();
+        install(d, &Harness::parse("claude").unwrap(), None).unwrap();
+        let p = d.join(".claude/skills/rapp-host-patrol/SKILL.md");
+        let store = crate::store::Store::of(d);
+        let mut record: std::collections::BTreeMap<String, String> = store.load(WRITTEN).unwrap();
+        std::fs::write(&p, "旧版").unwrap();
+        record.insert(".claude/skills/rapp-host-patrol/SKILL.md".into(), digest(b"\xe6\x97\xa7\xe7\x89\x88"));
+        store.save(WRITTEN, &record).unwrap();
+        crate::round::refresh_rules(d, std::slice::from_ref(&p)).unwrap();
+        assert_eq!(refresh(d, &Harness::parse("claude").unwrap()).unwrap().replaced, ["rapp-host-patrol"]);
+        assert!(crate::round::view_rules(d).unwrap().is_empty());
     }
 
     #[test]
