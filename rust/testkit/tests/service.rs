@@ -233,8 +233,9 @@ async fn set_password_via_ipc() {
     assert!(cfg.get("relay").is_none());
 }
 
-/// 本机名 from the overview: trimmed, saved, shown in `status` and given to devices at once; an empty, overlong or
-/// control-character name is refused and changes nothing.
+/// 本机名 from the overview: put on one line (name-line: a line break or other control character is a space) and
+/// trimmed, saved, shown in `status` and given to devices at once; a name that is empty after that, or overlong, is
+/// refused and changes nothing.
 #[tokio::test]
 async fn set_name_via_ipc() {
     let a = service().await;
@@ -247,11 +248,16 @@ async fn set_name_via_ipc() {
     let (_c, r) = direct(&ep, a_addr(&a.svc), json!({"op":"auth","password":PASSWORD})).await;
     assert_eq!(r, json!({"ok":true,"id":a.id,"name":"书房 Mac"}));
     // The rule is the center's (`clean_device_name`, shared samples): bidi marks are allowed there.
-    for bad in [json!(""), json!("   "), json!("a\nb"), json!("微".repeat(65)), json!(null)] {
+    for bad in [json!(""), json!("   "), json!(" \n\u{2028}\t "), json!("微".repeat(65)), json!(null)] {
         let r = ipc.call(json!({"cmd":"set_name","name":bad})).await;
         assert_eq!(r, json!({"ok":false,"error":"bad name"}), "{bad}");
     }
     assert_eq!(ipc.call(json!({"cmd":"status"})).await["name"], "书房 Mac");
+    // A line break is not refused: it is saved as a space.
+    assert_eq!(ipc.call(json!({"cmd":"set_name","name":"a\nb"})).await, json!({"ok":true}));
+    assert_eq!(ipc.call(json!({"cmd":"status"})).await["name"], "a b");
+    let cfg: Value = serde_json::from_slice(&std::fs::read(a.home.path().join("service.json")).unwrap()).unwrap();
+    assert_eq!(cfg["name"], "a b");
     assert_eq!(ipc.call(json!({"cmd":"set_name","name":"微".repeat(64)})).await, json!({"ok":true}));
 }
 
@@ -660,7 +666,8 @@ async fn a_self_declared_name_is_cleaned_and_capped() {
     let (_c, r) = direct(&ep, a_addr(&a.svc), json!({"op":"auth","password":"wrong","name":dirty})).await;
     assert_eq!(r["ok"], false);
     let fail = wait_log(a.home.path(), "auth_fail", |_| true).await;
-    assert_eq!(fail["name"], format!("mbp{}", "a".repeat(61)));
+    // On one line (name-line): the bidi mark goes, the line break is a space; then 64 characters.
+    assert_eq!(fail["name"], format!("mb p{}", "a".repeat(60)));
 }
 
 #[tokio::test]

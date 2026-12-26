@@ -768,7 +768,8 @@ async fn a_device_that_gave_no_name_shows_its_fingerprint_prefix() {
     assert_eq!(r["shares"][0]["allow"], json!([{"fp": fp, "name": &fp[..8]}]), "{r}");
 }
 
-// A name in paired.json is what another device said: the replies carry it made safe to show.
+// A name in paired.json is what another device said: the replies carry it made safe to show, on one line (name-line:
+// a control character is a space, none at the ends).
 #[tokio::test]
 async fn allow_names_in_the_replies_have_no_control_characters() {
     let fp = rapp_wire::Fp([0x34; 32]).to_string();
@@ -776,9 +777,9 @@ async fn allow_names_in_the_replies_have_no_control_characters() {
     let (a, _key) = start_sharing(|home| std::fs::write(home.join("paired.json"), entry.to_string()).unwrap()).await;
     let mut c = ipc(&a).await;
     let r = c.call(json!({"cmd":"share","ports":[8000],"allow":[&fp[..8]]})).await;
-    assert_eq!((&r["ok"], &r["shared"][0]["allow"]), (&json!(true), &json!(["mi[31mni"])), "{r}");
+    assert_eq!((&r["ok"], &r["shared"][0]["allow"]), (&json!(true), &json!(["mi [31mni"])), "{r}");
     let r = c.call(json!({"cmd":"shares"})).await;
-    assert_eq!(r["shares"][0]["allow"], json!([{"fp": fp, "name": "mi[31mni"}]), "{r}");
+    assert_eq!(r["shares"][0]["allow"], json!([{"fp": fp, "name": "mi [31mni"}]), "{r}");
 }
 
 // ---- pipe end to end, over the LAN and over the relay (Task 8) ----

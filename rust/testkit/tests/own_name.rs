@@ -20,14 +20,26 @@ fn saved_name(home: &Path) -> Value {
     cfg["name"].clone()
 }
 
+/// The samples are the center's rule, which refuses a line break or a tab. This side puts the name on one line first
+/// (name-line), so those two are kept with a space; every other sample is as the center has it.
+fn here(c: &Value) -> Option<&str> {
+    match c["in"].as_str() {
+        Some("a\nb" | "a\tb") => Some("a b"),
+        _ => c["out"].as_str(),
+    }
+}
+
 #[tokio::test]
-async fn set_name_keeps_the_sample_names_and_refuses_the_bad_ones() {
+async fn set_name_keeps_the_sample_names_on_one_line_and_refuses_the_bad_ones() {
     let a = service().await;
     let mut ipc = Ipc::open(&a.svc, a.home.path()).await;
     let mut kept = "test-a".to_string();
+    let (mut refused, mut spaced) = (0, 0);
     for c in samples() {
         let r = ipc.call(json!({"cmd":"set_name","name":c["in"]})).await;
-        match c["out"].as_str() {
+        spaced += usize::from(c["out"].is_null() && here(&c).is_some());
+        refused += usize::from(here(&c).is_none());
+        match here(&c) {
             Some(out) => {
                 assert_eq!(r, json!({"ok":true}), "{}", c["in"]);
                 kept = out.to_string();
@@ -37,7 +49,9 @@ async fn set_name_keeps_the_sample_names_and_refuses_the_bad_ones() {
         assert_eq!(saved_name(a.home.path()), json!(kept), "{}", c["in"]);
         assert_eq!(ipc.call(json!({"cmd":"status"})).await["name"], json!(kept), "{}", c["in"]);
     }
-    for bad in [json!({"cmd":"set_name"}), json!({"cmd":"set_name","name":7})] {
+    // Both kinds are in the samples: the empty, blank and overlong ones still refused, the two with a break kept.
+    assert_eq!((refused, spaced), (3, 2));
+    for bad in [json!({"cmd":"set_name"}), json!({"cmd":"set_name","name":7}), json!({"cmd":"set_name","name":"\n\u{2028}\t"})] {
         assert_eq!(ipc.call(bad).await, json!({"ok":false,"error":"bad name"}));
     }
     // The log says which device was renamed, never to what.
