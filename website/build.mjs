@@ -146,10 +146,7 @@ const workerConfig = {
     TRIAL_ADMIN_KEY: { type: 'secret' },
     // The phone push gateway (push-api.mjs): set with `npx cf workers secrets update <NAME>`, never in
     // code. Without all four, /api/push/* answers 503 push_not_set_up.
-    APNS_KEY_P8: { type: 'secret' },
-    APNS_KEY_ID: { type: 'secret' },
-    APNS_TEAM_ID: { type: 'secret' },
-    PUSH_TICKET_SECRET: { type: 'secret' },
+    // 东家配好推送 secret 后加回这 4 行，见 docs/superpowers/specs/2026-12-27-rapp-push-design.md §12
     // Sends per ticket (by its hash) and tickets per address; counts only, kept a minute.
     PUSH_LIMIT: {
       type: 'rate-limit',
