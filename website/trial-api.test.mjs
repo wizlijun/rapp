@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { handleTrial, checkEmail, MAX_LINES } from './trial-api.mjs';
 import { fakeTrialLog } from './trial-log-fake.mjs';
-import { mountTrial, TRIAL_COPY } from './trial.js';
+import { mountTrial, showTrial, TRIAL_COPY, TRIAL_OPEN } from './trial.js';
 
 const KEY = 'k'.repeat(40);
 const ORIGIN = 'https://rapphub.com';
@@ -164,4 +164,33 @@ test('page: the block is static: no count, and every language has every line', a
   assert.doesNotMatch(html, /trial-left/);
   const keys = Object.keys(TRIAL_COPY.en).sort();
   for (const l of ['ja', 'zh']) assert.deepEqual(Object.keys(TRIAL_COPY[l]).sort(), keys);
+});
+
+// ---- the switch that opens the block (spec 2026-12-27 public relay §3.3)
+
+function switchPage() {
+  const block = { hidden: true };
+  const jump = { hidden: true };
+  const doc = { getElementById: id => (id === 'trial' ? block : null), querySelector: sel => (sel === '.trial-jump' ? jump : null) };
+  return { doc, block, jump };
+}
+
+test('switch: closed, the block and its link stay hidden; open, both show', () => {
+  const closed = switchPage();
+  showTrial(closed.doc, false);
+  assert.equal(closed.block.hidden, true);
+  assert.equal(closed.jump.hidden, true);
+  const open = switchPage();
+  showTrial(open.doc, true);
+  assert.equal(open.block.hidden, false);
+  assert.equal(open.jump.hidden, false);
+});
+
+test('switch: off until the public relay runs, and hidden in the HTML so nothing flashes', async () => {
+  assert.equal(TRIAL_OPEN, false);
+  const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+  assert.match(html, /<a class="trial-jump"[^>]*\shidden>/);
+  assert.match(html, /<section class="trial" id="trial"[^>]*\shidden>/);
+  const app = await readFile(new URL('./app.js', import.meta.url), 'utf8');
+  assert.match(app, /showTrial\(document\)/);
 });

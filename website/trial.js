@@ -1,6 +1,19 @@
 // The homepage's public-relay trial block (spec 2026-12-11 public trial queue): a static block with
 // an email box. mountTrial(doc, fetchFn, text) wires the form; text() returns the current copy.
 
+// Whether the public relay takes requests yet (spec 2026-12-27 public relay §3.3). Set it to true once
+// the public relay runs, then deploy the site: the block and the link to it show. index.html keeps both
+// hidden, so nothing flashes while it is false.
+export const TRIAL_OPEN = false;
+
+export function showTrial(doc, open = TRIAL_OPEN) {
+  if (!open) return;
+  const block = doc.getElementById('trial');
+  const jump = doc.querySelector('.trial-jump');
+  if (block) block.hidden = false;
+  if (jump) jump.hidden = false;
+}
+
 export const TRIAL_COPY = {
   en: {
     trialTitle: 'No server? Try our public relay.',
