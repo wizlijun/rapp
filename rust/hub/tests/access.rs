@@ -183,10 +183,15 @@ async fn set_name_changes_the_running_name() {
 async fn set_name_refuses_a_bad_name() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = start(opts(dir.path()));
-    for bad in [json!("   "), json!("a\nb"), json!("x".repeat(65)), json!(5)] {
+    for bad in [json!("   "), json!(" \n\u{2028} "), json!("x".repeat(65)), json!(5)] {
         let ev = h.ask(json!({"cmd":"set_name","name":bad,"req":1})).await;
         assert_eq!(ev["event"], "error", "{ev}");
     }
     let ev = h.ask(json!({"cmd":"hosts","req":2})).await;
     assert_eq!(ev["name"], "Bruce 的 iPad");
+    // name-line: a line break is a space, not a refusal.
+    let ev = h.ask(json!({"cmd":"set_name","name":"客厅\u{2028}iPad\n","req":3})).await;
+    assert_eq!(ev["event"], "name_set", "{ev}");
+    let ev = h.ask(json!({"cmd":"hosts","req":4})).await;
+    assert_eq!(ev["name"], "客厅 iPad");
 }

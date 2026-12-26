@@ -28,6 +28,57 @@ pub struct Profile {
     pub versions: Vec<Version>,
 }
 
+/// What `.rapp-host/` keeps of the profile's name the Host's terminal last followed (name-line).
+pub const NAME_SEEN: &str = "profile-name.json";
+
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct NameSeen {
+    pub profile: String,
+}
+
+/// What the Host's terminal does about the profile's name (name-line): the terminal takes the profile's name, on one
+/// line, when the profile was renamed (or never followed yet), and keeps its own name otherwise.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Follow {
+    /// Nothing changed since it was last followed (or the profile has no name).
+    Same,
+    /// The profile's name, to be kept as followed: the terminal is called so already, or the name cannot be a
+    /// terminal's (a colon, a dot, longer than 64).
+    Seen(String),
+    /// The terminal is to be called this, then it is kept as followed.
+    Rename(String),
+}
+
+/// Whether `name` (on one line already) can be the Host's terminal's: as the Host component's settings take a name.
+pub fn term_name_ok(name: &str) -> bool {
+    !name.is_empty() && name.chars().count() <= 64 && !name.contains([':', '.']) && !name.chars().any(char::is_control)
+}
+
+/// [`Follow`] for a profile called `profile` (on one line, as [`Profile::parse`] reads it), last followed `seen`, its
+/// terminal called `term`.
+pub fn follow_of(seen: Option<&str>, profile: &str, term: &str) -> Follow {
+    if profile.is_empty() || seen == Some(profile) {
+        Follow::Same
+    } else if profile == term || !term_name_ok(profile) {
+        Follow::Seen(profile.into())
+    } else {
+        Follow::Rename(profile.into())
+    }
+}
+
+/// [`follow_of`] for the Host in `dir`, whose terminal is called `term`: its config and what was last followed read.
+/// [`Follow::Same`] when there is no config to read.
+pub fn follow(dir: &Path, term: &str) -> Follow {
+    let Some(name) = crate::config::Config::load(dir).ok().and_then(|c| c.profile).and_then(|p| p.name) else { return Follow::Same };
+    let seen: Option<NameSeen> = crate::store::Store::of(dir).load(NAME_SEEN);
+    follow_of(seen.as_ref().map(|s| s.profile.as_str()), &name, term)
+}
+
+/// Keeps `profile` as the name the Host's terminal followed.
+pub fn followed(dir: &Path, profile: &str) -> Result<(), String> {
+    crate::store::Store::of(dir).save(NAME_SEEN, &NameSeen { profile: profile.into() })
+}
+
 /// An avatar file that was read and looks like what it says.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Avatar {
@@ -59,7 +110,8 @@ impl Profile {
         let mut p = Profile::default();
         for (k, v) in o {
             match k.as_str() {
-                "name" => p.name = Some(text(v, "profile.name", NAME_MAX)?),
+                // On one line however it was written (rapp_net::name): an old file keeps its text, read cleaned.
+                "name" => p.name = Some(rapp_net::name::one_line(&text(v, "profile.name", NAME_MAX)?)),
                 "call" => {
                     let s = text(v, "profile.call", CALL_MAX)?;
                     if s.chars().any(|c| c.is_control()) {
@@ -189,6 +241,44 @@ mod tests {
         assert_eq!(p.avatar.as_deref(), Some("avatar.png"));
         assert_eq!(p.versions.len(), 2);
         assert_eq!(p.period_from(), Some(d(2026, 12, 7)));
+    }
+
+    /// name-line: a name written with a line break in it (U+2028 from an input method) is read on one line; the
+    /// default config's name too.
+    #[test]
+    fn a_name_with_a_line_break_reads_on_one_line() {
+        let p = Profile::parse(&json!({"name": "小三\u{2028}xi 小加"}), today()).unwrap();
+        assert_eq!(p.name.as_deref(), Some("小三 xi 小加"));
+        let p = Profile::parse(&json!({"name": " a\r\n\tb \u{2029}"}), today()).unwrap();
+        assert_eq!(p.name.as_deref(), Some("a b"));
+        let v: Value = serde_json::from_str(&Config::default_json_with("小三\u{2028}xi\n小加 ", today())).unwrap();
+        assert_eq!(v["profile"]["name"], "小三 xi 小加");
+    }
+
+    /// name-line: the Host's terminal follows a renamed profile once, and keeps a name the owner gave it later.
+    #[test]
+    fn the_terminal_follows_a_renamed_profile() {
+        use Follow::*;
+        // Never followed: a terminal called otherwise takes the profile's name; one called so already only keeps it.
+        assert_eq!(follow_of(None, "小三", "小三\u{2028}xi 小加"), Rename("小三".into()));
+        assert_eq!(follow_of(None, "小三", "小三"), Seen("小三".into()));
+        // Followed: renamed only when the profile changes, not when the terminal was renamed on its own.
+        assert_eq!(follow_of(Some("小三"), "小三", "host"), Same);
+        assert_eq!(follow_of(Some("小三"), "小四", "host"), Rename("小四".into()));
+        // A name that cannot be a terminal's is kept as seen, the terminal as it is.
+        assert_eq!(follow_of(None, "Mr.X", "host"), Seen("Mr.X".into()));
+        assert_eq!(follow_of(None, "a:b", "host"), Seen("a:b".into()));
+        assert_eq!(follow_of(None, "", "host"), Same);
+        assert!(term_name_ok("森·太一") && term_name_ok("小三 xi 小加") && !term_name_ok(&"名".repeat(65)));
+
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(follow(t.path(), "host"), Same, "no config");
+        std::fs::write(t.path().join(FILE), "{\"profile\": {\"name\": \"小三\u{2028}xi 小加\"}}").unwrap();
+        assert_eq!(follow(t.path(), "host"), Rename("小三 xi 小加".into()), "the name on one line");
+        followed(t.path(), "小三 xi 小加").unwrap();
+        assert_eq!(follow(t.path(), "host"), Same);
+        std::fs::write(t.path().join(FILE), "{\"profile\": {\"name\": \"小三\"}}").unwrap();
+        assert_eq!(follow(t.path(), "小三 xi 小加"), Rename("小三".into()), "the file changed");
     }
 
     #[test]

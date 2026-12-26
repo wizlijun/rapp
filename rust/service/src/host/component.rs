@@ -299,6 +299,7 @@ impl Component<State> for HostComponent {
                 resume_typed: None,
                 resume_lost: false,
                 round_now: false,
+                name_due: true,
                 round_end: None,
                 reread: Vec::new(),
                 no_open: false,
@@ -423,6 +424,9 @@ struct Host {
     resume_lost: bool,
     /// A round is asked for now, whenever the last one was (`apply`); how it ended, once it did.
     round_now: bool,
+    /// Whether the next look checks the profile's name for the terminal to follow (name-line): at the start of a run,
+    /// after a round, after a write that changed the name.
+    name_due: bool,
     round_end: Option<Result<Value, Why>>,
     /// The parts of the settings the Host is still to be told of (`act::line`), while their line waits; kept in
     /// `.rapp-host/reread` too, so that the next run tells it when this one ends first.
@@ -630,6 +634,7 @@ impl Host {
         let (told, later) = self.queue_reread(all).await;
         let patrol = parts.iter().any(|p| p == "patrol");
         (self.round_now, self.round_end) = (patrol, None);
+        self.name_due |= parts.iter().any(|p| p == "name");
         self.no_open = true;
         let looked = self.look(ctx).await;
         self.no_open = false;
@@ -811,6 +816,9 @@ impl Host {
                 unless_stopped(ctx, self.keep_books(now(), Some(false), false)).await?;
             }
             return Some(());
+        }
+        if std::mem::take(&mut self.name_due) {
+            self.follow_name(ctx).await?;
         }
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         self.seen.clone_from(&terms);
@@ -1136,6 +1144,82 @@ impl Host {
             self.books_ok = ok;
             self.state.log.event(if ok { Lvl::Info } else { Lvl::Warn }, "host_books", json!({"ok": ok}));
         }
+    }
+
+    /// name-line: the profile renamed (in the settings page, or its file by hand), the Host's terminal takes the new name,
+    /// on one line (`rapp_patrol::profile::follow`): the circle and `rapp host send` go by the terminal's name. The
+    /// terminal is renamed first, then the settings keep the name, which starts the component again: the new run finds
+    /// its terminal by the new name. Settings that cannot be saved put the terminal's old name back. None when the
+    /// component is to stop (as it is when the settings were taken).
+    async fn follow_name(&mut self, ctx: &Ctx) -> Option<()> {
+        use rapp_patrol::profile::{follow, followed, Follow};
+        let (dir, now) = (self.cfg.dir.clone(), self.cfg.name.clone());
+        let Some(f) = unless_stopped(ctx, off_thread(move || follow(&dir, &now))).await? else { return Some(()) };
+        let name = match f {
+            Follow::Same => return Some(()),
+            Follow::Seen(p) => {
+                let dir = self.cfg.dir.clone();
+                if !matches!(unless_stopped(ctx, off_thread(move || followed(&dir, &p))).await?, Some(Ok(()))) {
+                    self.state.log.event(Lvl::Warn, "host_name_kept", json!({}));
+                }
+                return Some(());
+            }
+            Follow::Rename(n) => n,
+        };
+        let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
+        if busy && terms.is_empty() {
+            // Its terminal may be the one that did not answer: after the next round.
+            return Some(());
+        }
+        let rename = |term: &str, to: &str| json!({"op": "rename", "term": term, "name": to});
+        let mut done = Vec::new();
+        for t in &terms {
+            match unless_stopped(ctx, self.ask(rename(&t.id, &name), term::ASK_WAIT)).await? {
+                Ok(_) => done.push(t.id.clone()),
+                Err(_) => break,
+            }
+        }
+        let renamed = done.len() == terms.len();
+        if renamed {
+            let old = std::mem::replace(&mut self.cfg.name, name.clone());
+            if let Some(h) = self.state.host_now.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                h.name.clone_from(&name);
+            }
+            let (state, dir, to, n) = (self.state.clone(), self.cfg.dir.clone(), name.clone(), done.len());
+            let (tx, rx) = oneshot::channel();
+            // Saved from a task of its own: the settings taken stop this run, which then cannot wait for the answer.
+            tokio::spawn(async move {
+                let list = state.components.list_json();
+                let item = list.as_array().into_iter().flatten().find(|c| c["id"] == "host").cloned().unwrap_or_default();
+                let mut config = item["config"].clone();
+                let out = if config.is_object() {
+                    config["name"] = json!(to);
+                    state.components.set(&state, "host", None, Some(config), item["rev"].as_u64(), json!({"via": "profile_name"})).await
+                } else {
+                    json!({"ok": false})
+                };
+                let ok = out["ok"] == true;
+                if ok && !matches!(off_thread(move || followed(&dir, &to)).await, Some(Ok(()))) {
+                    state.log.event(Lvl::Warn, "host_name_kept", json!({}));
+                }
+                state.log.event(if ok { Lvl::Info } else { Lvl::Warn }, "host_term_name", json!({"ok": ok, "terms": n}));
+                let _ = tx.send(ok);
+            });
+            if unless_stopped(ctx, rx).await? == Ok(true) {
+                return Some(());
+            }
+            self.cfg.name = old;
+            if let Some(h) = self.state.host_now.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                h.name.clone_from(&self.cfg.name);
+            }
+        } else {
+            self.state.log.event(Lvl::Warn, "host_term_name", json!({"ok": false, "terms": done.len()}));
+        }
+        // Not all of it: the terminals renamed take the old name again, to be found by it; tried again after a round.
+        for id in terms.iter().map(|t| &t.id).filter(|id| renamed || done.contains(id)) {
+            let _ = unless_stopped(ctx, self.ask(rename(id, &self.cfg.name), term::ASK_WAIT)).await?;
+        }
+        Some(())
     }
 
     /// The terminals with the Host's name, and whether there may be one more.
@@ -1799,6 +1883,8 @@ impl Host {
             }
             Begun::Run(p, every) => (p, every),
         };
+        // The round reads the profile; the next look sees whether its name changed (a file edited by hand).
+        self.name_due = true;
         self.next_round = Some(now.epoch + every);
         let told = told(&self.state, term::ASK_WAIT).await;
         let Some((p, mut r)) = off_thread(move || {

@@ -35,6 +35,15 @@ void main() {
     expect(got, ['客厅']);
   });
 
+  testWidgets('name-line: a name pasted with a line break in it is saved with a space', (tester) async {
+    final got = await open(tester, '书房');
+    await tester.enterText(find.byKey(const Key('name-field')), '客厅\u{2028}书房 ');
+    expect(tester.widget<TextField>(find.byKey(const Key('name-field'))).controller!.text, '客厅 书房 ');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(got, ['客厅 书房']);
+  });
+
   testWidgets('cancel answers null', (tester) async {
     final got = await open(tester, '书房');
     await tester.tap(find.text('取消'));

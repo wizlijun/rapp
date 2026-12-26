@@ -244,7 +244,20 @@ pub async fn run(what: What, json: bool) -> i32 {
 
 /// One line of plain text: control characters (a line break, an escape) become spaces.
 fn one(t: &str) -> String {
-    t.chars().map(|c| if c.is_control() || c == '\u{2028}' || c == '\u{2029}' { ' ' } else { c }).collect()
+    rapp_net::name::one_line(t)
+}
+
+/// The Host's and the device's name of each entry on one line (rapp_net::name), for the list and `--json` both: an
+/// entry written before the names were cleaned can have a line break in them. The center's copy is left as it is.
+fn names_on_one_line(all: &mut Value) {
+    for e in all.get_mut("entries").and_then(Value::as_object_mut).into_iter().flat_map(|m| m.values_mut()) {
+        let Some(rec) = e.get_mut("rec").and_then(Value::as_object_mut) else { continue };
+        for k in ["name", "device_name"] {
+            if let Some(Value::String(s)) = rec.get_mut(k) {
+                *s = one(s);
+            }
+        }
+    }
 }
 
 /// `YYYY-MM-DD HH:MM`, local.
@@ -303,7 +316,8 @@ fn devices_named(all: &Value, d: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (id, e) in all["entries"].as_object().into_iter().flatten() {
         let Some(pid) = parse_id(id) else { continue };
-        let named = matches!(pid, Id::Host { .. }) && (e["rec"]["device_name"] == d || e["rec"]["name"] == d);
+        let is = |k: &str| e["rec"][k].as_str().is_some_and(|n| one(n) == one(d));
+        let named = matches!(pid, Id::Host { .. }) && (is("device_name") || is("name"));
         if (pid.device() == d || named) && !out.iter().any(|o| o == pid.device()) {
             out.push(pid.device().to_string());
         }
@@ -325,6 +339,7 @@ async fn ls(url: &Result<String, Why>, device: Option<&str>, json: bool, local: 
         Ok(x) => x,
         Err(s) => return s,
     };
+    names_on_one_line(&mut all);
     if let Some(d) = device {
         let devices = devices_named(&all, d);
         if devices.is_empty() {
@@ -815,6 +830,25 @@ mod tests {
         assert_eq!(v["entries"].as_object().unwrap().keys().collect::<Vec<_>>(), ["host:111111111"]);
         let s = ls(&u, Some("222222222"), false, dir.path(), 2).await;
         assert_eq!(s.code, 1);
+    }
+
+    /// name-line: an entry whose names have a line break in them (U+2028) is listed on one line, `--json` too, and
+    /// found by the name as it shows.
+    #[tokio::test]
+    async fn ls_shows_names_on_one_line() {
+        let all = json!({"store":"s","seq":2,"entries":{
+            "host:785642303":{"v":1,"at":1,"rec":{"device":"785642303","device_name":"Mac\u{2028}mini","name":"小三\u{2028}xi 小加","duties":[]}}},"seen":{}});
+        let dir = tempfile::tempdir().unwrap();
+        let (url, _) = serve(vec![ok_json(&all.to_string()), ok_json(&all.to_string())]).await;
+        let u = Ok(url);
+        let s = ls(&u, None, false, dir.path(), 2).await;
+        assert!(s.out.contains("小三 xi 小加") && s.out.contains("Mac mini"), "{}", s.out);
+        assert!(!s.out.contains(['\u{2028}', '\u{2029}']), "{:?}", s.out);
+        let s = ls(&u, Some("小三 xi 小加"), true, dir.path(), 2).await;
+        assert_eq!(s.code, 0, "{}", s.err);
+        assert!(!s.out.contains('\u{2028}') && !s.out.contains(&format!("{}u2028", '\\')), "{}", s.out);
+        let v: Value = serde_json::from_str(&s.out).unwrap();
+        assert_eq!(v["entries"]["host:785642303"]["rec"]["name"], "小三 xi 小加");
     }
 
     #[tokio::test]

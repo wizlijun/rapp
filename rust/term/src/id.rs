@@ -52,14 +52,14 @@ pub fn session_name(s: &str) -> Option<String> {
 /// The most characters a session name has.
 pub const NAME_MAX: usize = 64;
 
-/// A name a session can be renamed to: trimmed, not empty, without control characters, at most `NAME_MAX`
-/// characters. Duplicates are fine: the id is the key, not the name.
+/// A name a session can be renamed to: on one line as [`rapp_net::name::one_line`] makes it (line breaks and control
+/// characters are spaces), not empty, at most `NAME_MAX` characters. Duplicates are fine: the id is the key, not the name.
 pub fn clean_name(s: &str) -> Option<String> {
-    let t = s.trim();
-    if t.is_empty() || t.chars().any(char::is_control) || t.chars().count() > NAME_MAX {
+    let t = rapp_net::name::one_line(s);
+    if t.is_empty() || t.chars().count() > NAME_MAX {
         return None;
     }
-    Some(t.to_string())
+    Some(t)
 }
 
 /// The default name of a new session: the last path part of the command's first word (`claude --resume`,
@@ -113,7 +113,9 @@ mod tests {
     fn a_rename_is_trimmed_and_bounded() {
         assert_eq!(clean_name("  后端 ").as_deref(), Some("后端"));
         assert_eq!(clean_name("a:b.c").as_deref(), Some("a:b.c"));
-        assert_eq!((clean_name(""), clean_name("  "), clean_name("a\u{7}"), clean_name("a\nb")), (None, None, None, None));
+        assert_eq!((clean_name(""), clean_name("  "), clean_name("\n\u{2028}\t")), (None, None, None));
+        assert_eq!((clean_name("a\u{7}").as_deref(), clean_name("a\nb").as_deref()), (Some("a"), Some("a b")));
+        assert_eq!(clean_name("小三\u{2028}xi 小加").as_deref(), Some("小三 xi 小加"));
         assert!(clean_name(&"x".repeat(64)).is_some() && clean_name(&"x".repeat(65)).is_none());
         // 64 characters, more than 64 bytes.
         assert!(clean_name(&"后".repeat(64)).is_some() && clean_name(&"后".repeat(65)).is_none());

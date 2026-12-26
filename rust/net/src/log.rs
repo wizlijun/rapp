@@ -236,12 +236,11 @@ fn open_private(path: &Path) -> Option<std::fs::File> {
 /// Longest self-declared name or id written to a log, in chars.
 pub const NAME_MAX: usize = 64;
 
-/// A peer-supplied name made safe to log and show: no control or bidi
-/// characters (they could hide the GUI's "（自称）" marker), trimmed, capped.
+/// A peer-supplied name made safe to log and show: on one line as [`crate::name::one_line`] makes it (no control
+/// or bidi characters: they could hide the GUI's "（自称）" marker), capped.
 pub fn clean_name(s: &str) -> String {
-    let bidi = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let kept: String = s.chars().filter(|&c| !c.is_control() && !bidi(c)).collect();
-    kept.trim().chars().take(NAME_MAX).collect()
+    let kept: String = crate::name::one_line(s).chars().take(NAME_MAX).collect();
+    kept.trim_end().to_string()
 }
 
 /// UTC, RFC 3339 with milliseconds: `2026-11-11T14:04:05.123Z`.
@@ -378,7 +377,9 @@ mod tests {
     #[test]
     fn clean_name_drops_control_and_bidi_chars_trims_and_caps() {
         assert_eq!(clean_name("  MacBook-M4  "), "MacBook-M4");
-        assert_eq!(clean_name("\u{202e}ev\nil\u{2066}\u{200f}\t"), "evil");
+        assert_eq!(clean_name("\u{202e}ev\nil\u{2066}\u{200f}\t"), "ev il");
+        assert_eq!(clean_name("小三\u{2028}xi 小加"), "小三 xi 小加");
+        assert_eq!(clean_name(&format!("{} b", "a".repeat(NAME_MAX - 1))), "a".repeat(NAME_MAX - 1));
         assert_eq!(clean_name(&"微".repeat(100)).chars().count(), NAME_MAX);
         assert_eq!(clean_name("\u{0}"), "");
     }

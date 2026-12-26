@@ -419,6 +419,8 @@ impl Patrol {
             let said = if sent_said.is_empty() { "没变化，没发".to_string() } else { sent_said.join("；") };
             format!("{when} | {} | {summary}（rapp） | {said}", rows.len())
         };
+        // One line of the log whatever a name has in it (a terminal's, the Host's): rapp_net::name.
+        let line = rapp_net::name::one_line(&line);
         if !dry {
             if let Some(p) = self.log_path() {
                 if let Err(e) = store::append_line(&p, &line) {
@@ -984,6 +986,24 @@ mod tests {
         assert_eq!(sent[0].1, "12-10 09:45 终端 n1 已从 blocked 恢复，不用再处理；本机 2 个终端，没有别的 error 或 blocked");
         let ev: Vec<Event> = Store::of(h.dir()).load(EVENTS).unwrap();
         assert_eq!(ev.iter().map(|e| e.what.as_str()).collect::<Vec<_>>(), ["blocked", "recovered"]);
+    }
+
+    /// A name with a line break in it (a terminal's, here) leaves the log one line a round (name-line).
+    #[test]
+    fn a_name_with_a_line_break_stays_on_its_log_line() {
+        let h = Host::new();
+        let named = |state: &str| {
+            let mut r = row("1", state, "1", "claude");
+            r.name = "小三\u{2028}xi\n小加".into();
+            r
+        };
+        init(h.dir(), &[named("working")], "host", today()).unwrap();
+        std::fs::write(h.dir().join(".rapp-host/sent.json"), r#"{"daily":{"time":"12-10 00:01","content":"x","sink":true,"result":""}}"#).unwrap();
+        let (o, _) = h.round(at(10, 9, 15), Ok(vec![named("blocked")]), true);
+        assert!(o.line.contains("小三 xi 小加 从 working 变成 blocked"), "{}", o.line);
+        let log = h.read("实验/巡检日志.md");
+        assert!(!log.contains(['\u{2028}', '\u{2029}']), "{log:?}");
+        assert_eq!(log.lines().last(), Some(o.line.as_str()));
     }
 
     #[test]

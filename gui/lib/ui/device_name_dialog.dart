@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/words.dart';
+import '../name_line.dart';
 import '../service_client.dart' show ServiceException;
 import 'controls.dart' show RappButton;
 import 'lifecycle.dart' show disconnectWord;
@@ -40,13 +41,14 @@ class _DeviceNameDialogState extends State<_DeviceNameDialog> {
 
   Future<void> _submit() async {
     if (_busy) return;
-    if (_name.text.trim() == widget.current.trim()) {
+    final name = oneLineName(_name.text);
+    if (name == oneLineName(widget.current)) {
       Navigator.pop(context);
       return;
     }
     setState(() => _busy = true);
     try {
-      await widget.save(_name.text);
+      await widget.save(name);
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
@@ -73,6 +75,7 @@ class _DeviceNameDialogState extends State<_DeviceNameDialog> {
             controller: _name,
             autofocus: true,
             maxLines: 1,
+            inputFormatters: const [OneLineNameFormatter()],
             textInputAction: TextInputAction.done,
             decoration: InputDecoration(labelText: context.uiAWords.deviceNameField),
             onSubmitted: (_) => _submit(),

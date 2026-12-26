@@ -97,6 +97,8 @@
 - 版本由用户写。rapp 这一期不自己判断「换脑了」，也不提醒。
 - `check` 多查：日期写法；`versions` 的顺序；第一条的 `since` 不早于入职日；头像路径不许绝对路径、不许 `..`。
 - `rapp host init` 写新配置时带上 `profile`：`name` 是终端的名字，`since` 是今天。已有的配置不动。
+- **名字只占一行**（name-line，2026-12-26）：Host 名、设备名、终端名都按同一条规则清——换行（`\r` `\n` U+2028 U+2029）、制表符、其他控制字符（Unicode Cc）和其他空白都算空格，连着的并成一个，首尾去掉；双向控制字符去掉。长度上限各处照旧。Rust 在 `rapp_net::name::one_line`，Dart 在 `gui/lib/name_line.dart`（单行输入框用 `OneLineNameFormatter`）。存的时候清（设置页、`host_set`/`host_init`、`set_name`、终端改名）；读出来显示时也清，兜旧数据，不悄悄改写已有的 `rapp-host.json`。
+- **Host 终端跟着档案改名**（name-line，2026-12-26）：圆桌和 `rapp host send` 的署名读的是 Host 终端的名字。`profile.name` 改了（设置页保存，或文件被改、巡检读到），本机 Host 终端改成清过的新名字，组件设置里的终端名跟着存；跟过的名字记在 `.rapp-host/profile-name.json`，档案没再改就不动终端（另起的终端名照留）。名字带冒号、句点或超过 64 个字，终端不跟。
 - `rapp-host.json` 已经在巡检盯着的文件里，用户改了它，Host 会被叫醒去读。
 - 这一段是用户的设定。Host 不许改（D7）；这一期靠 Host 的规矩和它的 harness 的配置守，rapp 不拦（见「范围和缺口」）。
 

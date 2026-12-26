@@ -49,12 +49,21 @@ void main() {
     final root = Directory.current.path.endsWith('gui') ? '..' : '.';
     final cases = jsonDecode(File('$root/services/center/api/samples/device-names.json').readAsStringSync()) as List;
     expect(cases, isNotEmpty);
+    // The center refuses a name with a line break; this side sends it with a space instead (name-line), which the
+    // center takes. Every name made here passes the center's rule.
     for (final c in cases) {
-      expect(DeviceNames.clean(c['in'] as String), c['out'], reason: jsonEncode(c['in']));
+      final got = DeviceNames.clean(c['in'] as String);
+      if (c['out'] != null) expect(got, c['out'], reason: jsonEncode(c['in']));
+      if (got != null) {
+        expect(got.runes.length, inInclusiveRange(1, 64), reason: jsonEncode(c['in']));
+        expect(got.runes.any((r) => r <= 0x1f || (r >= 0x7f && r <= 0x9f)), isFalse, reason: jsonEncode(c['in']));
+      }
     }
-    expect(DeviceNames.clean('a\x7fb'), isNull);
-    expect(DeviceNames.clean('a\x85b'), isNull);
-    expect(DeviceNames.clean('a\xa0b'), 'a\xa0b');
+    expect(DeviceNames.clean('a\nb'), 'a b');
+    expect(DeviceNames.clean('小三\u{2028}xi 小加'), '小三 xi 小加');
+    expect(DeviceNames.clean('a\x7fb'), 'a b');
+    expect(DeviceNames.clean('a\x85b'), 'a b');
+    expect(DeviceNames.clean(' \u{2028}\x85 '), isNull);
   });
 
   group('cache', () {
@@ -125,8 +134,11 @@ void main() {
     expect(told, 1, reason: 'same again');
     n.onWatch({'what': 'prefs.quick', 'id': '333333333', 'doc': doc('x', 1)});
     n.onWatch({'what': 'devices.name', 'id': 'bad', 'doc': doc('x', 1)});
-    n.onWatch({'what': 'devices.name', 'id': '333333333', 'doc': doc('a\nb', 1)});
+    n.onWatch({'what': 'devices.name', 'id': '333333333', 'doc': doc(' \n ', 1)});
     expect(n.name('333333333'), isNull);
+    // name-line: one written with a line break in it (an old app) shows on one line.
+    n.onWatch({'what': 'devices.name', 'id': '333333333', 'doc': doc('小三\u{2028}Mac', 2)});
+    expect(n.name('333333333'), '小三 Mac');
     n.detach();
     n.onWatch({'what': 'devices.name', 'id': '444444444', 'doc': doc('late', 1)});
     expect(n.name('444444444'), isNull);

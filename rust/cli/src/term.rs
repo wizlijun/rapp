@@ -733,6 +733,21 @@ fn who(by: &Value, cell: fn(&Value) -> String) -> String {
     }
 }
 
+/// The names in a `term_ls` answer on one line (rapp_net::name): the terminals', who opened them, the device's. The
+/// table and `--json` both show them so; a terminal named before names were cleaned can have a line break in its name.
+fn names_on_one_line(r: &mut Value) {
+    let clean = |v: Option<&mut Value>| {
+        if let Some(Value::String(s)) = v {
+            *s = rapp_net::name::one_line(s);
+        }
+    };
+    clean(r.get_mut("device_name"));
+    for t in r.get_mut("terms").and_then(Value::as_array_mut).into_iter().flatten() {
+        clean(t.get_mut("name"));
+        clean(t.get_mut("by").and_then(|b| b.get_mut("name")));
+    }
+}
+
 /// The lines of `ls`: id, name, state, its number, program, directory, who opened it, whether it stays (`常驻`, else `-`).
 fn table(r: &Value) -> String {
     let line = |t: &Value| {
@@ -1071,7 +1086,8 @@ pub async fn run(what: What, json: bool) {
     let caller = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty());
     match what {
         What::Ls { device } => {
-            let r = must(json, "ls", json!({"cmd": "term_ls", "device": device}), CALL).await;
+            let mut r = must(json, "ls", json!({"cmd": "term_ls", "device": device}), CALL).await;
+            names_on_one_line(&mut r);
             if r["busy"] == true {
                 // None that answered is not none at all.
                 if r["terms"].as_array().is_none_or(Vec::is_empty) {
@@ -1679,6 +1695,18 @@ mod tests {
              term:pty:b\tbo[31mss\t-\t-\t-\t/ab\t-\t-\n"
         );
         assert_eq!(table(&json!({"ok": true, "terms": []})), "");
+        // name-line: a name with a line break in it (U+2028) is one line, in the table and in `--json`.
+        let mut r = json!({"ok": true, "device_name": "Mac\u{2028}mini", "terms": [
+            {"id": "term:pty:e", "name": "小三\u{2028}xi\r\n小加", "by": {"dev": "1", "term": "term:pty:b", "name": "bo\u{2029}ss"}},
+            {"id": "term:pty:f", "name": "f"},
+        ]});
+        names_on_one_line(&mut r);
+        let (shown, line) = (table(&r), one_line(&r));
+        assert_eq!(shown, "term:pty:e\t小三 xi 小加\t-\t-\t-\t-\t1/term:pty:b(bo ss)\t-\nterm:pty:f\tf\t-\t-\t-\t-\t-\t-\n");
+        for out in [&shown, &line] {
+            assert!(!out.as_bytes().windows(3).any(|w| w == [0xe2, 0x80, 0xa8]) && !out.contains(&format!("{}u2028", '\\')), "{out}");
+        }
+        assert_eq!((r["device_name"].as_str(), r["terms"][1].get("by")), (Some("Mac mini"), None));
         // Handed to the Host (adopt-term spec §2.3): who opened it stays.
         let r = json!({"ok": true, "terms": [
             {"id": "term:pty:c", "name": "c", "adopted": true},

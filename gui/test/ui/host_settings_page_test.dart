@@ -1255,6 +1255,21 @@ void main() {
     expect(find.byKey(const Key('host-ask-field')), findsOneWidget);
   });
 
+  testWidgets('name-line: a name pasted with a line break in it is saved with a space', (tester) async {
+    final link = FakeLink()..canPick = false;
+    await show(tester, link, size: const Size(834, 1194));
+    await tester.tap(find.byKey(const Key('host-row-name')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('host-ask-field')), ' 小三\u{2028}xi 小加\u{2029}');
+    expect(tester.widget<TextField>(find.byKey(const Key('host-ask-field'))).controller!.text, ' 小三 xi 小加 ', reason: 'the box keeps it on one line');
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('host-write')));
+    await tester.pump();
+    await tester.pump();
+    expect((link.hostSets.single['set']['profile'] as Map)['name'], '小三 xi 小加');
+  });
+
   testWidgets('它叫你 for every Host: a Host not told is owed in the prefs, and told when its device is back', (tester) async {
     // A phone or tablet: every device is asked through the hub.
     final prev = caps;

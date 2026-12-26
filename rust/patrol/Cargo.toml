@@ -8,6 +8,7 @@ publish.workspace = true
 # component alike. It never reaches the terminals or the center service itself: the caller does.
 
 [dependencies]
+rapp-net.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 indexmap = { version = "2", features = ["serde"] }
