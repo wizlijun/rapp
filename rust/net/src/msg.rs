@@ -570,6 +570,10 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         of: Option<u64>,
     },
+    /// Take away the rule `id` of `approve.json` (approve-tier spec §3.8): what a person let an AI tool's questions through
+    /// for beyond once. A key-trusted device only, as `set_trust`; answered with the page, as `trust` is. The rules come in
+    /// that page, under `approve`.
+    SetApprove { id: String },
     SetComponent {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1142,6 +1146,14 @@ mod tests {
             serde_json::to_value(Op::SetTrust { kind: "read-only".into(), open: true, text: None, mark: None, of: None }).unwrap(),
             json!({"op":"set_trust","kind":"read-only","open":true})
         );
+    }
+
+    #[test]
+    fn set_approve_has_its_json_shape() {
+        let op = Op::SetApprove { id: "p:/w/a:cargo test".into() };
+        let j = json!({"op":"set_approve","id":"p:/w/a:cargo test"});
+        assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
     }
 
     #[test]
