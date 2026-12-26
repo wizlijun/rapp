@@ -296,6 +296,19 @@ E、F 做完后各加一行：
 - 本机服务这边尽量不加新接口：`Ping` 的回复加两个字段（`rust/service/src/peer.rs`）；IPC `state` 里每个中心服务带上出处和「中继名单里有没有」；磁盘余量本机服务已有就用，没有就由命令自己量。
 - Windows、Linux：不适用的项不出现（`perms`、`system`）。
 
+### 7.7 实现时定的（rel-dg，2026-12-27）
+
+- **各项读哪条 IPC**：`service`、`data`、`perms`、`relay`、`system`、`update` 都读一次 `status`（它里面就带 `update`）；`relay_out` 读 `relay_check`；`center` 读 `state`，再由命令自己对 `url` 发 `GET /v1/health`（命令里写一个最小的 HTTP/1.0 GET，只连 `127.0.0.1`/`localhost`，不加依赖）；`term` 读 `term_ls`；`host` 和 `host_skills` 读新加的 `host_health`（下面）。每条 IPC 各等 5 秒，并发着问。
+- **新加的两条 IPC**【我定的：§7.5 说尽量不加，这两样本机服务外面拿不到】：
+  - `host_health`：`{"ok","on","host":null|{"name","term_name","dir","program","term","state","since","working_secs","working_on","down"},"skills":[…]}`。`down` 只有 Host 组件心里知道（`plan::can_send` 判 `down` 用的是它的 `Mem`），组件每看一次就把结果写进 `State`；`state`、`since` 取 Host 终端的程序状态；`working_on` 和 §6.2 是同一个取法。`rapp --help` 的头三行（§10.3）也读它。
+  - `hosts_ping`：给 `--net` 用，对 `hosts.json` 里每台同时发 `Ping`，每台最多 5 秒，一台一行：`{"id","name","ok","error","path","v","now","ms"}`。
+- **「这一个小时里换过」**：中心服务的名单每换一次，记下最近一次的 `{from,to,at,reason}`，IPC `state` 多一个 `switched`（没换过就没有）。只在内存里，本机服务重启就没了【我定的：体检只关心最近一小时】。
+- **磁盘余量**：命令自己量数据根所在的卷（Unix 用 `statvfs`；Windows 用 `GetDiskFreeSpaceExW`）。量不出来写「没查到」。
+- **退出码**照 §7.1：0 / 8 / 1 / 2。`--json` 时也一样。
+- **本机服务连不上**：只打一行 `service` 不能用，退出码 1（§11.1 第 20 条）；`--json` 同样给出这一行。
+- 「怎么办」的话和代码放在 `rust/cli/src/doctor.rs` 的一张表里，一句一个代码，前缀 `doc_`。
+- 判断写成不做 IO 的函数：输入是各条 IPC 的回复（`None` 表示没等到），输出是检查表；测试照 §11.1 第 19–25 条，全用样例 JSON。
+
 ### 7.6 考虑过的做法
 
 | 做法 | 结论 |
@@ -338,6 +351,15 @@ E、F 做完后各加一行：
 - `rust/service/src/host/component.rs`：启动时调一次；把结果放进下一次叫醒的那句话。
 - `rust/cli/src/host.rs`：`rapp host status` 的那一段。
 - 技能的文字改了，`SHIPPED` 要加上新的摘要（现有的测试 `the_skills_are_shipped` 会提醒）。
+
+### 8.6 实现时定的（rel-dg，2026-12-27）
+
+- **入口**：`rapp_patrol::install::refresh(dir, harness)` 只换 rApp 自己写的；`install::skills_state(dir, harness)` 只看不改。两者和 `install` 共用写文件、记摘要的部分。`refresh` 不碰工具的设置文件（`guard` 那部分）、不改 `watch`，只管技能文件【我定的：设置是 install 的事，自动的这一路只换技能】。
+- **六种状态**（`skills_state` 的 `state`）：`current`（这个版本的）、`old`（rApp 以前写的原样，refresh 会换）、`changed`（你改过，没换）、`deleted`（被删了，没补）、`missing`（没装，refresh 会装）。`AGENTS.md` 那一节：有两个标记就当是 rApp 的，内容不同就算 `old`；没有标记、但 `skills.json` 里记过 `AGENTS.md`，算 `deleted`；都没有算 `missing`。为此 `install` 写 `AGENTS.md` 时也在 `skills.json` 里记一笔（键 `AGENTS.md`）。
+- **什么时候跑**：Host 组件每一次开始一轮运行（本机服务启动、组件被打开、Host 设置改了——换 AI 程序就是改设置——都会重新开始一轮）时跑一次，在组件自己的线程外做，不挡它。程序名取 Host 设置里启动命令的第一个词。
+- **告诉 Host**：换了或装了的名字记在 `.rapp-host/skills-note.json`；下一次本来就要送进去的叫醒，话尾加一句「rApp 升级后更新了技能：<名字…>，用到时重新读。」送出去就删掉这个文件，只说一次。不为它单独叫醒。
+- **日志**：一行 `host_skills`：`replaced`、`installed`、`kept`（改过没换的名字）、`deleted` 各是哪些名字。
+- **看得见**：`host_health` 带 `skills`（`[{"name","state"}]`）；`rapp host status` 多一段「技能」读它；`rapp doctor` 的 `host_skills` 读它：有 `changed` 或 `old` 算「留意」，`deleted`、`missing` 只写一句不算问题【我定的：删了是你的意思】。
 
 ### 8.5 考虑过的做法
 
@@ -478,6 +500,27 @@ rapp center restore <目录>         用这一份恢复，并在这台上开中�
 ### 10.5 实现在哪
 
 `rust/term/src/ai_start.rs`（表、判断、怎么带）、shell 钩子（`rust/term/src/pty/shell.rs` 管的那几个钩子文件）、`rust/cli/src/args.rs`（`--help` 的头三行）、`integrations/` 的两个文件。Host 组件开没开、Host 终端是哪个，终端的 holder 已经从本机服务拿得到的就用，拿不到的由实现定怎么传（§13）。
+
+### 10.7 实现时定的（rel-dg，2026-12-27）
+
+**起步的五行**（2026-12-26 在本机查了各工具自己的 `--help`；能带的两行，参数名也在程序里核对过）：
+
+| 工具 | 办法 | 参数或配置项 | 查过的版本 | 出处 |
+| --- | --- | --- | --- | --- |
+| `claude` | `arg` | `--append-system-prompt` | 2.1.358 | `claude --help`：「Add text to the end of the default system prompt」 |
+| `codex` | `config` | `developer_instructions`（`-c developer_instructions=<那句话>`） | 0.172.0 | `codex --help` 的 `-c, --config <key=value>`；程序里有 `developer_instructions` 这个配置项 |
+| `agy` | `none` | — | 1.6.4 | `agy --help` 没有加系统提示的参数；`--settings` 收的是 settings.json 的键，没找到正式的那一项 |
+| `opencode` | `none` | — | 没跑起来（沙箱里写不了它的日志目录） | 没查到启动参数；它的说明只能写进配置文件 |
+| `dsh-tui` | `none` | — | 0.3.0-rc.3（`--help` 在沙箱里起不来） | 没查到 |
+
+- **【我定的】「上机试过」这一条这次只做到「查过参数」**：问模型「你知道怎么找 Host 吗」要真的起会话，沙箱里起不了，写进报告「要东家真机看」。`agy`、`opencode`、`dsh-tui` 先填 `none`，查到正式办法再改一行。
+- **`config` 的意思**定成「`-c <配置项>=<那句话>`」（codex 的临时覆盖写法）。用户自己加的行也照这个意思。
+- **三张认工具的表不并**【我定的】：它们各管一件事（默认型号、Host 的技能放哪、Host 终端里怎么排话），并起来要动三处的调用。新表用同一套工具名，工具名一律小写比较。
+- **`local/term.json` 多三个键**：`hostHint`（默认 `true`）、`hostHintText`（换成自己的那句话）、`hostHintTools`（`[{"tool","how","name"}]`，加自己的工具、或盖掉自带的一行；`how` 只认 `arg`、`config`、`none`）。读不懂的行跳过，不让整个文件失效。
+- **终端的 holder 怎么知道 Host 开着、自己是不是 Host 终端**：Host 组件开始一轮运行时写 `local/host-now.json`（`{"name": Host 终端的名字}`），停下时删掉；本机服务启动时先删一次，防止上次没删干净。holder 开 shell 时看：这个文件在、自己的名字不是它写的名字、`hostHint` 没关，就把那句话和各工具的带法放进环境变量（`RAPP_AI_HINT`、`RAPP_AI_HINT_TOOLS`、`RAPP_AI_<工具>_HINT`）。条件 1（是不是开一个会话）和条件 4（用户自己写了同一个参数）在钩子里、启动那一刻判断。
+- **钩子**：zsh、bash、fish 三种都改。`claude`、`codex` 走原来加默认型号的同一个函数；表里别的工具（用户自己加的）另有一个只加那句话的函数：参数里有 `-h`、`--help`、`-v`、`-V`、`--version` 就不加，别的都加【我定的：不认识它的子命令】。用户自己已经有同名函数的，照旧不动。
+- **续接**：续接命令里那句话去掉（`rust/term/src/pty/resume.rs` 认得 `--append-system-prompt` 带一个值，codex 的 `-c developer_instructions=…` 也去掉），由钩子在启动时再加。
+- **Windows**：没有 shell 钩子，这一版不带那句话；只有 `rapp --help` 头三行和说明文件那一节。
 
 ### 10.6 考虑过的做法
 
@@ -623,6 +666,7 @@ rapp center restore <目录>         用这一份恢复，并在这台上开中�
 
 ## 修订记录
 
+- **2026-12-27**（rel-dg）：D、E、G 实现时定的细节补进 §7.7、§8.6、§10.7；§13 里属于这三件的几条在那三节里回答了。
 - **2026-12-25**：按 main eeeda6c8e 复核后重写。12-19 的版本是四件（当时的 A 体检、B 技能、C 找得到 Host、D 备份），一直没有提交、没有开工。这一版：
   - 加三件止血排在最前：A 名单不清空、B 升级不经过 Host、C 卡住告警（东家 12-25 定；来自 12-21 两次事故）。
   - 原来的四件改了字母：体检 → D，技能 → E，备份 → F，找得到 Host → G。
