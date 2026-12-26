@@ -280,7 +280,7 @@ a.node { text-decoration: none; color: inherit; }
 .flat .seat.strong .ln { font-weight: 700; }
 /* The summary in the middle of the table (§5.5): a button; with nothing to go to it looks as if it cannot be pressed. */
 .summary { display: flex; align-items: center; justify-content: center; color: var(--text); }
-.summary .btn { position: relative; isolation: isolate; display: flex; align-items: center; gap: 8px; height: 48px; max-width: 100%; box-sizing: border-box; padding: 0 24px; border: var(--stroke) solid var(--line); border-radius: 24px; font-size: 18px; white-space: nowrap; overflow: hidden; }
+.summary .btn { position: relative; isolation: isolate; display: flex; align-items: center; gap: 8px; height: 48px; max-width: 320px; box-sizing: border-box; padding: 0 24px; border: var(--stroke) solid var(--line); border-radius: 24px; font-size: 18px; white-space: nowrap; overflow: hidden; }
 .summary .btn::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--on); opacity: .08; }
 .solid .summary .btn { background: var(--panel-fill); }
 .solid .summary .btn::before, .flat .summary .btn::before { content: none; }
@@ -298,6 +298,28 @@ a.node { text-decoration: none; color: inherit; }
 /* E-ink: the outline only. */
 .flat .summary .table::before { content: none; }
 .flat .summary .table::after { border-color: var(--line); opacity: 1; }
+/* The bubbles on the desk (rt-feed, §5.8): under the button, inside the table, one line each; only a Host's row is tapped. */
+.summary .feed { position: absolute; z-index: 1; overflow: hidden; pointer-events: none; color: var(--text); }
+.feed .rows { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; }
+.feed .fr { flex: none; display: flex; align-items: center; gap: 6px; height: 36px; min-width: 0; font-size: 15px; line-height: 26px; color: var(--text); text-decoration: none; }
+.feed .fr.me { justify-content: flex-end; }
+.feed a.fr { pointer-events: auto; cursor: pointer; }
+.feed .av { flex: none; width: 24px; height: 24px; box-sizing: border-box; border-radius: 50%; overflow: hidden; display: flex; align-items: center; justify-content: center; border: var(--stroke) solid var(--line); font-size: 12px; line-height: 1; color: var(--muted); }
+.feed .av img { width: 100%; height: 100%; object-fit: cover; }
+.feed .nm { flex: none; max-width: 7em; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feed .tx { min-width: 0; padding: 0 10px; border: var(--stroke) solid var(--line); border-radius: 13px; background: var(--panel-fill); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feed .me .tx { border-color: var(--on); }
+.feed a.fr:hover .tx { border-color: var(--on); }
+@keyframes feed-step { from { transform: translateY(calc(var(--n, 1) * 36px)); } to { transform: none; } }
+@keyframes feed-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes feed-out { from { opacity: 1; } to { opacity: 0; } }
+.feed .rows.step { animation: feed-step .35s ease-out; }
+.feed .fr.in { animation: feed-in .35s ease-out; }
+.feed .fr.out { animation: feed-out .35s ease-out forwards; }
+.flat .feed .rows.step, .flat .feed .fr.in, .flat .feed .fr.out { animation: none; }
+@media (prefers-reduced-motion: reduce) { .feed .rows.step, .feed .fr.in, .feed .fr.out { animation: none; } }
+/* E-ink (Paper): every word bold, as the app has it. */
+.flat .feed .fr { font-weight: 700; }
 /* The round table's container: no box, no wash, no title bar; the table and the seats are all there is. */
 .frame.round { border: 0; }
 .frame.round::before, .solid .frame.round::before { content: none; }

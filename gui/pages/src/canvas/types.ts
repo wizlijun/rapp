@@ -30,6 +30,25 @@ export interface SeatBar {
   words?: string
 }
 
+/** The bubbles on the round table's desk (rt-feed): the last lines the Hosts said back to the owner and the owner's own,
+ *  oldest first, each already short (the app cuts them); [still]: put in place without sliding (减少动画, Paper). */
+export interface SeatFeed {
+  still?: boolean
+  rows?: FeedRow[]
+}
+
+/** One bubble: a Host's (its name, initial, the avatar its seat has, what a tap opens) or the owner's ([me]: 「你」 or
+ *  「你 → 小布」 as its name, never a link). */
+export interface FeedRow {
+  id: string
+  text: string
+  name?: string
+  me?: boolean
+  initial?: string
+  avatar?: string
+  open?: string
+}
+
 /** A seat at the round table (roundtable spec §5; rt-s4 contract §3): what the app puts on the node; the page only draws it. */
 export interface Seat {
   kind: 'host' | 'me' | 'summary'
@@ -56,6 +75,8 @@ export interface Seat {
   enabled?: boolean
   /** The summary: how many rings of seats are round the table (the table is drawn one size whatever it says). */
   rings?: number
+  /** The summary: the bubbles on the desk under it (rt-feed, round-table spec §5.8), the app's; none, the desk is empty. */
+  feed?: SeatFeed
   /** It sits behind the first ring (rt-ring): avatar, name, roles and mark only; its line, note, device and bars are left
    *  out (its title keeps the line). */
   fold?: boolean

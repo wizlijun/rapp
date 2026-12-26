@@ -34,6 +34,7 @@ import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import 'roundtable_controller.dart';
 import 'roundtable_next.dart';
+import 'rt_feed.dart';
 import 'roundtable_overlay.dart';
 import 'roundtable_scene.dart';
 import 'rt_avatars.dart';
@@ -76,6 +77,10 @@ class _RoundtablePageState extends State<RoundtablePage> {
   /// The Hosts' avatars for the canvas (rt_avatars.dart); made with the first theme.
   RtAvatars? _avatars;
 
+  /// The bubbles on the desk (rt_feed.dart), asked with each round; [_still]: 减少动画 (and Paper), no sliding.
+  RtFeed? _feed;
+  bool _still = false;
+
   @override
   void initState() {
     super.initState();
@@ -90,6 +95,8 @@ class _RoundtablePageState extends State<RoundtablePage> {
     }
     final source = _source;
     if (source == null) return;
+    final load = rtFeedLoad(source);
+    final feed = _feed = load == null ? null : RtFeed(load: load, still: () => _still);
     final c = _c = RoundtableController(
       source: source,
       metrics: metrics,
@@ -103,7 +110,10 @@ class _RoundtablePageState extends State<RoundtablePage> {
       spotsOf: () => _s.rtSpots.spots,
       projectName: _s.projectNameOf,
       avatarOf: (d, name) => _avatars?.of(d, name),
+      onRound: feed == null ? null : () => unawaited(feed.fetch()),
+      decorate: feed == null ? null : (scene, w) => rtWithFeed(scene, feed.shown, w: w, still: _still),
     );
+    feed?.addListener(c.refresh);
     c.addListener(_askProfiles);
     _s.hostProfiles.addListener(c.refresh);
     unawaited(c.open());
@@ -127,6 +137,11 @@ class _RoundtablePageState extends State<RoundtablePage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (still != _still) {
+      _still = still;
+      _c?.refresh();
+    }
     // The app theme's own look ([CanvasLook.rapp]), whatever 画布 is set to (prefs.canvasLook): that is the project canvas's.
     final tokens = RappTokens.of(context);
     final t = canvasTheme(tokens);
@@ -148,11 +163,13 @@ class _RoundtablePageState extends State<RoundtablePage> {
     final c = _c;
     _avatars?.dispose();
     if (c != null) {
+      _feed?.removeListener(c.refresh);
       _s.hostProfiles.removeListener(c.refresh);
       c.removeListener(_askProfiles);
       c.dispose();
       unawaited(c.pane.close());
     }
+    _feed?.dispose();
     _replies.dispose();
     super.dispose();
   }
@@ -422,7 +439,7 @@ class _RoundtableViewState extends State<RoundtableView> {
   ChatL10n get _w => _c.words();
 
   void _onOpen(String key) {
-    final dev = rtSeatDevice(key);
+    final dev = rtSeatDevice(key) ?? rtFeedDevice(key);
     if (dev != null) return _openChat(dev);
     if (key == rtSummaryKey) return _next();
     // The owner's seat opens the group chat; a faint line between two seats, what those two said (spec §5.2, §5.7).
