@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.278",
+    "name": "rApp 0.15.278",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-26T09:19:43Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.278",
+    "body": "Clearer update alerts when a computer's system clock is off.\n\n- When a computer's clock is noticeably off, automatic updates now pause and tell you to fix the system time instead of warning that the signature changed.\n- Once the clock is corrected, the pending update installs automatically and clears the \"Needs you\" alert.\n- `rapp update status` now shows when a wrong system clock is holding back an update.\n- Compatible with 0.15.35 and later.\n\n本机系统时间不准时，自动升级不再误报签名变更，而是明确提示校准时间。\n\n- 电脑时间偏差较大或触发证书时间校验失败时，自动升级会暂缓安装，并直接提示检查系统时间，不再误报为应用签名变化。\n- 校准系统时间后，暂缓的版本会自动完成安装并撤回「需要你」提示。\n- `rapp update status` 新增本机时间偏差提示。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Clearer update alerts when a computer's system clock is off.\n\n- When a computer's clock is noticeably off, automatic updates now pause and tell you to fix the system time instead of warning that the signature changed.\n- Once the clock is corrected, the pending update installs automatically and clears the \"Needs you\" alert.\n- `rapp update status` now shows when a wrong system clock is holding back an update.\n- Compatible with 0.15.35 and later.",
+      "zh": "本机系统时间不准时，自动升级不再误报签名变更，而是明确提示校准时间。\n\n- 电脑时间偏差较大或触发证书时间校验失败时，自动升级会暂缓安装，并直接提示检查系统时间，不再误报为应用签名变化。\n- 校准系统时间后，暂缓的版本会自动完成安装并撤回「需要你」提示。\n- `rapp update status` 新增本机时间偏差提示。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1761,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.278/latest.json"
+      },
+      {
+        "name": "rapp-0.15.278-android-arm64.apk",
+        "size": 89860741,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.278/rapp-0.15.278-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.278-macos-arm64.pkg",
+        "size": 56116050,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.278/rapp-0.15.278-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.278-macos-arm64.zip",
+        "size": 56168541,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.278/rapp-0.15.278-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.278-macos-x86_64.pkg",
+        "size": 51920869,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.278/rapp-0.15.278-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.278-macos-x86_64.zip",
+        "size": 51972461,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.278/rapp-0.15.278-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.277",
     "name": "rApp 0.15.277",
     "draft": false,
