@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.282",
+    "name": "rApp 0.15.282",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-26T22:27:30Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.282",
+    "body": "New rapp doctor diagnostics, automatic Host skill updates, and built-in Host discovery for AI tools.\n\n- Added `rapp doctor` to check local service health, relay and center connectivity, peer clock skew, and Host status in one command.\n- Host skills now update automatically when rApp upgrades (only replacing rApp-managed skills without overwriting your own edits), and `rapp host status` adds a Skills summary.\n- AI tools started inside rApp terminals (such as Claude Code and Codex) now automatically receive instructions on how to reach this computer's Host, and `rapp --help` lists the local Host at the top.\n- Compatible with 0.15.35 and later.\n\n新增 `rapp doctor` 一键体检、Host 技能随版本自动更新，以及 AI 工具自动发现本机 Host。\n\n- 新增 `rapp doctor` 体检命令，一次检查本机服务、中继与中心服务连通性、设备时钟偏差及 Host 健康状态。\n- Host 技能随 rApp 升级自动更新（仅更新 rApp 管理的技能，不覆盖自行修改的内容），`rapp host status` 新增「技能」状态栏。\n- 在 rApp 终端中启动的 AI 工具（如 Claude Code、Codex）会自动附带本机 Host 联系方式，`rapp --help` 顶部也直接展示本机 Host。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "New rapp doctor diagnostics, automatic Host skill updates, and built-in Host discovery for AI tools.\n\n- Added `rapp doctor` to check local service health, relay and center connectivity, peer clock skew, and Host status in one command.\n- Host skills now update automatically when rApp upgrades (only replacing rApp-managed skills without overwriting your own edits), and `rapp host status` adds a Skills summary.\n- AI tools started inside rApp terminals (such as Claude Code and Codex) now automatically receive instructions on how to reach this computer's Host, and `rapp --help` lists the local Host at the top.\n- Compatible with 0.15.35 and later.",
+      "zh": "新增 `rapp doctor` 一键体检、Host 技能随版本自动更新，以及 AI 工具自动发现本机 Host。\n\n- 新增 `rapp doctor` 体检命令，一次检查本机服务、中继与中心服务连通性、设备时钟偏差及 Host 健康状态。\n- Host 技能随 rApp 升级自动更新（仅更新 rApp 管理的技能，不覆盖自行修改的内容），`rapp host status` 新增「技能」状态栏。\n- 在 rApp 终端中启动的 AI 工具（如 Claude Code、Codex）会自动附带本机 Host 联系方式，`rapp --help` 顶部也直接展示本机 Host。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2114,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.282/latest.json"
+      },
+      {
+        "name": "rapp-0.15.282-android-arm64.apk",
+        "size": 90418881,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.282/rapp-0.15.282-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.282-macos-arm64.pkg",
+        "size": 56442600,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.282/rapp-0.15.282-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.282-macos-arm64.zip",
+        "size": 56497156,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.282/rapp-0.15.282-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.282-macos-x86_64.pkg",
+        "size": 52294944,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.282/rapp-0.15.282-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.282-macos-x86_64.zip",
+        "size": 52352255,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.282/rapp-0.15.282-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.281",
     "name": "rApp 0.15.281",
     "draft": false,
