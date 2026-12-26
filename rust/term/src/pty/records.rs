@@ -924,7 +924,6 @@ mod tests {
         ((1..=9).collect(), (1..=9).collect())
     }
 
-    #[cfg(unix)]
     fn deleted(n: usize, left: &[(u64, &'static str)]) -> Deleted {
         Deleted { n, left: left.iter().map(|&(n, why)| Left { key: k(n), why }).collect() }
     }
