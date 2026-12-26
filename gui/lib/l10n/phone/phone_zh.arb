@@ -349,6 +349,7 @@
   "layoutCellMenuSplitRow": "左右切开",
   "layoutCellMenuSplitColumn": "上下切开",
   "layoutCellMenuMerge": "合并到旁边",
+  "layoutCellMenuRemove": "删掉这一格",
   "layoutCellMenuClear": "清空这格",
   "layoutCellBodyEmpty": "打开左侧面板，选一个会话或到设备里打开 app",
   "layoutCellBodyOpenPanel": "打开面板",

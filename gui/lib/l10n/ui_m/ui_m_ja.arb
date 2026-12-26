@@ -163,6 +163,7 @@
   "msRiskOnFailed": "外部リスクにできませんでした：{why}",
   "msRiskOffFailed": "外部リスクを外せませんでした：{why}",
   "msAdoptClose": "ウインドウを閉じても戻ってきます。終わらせるには「終了」を押してください",
+  "msCellRemoved": "マス {n} を削除しました",
   "msHandedTo": "{name} に任せました",
   "msTakenBack": "ホストから取り戻しました",
   "msAdoptTooOld": "先にこのデバイスをアップデートしてください",

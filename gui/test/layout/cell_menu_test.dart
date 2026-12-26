@@ -10,6 +10,7 @@ import 'package:rapp/paths.dart';
 import 'package:rapp/ui/backdrop.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/project_tags.dart' show ScopeToast;
 import 'package:rapp/ui/session_model.dart';
 import 'package:rapp/ui/session_switcher.dart';
 import 'package:rapp/ui/tokens.dart';
@@ -165,6 +166,55 @@ void main() {
     expect(tester.getSize(find.byKey(const Key('cell-2'))).height, 600);
   });
 
+  testMenu('删掉这一格: under 合并到旁边, the neighbour block takes the room, 撤销 puts it back', (tester) async {
+    final s = await layout(tester, LayoutPreset.leftOneRightTwo);
+    await show(tester, s);
+    await openMenu(tester, 1);
+    // Right under 合并到旁边, which is greyed here (1's neighbour is a split); this one is not.
+    final merge = tester.getRect(find.byKey(const Key('cell-merge')));
+    final remove = tester.getRect(find.byKey(const Key('cell-remove')));
+    expect(remove.top, greaterThanOrEqualTo(merge.bottom - 1));
+    expect(find.text('删掉这一格'), findsOneWidget);
+    expect(enabled(tester, 'cell-merge'), isFalse);
+    expect(enabled(tester, 'cell-remove'), isTrue);
+    await tester.tap(find.text('删掉这一格'));
+    await tester.pumpAndSettle();
+    final l = s.loadedLayout!;
+    expect([for (final c in cellsOf(l.root)) c.n], [2, 3]);
+    expect(find.byKey(const Key('cell-1')), findsNothing);
+    // 2 over 3, the whole width.
+    expect(tester.getSize(find.byKey(const Key('cell-2'))).width, 800);
+    expect(s.focusCell, 2);
+    expect(s.currentKey, '111/b');
+    expect(s.toast?.text, '已删掉第 1 格');
+    // The toast's 撤销 brings cell 1 back with its session.
+    await tester.pumpWidget(wrap(SizedBox(
+      width: 800,
+      height: 600,
+      child: Backdrop(theme: RappTheme.matrix, child: Stack(children: [LayoutStage(s), Align(alignment: Alignment.bottomCenter, child: ScopeToast(state: s))])),
+    )));
+    await tester.pump();
+    expect(find.text('已删掉第 1 格 · '), findsOneWidget);
+    await tester.tap(find.byKey(const Key('toast-undo')));
+    await tester.pumpAndSettle();
+    expect([for (final c in cellsOf(s.loadedLayout!.root)) c.n], [1, 2, 3]);
+    expect(cellOf(s.loadedLayout!, 1)?.ref?.key, '111/a');
+    expect(find.byKey(const Key('cell-1')), findsOneWidget);
+    expect(find.byKey(const Key('toast')), findsNothing);
+  });
+
+  testMenu('删掉这一格 greyed with one cell, never hidden', (tester) async {
+    final s = await layout(tester, LayoutPreset.one);
+    await show(tester, s);
+    await openMenu(tester, 1);
+    expect(find.text('删掉这一格'), findsOneWidget);
+    expect(enabled(tester, 'cell-remove'), isFalse);
+    await tester.tap(find.text('删掉这一格'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(s.loadedLayout!.root, isA<Cell>());
+    expect(s.toast, isNull);
+  });
+
   testMenu('drag divider then release saves the ratio', (tester) async {
     final s = await layout(tester, LayoutPreset.leftRight);
     await show(tester, s);
@@ -222,6 +272,7 @@ void main() {
     expect(find.text('清空这格'), findsOneWidget);
     expect(find.text('左右切开'), findsNothing);
     expect(find.text('合并到旁边'), findsNothing);
+    expect(find.text('删掉这一格'), findsNothing);
   });
 
   testMenu('picker reuses the dropdown list', (tester) async {

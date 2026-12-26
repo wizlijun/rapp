@@ -350,6 +350,7 @@
   "layoutCellMenuSplitRow": "左右に分割",
   "layoutCellMenuSplitColumn": "上下に分割",
   "layoutCellMenuMerge": "隣のマスと結合",
+  "layoutCellMenuRemove": "このマスを削除",
   "layoutCellMenuClear": "このマスを空にする",
   "layoutCellBodyEmpty": "左のパネルを開いてセッションを選ぶか、デバイスでアプリを開いてください。",
   "layoutCellBodyOpenPanel": "パネルを開く",

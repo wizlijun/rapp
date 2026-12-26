@@ -1200,6 +1200,9 @@ class PhoneL10nJa extends PhoneL10n {
   String get layoutCellMenuMerge => '隣のマスと結合';
 
   @override
+  String get layoutCellMenuRemove => 'このマスを削除';
+
+  @override
   String get layoutCellMenuClear => 'このマスを空にする';
 
   @override

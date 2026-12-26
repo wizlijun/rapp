@@ -1069,6 +1069,12 @@ abstract class UiML10n {
   /// **'Closing the window brings it right back. To end it, use Quit.'**
   String get msAdoptClose;
 
+  /// n 是格子的号
+  ///
+  /// In en, this message translates to:
+  /// **'Removed cell {n}'**
+  String msCellRemoved(String n);
+
   /// name 是 Host 的名字
   ///
   /// In en, this message translates to:

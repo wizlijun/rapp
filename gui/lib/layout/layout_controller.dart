@@ -178,6 +178,25 @@ class LayoutControl {
     return true;
   }
 
+  /// Takes cell [n] out of the loaded layout (what was beside it takes its room); false when nothing changed (no
+  /// such cell, or the only one).
+  bool remove(int n) {
+    final l = loaded;
+    if (l == null) return false;
+    final after = l.remove(n, now());
+    if (identical(after, l)) return false;
+    _replace(after);
+    return true;
+  }
+
+  /// Puts [root] back as layout [id]'s shape (an undo), a change made now; false when there is no such layout.
+  bool restoreRoot(String id, LayoutNode root) {
+    final l = _byId(id);
+    if (l == null) return false;
+    _replace(l.withRoot(root, now()));
+    return true;
+  }
+
   /// Sets the ratio of the split at [path] in the loaded layout; false when there is none there.
   bool setRatio(List<int> path, double r) {
     final l = loaded;

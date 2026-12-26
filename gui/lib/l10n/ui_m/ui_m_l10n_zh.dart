@@ -633,6 +633,11 @@ class UiML10nZh extends UiML10n {
   String get msAdoptClose => '直接关窗会自己回来，要结束点退出';
 
   @override
+  String msCellRemoved(String n) {
+    return '已删掉第 $n 格';
+  }
+
+  @override
   String msHandedTo(String name) {
     return '已交给 $name';
   }

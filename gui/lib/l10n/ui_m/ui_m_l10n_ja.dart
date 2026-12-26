@@ -633,6 +633,11 @@ class UiML10nJa extends UiML10n {
   String get msAdoptClose => 'ウインドウを閉じても戻ってきます。終わらせるには「終了」を押してください';
 
   @override
+  String msCellRemoved(String n) {
+    return 'マス $n を削除しました';
+  }
+
+  @override
   String msHandedTo(String name) {
     return '$name に任せました';
   }

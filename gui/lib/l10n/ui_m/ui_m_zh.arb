@@ -162,6 +162,7 @@
   "msRiskOnFailed": "没标上外部风险：{why}",
   "msRiskOffFailed": "没取消外部风险：{why}",
   "msAdoptClose": "直接关窗会自己回来，要结束点退出",
+  "msCellRemoved": "已删掉第 {n} 格",
   "msHandedTo": "已交给 {name}",
   "msTakenBack": "已从 Host 收回",
   "msAdoptTooOld": "这台要先升级",

@@ -172,6 +172,31 @@ class Layout {
     return done ? _with(root: r, shapeAt: now) : this;
   }
 
+  /// Takes cell [n] out: what sat beside it (a cell or a split, its ratios as they were) takes its room. The other
+  /// cells keep their numbers and [n] is free. Unchanged when [n] is the only cell or not there.
+  Layout remove(int n, int now) {
+    bool done = false;
+    LayoutNode walk(LayoutNode x) {
+      if (x is! Split) return x;
+      final a = x.a, b = x.b;
+      if (a is Cell && a.n == n) {
+        done = true;
+        return b;
+      }
+      if (b is Cell && b.n == n) {
+        done = true;
+        return a;
+      }
+      return Split(x.dir, x.ratio, walk(a), walk(b), x.extra);
+    }
+
+    final r = walk(root);
+    return done ? _with(root: r, shapeAt: now) : this;
+  }
+
+  /// [root] put back as the shape (an undo), as a change made at [now].
+  Layout withRoot(LayoutNode root, int now) => _with(root: root, shapeAt: now);
+
   static LayoutNode _pick(Cell me, LayoutNode sib) {
     if (sib is Cell) return me.n < sib.n ? me : sib;
     return sib;
