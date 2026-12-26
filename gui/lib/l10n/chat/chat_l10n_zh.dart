@@ -508,4 +508,24 @@ class ChatL10nZh extends ChatL10n {
   String rtFirstNot(String why) {
     return '第一圈没改成：$why';
   }
+
+  @override
+  String get rtLineLoading => '在看他们说了什么…';
+
+  @override
+  String get rtLineNone => '他们之间还没有记录';
+
+  @override
+  String get rtLineNowhere => '这里查不到';
+
+  @override
+  String get rtLineAll => '看全部';
+
+  @override
+  String rtLineFailed(String why) {
+    return '没取到：$why';
+  }
+
+  @override
+  String get rtLineColon => '：';
 }

@@ -138,5 +138,11 @@
   "chatNotReachedHere": "本机没连上它，这里不能和它说话",
   "rtFirstIs": "第一圈坐 {n} 位",
   "rtFirstSeats": "{n} 位",
-  "rtFirstNot": "第一圈没改成：{why}"
+  "rtFirstNot": "第一圈没改成：{why}",
+  "rtLineLoading": "在看他们说了什么…",
+  "rtLineNone": "他们之间还没有记录",
+  "rtLineNowhere": "这里查不到",
+  "rtLineAll": "看全部",
+  "rtLineFailed": "没取到：{why}",
+  "rtLineColon": "："
 }

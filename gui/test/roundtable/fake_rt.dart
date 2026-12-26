@@ -154,7 +154,12 @@ class FakeRtLink implements CanvasLink {
     for (final r in records) {
       if (r['type'] == 'link') {
         final l = r['link'] as Map;
-        edges.add({'id': 'rt/l/${r['id']}', 'fromNode': 'rt/k/${l['from']}', 'toNode': 'rt/k/${l['to']}'});
+        edges.add({
+          'id': 'rt/l/${r['id']}',
+          'fromNode': 'rt/k/${l['from']}',
+          'toNode': 'rt/k/${l['to']}',
+          'rapp': {'v': 1, 'role': 'link', 'record': r['id'], 'rel': l['rel']},
+        });
         continue;
       }
       final key = r['key'] as String;

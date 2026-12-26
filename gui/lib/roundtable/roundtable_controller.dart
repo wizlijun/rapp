@@ -15,6 +15,7 @@ import '../chat/metric_bar.dart';
 import '../l10n/chat/chat_l10n.dart';
 import '../l10n/language.dart';
 import 'roundtable_scene.dart';
+import 'rt_line.dart';
 import 'rt_spots.dart';
 import 'rt_avatars.dart' show RtPicture;
 
@@ -104,6 +105,20 @@ class RoundtableController extends ChangeNotifier {
 
   /// A tap on the page: the rapp.key of what was tapped (`seat:<device>`, `me`, `summary`, `line:<a>:<b>`).
   void Function(String key)? onOpen;
+
+  /// A tap on a faint line between two Hosts (`line:<a>:<b>`), and where the page says it was tapped (rt-line); null: it
+  /// goes to [onOpen] like any other.
+  void Function(String key, CanvasRect? at)? onLine;
+
+  /// The line whose card is open (its key): drawn plainer than the others while it is (rt-line).
+  String? get lineOn => _lineOn;
+  set lineOn(String? key) {
+    if (_lineOn == key) return;
+    _lineOn = key;
+    refresh();
+  }
+
+  String? _lineOn;
 
   /// A press held on [key]'s avatar, where the page says it is in its view.
   void Function(String key, CanvasRect r)? onHold;
@@ -285,6 +300,9 @@ class RoundtableController extends ChangeNotifier {
                 if (p != null) pictures[p.key] = p;
                 return p;
               });
+    // How faint each line between two Hosts is by now (rt-line): again every round, from when its words were sent. Then
+    // what the page puts on after (the desk's bubbles, rt-feed). What is shown and what is patched are the same scene.
+    next = rtWithLines(next, board: b, now: _now, on: _lineOn);
     if (decorate case final d?) next = d(next, w);
     final prev = _shown;
     _shown = next;
@@ -351,8 +369,14 @@ class RoundtableController extends ChangeNotifier {
         unawaited(_chain = _chain.then((_) => _set()));
       case CanvasDoUrl(:final url):
         switch (CanvasDo.parse(url)) {
-          case CanvasDoOpen(:final node):
-            onOpen?.call(rtKeyOf(_shown, node));
+          case CanvasDoOpen(:final node, :final at):
+            final key = rtKeyOf(_shown, node);
+            final line = onLine;
+            if (line != null && key.startsWith('line:')) {
+              line(key, at);
+            } else {
+              onOpen?.call(key);
+            }
           case CanvasDoHold(:final node, :final r, menu: true):
             onMenu?.call(rtKeyOf(_shown, node), r);
           case CanvasDoHold(:final node, :final r):
@@ -380,6 +404,7 @@ class RoundtableController extends ChangeNotifier {
     _timer?.cancel();
     unawaited(_events.cancel());
     onOpen = null;
+    onLine = null;
     onHold = null;
     onHoldEnd = null;
     onMenu = null;

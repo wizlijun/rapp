@@ -325,23 +325,28 @@ sealed class CanvasDo {
     }
     final node = query['node'];
     if (node == null || node.isEmpty) return null;
-    if (action == 'open') return CanvasDoOpen(node);
     int? number(String key) {
       final s = query[key];
       return s != null && _int.hasMatch(s) ? int.tryParse(s) : null;
     }
 
     final x = number('x'), y = number('y'), width = number('width'), height = number('height');
-    if (x == null || y == null || width == null || height == null) return null;
+    final whole = x != null && y != null && width != null && height != null;
+    // An open may say where it was tapped (a line of the round table, rt-line); without the four numbers it is an open all
+    // the same.
+    if (action == 'open') return CanvasDoOpen(node, at: whole ? CanvasRect(x, y, width, height) : null);
+    if (!whole) return null;
     final r = CanvasRect(x, y, width, height);
     return action == 'hold' ? CanvasDoHold(node, r, menu: query['menu'] == '1') : CanvasDoPlace(node, r);
   }
 }
 
-/// The person tapped card or node [node].
+/// The person tapped card or node [node]; [at]: where, in the page's view (CSS pixels), when the page says so (a line
+/// of the round table: `&x=&y=&width=0&height=0`).
 final class CanvasDoOpen extends CanvasDo {
-  const CanvasDoOpen(this.node);
+  const CanvasDoOpen(this.node, {this.at});
   final String node;
+  final CanvasRect? at;
 }
 
 /// The person pressed and held node [node] (round-table spec §5.6); [r] is where the page says it is in its view, in

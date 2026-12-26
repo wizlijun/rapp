@@ -5,11 +5,13 @@ import { applyCanvasTheme, DEFAULT_THEME, type CanvasTheme } from '../theme'
 import { wireDrag } from './drag'
 import { arrowDefs, drawEdge, drawFrame, drawNode, isMore, redecorate, type DrawCtx } from './draw'
 import { wireHold } from './hold'
+import { lineAt } from './lines'
 import { wireSeatDrag } from './seatdrag'
 import { LOADING, picturePath, Pictures, whyWords } from './images'
 import { cardOf, holdable, leashLine } from './seat'
 import { Store } from './store'
 import type { CanvasApi, CanvasEdge, CanvasNode } from './types'
+import { lineOpenUrl } from './urls'
 import { createView, LOD_BELOW, STEP, zoomAt, type Bounds, type View } from './view'
 import { cornerText, isRoundTable } from './words'
 
@@ -315,6 +317,17 @@ export function createCanvas(document: Document, deps: CanvasDeps = {}): CanvasA
     // One click a press: a later click with no press of its own is a tap.
     control.clearMoved()
   }, true)
+  // A tap off every card near a line between two Hosts (round table, rt-line): that line, and where the tap fell, for the
+  // app's card of what they said. A finger is given more room than a pointer.
+  stage.addEventListener('click', (e) => {
+    if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('.node, .zoom, a, button'))) return
+    const s = stage.getBoundingClientRect()
+    const sx = e.clientX - s.left
+    const sy = e.clientY - s.top
+    const v = control.get()
+    const id = lineAt(store.edges.values(), store.nodes, (sx - v.x) / v.scale, (sy - v.y) / v.scale, (page.touch ? 16 : 8) / v.scale)
+    if (id) go(lineOpenUrl(id, sx, sy))
+  })
 
   // ---- dragging and sizing a container (B13): only where the app says so (a computer, a tablet) ----------------------------
 

@@ -310,19 +310,32 @@ function sides(from: CanvasNode, to: CanvasNode): [Side, Side] {
   return dy >= 0 ? ['bottom', 'top'] : ['top', 'bottom']
 }
 
-/** An edge from the middle of one side to the middle of another, a curve leaving each side straight out; arrows as it says
- *  (one at the end unless told none); its label at the middle. Derived edges are marked. */
-export function drawEdge(e: CanvasEdge, from: CanvasNode, to: CanvasNode, document: Document): SVGGElement {
+/** The curve an edge is drawn as: from a to b, leaving and entering straight out (c1, c2 its control points). */
+export function edgeCurve(e: CanvasEdge, from: CanvasNode, to: CanvasNode): { a: Pt; c1: [number, number]; c2: [number, number]; b: Pt } {
   const [fs, ts] = sides(from, to)
   const a = sidePoint(from, e.fromSide ?? fs)
   const b = sidePoint(to, e.toSide ?? ts)
-  const c1 = [a.x + a.dx * OUT, a.y + a.dy * OUT]
-  const c2 = [b.x + b.dx * OUT, b.y + b.dy * OUT]
+  return { a, c1: [a.x + a.dx * OUT, a.y + a.dy * OUT], c2: [b.x + b.dx * OUT, b.y + b.dy * OUT], b }
+}
+
+interface Pt {
+  x: number
+  y: number
+}
+
+/** An edge from the middle of one side to the middle of another, a curve leaving each side straight out; arrows as it says
+ *  (one at the end unless told none); its label at the middle. Derived edges are marked. */
+export function drawEdge(e: CanvasEdge, from: CanvasNode, to: CanvasNode, document: Document): SVGGElement {
+  const { a, c1, c2, b } = edgeCurve(e, from, to)
   const g = document.createElementNS(SVG, 'g')
-  // Host to Host (roundtable spec §5.7): a faint thin line, no arrows, nothing moving.
+  // Host to Host (roundtable spec §5.7): a faint thin line, no arrows, nothing moving. It fades as its words get older
+  // (rt-line: the app says how much is left); the one whose card is out is drawn plain.
   const says = e.rapp?.rel === 'says'
-  g.setAttribute('class', says ? 'edge says' : e.rapp?.role === 'link' ? 'edge derived' : 'edge')
+  const on = says && e.rapp?.on === true
+  g.setAttribute('class', says ? (on ? 'edge says on' : 'edge says') : e.rapp?.role === 'link' ? 'edge derived' : 'edge')
   g.dataset.edge = e.id
+  const fade = e.rapp?.fade
+  if (says && !on && typeof fade === 'number' && Number.isFinite(fade)) g.style.opacity = String(Math.min(1, Math.max(0, fade)))
   const color = colorOf(e.color)
   if (color && !says) g.style.color = color
   const path = document.createElementNS(SVG, 'path')

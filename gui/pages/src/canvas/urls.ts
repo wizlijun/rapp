@@ -6,6 +6,12 @@ export function openUrl(id: string): string {
   return 'rapp-do:open?node=' + encodeURIComponent(id)
 }
 
+/** A line between two Hosts tapped (the round table, rt-line): an open of it that says where, in the page's window, whole:
+ *  rapp-do:open?node=<id>&x=&y=&width=0&height=0. */
+export function lineOpenUrl(id: string, x: number, y: number): string {
+  return withRect('open', id, { x, y, width: 0, height: 0 })
+}
+
 interface Rect {
   x: number
   y: number

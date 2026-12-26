@@ -39,6 +39,8 @@ import 'roundtable_overlay.dart';
 import 'roundtable_scene.dart';
 import 'rt_avatars.dart';
 import 'rt_chat_slot.dart';
+import 'rt_line.dart';
+import 'rt_line_card.dart';
 
 /// Under this width the table is a list (the phone's way, spec §17).
 const rtNarrowWidth = 700.0;
@@ -400,10 +402,14 @@ class _RoundtableViewState extends State<RoundtableView> {
   bool _group = false;
   (String, String)? _pair;
 
+  /// The card of a faint line out (rt-line): its key, its two devices, where the page says it was tapped.
+  ({String key, (String, String) pair, CanvasRect? at})? _lineCard;
+
   @override
   void initState() {
     super.initState();
     _c.onOpen = _onOpen;
+    _c.onLine = _onLine;
     _c.onHold = _onHold;
     _c.onHoldEnd = (e) => unawaited(_talk.end(e));
     _c.onMenu = _onMenu;
@@ -417,6 +423,7 @@ class _RoundtableViewState extends State<RoundtableView> {
     _c.removeListener(_changed);
     _talk.removeListener(_talked);
     _c.onOpen = null;
+    _c.onLine = null;
     _c.onHold = null;
     _c.onHoldEnd = null;
     _c.onMenu = null;
@@ -442,26 +449,50 @@ class _RoundtableViewState extends State<RoundtableView> {
     final dev = rtSeatDevice(key) ?? rtFeedDevice(key);
     if (dev != null) return _openChat(dev);
     if (key == rtSummaryKey) return _next();
-    // The owner's seat opens the group chat; a faint line between two seats, what those two said (spec §5.2, §5.7).
+    // The owner's seat opens the group chat (spec §5.2); a faint line is [_onLine]'s.
     if (key == rtMeKey) return _openGroup();
-    if (_linePair(key) case final p?) _openGroup(pair: p);
   }
 
-  /// The two devices of a faint line's key (`line:<from>:<to>`), as seated Hosts' devices.
-  (String, String)? _linePair(String key) {
-    if (!key.startsWith('line:')) return null;
-    final hosts = _c.board?.hosts ?? const <ChatHost>[];
-    for (final a in hosts) {
-      for (final b in hosts) {
-        if (a.device != b.device && key == 'line:${a.device}:${b.device}') return (a.device, b.device);
-      }
-    }
-    return null;
+  /// A faint line tapped (spec §5.7, rt-line): a small card by it of what those two said last; the same line again, the
+  /// card goes.
+  void _onLine(String key, CanvasRect? at) {
+    final pair = rtLinePair(key, [for (final h in _c.board?.hosts ?? const <ChatHost>[]) h.device]);
+    if (!mounted || pair == null) return;
+    if (_lineCard?.key == key) return _closeLine();
+    setState(() => _lineCard = (key: key, pair: pair, at: at));
+    _c.lineOn = key;
+  }
+
+  void _closeLine() {
+    if (_lineCard == null) return;
+    setState(() => _lineCard = null);
+    _c.lineOn = null;
+  }
+
+  /// The line's card goes with anything else opened over the table.
+  void _dropLine() {
+    _lineCard = null;
+    _c.lineOn = null;
+  }
+
+  Widget _lineCardOf((String, String) pair, {bool close = false}) {
+    final load = widget.everyone ?? everyoneOf(widget.source);
+    return RtLineCard(
+      key: ValueKey(('rt-line', pair)),
+      pair: pair,
+      load: load == null ? null : () => load(pair: pair),
+      nameOf: (d) => _c.hostOf(d)?.name,
+      deviceNameOf: (d) => _c.hostOf(d)?.deviceName,
+      onName: _openChat,
+      onAll: () => _openGroup(pair: pair),
+      onClose: close ? _closeLine : null,
+    );
   }
 
   void _openGroup({(String, String)? pair}) {
     if (!mounted) return;
     setState(() {
+      _dropLine();
       // Open already with the same lines: kept as it is (what is typed, what was just said).
       if (!_group || _pair != pair) _opened++;
       _chat = null;
@@ -688,6 +719,7 @@ class _RoundtableViewState extends State<RoundtableView> {
   void _openChat(String device, {String? draft, String? why}) {
     if (!mounted || _notLinked(device)) return;
     setState(() {
+      _dropLine();
       if (_chat != device || draft != null || _group) _opened++;
       _chat = device;
       _group = false;
@@ -885,9 +917,13 @@ class _RoundtableViewState extends State<RoundtableView> {
       // The web view is a window over Flutter: nothing can lie over it, so the rest goes beside it, and no line.
       _cardLaidOut(null);
       final card = asking == null ? null : _card(asking, attached: false);
+      // A faint line's card beside it too, with its own 「×」: a tap on the page beside it cannot reach the app.
+      final line = _lineCard == null ? null : _lineCardOf(_lineCard!.pair, close: true);
       final side = panel ??
-          ((card != null || talk != null)
+          ((card != null || talk != null || line != null)
               ? ListView(padding: const EdgeInsets.all(12), children: [
+                  ?line,
+                  if (line != null && (talk != null || card != null)) const SizedBox(height: 12),
                   ?talk,
                   if (talk != null && card != null) const SizedBox(height: 12),
                   ?card,
@@ -912,6 +948,18 @@ class _RoundtableViewState extends State<RoundtableView> {
         spot == null
             ? Positioned(left: 16, bottom: 16, width: cardWidth, child: card)
             : Positioned(left: spot.dx, top: spot.dy, width: cardWidth, child: card),
+      // A faint line's card (rt-line) by where it was tapped; a tap anywhere else puts it away.
+      if (_lineCard case final l?) ...[
+        Positioned.fill(
+          child: GestureDetector(key: const Key('rt-line-away'), behavior: HitTestBehavior.opaque, onTap: _closeLine),
+        ),
+        Positioned.fill(
+          child: CustomSingleChildLayout(
+            delegate: RtLineCardPlace(pair: l.pair, at: l.at, scene: _c.shown, width: math.min(rtLineCardWidth, width - 2 * rtCardEdge)),
+            child: _lineCardOf(l.pair),
+          ),
+        ),
+      ],
       if (talk != null) _talkAt(talk, size),
       if (panel != null)
         Positioned(
