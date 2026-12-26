@@ -160,10 +160,14 @@ pub async fn round(state: &Arc<State>, forced: bool) -> Value {
     };
     let mut v = v;
     v["at"] = json!(now);
-    if v.get("took").is_some() || v["ok"] == false {
-        state.log.event(if v["ok"] == false { Lvl::Warn } else { Lvl::Info }, "center_backup", v.clone());
+    let mut last = state.backups.last.lock().unwrap();
+    // A copy taken is logged; a failure only when it is not the one of the round before (no center, every 5 minutes).
+    if v.get("took").is_some() {
+        state.log.event(Lvl::Info, "center_backup", v.clone());
+    } else if v["ok"] == false && last["error"] != v["error"] {
+        state.log.event(Lvl::Warn, "center_backup", v.clone());
     }
-    *state.backups.last.lock().unwrap() = v.clone();
+    *last = v.clone();
     v
 }
 
