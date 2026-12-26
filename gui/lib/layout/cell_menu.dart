@@ -1,5 +1,6 @@
-// A cell's ⋯ menu (§6.8): 「换一个…」, 「左右切开」「上下切开」, 「合并到旁边」, 「清空这格」. An item that cannot be
-// used is greyed, never hidden: both splits at [maxCells] cells, the merge with one cell or beside a split.
+// A cell's ⋯ menu (§6.8): 「换一个…」, 「左右切开」「上下切开」, 「合并到旁边」, 「删掉这一格」, 「清空这格」. An item
+// that cannot be used is greyed, never hidden: both splits at [maxCells] cells, the merge with one cell or beside a
+// split, the remove with one cell.
 import 'package:flutter/material.dart';
 
 import '../ui/controls.dart';
@@ -14,7 +15,8 @@ Future<void> showCellMenu(BuildContext context, MainState state, int n, Offset a
   final l = state.loadedLayout;
   final cell = l == null ? null : cellOf(l, n);
   if (l == null || cell == null) return;
-  final full = cellsOf(l.root).length >= maxCells;
+  final count = cellsOf(l.root).length;
+  final full = count >= maxCells;
   final w = context.phoneWords;
   final pick = await showRappMenu<String>(
     context,
@@ -25,6 +27,7 @@ Future<void> showCellMenu(BuildContext context, MainState state, int n, Offset a
         RappMenuItem(key: const Key('cell-split-row'), value: 'row', label: w.layoutCellMenuSplitRow, enabled: !full),
         RappMenuItem(key: const Key('cell-split-col'), value: 'col', label: w.layoutCellMenuSplitColumn, enabled: !full),
         RappMenuItem(key: const Key('cell-merge'), value: 'merge', label: w.layoutCellMenuMerge, enabled: siblingOf(l.root, n) is Cell),
+        RappMenuItem(key: const Key('cell-remove'), value: 'remove', label: w.layoutCellMenuRemove, enabled: count >= 2),
       ],
       RappMenuItem(key: const Key('cell-clear'), value: 'clear', label: w.layoutCellMenuClear, enabled: cell.ref != null),
     ],
@@ -38,6 +41,8 @@ Future<void> showCellMenu(BuildContext context, MainState state, int n, Offset a
       state.splitCell(n, SplitDir.column);
     case 'merge':
       state.mergeCell(n);
+    case 'remove':
+      state.removeCell(n);
     case 'clear':
       state.clearCell(n);
   }

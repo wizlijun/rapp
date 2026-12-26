@@ -1200,6 +1200,9 @@ class PhoneL10nZh extends PhoneL10n {
   String get layoutCellMenuMerge => '合并到旁边';
 
   @override
+  String get layoutCellMenuRemove => '删掉这一格';
+
+  @override
   String get layoutCellMenuClear => '清空这格';
 
   @override

@@ -809,6 +809,15 @@
   "@msAdoptClose": {
     "description": "第一次把终端交给 Host 时说的话"
   },
+  "msCellRemoved": "Removed cell {n}",
+  "@msCellRemoved": {
+    "description": "n 是格子的号",
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
   "msHandedTo": "Handed to {name}",
   "@msHandedTo": {
     "description": "name 是 Host 的名字",

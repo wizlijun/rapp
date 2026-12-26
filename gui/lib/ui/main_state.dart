@@ -10257,10 +10257,14 @@ class MainState extends ChangeNotifier {
   ({String text, VoidCallback undo})? _toast;
   Timer? _toastTimer;
 
+  /// One more for each toast shown: tells whose toast is up.
+  int _toastSerial = 0;
+
   /// Shows [text] with 撤销 doing [undo], in place of any toast before it.
   void showToast(String text, VoidCallback undo) {
     _toastTimer?.cancel();
     _toastTimer = Timer(undoFor, _clearToast);
+    _toastSerial++;
     _toast = (
       text: text,
       undo: () {
@@ -10689,6 +10693,65 @@ class MainState extends ChangeNotifier {
     final f = _layout.focus;
     if (!_layout.merge(n)) return;
     if (f == n || f == sib.n) _focusCell(math.min(n, sib.n));
+    notifyListeners();
+  }
+
+  /// 「删掉这一格」 on cell [n]: what sat beside it (a cell or a split, its ratios as they were) takes its room; its
+  /// session stays open, only out of the layout, and no other cell changes number. The focus, when it was there, goes
+  /// to the lowest-numbered cell of what took the room (out of a zoom first). 「已删掉第 N 格 · 撤销」 brings it back
+  /// for [undoFor], unless the layout changes again before that. Not with only one cell.
+  void removeCell(int n) {
+    final l = _layout.loaded;
+    final sib = l == null ? null : siblingOf(l.root, n);
+    if (l == null || sib == null) return;
+    final wasFocus = _layout.focus == n;
+    if (!_layout.remove(n)) return;
+    if (wasFocus) {
+      if (_layout.view.zoom) _layout.toggleZoom();
+      _focusCell(cellsOf(sib).first.n);
+    }
+    showToast(uiMNow.msCellRemoved('$n'), _undoRemoveCell);
+    _cellUndo = (id: l.id, n: n, wasFocus: wasFocus, before: l.root, after: _rootJson(_layout.loaded!), toast: _toastSerial);
+  }
+
+  /// The 「删掉这一格」 that can still be undone: layout [id] before it ([before]) and after it ([after], its root as
+  /// JSON), and the toast that offers it. Null when none.
+  ({String id, int n, bool wasFocus, LayoutNode before, String after, int toast})? _cellUndo;
+
+  static String _rootJson(Layout l) => jsonEncode(l.toJson()['root']);
+
+  /// The undo still applies: its toast shows and the layout is as the remove left it.
+  bool _cellUndoHolds(({String id, int n, bool wasFocus, LayoutNode before, String after, int toast}) u) {
+    if (_toast == null || _toastSerial != u.toast) return false;
+    final cur = _layout.panes.layouts.where((x) => x.id == u.id).firstOrNull;
+    return cur != null && _rootJson(cur) == u.after;
+  }
+
+  /// After any change to the layouts (here, or from the sync): an undo whose layout changed since goes, its toast
+  /// with it. No notify but the toast's.
+  void _dropStaleCellUndo() {
+    final u = _cellUndo;
+    if (u == null || _cellUndoHolds(u)) return;
+    _cellUndo = null;
+    if (_toastSerial == u.toast) _clearToast();
+  }
+
+  /// 「撤销」 on 「已删掉第 N 格」: the layout as it was, the cell's session back in it (and the focus, when it was
+  /// there and the layout is still loaded). Nothing when the layout changed since.
+  void _undoRemoveCell() {
+    final u = _cellUndo;
+    _cellUndo = null;
+    if (u == null) return;
+    final cur = _layout.panes.layouts.where((x) => x.id == u.id).firstOrNull;
+    if (cur == null || _rootJson(cur) != u.after) return;
+    _layout.restoreRoot(u.id, u.before);
+    if (_layout.loaded?.id == u.id) {
+      if (u.wasFocus) {
+        _focusCell(u.n);
+      } else if (_layout.peekKey == null) {
+        currentKey = _layout.focusKey;
+      }
+    }
     notifyListeners();
   }
 
@@ -11580,7 +11643,10 @@ class MainState extends ChangeNotifier {
     appsDoc = AppsDoc(store: () => profiles, deviceDir: () => data.prefsDir());
     profiles.onCommit = appsDoc.saved;
     panesDoc = PanesSyncDoc(() => _layout, onAdopt: _onPanesAdopt);
-    _layout.onPanesChanged = panesDoc.saved;
+    _layout.onPanesChanged = () {
+      panesDoc.saved();
+      _dropStaleCellUndo();
+    };
     docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet, hostCallDoc, shareLinkDoc, rtSpots], log: syncLog, clock: _now);
     rulesSync = RulesSync(
         dir: () => data.stateRulesDir, localDir: data.localDir, device: () => data.deviceId(), onApplied: _reloadStateRules, log: syncLog);
@@ -11697,6 +11763,7 @@ class MainState extends ChangeNotifier {
   }
 
   void _onPanesAdopt() {
+    _dropStaleCellUndo();
     _cellsToOpen.clear();
     if (_layout.loaded != null) {
       currentKey = _layout.focusKey;

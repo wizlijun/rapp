@@ -2191,6 +2191,12 @@ abstract class PhoneL10n {
   /// **'Merge with the next cell'**
   String get layoutCellMenuMerge;
 
+  /// No description provided for @layoutCellMenuRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove this cell'**
+  String get layoutCellMenuRemove;
+
   /// No description provided for @layoutCellMenuClear.
   ///
   /// In en, this message translates to:

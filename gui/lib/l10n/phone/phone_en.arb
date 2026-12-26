@@ -1484,6 +1484,7 @@
   "layoutCellMenuSplitRow": "Split left and right",
   "layoutCellMenuSplitColumn": "Split top and bottom",
   "layoutCellMenuMerge": "Merge with the next cell",
+  "layoutCellMenuRemove": "Remove this cell",
   "layoutCellMenuClear": "Clear this cell",
   "layoutCellBodyEmpty": "Open the left panel and pick a session, or open an app on a device.",
   "@layoutCellBodyEmpty": {

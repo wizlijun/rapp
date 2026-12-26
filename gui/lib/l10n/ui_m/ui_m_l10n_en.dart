@@ -663,6 +663,11 @@ class UiML10nEn extends UiML10n {
   String get msAdoptClose => 'Closing the window brings it right back. To end it, use Quit.';
 
   @override
+  String msCellRemoved(String n) {
+    return 'Removed cell $n';
+  }
+
+  @override
   String msHandedTo(String name) {
     return 'Handed to $name';
   }

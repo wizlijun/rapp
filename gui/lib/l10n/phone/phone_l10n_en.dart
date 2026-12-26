@@ -1204,6 +1204,9 @@ class PhoneL10nEn extends PhoneL10n {
   String get layoutCellMenuMerge => 'Merge with the next cell';
 
   @override
+  String get layoutCellMenuRemove => 'Remove this cell';
+
+  @override
   String get layoutCellMenuClear => 'Clear this cell';
 
   @override
