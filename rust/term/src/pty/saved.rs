@@ -69,6 +69,9 @@ pub struct Snapshot {
     /// The user does not want to be asked about it any more. It stays in the history.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cleared: bool,
+    /// It was read from the archive (term-archive spec): never written to a file.
+    #[serde(skip)]
+    pub archived: bool,
 }
 
 /// How a terminal ended.
@@ -398,7 +401,7 @@ fn prepare(term_dir: &Path, s: &Snapshot, sync: bool) -> std::io::Result<PathBuf
 }
 
 /// Renames `tmp` over `to`.
-fn put(tmp: &Path, to: &Path) -> std::io::Result<()> {
+pub(super) fn put(tmp: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     let res = std::fs::rename(tmp, to);
     #[cfg(windows)]

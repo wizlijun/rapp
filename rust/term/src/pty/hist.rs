@@ -268,7 +268,7 @@ fn key_only(key: &str) -> std::io::Result<()> {
 }
 
 /// Opens `p` as `o` says. A link, or anything else that is not a plain file, is refused.
-fn open_plain(o: &mut std::fs::OpenOptions, p: &Path) -> std::io::Result<File> {
+pub(super) fn open_plain(o: &mut std::fs::OpenOptions, p: &Path) -> std::io::Result<File> {
     let refused = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a plain file");
     // Not waiting is for a pipe, which would wait for somebody at its other end.
     #[cfg(unix)]
