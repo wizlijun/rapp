@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.280",
+    "name": "rApp 0.15.280",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-26T17:26:26Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.280",
+    "body": "Cleaner single-line names across devices, Hosts, and terminals, with automatic Host terminal renaming.\n\n- Host names, device names, and terminal names now strip line breaks, invisible line separators, and control characters when saved and displayed across desktop, mobile, and CLI.\n- Renaming a Host in Host Settings or its profile now automatically updates the local Host terminal name to match.\n- Compatible with 0.15.35 and later.\n\n统一清理 Host 名、设备名与终端名中的换行及隐形字符，并让 Host 终端自动跟随档案改名。\n\n- 保存和展示 Host 名、设备名、终端名时，统一清理换行符、隐形分行符与控制字符，在电脑、手机和命令行中保持单行显示。\n- 在 Host 设置页或档案中修改 Host 名字后，本机 Host 终端会自动同步改名。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Cleaner single-line names across devices, Hosts, and terminals, with automatic Host terminal renaming.\n\n- Host names, device names, and terminal names now strip line breaks, invisible line separators, and control characters when saved and displayed across desktop, mobile, and CLI.\n- Renaming a Host in Host Settings or its profile now automatically updates the local Host terminal name to match.\n- Compatible with 0.15.35 and later.",
+      "zh": "统一清理 Host 名、设备名与终端名中的换行及隐形字符，并让 Host 终端自动跟随档案改名。\n\n- 保存和展示 Host 名、设备名、终端名时，统一清理换行符、隐形分行符与控制字符，在电脑、手机和命令行中保持单行显示。\n- 在 Host 设置页或档案中修改 Host 名字后，本机 Host 终端会自动同步改名。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1707,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.280/latest.json"
+      },
+      {
+        "name": "rapp-0.15.280-android-arm64.apk",
+        "size": 89844357,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.280/rapp-0.15.280-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.280-macos-arm64.pkg",
+        "size": 56156694,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.280/rapp-0.15.280-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.280-macos-arm64.zip",
+        "size": 56205976,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.280/rapp-0.15.280-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.280-macos-x86_64.pkg",
+        "size": 51952003,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.280/rapp-0.15.280-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.280-macos-x86_64.zip",
+        "size": 52005924,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.280/rapp-0.15.280-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.279",
     "name": "rApp 0.15.279",
     "draft": false,
