@@ -133,6 +133,14 @@ class WebTell extends PageEvent {
   final String text;
 }
 
+/// A tapped notification from the runner, handed to [taps]: true when someone heard it, false when nobody listens yet
+/// (the runner then keeps it for the push's `taken`).
+bool tapHeard(StreamController<Map<String, Object?>> taps, Object? args) {
+  if (!taps.hasListener) return false;
+  taps.add(args is Map ? {for (final e in args.entries) if (e.key is String) e.key as String: e.value} : const {});
+  return true;
+}
+
 /// The app's data folder.
 abstract class MobilePaths {
   String get dataRoot;

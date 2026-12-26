@@ -24,6 +24,7 @@ import '../pages/global_sections.dart';
 import '../pages/local_section.dart';
 import '../pages/rime_settings_section.dart';
 import '../pos/pos_settings_row.dart' show PosSection;
+import '../push/push_settings_page.dart' show PushSection;
 import '../hub_client.dart';
 import '../l10n/words.dart';
 import '../layout/layout_keys.dart';
@@ -380,6 +381,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
       if (widget.androidUpdate != null) AndroidUpdateSection(update: widget.androidUpdate!),
       if (widget.rime != null && state.prefs.rimeEnabled) RimeSettingsSection(glue: widget.rime!),
       if (state.posReporter case final pos?) PosSection(reporter: pos),
+      if (state.push case final push?) PushSection(push: push),
     ];
     if (blocks.length < 2) return blocks.firstOrNull;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: blocks);

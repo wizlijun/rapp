@@ -1719,4 +1719,87 @@ class PagesL10nZh extends PagesL10n {
 
   @override
   String get rimeRedeploy => '重新部署';
+
+  @override
+  String get pushPage => '通知';
+
+  @override
+  String get pushSwitchIos => '推送通知';
+
+  @override
+  String get pushSwitchAndroid => '后台提醒';
+
+  @override
+  String get pushNoteIos => '有事等你时，就算 rApp 没开，手机上也弹一条「有 1 件事等你」。只带件数，不带命令、会话名、电脑名。';
+
+  @override
+  String get pushNoteAndroid => '有事等你时，就算 rApp 在后台，手机上也弹一条「有 1 件事等你」。为此 rApp 要一直在后台运行，会多耗电。';
+
+  @override
+  String get pushWorking => '正在打开…';
+
+  @override
+  String get pushDenied => 'rApp 的通知被关了，请到系统设置里打开。';
+
+  @override
+  String get pushNoEntitlement => '这个版本还收不到推送。';
+
+  @override
+  String get pushNotSetUp => '推送服务还没开通。';
+
+  @override
+  String get pushFailed => '没打开，稍后再试。';
+
+  @override
+  String get pushQuiet => '安静时段';
+
+  @override
+  String pushQuietNote(String from, String to) {
+    return '$from–$to 不弹通知。';
+  }
+
+  @override
+  String get pushQuietFrom => '开始';
+
+  @override
+  String get pushQuietTo => '结束';
+
+  @override
+  String get pushVendor => '允许后台运行';
+
+  @override
+  String get pushVendorNote => '有些手机会关掉后台的 app。请允许 rApp 自启动、后台运行，电池设为不限制。';
+
+  @override
+  String get pushVendorNone => '没打开设置页。请到系统设置的应用管理里找 rApp。';
+
+  @override
+  String get pushTitle => 'rApp';
+
+  @override
+  String pushNeeds(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '有 $n 件事等你',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pushWatching(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'rApp 在替你看着 $n 台电脑',
+      zero: 'rApp 在替你看着有没有事等你',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get pushChannelNeeds => '等你的事';
+
+  @override
+  String get pushChannelWatch => '后台提醒';
 }

@@ -30,6 +30,7 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   StreamController<String>? _events;
   StreamController<InstallResult>? _installResults;
   StreamController<PageEvent>? _readers;
+  StreamController<Map<String, Object?>>? _taps;
 
   @override
   Future<MobilePaths> paths() async {
@@ -241,13 +242,22 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
     return _installResults!.stream;
   }
 
-  /// One handler for both streams, set on the first listen to either.
+  /// A tapped 后台提醒 notification (`alertsTap {id, term}`, push spec §5). One nobody heard (answered false) is kept
+  /// for `alertsTaken`.
+  Stream<Map<String, Object?>> get pushTaps {
+    _listen();
+    return _taps!.stream;
+  }
+
+  /// One handler for every stream, set on the first listen to any.
   void _listen() {
     if (_events != null) return;
     final events = _events = StreamController<String>.broadcast();
     final installs = _installResults = StreamController<InstallResult>.broadcast();
     final readers = _readers = StreamController<PageEvent>.broadcast();
+    final taps = _taps = StreamController<Map<String, Object?>>.broadcast();
     _channel.setMethodCallHandler((call) async {
+      if (call.method == 'alertsTap') return tapHeard(taps, call.arguments);
       if (RegExp(r'^(reader|page|web)[A-Z]').hasMatch(call.method)) {
         if (PageEvent.of(call.method, call.arguments) case final e?) readers.add(e);
       } else if (call.method == 'installResult') {

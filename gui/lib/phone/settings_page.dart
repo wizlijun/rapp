@@ -11,6 +11,7 @@ import '../pages/app_lock_section.dart';
 import '../pages/ios_local_section.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pos/pos_settings_row.dart';
+import '../push/push_settings_page.dart' show openPushSettingsPage;
 import '../pages/trust_page.dart' show TrustSettingsRow, openTrustDevicesPage, trustSources;
 import '../pages/state_section.dart';
 import '../pages/sync_section.dart';
@@ -153,6 +154,20 @@ class SettingsPage extends StatelessWidget {
                   sources: [for (final (_, s) in trustSources(state)) s],
                   onTap: () => openTrustDevicesPage(context, state),
                   style: style,
+                ),
+              // 通知 (push spec §8): 推送通知 or 后台提醒, and 安静时段.
+              if (state.push case final push?)
+                InkWell(
+                  key: const Key('push-settings'),
+                  onTap: () => openPushSettingsPage(context, push),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: phoneTap),
+                    alignment: Alignment.centerLeft,
+                    child: Row(children: [
+                      Expanded(child: Text(context.pagesWords.pushPage, style: style?.copyWith(color: t.text))),
+                      Icon(Icons.chevron_right, size: 18, color: t.muted),
+                    ]),
+                  ),
                 ),
               // Every device's components (components spec §8.3): the same pages, full screen.
               if (hub != null)

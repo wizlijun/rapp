@@ -1757,5 +1757,111 @@
   "rimeRedeploy": "Redeploy",
   "@rimeRedeploy": {
     "description": "Button"
+  },
+  "pushPage": "Notifications",
+  "@pushPage": {
+    "description": "「全局设置」里的一页和手机设置里的一行：推送通知 / 后台提醒"
+  },
+  "pushSwitchIos": "Push notifications",
+  "@pushSwitchIos": {
+    "description": "iOS 的开关"
+  },
+  "pushSwitchAndroid": "Background alerts",
+  "@pushSwitchAndroid": {
+    "description": "安卓的开关"
+  },
+  "pushNoteIos": "When something needs you, your phone shows “Something needs you”, even when rApp is closed. Only the count is sent: no commands, session names or computer names.",
+  "@pushNoteIos": {
+    "description": "开关下面的说明：发什么、不发什么"
+  },
+  "pushNoteAndroid": "When something needs you, your phone shows “Something needs you”, even when rApp is in the background. rApp keeps running for this, so it uses more battery.",
+  "@pushNoteAndroid": {
+    "description": "开关下面的说明：发什么、耗电"
+  },
+  "pushWorking": "Turning on…",
+  "@pushWorking": {
+    "description": "正在打开"
+  },
+  "pushDenied": "Notifications are off for rApp. Turn them on in Settings.",
+  "@pushDenied": {
+    "description": "系统通知权限没给"
+  },
+  "pushNoEntitlement": "This version can't receive push yet.",
+  "@pushNoEntitlement": {
+    "description": "这个包没有推送权限（entitlement）"
+  },
+  "pushNotSetUp": "Push service isn't set up yet.",
+  "@pushNotSetUp": {
+    "description": "推送网关还没配密钥"
+  },
+  "pushFailed": "Couldn't turn it on. Try again later.",
+  "@pushFailed": {
+    "description": "领票或令牌失败"
+  },
+  "pushQuiet": "Quiet hours",
+  "@pushQuiet": {
+    "description": "安静时段开关"
+  },
+  "pushQuietNote": "No notifications from {from} to {to}.",
+  "@pushQuietNote": {
+    "description": "安静时段的说明",
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "pushQuietFrom": "Start",
+  "@pushQuietFrom": {
+    "description": "安静时段开始时间按钮的前缀"
+  },
+  "pushQuietTo": "End",
+  "@pushQuietTo": {
+    "description": "安静时段结束时间按钮的前缀"
+  },
+  "pushVendor": "Allow background running",
+  "@pushVendor": {
+    "description": "安卓：打开厂商的自启动/后台/电池设置"
+  },
+  "pushVendorNote": "Some phones close apps in the background. Let rApp start on its own and run in the background, and don't limit its battery.",
+  "@pushVendorNote": {
+    "description": "安卓：为什么要去厂商设置"
+  },
+  "pushVendorNone": "Couldn't open the settings. Find rApp under Apps in Settings.",
+  "@pushVendorNone": {
+    "description": "安卓：厂商设置页一个都没打开"
+  },
+  "pushTitle": "rApp",
+  "@pushTitle": {
+    "description": "安卓通知的标题"
+  },
+  "pushNeeds": "{n, plural, =1{Something needs you} other{{n} things need you}}",
+  "@pushNeeds": {
+    "description": "安卓通知的正文：有几件事等你",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "pushWatching": "{n, plural, =0{rApp is watching for things that need you} =1{rApp is watching 1 computer} other{rApp is watching {n} computers}}",
+  "@pushWatching": {
+    "description": "安卓常驻通知：替你看着几台电脑",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "pushChannelNeeds": "Something needs you",
+  "@pushChannelNeeds": {
+    "description": "安卓通知渠道名：等你的事"
+  },
+  "pushChannelWatch": "Background alerts",
+  "@pushChannelWatch": {
+    "description": "安卓通知渠道名：常驻的那一条"
   }
 }

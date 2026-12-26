@@ -76,6 +76,12 @@ class NeedsQuietDoc extends SyncedDoc {
   /// 这类以后不提醒 is on for [key].
   bool muted(String key) => book.items.containsKey('m:$key');
 
+  /// Every key that has 这类以后不提醒.
+  Iterable<String> get mutedKeys => [
+        for (final k in book.items.keys)
+          if (k.startsWith('m:')) k.substring(2),
+      ];
+
   /// Every ignored situation.
   List<String> get ignoredSits => [
         ..._local.keys,
