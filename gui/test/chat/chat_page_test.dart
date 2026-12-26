@@ -21,11 +21,19 @@ class FakeSource implements ChatSource {
   final unsays = <int>[];
   bool unsayFails = false;
 
+  /// [paged]: only the last `limit` turns come, `more` when there were others (as the service gives them); what was asked.
+  bool paged = false;
+  final limits = <int>[];
+
   @override
   Future<ChatBoard> ls() async => ChatBoard.fromJson({'hosts': [host]});
   @override
-  Future<ChatLog> log(String device, {int limit = 20, List<ChatSend> sent = const []}) async =>
-      ChatLog.fromJson(device, {'device': device, 'name': host['name'], 'rows': rows, 'stale_at': staleAt, 'held': held});
+  Future<ChatLog> log(String device, {int limit = 20, List<ChatSend> sent = const []}) async {
+    limits.add(limit);
+    final some = paged && rows.length > limit ? rows.sublist(rows.length - limit) : rows;
+    return ChatLog.fromJson(
+        device, {'device': device, 'name': host['name'], 'rows': some, 'more': some.length < rows.length, 'stale_at': staleAt, 'held': held});
+  }
   @override
   Future<void> seen(String device) async => seens++;
   @override
@@ -68,11 +76,27 @@ Future<void> open(WidgetTester tester, FakeSource s,
     Widget Function(BuildContext, ChatHost)? askCard,
     bool Function()? onTerminal,
     Future<bool> Function(ChatHost, String)? answer,
+    int? turnAt,
+    bool still = false,
     Duration refresh = const Duration(hours: 1)}) async {
+  final page =
+      ChatPage(key: key, source: s, device: 'mac2', askCard: askCard, onTerminal: onTerminal, answer: answer, refresh: refresh, turnAt: turnAt);
   await tester.pumpWidget(
-      app(ChatPage(key: key, source: s, device: 'mac2', askCard: askCard, onTerminal: onTerminal, answer: answer, refresh: refresh)));
+      app(still ? Builder(builder: (c) => MediaQuery(data: MediaQuery.of(c).copyWith(disableAnimations: true), child: page)) : page));
   await tester.pump();
   await tester.pump();
+}
+
+/// The chat list's scroll position.
+ScrollPosition listAt(WidgetTester tester) =>
+    tester.state<ScrollableState>(find.descendant(of: find.byKey(const Key('chat-list')), matching: find.byType(Scrollable)).first).position;
+
+/// Whether the turn at [at] is lit (a tap on one line opened the chat at it, rt-handle).
+bool lit(WidgetTester tester, int at) {
+  final f = find.byKey(Key('chat-turn-$at'));
+  if (f.evaluate().isEmpty) return false;
+  final d = tester.widget<AnimatedContainer>(f).decoration;
+  return d is BoxDecoration && d.color != null && d.color!.a > 0;
 }
 
 Future<void> close(WidgetTester tester) async {
@@ -83,6 +107,102 @@ Future<void> close(WidgetTester tester) async {
 InkWell inkOf(WidgetTester tester, String key) => tester.widget<InkWell>(find.byKey(Key(key)));
 
 void main() {
+  group('where it opens (rt-handle, 东家 12-26)', () {
+    // 30 turns of three lines each: more than the window holds, so where it opens shows.
+    List<Map<String, Object?>> many(int n) => [for (var i = 0; i < n; i++) turn(1000 + i * 10, '第 $i 句', '回答 $i\n第二行\n第三行')];
+
+    testWidgets('opened at a line: it is brought a little below the middle, lit for a moment', (tester) async {
+      final s = FakeSource(host: host('idle'), rows: many(30));
+      await open(tester, s, turnAt: 1000 + 15 * 10);
+      await tester.pump();
+      await tester.pump();
+      final list = tester.getRect(find.byKey(const Key('chat-list')));
+      final row = tester.getRect(find.byKey(const Key('chat-said-1150')));
+      expect(row.center.dy, greaterThan(list.top + list.height * .45), reason: 'a little below the middle');
+      expect(row.bottom, lessThan(list.bottom), reason: 'all of its first line in sight');
+      expect(listAt(tester).pixels, lessThan(listAt(tester).maxScrollExtent), reason: 'not the end');
+      expect(lit(tester, 1150), isTrue);
+      expect(lit(tester, 1160), isFalse);
+      await tester.pump(chatTurnLit + const Duration(milliseconds: 100));
+      expect(lit(tester, 1150), isFalse, reason: 'for a moment only');
+      expect(s.limits, [20], reason: 'it was among the turns that came');
+      await close(tester);
+    });
+
+    testWidgets('older than what came: one page more, then there', (tester) async {
+      final s = FakeSource(host: host('idle'), rows: many(30))..paged = true;
+      await open(tester, s, turnAt: 1000 + 3 * 10);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(s.limits, [20, 40]);
+      expect(find.byKey(const Key('chat-said-1030')), findsOneWidget);
+      final list = tester.getRect(find.byKey(const Key('chat-list')));
+      final row = tester.getRect(find.byKey(const Key('chat-said-1030')));
+      expect(row.top, greaterThanOrEqualTo(list.top));
+      expect(row.bottom, lessThanOrEqualTo(list.bottom));
+      expect(lit(tester, 1030), isTrue);
+      await close(tester);
+    });
+
+    testWidgets('kept at the page it grew to when asked again', (tester) async {
+      final s = FakeSource(host: host('idle'), rows: many(30))..paged = true;
+      await open(tester, s, turnAt: 1030, refresh: const Duration(seconds: 5));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(s.limits.take(3), [20, 40, 40]);
+      expect(find.byKey(const Key('chat-said-1030')), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('nowhere to be found: the end, no error', (tester) async {
+      final s = FakeSource(host: host('idle'), rows: many(30))..paged = true;
+      await open(tester, s, turnAt: 5);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(s.limits, [20, 40], reason: 'one page more, no more');
+      expect(listAt(tester).pixels, listAt(tester).maxScrollExtent);
+      expect(find.byKey(const Key('chat-error')), findsNothing);
+      expect([for (var i = 0; i < 30; i++) lit(tester, 1000 + i * 10)], everyElement(isFalse));
+      await close(tester);
+    });
+
+    testWidgets('not there and nothing older: the end at once', (tester) async {
+      final s = FakeSource(host: host('idle'), rows: many(12))..paged = true;
+      await open(tester, s, turnAt: 5);
+      await tester.pump();
+      expect(s.limits, [20]);
+      expect(listAt(tester).pixels, listAt(tester).maxScrollExtent);
+      await close(tester);
+    });
+
+    testWidgets('opened at a Host (a seat, a row, a name): the end, the latest line, an answer not seen or not', (tester) async {
+      final s = FakeSource(host: {...host('idle'), 'seen_at': 1000}, rows: many(30));
+      await open(tester, s);
+      await tester.pump();
+      expect(listAt(tester).maxScrollExtent, greaterThan(0));
+      expect(listAt(tester).pixels, listAt(tester).maxScrollExtent);
+      final list = tester.getRect(find.byKey(const Key('chat-list')));
+      expect(tester.getRect(find.byKey(const Key('chat-answer-1290'))).bottom, lessThanOrEqualTo(list.bottom));
+      await close(tester);
+    });
+
+    testWidgets('减少动画 (and Paper): brought there, never lit', (tester) async {
+      final s = FakeSource(host: host('idle'), rows: many(30));
+      await open(tester, s, turnAt: 1150, still: true);
+      await tester.pump();
+      await tester.pump();
+      final list = tester.getRect(find.byKey(const Key('chat-list')));
+      final row = tester.getRect(find.byKey(const Key('chat-said-1150')));
+      expect(row.center.dy, greaterThan(list.top + list.height * .45));
+      expect(row.bottom, lessThan(list.bottom));
+      expect(lit(tester, 1150), isFalse);
+      await close(tester);
+    });
+  });
+
   testWidgets('pinned_ask_stays_while_scrolling', (tester) async {
     final s = FakeSource(
         host: host('needs_you', ask: {'msg': '发 0.15.240？', 'kind': 'permission', 'seq': 7}),

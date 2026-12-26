@@ -1,6 +1,7 @@
 // The card a tap on a faint line between two Hosts opens (round-table spec §5.7; rt-line, 东家 12-26): what those two
 // said last, in very few words. One line not answered yet: 「小布 → 老布：…」; answered: 「小布：…」「老布：…」. A name opens
-// that Host's chat; 「看全部」 opens the group chat with only those two. Nothing to show: one line saying why, never an
+// that Host's chat at its end; the words open the chat they are in at that turn (rt-handle); 「看全部」 opens the group chat
+// with only those two. Nothing to show: one line saying why, never an
 // error box.
 import 'dart:async';
 
@@ -29,6 +30,7 @@ class RtLineCard extends StatefulWidget {
     this.nameOf,
     this.deviceNameOf,
     this.onName,
+    this.onLine,
     this.onAll,
     this.onClose,
   });
@@ -45,6 +47,9 @@ class RtLineCard extends StatefulWidget {
 
   /// A name tapped: that Host's chat. Null: names are plain words.
   final void Function(String device)? onName;
+
+  /// The words of a row tapped: the chat of [device] at the turn at [at] (rt-handle). Null: plain words.
+  final void Function(String device, int at)? onLine;
 
   /// 「看全部」: the group chat with only these two. Null: none.
   final VoidCallback? onAll;
@@ -181,8 +186,15 @@ class _RtLineCardState extends State<RtLineCard> {
         _name(context, r.to!, r.toName ?? r.to!, style),
       ],
       Text(w.rtLineColon, style: style.copyWith(color: t.muted)),
-      Flexible(child: Text(r.text, key: Key('rt-line-text-$i'), maxLines: 2, overflow: TextOverflow.ellipsis, style: style)),
+      Flexible(child: _words(i, r, style)),
     ]);
+  }
+
+  Widget _words(int i, RtLineRow r, TextStyle style) {
+    final text = Text(r.text, key: Key('rt-line-text-$i'), maxLines: 2, overflow: TextOverflow.ellipsis, style: style);
+    final tap = widget.onLine;
+    if (tap == null) return text;
+    return InkWell(key: Key('rt-line-go-$i'), onTap: () => tap(r.chat, r.at), borderRadius: BorderRadius.circular(4), child: text);
   }
 }
 
