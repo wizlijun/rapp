@@ -273,7 +273,7 @@ mod tests {
         let v = page(root, None);
         assert_eq!(v["approve"], json!([p, s]));
         assert!(v.get("approve_why").is_none());
-        assert_eq!(revoke_rule(root, Some("mac".into()), "nope").unwrap().0, false, "not there: nothing");
+        assert!(!revoke_rule(root, Some("mac".into()), "nope").unwrap().0, "not there: nothing");
         assert!(audit::read(root, 1, today()).is_empty());
         let (gone, err) = revoke_rule(root, Some("mac".into()), &s.id).unwrap();
         assert!(gone && err.is_none());
