@@ -72,7 +72,9 @@ class PushCoordinator extends ChangeNotifier {
     DateTime Function()? clock,
     void Function(String)? log,
     this.retryAfter = const Duration(seconds: 30),
+    bool front = true,
   })  : _clock = clock ?? DateTime.now,
+        _front = front, // ignore: prefer_initializing_formals
         _log = log ?? ((_) {}),
         settings = PushSettings.load(file) {
     if (settings.on) status = PushStatus.on;
@@ -107,7 +109,7 @@ class PushCoordinator extends ChangeNotifier {
   PushSettings settings;
   PushStatus status = PushStatus.off;
 
-  bool _front = true, _disposed = false, _again = false;
+  bool _front, _disposed = false, _again = false;
   Future<void>? _running;
   StreamSubscription<Map<String, Object?>>? _taps;
   StreamSubscription<Map<String, dynamic>>? _due;

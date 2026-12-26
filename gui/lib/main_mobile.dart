@@ -449,6 +449,8 @@ void _startPush(
     needsList: needsList,
     unlocked: () => _whenUnlocked(state),
     log: log,
+    // Started by the system again with no window (Android restarting 后台提醒's service): behind.
+    front: WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
   );
   state.keepWatching = () => !ios && push.settings.on;
   // Devices coming and going, 需要你 muted or ignored: looked at a second later, not on every change.

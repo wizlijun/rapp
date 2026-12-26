@@ -29,6 +29,14 @@ class MainActivity : FlutterFragmentActivity() {
         host.attach(this)
         speech.attach(this)
         pos.attach(this)
+        host.alerts.tapped(intent)
+    }
+
+    // A tapped 后台提醒 notification while this Activity is up (singleTop).
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        host.alerts.tapped(intent)
     }
 
     // The Flutter view goes inside a frame that sees hardware keys before the system input method: with a hardware
@@ -60,6 +68,7 @@ class MainActivity : FlutterFragmentActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         speech.onRequestPermissionsResult(requestCode, grantResults)
         pos.onRequestPermissionsResult(requestCode, grantResults)
+        host.alerts.onPermission(requestCode, grantResults)
     }
 
     override fun onDestroy() {

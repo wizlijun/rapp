@@ -117,6 +117,9 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     /** The copy pages and web pages up, by the id Dart gave them; Flutter holds them as long as they are on its stack. */
     private val panes = mutableMapOf<String, PlatformView>()
 
+    /** 后台提醒 (push spec §5). */
+    val alerts = Alerts(app, channel, { activity }, { leave(it) })
+
     init {
         keyboardAttached = attachedOf(app.resources.configuration)
         channel.setMethodCallHandler(::handle)
@@ -269,7 +272,9 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                 activity?.moveTaskToBack(true)
                 result.success(null)
             }
-            else -> if (!Files.handle(app, ::start, call, result) && !Installer.handle(app, ::start, call, result)) {
+            else -> if (!Files.handle(app, ::start, call, result) && !Installer.handle(app, ::start, call, result) &&
+                !alerts.handle(call, result)
+            ) {
                 result.notImplemented()
             }
         }
