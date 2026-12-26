@@ -2332,6 +2332,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rapp-push"
+version = "0.15.279"
+dependencies = [
+ "data-encoding",
+ "rand 0.9.5",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rapp-relay"
 version = "0.15.279"
 dependencies = [
