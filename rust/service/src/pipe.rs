@@ -57,6 +57,12 @@ pub async fn request(state: &State, name: &str, op: &Op) -> Result<Value, PipeEr
     Ok(reply)
 }
 
+/// A `Ping` to the device `name` means: its answer and the path it went by (`rapp doctor --net`).
+pub async fn ping(state: &State, name: &str) -> Result<(Value, &'static str), PipeErr> {
+    let (_, reply, path, _) = ask(state, name, &Op::Ping).await?;
+    Ok((reply, path))
+}
+
 /// `request`, with the stream behind the reply: what follows it is read there, or written. Through the relay it yields to
 /// the sessions on this device, as what others fetch from here does.
 pub async fn stream(state: &State, name: &str, op: &Op) -> Result<(Pipe, Value), PipeErr> {

@@ -253,6 +253,12 @@ fn list_apps_reply(
     ok(r)
 }
 
+/// The answer to `Ping`: `v`, this version, and `now`, this device's clock (Unix milliseconds).
+pub(crate) fn ping_reply() -> Value {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    ok(json!({"v": env!("CARGO_PKG_VERSION"), "now": now}))
+}
+
 /// A guest that has not logged in since (a login on another connection puts its fingerprint in `paired.json`, and
 /// then this connection is as good as any).
 pub(crate) fn still_guest(state: &State, peer: &Peer) -> bool {
@@ -359,8 +365,9 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             }
             reply_and_finish(&mut s, r).await
         }
-        // Presence probe: no access-log line (A's 访问记录 must not fill with probes).
-        Ok(Op::Ping) => reply_and_finish(&mut s, ok(json!({}))).await,
+        // Presence probe: no access-log line (A's 访问记录 must not fill with probes). With this version and this clock, for
+        // `rapp doctor --net` (reliability step 1 §7.4); an older device answers without them.
+        Ok(Op::Ping) => reply_and_finish(&mut s, ping_reply()).await,
         // Device load (device-load spec §10): whoever may `list_apps` may ask. Polled like `ping`: a success writes
         // nothing. Without sampling (pre-login) it is an unknown op, as on an older device; with the 系统资源 component
         // switched off, `component_off`.
@@ -650,6 +657,11 @@ mod read_request_tests {
         let e = read_request(&mut line("host_profile").as_slice()).await.unwrap_err();
         assert_eq!(e.downcast_ref::<LineTooLong>().map(|t| t.0), Some(MAX_LINE));
         assert_eq!(read_request(&mut &b"{\"op\":\"ping\"}\n"[..]).await.unwrap(), json!({"op": "ping"}));
+        // The answer says this version and this clock (reliability step 1 §7.4).
+        let p = crate::peer::ping_reply();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        assert_eq!((&p["ok"], &p["v"]), (&json!(true), &json!(env!("CARGO_PKG_VERSION"))));
+        assert!(p["now"].as_u64().is_some_and(|t| t.abs_diff(now) < 60_000), "{p}");
     }
 
     /// An avatar-sized (about 700 KB, base64) `host_set` line is taken whole and is still a `host_set`.
