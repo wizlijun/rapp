@@ -39,6 +39,9 @@ pub struct Config {
     /// 不锁屏: keep A awake and skip auto-lock (default false).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_lock: Option<bool>,
+    /// 有活在跑时不睡: no idle sleep while a terminal is at work (default true; awake spec §2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awake: Option<bool>,
     /// The relay as `host:port`; with `key`, the service keeps a connection to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
@@ -119,6 +122,10 @@ impl Config {
 
     pub fn no_lock(&self) -> bool {
         self.no_lock.unwrap_or(false)
+    }
+
+    pub fn awake(&self) -> bool {
+        self.awake.unwrap_or(true)
     }
 
     pub fn check_updates(&self) -> bool {
@@ -234,6 +241,16 @@ mod tests {
         cfg.save(dir.path()).unwrap();
         let back: Config = rapp_net::config::read_json(&dir.path().join("service.json")).unwrap().unwrap();
         assert!(!back.auto_lock());
+    }
+
+    #[test]
+    fn awake_defaults_on_and_saves_off() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Config::default().awake());
+        let cfg = Config { awake: Some(false), ..Default::default() };
+        cfg.save(dir.path()).unwrap();
+        let back: Config = rapp_net::config::read_json(&dir.path().join("service.json")).unwrap().unwrap();
+        assert!(!back.awake());
     }
 
     #[test]

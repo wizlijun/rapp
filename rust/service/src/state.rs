@@ -100,6 +100,8 @@ pub struct State {
     pub changed: watch::Sender<u64>,
     /// 不锁屏: whether its child holds A awake right now.
     pub no_lock: crate::no_lock::NoLock,
+    /// 有活在跑时不睡 (awake spec §2).
+    pub awake: crate::awake::Awake,
     pub cm: Mutex<Option<std::process::Child>>,
     pub log: Log,
     pub log_dir: PathBuf,
@@ -390,6 +392,8 @@ impl State {
             "relay_out": relay_out, "relay_out_error": relay_out_error,
             "fp": self.identity.fp.to_string(), "auto_lock": cfg.auto_lock(),
             "no_lock": cfg.no_lock(), "no_lock_held": self.no_lock.held(),
+            "awake": cfg.awake(), "awake_held": self.awake.held(), "awake_busy": self.awake.busy(),
+            "awake_failing": self.awake.failing(),
             "paired_unreadable": self.paired.is_broken(),
             // 「需要你」: who came in on the device password lately (SF-261213-31 ①).
             "paired_new": self.paired.new_by_password(now_secs().saturating_sub(PAIRED_NEW_SECS)).iter()

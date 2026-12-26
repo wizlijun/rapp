@@ -583,6 +583,17 @@ fn handle(state: &State, cmd: &Value) -> Value {
             Some(on) => update(state, |c| c.auto_lock = Some(on)),
             None => err("on required"),
         },
+        // 有活在跑时不睡 (awake spec §2.3): this device's own settings only.
+        "set_awake" => match cmd["on"].as_bool() {
+            Some(on) => {
+                let r = update(state, |c| c.awake = Some(on));
+                if r["ok"] == true {
+                    state.log.event(Lvl::Info, "awake_set", json!({"by": "local", "on": on}));
+                }
+                r
+            }
+            None => err("on required"),
+        },
         "set_no_lock" => match cmd["on"].as_bool() {
             Some(on) => match crate::no_lock::set(state, on, json!({"by": "local"})) {
                 Ok(()) => ok(json!({})),

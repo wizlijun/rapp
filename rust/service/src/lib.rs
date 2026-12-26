@@ -6,6 +6,7 @@ mod app_cmd;
 mod app_left;
 mod auth;
 pub mod autolock;
+mod awake;
 pub mod canvas;
 mod chat;
 mod center_doc;
@@ -571,6 +572,7 @@ impl Service {
             workers: workers::Workers::new(opts.worker_idle),
             changed: tokio::sync::watch::channel(0).0,
             no_lock: no_lock::NoLock::default(),
+            awake: awake::Awake::default(),
             cm: Mutex::new(None),
             log: log.clone(),
             log_dir: opts.log_dir,
@@ -646,6 +648,8 @@ impl Service {
         update::on_start(&state).await;
         // Not in `tasks`: `stop` lets it close the child's stdin instead of aborting it; it ends by itself then.
         drop(no_lock::spawn(state.clone()));
+        // Same: `stop` makes it let go of the hold and end by itself.
+        drop(awake::spawn(state.clone()));
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut tasks = vec![
             tokio::spawn(numbers::on_start(state.clone())),
@@ -778,6 +782,7 @@ impl Service {
             workers: workers::Workers::new(opts.worker_idle),
             changed: tokio::sync::watch::channel(0).0,
             no_lock: no_lock::NoLock::default(),
+            awake: awake::Awake::default(),
             cm: Mutex::new(None),
             log: log.clone(),
             log_dir: opts.log_dir,
@@ -905,6 +910,7 @@ impl Service {
         self.state.log.event(Lvl::Info, "service_stop", json!({}));
         self.state.log.flush();
         self.state.no_lock.stop();
+        self.state.awake.stop();
         self.state.components.stop_all();
         self.state.notify();
         for t in &self.tasks {
