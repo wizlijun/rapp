@@ -25,10 +25,7 @@ export default defineConfig({
 			// The phone push gateway (push-api.mjs). The APNs key (.p8 text), its Key ID, the Team ID and
 			// the ticket secret (openssl rand -base64 32) are set with `npx cf workers secrets update`,
 			// never here. Without all four, /api/push/* answers 503 push_not_set_up.
-			APNS_KEY_P8: bindings.secret(),
-			APNS_KEY_ID: bindings.secret(),
-			APNS_TEAM_ID: bindings.secret(),
-			PUSH_TICKET_SECRET: bindings.secret(),
+			// 东家配好推送 secret 后加回这 4 行，见 docs/superpowers/specs/2026-12-27-rapp-push-design.md §12
 			// Sends per ticket (by its hash) and tickets per address; counts only, kept a minute.
 			PUSH_LIMIT: bindings.rateLimit({
 				namespace: "2026122701",
