@@ -26,7 +26,11 @@ class ChatReplyBar extends StatelessWidget {
     this.hold,
     this.hint,
     this.queueFirst = false,
+    this.enabled = true,
   });
+
+  /// False: shown, nothing in it can be used (a seat this phone does not reach, rt-reach); [hint] says why.
+  final bool enabled;
 
   /// 全局设置 「干活时发的话」 is 「排到后面」: while it works a tap goes behind its turn, and the button says so.
   final bool queueFirst;
@@ -108,13 +112,17 @@ class ChatReplyBar extends StatelessWidget {
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: input,
       builder: (context, v, _) {
-        final empty = v.text.trim().isEmpty;
+        final empty = !enabled || v.text.trim().isEmpty;
         return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          if (hold != null) ...[hold!, const SizedBox(width: 8)],
+          if (hold != null) ...[
+            enabled ? hold! : ExcludeSemantics(child: IgnorePointer(child: Opacity(key: const Key('chat-hold-off'), opacity: .38, child: hold!))),
+            const SizedBox(width: 8),
+          ],
           Expanded(
             child: TextField(
               key: const Key('chat-input'),
               controller: input,
+              enabled: enabled,
               minLines: 1,
               maxLines: 5,
               style: style.copyWith(color: t.text),
@@ -134,7 +142,7 @@ class ChatReplyBar extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           // 「■ 停」 (sketch 08), dim unless it works.
-          button(const Key('chat-stop'), w.chatStop, working ? onStop : null,
+          button(const Key('chat-stop'), w.chatStop, enabled && working ? onStop : null,
               leading: Container(key: const Key('chat-stop-mark'), width: 10, height: 10, color: working ? t.text : t.muted)),
         ]);
       },

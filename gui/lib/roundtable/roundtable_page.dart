@@ -16,6 +16,7 @@ import '../chat/chat_honor_menu.dart';
 import 'rt_spots.dart';
 import '../chat/chat_words.dart' show chatWhyWord;
 import '../chat/chat_model.dart';
+import '../chat/chat_reach.dart';
 import '../chat/chat_source.dart';
 import '../chat/everyone_page.dart';
 import '../hub_client.dart' show TermRow;
@@ -85,7 +86,7 @@ class _RoundtablePageState extends State<RoundtablePage> {
       _source = ServiceChatSource(mon.ownConnection);
       metrics = serviceMetrics(mon.ownConnection);
     } else if (hub != null) {
-      _source = HubChatSource(hub, via: _via);
+      _source = hubChatSourceOf(_s, _via);
     }
     final source = _source;
     if (source == null) return;
@@ -457,7 +458,7 @@ class _RoundtableViewState extends State<RoundtableView> {
   void _onHold(String key, CanvasRect r) {
     final dev = rtSeatDevice(key);
     // A device this one never connected to: nothing is said to it (rt-ring); it says so instead of listening.
-    if (dev != null && _notLinked(dev)) return;
+    if (dev != null && _notLinked(dev, talk: true)) return;
     if (dev != null && _c.hostOf(dev) != null) {
       unawaited(_talk.begin(dev, r));
     } else if (key == rtMeKey) {
@@ -653,9 +654,16 @@ class _RoundtableViewState extends State<RoundtableView> {
   }
 
   /// Whether [device]'s seat is on a device the one that answered never connected to (rt-ring); told so when it is.
-  bool _notLinked(String device) {
+  /// [talk]: about to talk to it, also refused (and told why) on a seat this phone or tablet does not reach (rt-reach); its
+  /// chat still opens, to be read.
+  bool _notLinked(String device, {bool talk = false}) {
     final h = _c.hostOf(device);
-    if (h == null || !h.unknownDevice) return false;
+    if (h == null) return false;
+    if (talk && h.notReached) {
+      widget.tell(_w.chatNotReachedHere);
+      return true;
+    }
+    if (!h.unknownDevice) return false;
     widget.tell(_w.chatWhyNotLinked(h.deviceName));
     return true;
   }

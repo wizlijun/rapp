@@ -68,14 +68,82 @@ Future<void> _firstSet(Future<Object?> Function() ask) async {
 
 List<Map<String, Object>> _sent(List<ChatSend> sent) => [for (final s in sent) {'text': s.text, 'sent_at': s.at}];
 
+/// How this phone or tablet reaches a Host's device by its own hub (rt-reach, 峻哥 12-26): [online] it is in the hub's list
+/// and not offline (asked itself), [offline] the hub says it is offline, [none] it is not in the hub's list at all (本机没连上它:
+/// grey, nothing said from here; the devices that reach it still pass words to it).
+enum ChatReach { online, offline, none }
+
+/// The client's own word for a seat this phone or tablet does not reach (`error` of a merged `chat_ls` line): never from a
+/// service.
+const chatNotReached = 'not reached';
+
+/// A line of `chat_ls` that says how the Host is: not offline, or offline only as it has no Host (asking its device itself
+/// says the same).
+bool chatLineGood(Map<String, Object?> h) => h['status'] != 'offline' || h['error'] == 'no host';
+
+/// One seat of the board as this phone or tablet shows it (rt-reach): [seat] is the line of the device that answers for all,
+/// [reach] how this one reaches the Host's device, [own] that device's own line (`local` of its `chat_ls`; null: not asked,
+/// or no answer in time), [before] the last good line shown for it within the time kept (null: none).
+///
+/// - Not reached: grey, `not reached`, what the seats keep (names, the last line) as it was.
+/// - Its own line: taken, the place at the table (seat, 上位, who takes up what is said to everyone, seen) from [seat].
+/// - The hub says offline: offline, unless a good line was shown a moment ago (a reconnect does not grey the table).
+/// - Online with no own line: [seat] when it is good, else the line shown a moment ago, else offline (`no reply`), never
+///   `unknown device` (this one does reach it).
+Map<String, Object?> chatReachLine(Map<String, Object?> seat,
+    {required ChatReach reach, Map<String, Object?>? own, Map<String, Object?>? before}) {
+  Map<String, Object?> placed(Map<String, Object?> line) => {
+        ...line,
+        'seat': seat['seat'],
+        'honor': seat['honor'],
+        'lead': seat['lead'],
+        'seen_at': seat['seen_at'],
+        'local': false,
+        if (seat['device_name'] != null) 'device_name': seat['device_name'],
+        if (seat['joined'] != null) 'joined': seat['joined'],
+      };
+  Map<String, Object?> off(String why) => {...seat, 'status': 'offline', 'error': why, 'ask': null};
+  switch (reach) {
+    case ChatReach.none:
+      return off(chatNotReached);
+    case ChatReach.offline:
+      if (before != null) return placed(before);
+      return off(seat['error'] == 'unknown device' || seat['error'] == null ? 'offline' : seat['error'] as String);
+    case ChatReach.online:
+      if (own != null) return placed(own);
+      if (chatLineGood(seat)) return seat;
+      if (before != null) return placed(before);
+      return seat['error'] == 'unknown device' ? off('no reply') : seat;
+  }
+}
+
 /// By the hub: [via] is the device asked for the list, the seats and the chats (it asks the others); a line and a stop go to
 /// the Host's own device, as the owner's (no source at its end).
+///
+/// With [reach] (rt-reach, 峻哥 12-26), how each Host is goes by whether this phone or tablet reaches its device: one it
+/// reaches that [via] could not say is asked itself (all at once, [direct] each at most), one it does not is grey
+/// ([chatReachLine]); its chat is read from its own device when this one reaches it, else by [via].
 class HubChatSource implements ChatSource {
-  HubChatSource(this.hub, {required this.via});
+  HubChatSource(this.hub,
+      {required this.via, this.reach, this.direct = const Duration(seconds: 3), this.keep = const Duration(seconds: 30), DateTime Function()? now})
+      : _now = now ?? DateTime.now;
   final HubClient hub;
 
   /// The device that answers for all: null while none is online.
   final String? Function() via;
+
+  /// How this one reaches a device; null: by [via] alone, as before rt-reach.
+  final ChatReach Function(String device)? reach;
+
+  /// How long one device asked itself may take before the table is shown without it (as [via] said, or as it was).
+  final Duration direct;
+
+  /// How long a good line is kept for a device that could not be asked this time.
+  final Duration keep;
+  final DateTime Function() _now;
+
+  /// The last good line shown for each device, and when.
+  final _shown = <String, (Map<String, Object?>, DateTime)>{};
 
   String _via() => via() ?? (throw ChatException('offline'));
 
@@ -85,15 +153,81 @@ class HubChatSource implements ChatSource {
     return m;
   }
 
-  @override
-  Future<ChatBoard> ls() async => ChatBoard.fromJson(await _ask(_via(), 'ls'));
+  /// [device]'s own line of its own `chat_ls`; null: no answer within [direct].
+  Future<Map<String, Object?>?> _own(String device) async {
+    try {
+      final m = await _ask(device, 'ls').timeout(direct);
+      for (final h in (m['hosts'] as List?) ?? const []) {
+        if (h is Map && h['local'] == true && h['device'] == device) return h.cast<String, Object?>();
+      }
+    } catch (_) {
+      // As if not asked: the next refresh asks again.
+    }
+    return null;
+  }
+
+  bool _reached(String device) => reach?.call(device) == ChatReach.online;
 
   @override
-  Future<ChatLog> log(String device, {int limit = 20, List<ChatSend> sent = const []}) async =>
-      ChatLog.fromJson(device, await _ask(_via(), 'log', {'device': device, 'limit': limit, if (sent.isNotEmpty) 'sent': _sent(sent)}));
+  Future<ChatBoard> ls() async {
+    final at = _via();
+    final m = await _ask(at, 'ls');
+    final r = reach;
+    if (r == null) return ChatBoard.fromJson(m);
+    final seats = [for (final h in (m['hosts'] as List?) ?? const []) if (h is Map) h.cast<String, Object?>()];
+    final how = {for (final h in seats) if (h['device'] case final String d) d: d == at ? ChatReach.online : r(d)};
+    // Every device to ask itself at once: one slow one does not hold up the table.
+    final asks = {
+      for (final h in seats)
+        if (h['device'] case final String d when d != at && how[d] == ChatReach.online && !chatLineGood(h)) d: _own(d),
+    };
+    final own = {for (final e in asks.entries) e.key: await e.value};
+    final now = _now();
+    final hosts = <Map<String, Object?>>[];
+    for (final h in seats) {
+      final d = h['device'];
+      if (d is! String) continue;
+      final kept = _shown[d];
+      final before = kept != null && now.difference(kept.$2) <= keep ? kept.$1 : null;
+      final line = chatReachLine(h, reach: how[d]!, own: own[d], before: before);
+      // Kept only as it was asked now: a line shown again from before does not keep itself.
+      if (how[d] == ChatReach.online && (own[d] != null || chatLineGood(h))) _shown[d] = (line, now);
+      hosts.add(line);
+    }
+    return ChatBoard.fromJson({...m, 'hosts': hosts});
+  }
+
+  /// Asked of [device] itself when this one reaches it, else (or when that did not answer) of [via]; neither: why, as this
+  /// one sees it (`not reached` rather than the other's `unknown device`).
+  Future<Map<String, dynamic>> _either(String device, String act, Map<String, Object?> args) async {
+    ChatException? own;
+    if (_reached(device) && device != via()) {
+      try {
+        return await _ask(device, act, args).timeout(direct * 2);
+      } on ChatException catch (e) {
+        own = e;
+      } on HubException catch (e) {
+        own = ChatException(e.message);
+      } on TimeoutException {
+        own = ChatException('no reply');
+      }
+    }
+    try {
+      return await _ask(_via(), act, args);
+    } on HubException catch (e) {
+      throw own ?? ChatException(e.message);
+    } on ChatException catch (e) {
+      if (e.code != 'unknown device' || reach == null) throw own ?? e;
+      throw own ?? ChatException(reach!(device) == ChatReach.none ? chatNotReached : 'offline');
+    }
+  }
 
   @override
-  Future<void> seen(String device) => _ask(_via(), 'seen', {'device': device});
+  Future<ChatLog> log(String device, {int limit = 20, List<ChatSend> sent = const []}) async => ChatLog.fromJson(
+      device, await _either(device, 'log', {'device': device, 'limit': limit, if (sent.isNotEmpty) 'sent': _sent(sent)}));
+
+  @override
+  Future<void> seen(String device) => _either(device, 'seen', {'device': device});
 
   @override
   Future<ChatSend> say(String? device, String text, {bool queue = false}) async {

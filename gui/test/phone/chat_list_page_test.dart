@@ -301,4 +301,18 @@ void main() {
     await tester.tap(find.byKey(const Key('everyone-close')));
     await tester.pumpAndSettle();
   });
+
+  testWidgets('a Host this phone does not reach (rt-reach): its row grey and says so, never 「离线」; a real offline one still does', (tester) async {
+    final src = FakeSource([
+      h('a', 0),
+      {...h('b', 1, status: 'offline'), 'error': 'not reached'},
+      h('c', 2, status: 'offline'),
+    ]);
+    await show(tester, src);
+    expect(order(tester), ['a', 'b', 'c'], reason: 'every seat');
+    expect(find.text('本机没连上它 · 最近一句 b'), findsOneWidget);
+    expect(find.text('离线 · 最近一句 c'), findsOneWidget);
+    expect(find.textContaining('离线 · 最近一句 b'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

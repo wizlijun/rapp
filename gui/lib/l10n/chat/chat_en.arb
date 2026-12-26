@@ -749,6 +749,14 @@
       }
     }
   },
+  "chatNotReached": "This device isn't connected to it",
+  "@chatNotReached": {
+    "description": "rt-reach（峻哥 12-26）：手机或平板自己连不上这位 Host 的电脑。座位变灰；聊天列表这一行、圆桌座位下面、聊天页输入框的提示都写这句。不写「离线」：它可能好好的，别的连上它的设备照样能和它说话"
+  },
+  "chatNotReachedHere": "This device isn't connected to it, so you can't talk to it here",
+  "@chatNotReachedHere": {
+    "description": "rt-reach：点开一位灰色（本机连不上）的 Host 的聊天页时，顶上的提示；在圆桌上按住它的头像说话时也说这句"
+  },
   "rtFirstIs": "First ring: {n} seats",
   "@rtFirstIs": {
     "description": "全局设置里的下拉框：圆桌第一圈坐几位（含上位），其余按入职先后坐后排",

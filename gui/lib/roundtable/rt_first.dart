@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../chat/chat_model.dart';
+import '../chat/chat_reach.dart';
 import '../chat/chat_source.dart';
 import '../chat/chat_words.dart' show chatWhyWord;
 import '../l10n/words.dart';
@@ -19,7 +20,7 @@ ChatSource? rtChatSourceOf(MainState s) {
   final mon = s.monitor, hub = s.hub;
   if (caps.hasService && mon != null) return ServiceChatSource(mon.ownConnection);
   if (hub == null) return null;
-  return HubChatSource(hub, via: () {
+  return hubChatSourceOf(s, () {
     for (final h in s.hub?.hosts ?? const []) {
       if (s.deviceOnline(h.id)) return h.id;
     }

@@ -489,6 +489,12 @@ class ChatL10nJa extends ChatL10n {
   }
 
   @override
+  String get chatNotReached => 'この端末はつながっていません';
+
+  @override
+  String get chatNotReachedHere => 'この端末はつながっていないので、ここでは話せません';
+
+  @override
   String rtFirstIs(int n) {
     return '最初の輪：$n 席';
   }

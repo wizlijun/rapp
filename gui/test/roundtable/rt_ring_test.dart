@@ -49,6 +49,9 @@ void main() {
     final x = ChatHost.fromJson({...hostJson('x', 1, status: 'offline'), 'device_name': 'Xiaobu', 'error': 'unknown device'})!;
     expect(rtHostSeat(w, x, m, now)['note'], w.chatWhyNotLinked('Xiaobu'));
     expect(w.chatWhyNotLinked('Xiaobu'), '这台设备没连过 Xiaobu，连上才能说话');
+    // A device this phone or tablet does not reach (rt-reach): said so, not 「离线」.
+    final y = ChatHost.fromJson({...hostJson('y', 2, status: 'offline'), 'error': 'not reached'})!;
+    expect(rtHostSeat(w, y, m, now)['note'], '本机没连上它');
     // Behind: the derivation's ring 1 or more.
     Map<String, Object?> node(Object? ring) => {
           'rapp': {'data': {'ring': {'spot': 'seat', 'ring': ring}}},
