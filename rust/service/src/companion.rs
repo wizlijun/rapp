@@ -282,7 +282,6 @@ pub(crate) fn backup_switches(home: &Path) -> (bool, bool) {
 /// Sets `key` (`backup` or `backup_full`) of the center's entry in `services.json`, every other field kept; an entry
 /// made for it is off. A file that cannot be read is not written over.
 pub(crate) async fn set_backup_switch(state: &State, key: &str, on: bool) -> Result<(), String> {
-    let c = &TABLE[0];
     let _one = state.companions.setting.lock().await;
     let map = read_file(&state.home).map_err(|why| format!("services.json 读不了：{why}"))?;
     rapp_net::config::write_json(&state.home.join(FILE), &Value::Object(backup_switched(map, key, on))).map_err(|e| format!("{e:#}"))
