@@ -172,6 +172,7 @@ CardReply _ofTool(List<String>? points, TermRow row, ReplyTarget target, int? se
   final tool = toolOf(row);
   if (tool?.id == 'opencode') return _opencode(target, row.ps!, w);
   if (tool?.id == 'codex' && row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command') return _codex(target, seq, row.ps!.ask!, w);
+  if (tool?.id == 'gemini') return _gemini(target, row.ps!, w);
   if (tool?.id == 'dsh') {
     return row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command' ? _dsh(target, seq, row.ps!.ask!, w) : const CardReply.none();
   }
@@ -231,6 +232,36 @@ CardReply _dsh(ReplyTarget target, int? seq, TermAsk ask, PhoneL10n w) => CardRe
     quote: ask.text,
     quoteAll: true,
     note: ask.whole ? null : w.replyMaybeCut);
+
+/// Gemini CLI's box, read off its screen by the device (measured with 0.74.1): `1` allows it once (Enter may sit on
+/// 「以后都允许」), Esc refuses and ends its turn. Only a command read whole gets 「允许」. A change to a file is looked at in
+/// the session, and so are its choices that last longer than once: what they let through from now on is not on its
+/// screen. One question with its answers gets them.
+CardReply _gemini(ReplyTarget target, TermPs ps, PhoneL10n w) {
+  final ask = ps.ask;
+  if (ps.state != 'blocked' || ask == null) return const CardReply.none();
+  switch (ask.kind) {
+    case 'command' || 'edit':
+      final command = ask.kind == 'command';
+      final sure = command && ask.whole;
+      return CardReply(ReplyKind.approve,
+          target: target,
+          seq: ps.seq,
+          allow: sure ? const ['1'] : null,
+          deny: const ['Esc'],
+          plain: command
+              ? (ask.text.contains('\n') ? null : plainWords(ask.text, words: w) ?? plainWordsForTool('Bash', words: w))
+              : plainWordsForTool('Edit', words: w),
+          risk: command ? _unwrapped(ask.text).map((c) => _risk(c, w)).nonNulls.firstOrNull : null,
+          quote: ask.text,
+          quoteAll: true,
+          note: sure ? null : (command ? w.replyMaybeCut : w.replyEditGoIn));
+    case 'question' when ask.options.length > 1 && ask.whole:
+      return CardReply(ReplyKind.options, target: target, seq: ps.seq, options: ask.options);
+    default:
+      return const CardReply.none();
+  }
+}
 
 /// What Claude Code reports while it asks 「信任这个目录吗」 at its start (measured with 2.1.340).
 const trustFolderMsg = 'trust this folder';

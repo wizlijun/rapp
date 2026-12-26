@@ -155,6 +155,35 @@ void main() {
     expect(replyOf(_item(HomeKind.waiting), row: q, deviceReply: true).kind, ReplyKind.none);
   });
 
+  test('Gemini CLI: a command read whole gets 允许 (1) and 拒绝 (Esc); a change to a file only 拒绝; one question its answers', () {
+    TermRow gm(TermAsk? ask, {String state = 'blocked'}) => TermRow('d\nt', 'n', 'gemini', null, 1, 0, 100, false, false,
+        ps: TermPs(state, app: 'gemini', kind: 'permission', seq: 4, ask: ask), reply: true);
+    CardReply of(TermRow row) => replyOf(_item(HomeKind.waiting), row: row, deviceReply: true);
+    final r = of(gm(const TermAsk('command', 'touch a.txt', whole: true, buttons: ['Allow once', 'Allow for this session', 'No, suggest changes (esc)'])));
+    expect((r.kind, r.quote, r.seq, r.note), (ReplyKind.approve, 'touch a.txt', 4, null));
+    expect(r.allow, ['1']);
+    expect(r.deny, ['Esc']);
+    // Its choices that last longer than once are not here: what they let through from now on is not on its screen.
+    expect(r.buttons, isEmpty);
+    final risky = of(gm(const TermAsk('command', 'ls; rm -rf\nbuild', whole: true)));
+    expect(risky.risk?.word, '撤不回', reason: 'a command the box wrapped is read as it may have been');
+    final cut = of(gm(const TermAsk('command', 'touch a b c\nd e f')));
+    expect((cut.allow, cut.note), (null, '命令可能没显示全，进去看过再答'));
+    expect(cut.deny, ['Esc']);
+    final edit = of(gm(const TermAsk('edit', 'Writing to notes.txt')));
+    expect((edit.kind, edit.allow, edit.quote), (ReplyKind.approve, null, 'Writing to notes.txt'));
+    expect(edit.deny, ['Esc']);
+    expect(edit.note, '改文件要进去看过再答');
+    final q = of(gm(const TermAsk('question', 'Which color do you want?', options: ['Red', 'Blue', 'Green'], whole: true)));
+    expect(q.kind, ReplyKind.options);
+    expect(q.options, ['Red', 'Blue', 'Green']);
+    expect(q.optionKeys(1), ['2']);
+    // Not read yet, a question that may go on, or a box that is not one of those: nothing to press here.
+    expect(of(gm(null)).kind, ReplyKind.none);
+    expect(of(gm(const TermAsk('question', 'Which?', options: ['Red', 'Blue']))).kind, ReplyKind.none);
+    expect(of(gm(const TermAsk('plan', 'Ship it?'))).kind, ReplyKind.none);
+  });
+
   // The keys rapp-term counts as allowed once or refused (`allow_keys`/`deny_keys` in rust/term/src/serve/commands/gated.rs):
   // a button that sends anything else is only "answered", and never counts towards handing a kind to the Host.
   test('buttons_send_what_rapp_counts', () {
@@ -169,6 +198,7 @@ void main() {
     expect(keys(tr('claude-code', msg: 'trust this folder')), [['Down', 'Enter'], ['Esc']]);
     expect(keys(tr('codex', ask: const TermAsk('command', 'ls', whole: true))), [['y'], ['Esc']]);
     expect(keys(tr('dsh', ask: const TermAsk('command', 'ls', whole: true))), [['a'], ['r']]);
+    expect(keys(tr('gemini', ask: const TermAsk('command', 'ls', whole: true))), [['1'], ['Esc']]);
     expect(keys(tr('opencode', ask: const TermAsk('command', 'ls', whole: true))), [['Opencode-Allow-Once'], ['Opencode-Reject']]);
     final boxed = replyOf(_item(HomeKind.waiting),
         row: tr('opencode', ask: const TermAsk('command', 'ls', whole: true, buttons: ['Allow once', 'Always allow', 'Reject'])),

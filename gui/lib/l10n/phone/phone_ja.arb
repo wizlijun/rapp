@@ -265,6 +265,7 @@
   "replyAttach": "添付を追加",
   "replyAlwaysAsk": "毎回確認",
   "replyMaybeCut": "コマンドが全部表示されていない可能性があります。開いて確認してから答えてください",
+  "replyEditGoIn": "ファイルの変更は、開いて確認してから答えてください",
   "replyTrustFolder": "このフォルダーを信頼しますか？信頼すると、Claude Code がここのファイルを読み取り・変更・実行できます",
   "replyTrustDenyNote": "拒否すると Claude Code は終了します",
   "replyDenyAllNote": "拒否すると、このセッションで待っているほかのリクエストもまとめて拒否されます",

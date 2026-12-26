@@ -1681,6 +1681,12 @@ abstract class PhoneL10n {
   /// **'The command may not show in full. Go in and look before you answer'**
   String get replyMaybeCut;
 
+  /// Gemini CLI 要改文件的卡片：手机上只有「拒绝」，允许要进去看过再按
+  ///
+  /// In en, this message translates to:
+  /// **'Changes to files are answered in the session, after you look'**
+  String get replyEditGoIn;
+
   /// Claude Code 启动时问信不信任目录
   ///
   /// In en, this message translates to:
