@@ -3,7 +3,7 @@
 // its status in the middle, the ring round it; your initial), the name, its marks, its last line. The summary in the middle of the table: a button with its words.
 // The page works nothing out: what is urgent, the words, the levels are the app's. Everything a seat says is text.
 import { make, type DrawCtx } from './draw'
-import type { CanvasNode, Seat, SeatBar } from './types'
+import type { CanvasNode, FeedRow, Seat, SeatBar, SeatFeed } from './types'
 import { openUrl } from './urls'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
@@ -195,6 +195,14 @@ function drawBars(bars: SeatBar[], offline: boolean, document: Document): HTMLEl
  *  same whatever sits behind it (rt-ring), so the table is one size however many rings there are. */
 export const TABLE = { width: 560, height: 340 }
 
+/** Where things are on the table, from its centre (rt-feed, round-table spec §5.8): the summary's button on its top edge
+ *  (its middle at [button]), the bubbles under it from [top] to [bottom], [row] each, [width] wide: all of it inside the
+ *  ellipse (canvas-feed.test.ts). */
+export const DESK = { button: -112, top: -76, bottom: 104, row: 36, width: 420 } as const
+
+/** How many bubbles the desk holds: as many rows as it is high. */
+export const FEED_ROWS = Math.floor((DESK.bottom - DESK.top) / DESK.row)
+
 /** The summary in the middle of the table (spec §5.5): a button with the app's words, a tap opens the next thing. When there
  *  is nothing (「都没事」) it looks as if it cannot be pressed, and it cannot: no link. The table is drawn behind it, under
  *  every seat, and is never tapped. */
@@ -214,6 +222,80 @@ function drawSummary(node: CanvasNode, seat: Seat, ctx: DrawCtx): HTMLElement {
   const table = make(document, 'div', 'table r1')
   table.setAttribute('aria-hidden', 'true')
   Object.assign(table.style, { width: `${TABLE.width}px`, height: `${TABLE.height}px` })
+  // On the table's top edge: the desk under it is the bubbles'.
+  b.style.transform = `translateY(${DESK.button}px)`
   e.append(table, b)
+  const feed = drawFeed(node, seat.feed, ctx)
+  if (feed) e.append(feed)
+  return e
+}
+
+/** The bubbles on the desk (rt-feed, round-table spec §5.8): the last [FEED_ROWS] rows the app gave, newest at the bottom, one
+ *  line each. A row the summary drawn before did not have slides in from below and the one that drops off the top fades
+ *  (the page keeps nothing: what was drawn is read off the element still in the page); drawn the first time, again the
+ *  same, or [still], nothing moves. Only a Host's row takes a tap (its chat); the rest of the desk lets it through. */
+function drawFeed(node: CanvasNode, feed: SeatFeed | undefined, ctx: DrawCtx): HTMLElement | null {
+  const { document } = ctx
+  const rows = (Array.isArray(feed?.rows) ? feed.rows : [])
+    .filter((r): r is FeedRow => !!r && typeof r === 'object' && typeof r.id === 'string' && str(r.text) !== '')
+    .slice(-FEED_ROWS)
+  if (!rows.length) return null
+  const box = make(document, 'div', 'feed')
+  Object.assign(box.style, {
+    left: `calc(50% - ${DESK.width / 2}px)`, top: `calc(50% - ${-DESK.top}px)`,
+    width: `${DESK.width}px`, height: `${DESK.bottom - DESK.top}px`,
+  })
+  const list = make(document, 'div', 'rows')
+  const before = [...document.querySelectorAll<HTMLElement>(`[data-node="${CSS.escape(node.id)}"] > .feed > .rows > .fr:not(.out)`)]
+  const ids = new Set(rows.map((r) => r.id))
+  const had = new Set(before.map((r) => r.dataset.id))
+  const added = before.length && feed?.still !== true ? rows.filter((r) => !had.has(r.id)) : []
+  if (added.length) {
+    list.classList.add('step')
+    list.style.setProperty('--n', String(added.length))
+    for (const old of before.filter((r) => !ids.has(r.dataset.id ?? '')).slice(-added.length)) {
+      const out = make(document, 'div', old.className.replace(/\b(in|out)\b/g, '').trim() + ' out')
+      out.dataset.id = old.dataset.id ?? ''
+      out.setAttribute('aria-hidden', 'true')
+      out.append(...[...old.childNodes].map((c) => c.cloneNode(true)))
+      list.append(out)
+    }
+  }
+  for (const r of rows) list.append(feedRow(r, added.includes(r), ctx))
+  box.append(list)
+  return box
+}
+
+/** One bubble: a Host's avatar (its seat's picture, else its initial), its name and words, a link to its chat; the owner's
+ *  name (「你」, 「你 → 小布」) and words on the right. */
+function feedRow(r: FeedRow, fresh: boolean, ctx: DrawCtx): HTMLElement {
+  const { document } = ctx
+  const me = r.me === true
+  const open = me ? '' : str(r.open)
+  const e = make(document, open ? 'a' : 'div', `fr ${me ? 'me' : 'host'}${fresh ? ' in' : ''}`)
+  e.dataset.id = r.id
+  if (open) (e as HTMLAnchorElement).href = openUrl(open)
+  const name = str(r.name)
+  const text = str(r.text)
+  if (!me) {
+    const av = make(document, 'span', 'av')
+    const key = str(r.avatar)
+    const got = key ? ctx.picture?.(key) : undefined
+    if (got && 'src' in got) {
+      const img = make(document, 'img', '') as HTMLImageElement
+      img.alt = ''
+      img.draggable = false
+      img.src = got.src
+      img.addEventListener('error', () => {
+        img.remove()
+        av.textContent = [...str(r.initial)].slice(0, 1).join('')
+      })
+      av.append(img)
+    } else av.textContent = [...str(r.initial)].slice(0, 1).join('')
+    e.append(av)
+  }
+  e.append(make(document, 'span', 'nm', name), make(document, 'span', 'tx', text))
+  e.setAttribute('aria-label', `${name}：${text}`)
+  e.title = text
   return e
 }

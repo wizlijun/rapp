@@ -51,6 +51,8 @@ class RoundtableController extends ChangeNotifier {
     this.poll = const Duration(seconds: 3),
     this.timeout = const Duration(seconds: 10),
     this.sourceText = rtSourceText,
+    this.onRound,
+    this.decorate,
   }) {
     _events = pane.events.listen(_onEvent);
   }
@@ -89,6 +91,13 @@ class RoundtableController extends ChangeNotifier {
 
   /// The round table's source (contract §6) when this computer's own files cannot be had (a Pad, an older service).
   final String sourceText;
+
+  /// Called as each round starts: what goes with the table's own refresh (the desk's bubbles, rt_feed.dart), no polling of
+  /// its own.
+  final void Function()? onRound;
+
+  /// What is put on the scene after rapp.seat, every draw (the desk's bubbles on the summary, rtWithFeed).
+  final Map<String, Object?> Function(Map<String, Object?> scene, ChatL10n w)? decorate;
 
   /// How often the round table's files on this computer (`~roundtable`: the source and templates the person may have
   /// changed, canvas spec §8) are looked at again.
@@ -196,6 +205,7 @@ class RoundtableController extends ChangeNotifier {
   Future<void> round() async {
     if (_disposed) return;
     _timer?.cancel();
+    onRound?.call();
     try {
       _board = await source.ls().timeout(timeout);
       _error = null;
@@ -279,7 +289,7 @@ class RoundtableController extends ChangeNotifier {
     final base = honorRight() ? rtMirrored(placed) : placed;
     final pictures = <String, RtPicture>{};
     final pick = avatarOf;
-    final next = rtWithSeats(base, w: w, board: b, metrics: _metrics, call: call, now: clock(), holding: _holding,
+    var next = rtWithSeats(base, w: w, board: b, metrics: _metrics, call: call, now: clock(), holding: _holding,
         holdingMe: _holdingMe,
         card: _card,
         projectName: projectName,
@@ -290,9 +300,12 @@ class RoundtableController extends ChangeNotifier {
                 if (p != null) pictures[p.key] = p;
                 return p;
               });
+    // How faint each line between two Hosts is by now (rt-line): again every round, from when its words were sent. Then
+    // what the page puts on after (the desk's bubbles, rt-feed). What is shown and what is patched are the same scene.
+    next = rtWithLines(next, board: b, now: _now, on: _lineOn);
+    if (decorate case final d?) next = d(next, w);
     final prev = _shown;
-    // How faint each line between two Hosts is by now (rt-line): again every round, from when its words were sent.
-    _shown = rtWithLines(next, board: b, now: _now, on: _lineOn);
+    _shown = next;
     _pictures = pictures;
     _notify();
     if (!_ready) return;
