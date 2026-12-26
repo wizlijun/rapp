@@ -97,6 +97,32 @@ impl Conn {
         }
     }
 
+    /// `GET path` with a body too big to hold: each piece handed to `chunk` as it comes, when the status is 200 (another
+    /// status's body is read and dropped). A piece not coming for `stall`, a body that ends early and an error from
+    /// `chunk` are an `Err`.
+    pub async fn get_each(
+        &mut self,
+        path: &str,
+        stall: std::time::Duration,
+        mut chunk: impl FnMut(&[u8]) -> Result<(), &'static str>,
+    ) -> Result<u16, &'static str> {
+        let req = Request::builder().method(Method::GET).uri(path).header(HOST, "rapp-state").body(Full::new(Bytes::new())).map_err(|_| "io")?;
+        self.tx.ready().await.map_err(|_| "io")?;
+        let res = tokio::time::timeout(stall, self.tx.send_request(req)).await.map_err(|_| "timeout")?.map_err(|_| "io")?;
+        let status = res.status().as_u16();
+        let mut body = res.into_body();
+        if status != 200 {
+            Limited::new(body, REPLY_MAX).collect().await.map_err(|_| "io")?;
+            return Ok(status);
+        }
+        while let Some(frame) = tokio::time::timeout(stall, body.frame()).await.map_err(|_| "timeout")? {
+            if let Some(data) = frame.map_err(|_| "io")?.data_ref() {
+                chunk(data)?;
+            }
+        }
+        Ok(status)
+    }
+
     /// One request; the status and up to [`REPLY_MAX`] of the body (read to the end so the
     /// connection can carry the next request).
     async fn ask(&mut self, method: Method, path: &str, body: Bytes) -> Result<(u16, Bytes), &'static str> {

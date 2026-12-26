@@ -70,7 +70,9 @@ pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBuf
 
 /// What only the app and the person's own terminal may ask: what gives away or changes the device password, the shared
 /// key or the relay. With it, anything that reaches the IPC could pair a device of its own (SF-261213-08 review, item 1).
-pub const OWNER_ONLY: [&str; 4] = ["connect", "show_key", "set_password", "set_relay"];
+/// Also which device keeps the full tier of the center's backups, and restoring one: the owner says where the private data
+/// goes, and a restore replaces the whole center (reliability spec §9.8).
+pub const OWNER_ONLY: [&str; 6] = ["connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore"];
 /// The answer to one of [`OWNER_ONLY`] without the owner's token.
 pub const OWNER_REFUSED: &str = "owner only";
 
@@ -259,6 +261,9 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "hosts" => hosts(state).await,
                     "relay_check" => crate::relay_out::check(state).await,
                     "state" => crate::companion::ipc(state, &cmd).await,
+                    "center_backup" => crate::center_backup::ipc(state, &cmd).await,
+                    "center_backup_set" => crate::center_backup::set_ipc(state, &cmd).await,
+                    "center_restore" => crate::center_backup::restore_ipc(state, &cmd).await,
                     "emit" => emit_reply(&state.outbox, &cmd),
                     "gather_add" => crate::gather::add_ipc(state, &cmd).await,
                     "gather_ls" => crate::gather::ls_ipc(state, &cmd).await,

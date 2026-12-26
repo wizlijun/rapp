@@ -144,6 +144,8 @@ pub struct State {
     pub gather: crate::gather::Gather,
     /// The programs run beside this service (`services.json`): the state service.
     pub companions: crate::companion::Companions,
+    /// The copies of the center service's data this device takes (reliability spec §9).
+    pub backups: crate::center_backup::Backups,
     /// This device's own shares, served on their numbers.
     pub own: crate::own::Own,
     /// The shared ports whose protocol was detected in this run (`sharing::settle`).
