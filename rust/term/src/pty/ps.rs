@@ -610,7 +610,7 @@ fn is_zero(n: &u32) -> bool {
 impl Ps {
     /// Whether what is asked is only on the screen.
     pub fn reads_screen(&self) -> bool {
-        self.state == State::Blocked.as_str() && matches!(self.app.as_deref(), Some("opencode" | "codex" | DSH))
+        self.state == State::Blocked.as_str() && matches!(self.app.as_deref(), Some("opencode" | "codex" | DSH | GEMINI))
     }
 
     /// dsh-tui's box as it reports it: every one, a request to run something too, says `kind=question`.
@@ -625,6 +625,36 @@ impl Ps {
 const DSH: &str = "dsh";
 const QUESTION: &str = "question";
 const PERMISSION: &str = "permission";
+
+/// Gemini CLI's `app`. It reports no OSC 7501: what it does is in the window title it keeps
+/// (`docs/superpowers/specs/2026-12-27-rapp-gemini-cli-design.md` §2), read here as its report.
+pub const GEMINI: &str = "gemini";
+/// How the titles Gemini CLI (0.74.1, `packages/cli/src/utils/windowTitle.ts`) writes begin, and what each says. What it
+/// asks is taken for a permission, which only a person answers: a title cannot tell a question from a request.
+const GEMINI_TITLES: [(&str, State); 4] = [
+    ("\u{25c7}  Ready", State::Idle),
+    ("\u{2726}  ", State::Working),
+    ("\u{23f2}  Working\u{2026}", State::Working),
+    ("\u{270b}  Action Required", State::Blocked),
+];
+/// It pads every title to this many UTF-16 units; one of another length is not its own.
+const GEMINI_TITLE_UNITS: usize = 80;
+
+/// What the window title `text` says of Gemini CLI: its status, a clear for the empty title it leaves when it quits, or
+/// none for a title that is not one of its own.
+fn gemini_title(text: &str) -> Option<Message> {
+    if text.is_empty() {
+        return Some(Message::Clear { id: None });
+    }
+    if text.encode_utf16().count() != GEMINI_TITLE_UNITS || text.trim_end() == text {
+        return None;
+    }
+    // A whole word: the name of its directory follows after a space.
+    let whole = |head: &str| text.strip_prefix(head).is_some_and(|rest| head.ends_with(' ') || rest.starts_with(' '));
+    let state = GEMINI_TITLES.iter().find(|(head, _)| whole(head))?.1;
+    let kind = (state == State::Blocked).then(|| PERMISSION.to_string());
+    Some(Message::Set(Record { id: None, state, kind, app: Some(GEMINI.into()), title: None, msg: None, progress: None }))
+}
 
 /// For `Status.ps`: a snapshot this build cannot read (a newer `run`) is no status, not a failed `Status`.
 pub fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Ps>, D::Error> {
@@ -688,6 +718,14 @@ impl Tracker {
                     self.shell_last |= own;
                 }
                 Event::Shell(super::shell::Report::Run(_)) => self.shell_last = true,
+                // Gemini CLI's window title (OSC 0 or 2), as its report. Its empty one clears only its own.
+                Event::Title { slot: 0 | 2, text } => {
+                    let own = self.records.deciding().is_some_and(|r| r.app.as_deref() == Some(GEMINI));
+                    if let Some(m) = gemini_title(&text).filter(|m| own || matches!(m, Message::Set(_))) {
+                        self.records.apply(m);
+                        self.shell_last = false;
+                    }
+                }
                 Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
             }
             let cur = self.records.deciding().map(|r| r.state);
@@ -1513,6 +1551,110 @@ mod tests {
         let mut m = blocked_msgs("opencode-turns");
         m.dedup();
         assert_eq!(m, ["permission|Permission needs input", "question|Input needs response"]);
+    }
+
+    /// What a [`Tracker`] fed `name` read by read shows each time its snapshot changes: `state[:kind]`, `-` for none;
+    /// and how many times it saw the program stop.
+    fn tracked(name: &str) -> (Vec<String>, usize) {
+        let mut t = Tracker::default();
+        let (mut out, mut stops, mut last_stop) = (Vec::new(), 0, 0);
+        for (i, c) in chunks(name).iter().enumerate() {
+            if t.feed(c, 1000 + i as u64).changed {
+                out.push(match t.ps() {
+                    Some(p) => p.kind.as_ref().map_or(p.state.clone(), |k| format!("{}:{k}", p.state)),
+                    None => "-".into(),
+                });
+            }
+            if let Some(p) = t.ps().filter(|p| p.stopped != last_stop) {
+                (stops, last_stop) = (stops + 1, p.stopped);
+            }
+        }
+        (out, stops)
+    }
+
+    #[test]
+    fn golden_gemini_turns() {
+        // Gemini CLI 0.74.1 reports no OSC 7501: what it does is in its window title. A greeting; a command allowed; one
+        // refused; a file written; a question answered; then it quits.
+        let (states, stops) = tracked("gemini-turns");
+        assert_eq!(states, ["idle", "working", "idle", "working", "blocked:permission", "working", "idle", "working", "blocked:permission",
+            "idle", "working", "blocked:permission", "working", "idle", "working", "blocked:permission", "working", "idle", "-"]);
+        assert_eq!(stops, 5, "each turn's end");
+        let mut t = Tracker::default();
+        for c in chunks("gemini-turns").iter().take_while(|c| !c.windows(3).any(|w| w == "\u{270b}".as_bytes())) {
+            t.feed(c, 1);
+        }
+        let mut t2 = Tracker::default();
+        for c in chunks("gemini-turns") {
+            t2.feed(&c, 1);
+            if t2.ps().is_some_and(|p| p.state == "blocked") {
+                break;
+            }
+        }
+        let p = t2.ps().unwrap();
+        assert_eq!((p.app.as_deref(), p.msg.as_deref(), p.kind.as_deref()), (Some(GEMINI), None, Some("permission")));
+        assert!(p.reads_screen(), "what it asks is only on its screen");
+        assert_eq!(t.ps().map(|p| p.state.as_str()), Some("working"));
+    }
+
+    /// A title as Gemini CLI writes it: padded with spaces to 80 UTF-16 units.
+    fn gemini(title: &str) -> String {
+        let pad = 80usize.saturating_sub(title.encode_utf16().count());
+        format!("{title}{}", " ".repeat(pad))
+    }
+
+    #[test]
+    fn only_gemini_clis_own_titles_are_its_status() {
+        let state = |t: &str| match gemini_title(t) {
+            Some(Message::Set(r)) => Some(r.kind.map_or(r.state.as_str().to_string(), |k| format!("{}:{k}", r.state.as_str()))),
+            Some(Message::Clear { .. }) => Some("clear".into()),
+            None => None,
+        };
+        for (t, want) in [
+            ("\u{25c7}  Ready (ws)", "idle"),
+            ("\u{2726}  Working\u{2026} (ws)", "working"),
+            ("\u{2726}  Reading the build files (my-project)", "working"),
+            ("\u{23f2}  Working\u{2026} (ws)", "working"),
+            ("\u{270b}  Action Required (ws)", "blocked:permission"),
+            // A folder name with a character of two UTF-16 units: still 80 of them.
+            ("\u{25c7}  Ready (\u{1f4c1} notes)", "idle"),
+        ] {
+            assert_eq!(state(&gemini(t)).as_deref(), Some(want), "{t}");
+        }
+        assert_eq!(state(""), Some("clear".into()), "it leaves an empty title when it quits");
+        for t in [
+            gemini("\u{25c7} Ready (ws)"),
+            gemini("Gemini CLI (ws)"),
+            gemini("\u{25c7}  Readyish"),
+            gemini("x\u{25c7}  Ready (ws)"),
+            "\u{25c7}  Ready (ws)".into(),
+            format!("{} ", gemini("\u{25c7}  Ready (ws)")),
+            gemini("zsh"),
+            "   ".into(),
+        ] {
+            assert_eq!(state(&t), None, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_title_clears_only_gemini_clis_status() {
+        let title = |t: &str| format!("\x1b]0;{t}\x07").into_bytes();
+        let mut t = Tracker::default();
+        put(&mut t, "state=working:app=claude-code");
+        t.feed(&title(""), 101);
+        assert_eq!(t.ps().map(|p| p.app.as_deref()), Some(Some("claude-code")), "another program's");
+        let mut t = Tracker::default();
+        t.feed(&title(&gemini("\u{2726}  Working\u{2026} (ws)")), 100);
+        assert_eq!(t.ps().map(|p| (p.state.as_str(), p.app.as_deref())), Some(("working", Some(GEMINI))));
+        assert!(t.feed(&title(""), 101).changed);
+        assert_eq!(t.ps(), None);
+        // In OSC 2 as well; OSC 1 is the icon's name.
+        assert!(t.feed(format!("\x1b]2;{}\x07", gemini("\u{25c7}  Ready (ws)")).as_bytes(), 102).changed);
+        assert!(!t.feed(format!("\x1b]1;{}\x07", gemini("\u{2726}  Working\u{2026} (ws)")).as_bytes(), 103).changed);
+        assert_eq!(t.ps().map(|p| p.state.as_str()), Some("idle"));
+        // Back at the shell's prompt it is gone, as any program's status is.
+        assert!(t.feed(b"\x1b]133;A\x07", 104).changed);
+        assert_eq!(t.ps(), None);
     }
 
     #[test]
