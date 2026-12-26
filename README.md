@@ -40,6 +40,7 @@ When the last remote app closes, the remote computer locks itself; the next time
 - On the Mac, in a terminal you already use (Terminal, iTerm, Ghostty): run `/Applications/rapp.app/Contents/MacOS/rapp-term run -- claude`. It stays in that window, and rApp sees it too. `rapp-term` is not on your PATH, so type the full path
 - Sessions you started before, in iTerm, tmux or anywhere else, do not show up. Start them again in an rApp terminal; `claude --continue` picks up the conversation
 - Agents inside tmux report no status, even in an rApp terminal
+- When this computer runs a Host, `claude` and `codex` started in an rApp terminal are told how to reach it (`rapp host send`) and how to see which device does what (`rapp who ls`). The Host's own terminal is not. To turn it off, put `"hostHint": false` in `local/term.json`. To add a tool of your own, add a row to `"hostHintTools"`, such as `{"tool": "mytool", "how": "arg", "name": "--system-prompt"}`. agy, OpenCode and dsh-tui have no official way to take it yet, so they get nothing
 
 Type Chinese and other IME text on the controlling computer: the writing panel composes it locally and sends it whole, while the remote computer stays in English. For the smoothest input, use the [Fcitx5](https://github.com/fcitx/fcitx5) input method; on macOS its candidates appear right under the writing panel, in the panel's own font. See [writing panel design](docs/writing-panel.md) (Chinese).
 
@@ -99,6 +100,13 @@ Upgrades preserve the data directory and saved remote computers. The legacy rela
 - The first time another account is on the screen, allow rApp to record the screen once in that account; the person there sees only the screen-recording icon in the menu bar
 - Other accounts still see only their own desktop
 - macOS only
+
+### Check a computer with one command
+
+- Run `rapp doctor`. One line per part: the service, upgrades, the data directory, disk space, the relay, the center service, terminals, the Host and its skills
+- Each line that is not fine says what to do after the arrow
+- `rapp doctor --net` also asks every device this one knows: online or not, which way, its version, its clock
+- Exit code 0 means all fine, 8 means something to look at, 1 means something is broken. `--json` gives the same for scripts
 
 ### Windows 11 / Server 2022 (x64)
 
