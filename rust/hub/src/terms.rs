@@ -327,6 +327,7 @@ async fn follow(hub: &Hub, host: &Host, listed: &mut bool, path: &mut &'static s
     *path = went;
     loop {
         *listed = true;
+        hub.alerts.feed(&host.id, &r, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
         hub.emit(json!({"event":"terms","id":host.id,"terms":r["terms"],"hosts":r["hosts"]}), &None).await;
         r = check(read_json(&mut s).await?)?;
     }
