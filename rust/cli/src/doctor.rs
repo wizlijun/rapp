@@ -221,7 +221,7 @@ fn update(u: &Value) -> Check {
     match (u["state"].as_str(), newer) {
         (Some("downloading"), Some(v)) => Check::ok("update", UPDATE, format!("正在下载 {v}")),
         (Some("ready"), Some(v)) => Check::ok("update", UPDATE, format!("{v} 下载好了，等着装")),
-        _ => Check::ok("update", UPDATE, cur.map_or("看不出版本".into(), |c| format!("{c}"))),
+        _ => Check::ok("update", UPDATE, cur.unwrap_or_else(|| "看不出版本".into())),
     }
 }
 
