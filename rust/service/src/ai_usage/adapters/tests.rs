@@ -76,7 +76,7 @@ fn gemini_counts_a_reply_once_and_takes_the_title_and_the_directory() {
         gemini_reply("g1", "2026-12-26T16:30:22.358Z", 7, true),
         gemini_reply("g2", "2026-12-26T16:30:25.000Z", 9, false),
     ]);
-    assert_eq!(gemini_files(d.path()), [p.clone()]);
+    assert_eq!(gemini_files(d.path()), std::slice::from_ref(&p));
     let mut seen = Seen::default();
     let mut b = Batch::default();
     gemini_scan(&p, &mut seen, &mut b);
