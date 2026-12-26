@@ -11631,11 +11631,9 @@ class MainState extends ChangeNotifier {
   /// While true the hub keeps watching the devices in the background (Android's 后台提醒 is on).
   bool Function() keepWatching = () => false;
 
-  /// The sessions the push leaves out, by device (spec §7): 这类以后不提醒 and ✕ in 需要你.
-  Map<String, List<String>> pushMuted() => pushMutedOf(needsQuiet.mutedKeys, [
-        for (final n in quietNeeds)
-          if (n.kind == NeedKind.terminal && n.device != null) (device: n.device!, term: n.target),
-      ]);
+  /// The sessions the push leaves out, by device (spec §7): 这类以后不提醒 in 需要你. A ✕ is not among them: it was
+  /// tapped with the app in front, so that question counts as seen there, and the session's next question is news.
+  Map<String, List<String>> pushMuted() => pushMutedOf(needsQuiet.mutedKeys);
 
   /// A tapped push about session [term] of [device] (spec §9): its 需要你 row is waited for (the lists come in after a
   /// start) at most [wait], then gone to as a tap on it would (the phone form stays on its home, where the row is). False:

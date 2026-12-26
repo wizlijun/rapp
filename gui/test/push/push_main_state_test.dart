@@ -47,21 +47,21 @@ void main() {
 
   NeedItem row(String id) => st.needs.singleWhere((n) => n.kind == NeedKind.terminal && n.target == id);
 
-  test('muted and ignored sessions, by device', () {
-    expect(pushMutedOf(['term\n111\nt-2', 'dev\n111', 'load\n111\ncpu'], [(device: '222', term: 't-1'), (device: '111', term: 't-1')]), {
-      '111': ['t-1', 't-2'],
+  test('muted sessions, by device', () {
+    expect(pushMutedOf(['term\n111\nt-2', 'term\n222\nt-1', 'dev\n111', 'load\n111\ncpu']), {
+      '111': ['t-2'],
       '222': ['t-1'],
     });
   });
 
-  test('MainState: what was muted or ignored in 需要你 is left out of the push', () async {
+  test('MainState: what was muted in 需要你 is left out of the push; a ✕ is not', () async {
     await boot();
     blocked(['term:pty:1', 'term:pty:2', 'term:pty:3']);
     expect(st.pushMuted(), isEmpty);
     st.muteNeed(row('term:pty:1'));
     st.ignoreNeed(row('term:pty:2'));
     expect(st.pushMuted(), {
-      '111': ['term:pty:1', 'term:pty:2'],
+      '111': ['term:pty:1'],
     });
   });
 

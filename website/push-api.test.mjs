@@ -217,6 +217,13 @@ test('without r or c the body has no "r" and there is no collapse id', async () 
   assert.equal('apns-collapse-id' in apns.calls[0].headers, false);
 });
 
+test('one need has its own words and no count', async () => {
+  const env = makeEnv();
+  const ticket = await ticketFor(env);
+  const { apns } = await send(env, { ticket, n: 1 });
+  assert.equal(apns.calls[0].body, '{"aps":{"alert":{"title-loc-key":"PUSH_TITLE","loc-key":"PUSH_NEEDS_ONE"},"sound":"default","thread-id":"needs"}}');
+});
+
 test('n, r and c outside their shapes are bad_request', async () => {
   const env = makeEnv();
   const ticket = await ticketFor(env);

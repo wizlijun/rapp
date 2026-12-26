@@ -189,7 +189,9 @@ async function send(request, env, deps) {
 
   const jwt = await providerJwt(env, now);
   if (!jwt) return NOT_SET_UP();
-  const payload = { aps: { alert: { 'title-loc-key': 'PUSH_TITLE', 'loc-key': 'PUSH_NEEDS', 'loc-args': [String(n)] }, sound: 'default', 'thread-id': 'needs' } };
+  // One: its own words ("Something needs you"); more: the count goes in (the app's strings, so no words pass here).
+  const alert = n === 1 ? { 'title-loc-key': 'PUSH_TITLE', 'loc-key': 'PUSH_NEEDS_ONE' } : { 'title-loc-key': 'PUSH_TITLE', 'loc-key': 'PUSH_NEEDS', 'loc-args': [String(n)] };
+  const payload = { aps: { alert, sound: 'default', 'thread-id': 'needs' } };
   if (r !== undefined) payload.r = r;
   const headers = {
     authorization: 'bearer ' + jwt,
