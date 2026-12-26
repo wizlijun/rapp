@@ -1,7 +1,8 @@
 //! Reliability step 1 E (§8, §8.6): the Host's skills follow rApp's version. Each run of the Host component begins by
 //! putting this version's skills in place of those an older rApp wrote (`rapp_patrol::install::refresh`); what the user
-//! changed or took away is left. The names written wait in `.rapp-host/skills-note.json` and go with the Host's next wake,
-//! once: it is not woken for them.
+//! changed or took away is left. The names of those put in place of older ones wait in `.rapp-host/skills-note.json` and go
+//! with the Host's next wake, once: it is not woken for them. Those only installed (none there before) are not said, only
+//! logged (§8.6, 森·太一 12-27).
 
 use rapp_patrol::install::{self, Harness, Refreshed};
 use serde_json::{json, Value};
@@ -12,14 +13,13 @@ pub(crate) fn harness(program: &str) -> Option<Harness> {
     Harness::parse(program)
 }
 
-/// The start of a run: refresh, keep the names written for the note, and the note for the next wake. Blocking: called off
-/// the async threads. None for what refresh did when the program is no name.
+/// The start of a run: refresh, keep the names of the replaced ones for the note (not those only installed), and the note
+/// for the next wake. Blocking: called off the async threads. None for what refresh did when the program is no name.
 pub(crate) fn at_start(dir: &Path, program: &str) -> (Option<Result<Refreshed, String>>, Option<String>) {
     let Some(h) = harness(program) else { return (None, install::refreshed_note(dir)) };
     let r = install::refresh(dir, &h);
     if let Ok(done) = &r {
-        let names: Vec<String> = done.replaced.iter().chain(&done.installed).cloned().collect();
-        let _ = install::note_refreshed(dir, &names);
+        let _ = install::note_refreshed(dir, &done.replaced);
     }
     (Some(r), install::refreshed_note(dir))
 }
@@ -65,6 +65,32 @@ pub(crate) fn mark_host_now(local: &Path, name: Option<&str>) {
 mod tests {
     use super::*;
 
+    /// `name`'s skill for Claude Code as an older rApp wrote it: another text, and the record says rApp wrote that one.
+    fn make_old(d: &Path, name: &str) {
+        let key = format!(".claude/skills/{name}/SKILL.md");
+        std::fs::write(d.join(&key), "旧版").unwrap();
+        record(d, |r| {
+            r.insert(key, json!(rapp_patrol::profile::tag("旧版".as_bytes())));
+        });
+    }
+
+    /// `name`'s skill for Claude Code never written: no file, nothing in the record.
+    fn make_missing(d: &Path, name: &str) {
+        let key = format!(".claude/skills/{name}/SKILL.md");
+        std::fs::remove_file(d.join(&key)).unwrap();
+        record(d, |r| {
+            r.remove(&key);
+        });
+    }
+
+    /// Changes the record of what rApp wrote, `.rapp-host/skills.json`.
+    fn record(d: &Path, f: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+        let p = d.join(".rapp-host/skills.json");
+        let mut r: serde_json::Map<String, Value> = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        f(&mut r);
+        std::fs::write(&p, Value::Object(r).to_string()).unwrap();
+    }
+
     #[test]
     fn a_start_writes_this_versions_skills_and_keeps_the_note() {
         let t = tempfile::tempdir().unwrap();
@@ -73,6 +99,10 @@ mod tests {
         let done = done.unwrap().unwrap();
         assert_eq!(done.installed.len(), 4);
         assert!(log_fields(&done).is_some());
+        assert_eq!(note, None);
+        make_old(d, "rapp-host-patrol");
+        let (done, note) = at_start(d, "claude");
+        assert_eq!(done.unwrap().unwrap().replaced, ["rapp-host-patrol"]);
         assert!(note.as_deref().is_some_and(|n| n.starts_with("rApp 升级后更新了技能：rapp-host-patrol")), "{note:?}");
         // Again: nothing to write, the note still waits for a wake.
         let (done, again) = at_start(d, "claude");
@@ -86,6 +116,42 @@ mod tests {
         assert_eq!(at_start(t.path(), ""), (None, None));
         assert_eq!(state_json(t.path(), ""), Value::Null);
         assert!(!t.path().join(".claude").exists());
+    }
+
+    /// §8.6 (森·太一 12-27): skills only installed (the first start, or never there) are logged, not said to the Host.
+    #[test]
+    fn installing_only_says_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        let (done, note) = at_start(d, "claude");
+        let done = done.unwrap().unwrap();
+        assert_eq!(done.installed.len(), 4);
+        assert!(done.replaced.is_empty());
+        let f = log_fields(&done).unwrap();
+        assert_eq!(f["installed"].as_array().map(Vec::len), Some(4), "{f}");
+        assert_eq!(note, None);
+        assert_eq!(install::refreshed_note(d), None);
+        // One more missing later: installed again, still not said.
+        make_missing(d, "rapp-host-who");
+        let (done, note) = at_start(d, "claude");
+        assert_eq!(done.unwrap().unwrap().installed, ["rapp-host-who"]);
+        assert_eq!(note, None);
+    }
+
+    /// §8.6 (森·太一 12-27): older ones replaced are said; in the same run those only installed are not among the names.
+    #[test]
+    fn replacing_says_only_the_replaced() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        at_start(d, "claude");
+        make_old(d, "rapp-host-patrol");
+        make_old(d, "rapp-host-dispatch");
+        make_missing(d, "rapp-host-who");
+        let (done, note) = at_start(d, "claude");
+        let done = done.unwrap().unwrap();
+        assert_eq!(done.replaced, ["rapp-host-patrol", "rapp-host-dispatch"]);
+        assert_eq!(done.installed, ["rapp-host-who"]);
+        assert_eq!(note.as_deref(), Some("rApp 升级后更新了技能：rapp-host-patrol、rapp-host-dispatch，用到时重新读"));
     }
 
     #[test]

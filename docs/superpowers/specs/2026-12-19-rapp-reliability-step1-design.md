@@ -357,7 +357,8 @@ E、F 做完后各加一行：
 - **入口**：`rapp_patrol::install::refresh(dir, harness)` 只换 rApp 自己写的；`install::skills_state(dir, harness)` 只看不改。两者和 `install` 共用写文件、记摘要的部分。`refresh` 不碰工具的设置文件（`guard` 那部分）、不改 `watch`，只管技能文件【我定的：设置是 install 的事，自动的这一路只换技能】。
 - **六种状态**（`skills_state` 的 `state`）：`current`（这个版本的）、`old`（rApp 以前写的原样，refresh 会换）、`changed`（你改过，没换）、`deleted`（被删了，没补）、`missing`（没装，refresh 会装）。`AGENTS.md` 那一节：有两个标记就当是 rApp 的，内容不同就算 `old`；没有标记、但 `skills.json` 里记过 `AGENTS.md`，算 `deleted`；都没有算 `missing`。为此 `install` 写 `AGENTS.md` 时也在 `skills.json` 里记一笔（键 `AGENTS.md`）。
 - **什么时候跑**：Host 组件每一次开始一轮运行（本机服务启动、组件被打开、Host 设置改了——换 AI 程序就是改设置——都会重新开始一轮）时跑一次，在组件自己的线程外做，不挡它。程序名取 Host 设置里启动命令的第一个词。
-- **告诉 Host**：换了或装了的名字记在 `.rapp-host/skills-note.json`；下一次本来就要送进去的叫醒，话尾加一句「rApp 升级后更新了技能：<名字…>，用到时重新读。」送出去就删掉这个文件，只说一次。不为它单独叫醒。
+- **告诉 Host**：把 rApp 写的旧版本换成新版本的（`replaced`），名字记在 `.rapp-host/skills-note.json`；下一次本来就要送进去的叫醒，话尾加一句「rApp 升级后更新了技能：<名字…>，用到时重新读。」送出去就删掉这个文件，只说一次。不为它单独叫醒。
+- **只补装的不说**【森·太一 12-27 定】：只是把缺的技能装上（`installed`：首次启动、或从没装过）不捎那句话，只在日志 `host_skills` 里记。一轮里既有换旧又有补装，那句话只列换了的那几个。
 - **日志**：一行 `host_skills`：`replaced`、`installed`、`kept`（改过没换的名字）、`deleted` 各是哪些名字。
 - **看得见**：`host_health` 带 `skills`（`[{"name","state"}]`）；`rapp host status` 多一段「技能」读它；`rapp doctor` 的 `host_skills` 读它：有 `changed` 或 `old` 算「留意」，`deleted`、`missing` 只写一句不算问题【我定的：删了是你的意思】。
 
@@ -667,6 +668,7 @@ rapp center restore <目录>         用这一份恢复，并在这台上开中�
 
 ## 修订记录
 
+- **2026-12-27**（rel-dg E2，森·太一定）：§8.6 加一条：只补装缺的技能不捎「升级后更新了技能」，只在换了旧版时说、只列换了的。
 - **2026-12-27**（rel-dg）：D、E、G 实现时定的细节补进 §7.7、§8.6、§10.7；§13 里属于这三件的几条在那三节里回答了。
 - **2026-12-25**：按 main eeeda6c8e 复核后重写。12-19 的版本是四件（当时的 A 体检、B 技能、C 找得到 Host、D 备份），一直没有提交、没有开工。这一版：
   - 加三件止血排在最前：A 名单不清空、B 升级不经过 Host、C 卡住告警（东家 12-25 定；来自 12-21 两次事故）。

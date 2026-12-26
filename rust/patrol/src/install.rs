@@ -407,7 +407,8 @@ pub fn refresh(dir: &Path, harness: &Harness) -> Result<Refreshed, String> {
     Ok(done)
 }
 
-/// Where the names of skills [`refresh`] wrote wait to be said to the Host, in `.rapp-host/` (reliability step 1 §8.6).
+/// Where the names of skills [`refresh`] put in place of older ones wait to be said to the Host, in `.rapp-host/`
+/// (reliability step 1 §8.6; those only installed are not said).
 const NOTE: &str = "skills-note.json";
 
 /// Adds `names` to what the Host is to be told at its next wake, once.
