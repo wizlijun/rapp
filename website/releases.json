@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.277",
+    "name": "rApp 0.15.277",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-26T07:21:40Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.277",
+    "body": "Easier Roundtable connection handles and direct jump to messages in Chat.\n\n- Each line between Hosts on the Roundtable now shows a directional dot handle at its midpoint with a larger click and touch target to open the conversation card.\n- Tapping a reply bubble on the Roundtable table or a message inside a connection card opens Chat scrolled directly to that message with a brief highlight.\n- Opening Chat from a Host seat, name, or chat list row now always lands at the latest message at the bottom.\n- Compatible with 0.15.35 and later.\n\n圆桌连线新增方向小把手，并支持从圆桌消息直接定位到聊天页对应那一句。\n\n- 圆桌中 Host 之间的每条连线中点新增带方向的圆点小把手，点击与触控范围更大，更容易打开一问一答卡片。\n- 点圆桌桌面上的回话泡泡或连线卡片里的消息，打开聊天页后会直接滚到对应那一句并短暂高亮。\n- 点座位、人名或聊天列表进入聊天页时，统一直接滚到底部最新消息。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Easier Roundtable connection handles and direct jump to messages in Chat.\n\n- Each line between Hosts on the Roundtable now shows a directional dot handle at its midpoint with a larger click and touch target to open the conversation card.\n- Tapping a reply bubble on the Roundtable table or a message inside a connection card opens Chat scrolled directly to that message with a brief highlight.\n- Opening Chat from a Host seat, name, or chat list row now always lands at the latest message at the bottom.\n- Compatible with 0.15.35 and later.",
+      "zh": "圆桌连线新增方向小把手，并支持从圆桌消息直接定位到聊天页对应那一句。\n\n- 圆桌中 Host 之间的每条连线中点新增带方向的圆点小把手，点击与触控范围更大，更容易打开一问一答卡片。\n- 点圆桌桌面上的回话泡泡或连线卡片里的消息，打开聊天页后会直接滚到对应那一句并短暂高亮。\n- 点座位、人名或聊天列表进入聊天页时，统一直接滚到底部最新消息。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1906,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.277/latest.json"
+      },
+      {
+        "name": "rapp-0.15.277-android-arm64.apk",
+        "size": 89860741,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.277/rapp-0.15.277-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.277-macos-arm64.pkg",
+        "size": 56102238,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.277/rapp-0.15.277-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.277-macos-arm64.zip",
+        "size": 56152450,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.277/rapp-0.15.277-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.277-macos-x86_64.pkg",
+        "size": 51894322,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.277/rapp-0.15.277-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.277-macos-x86_64.zip",
+        "size": 51943838,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.277/rapp-0.15.277-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.276",
     "name": "rApp 0.15.276",
     "draft": false,
