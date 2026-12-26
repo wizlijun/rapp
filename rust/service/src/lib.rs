@@ -618,6 +618,7 @@ impl Service {
             host_tries: Default::default(),
             host_queue: Default::default(),
             maze_view: Default::default(),
+            metric_now: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
@@ -662,6 +663,8 @@ impl Service {
             gather::spawn(state.clone()),
             // The owner typing here goes to the center service for the Hosts' maze (spec 2026-12-20 §8).
             host::maze::seen::spawn(state.clone()),
+            // This device's two bars to the center service, as often as somebody looks (roundtable spec §10.3).
+            metric::now::spawn(state.clone()),
             own_name::spawn(state.clone()),
             companion::spawn(state.clone()),
             auth::spawn(state.clone()),
@@ -822,6 +825,7 @@ impl Service {
             host_tries: Default::default(),
             host_queue: Default::default(),
             maze_view: Default::default(),
+            metric_now: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();

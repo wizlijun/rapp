@@ -93,7 +93,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn host(dir: PathBuf) -> HostNow {
-        HostNow { dir, name: "host".into(), term: None }
+        HostNow { dir, name: "host".into(), program: String::new(), term: None }
     }
 
     #[test]

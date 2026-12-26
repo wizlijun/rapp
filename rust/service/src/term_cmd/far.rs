@@ -869,7 +869,7 @@ pub(crate) mod tests {
         let send = json!({"cmd": "term_send", "device": OTHER, "caller": ME, "term": "w", "text": "x"});
         let r = a.ask(send.clone()).await;
         assert_eq!((&r["ok"], r.get("host_agent")), (&json!(true), None), "{r}");
-        *b.svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: "/h".into(), name: "host".into(), term: Some(CHILD.into()) });
+        *b.svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: "/h".into(), name: "host".into(), program: String::new(), term: Some(CHILD.into()) });
         assert_eq!(a.ask(send).await["host_agent"], true);
     }
 

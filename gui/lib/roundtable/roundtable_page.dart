@@ -19,6 +19,7 @@ import '../chat/chat_model.dart';
 import '../chat/chat_reach.dart';
 import '../chat/chat_source.dart';
 import '../chat/everyone_page.dart';
+import '../chat/metric_source.dart' show HubMetricSource;
 import '../hub_client.dart' show TermRow;
 import '../l10n/chat/chat_l10n.dart';
 import '../l10n/words.dart';
@@ -87,6 +88,8 @@ class _RoundtablePageState extends State<RoundtablePage> {
       metrics = serviceMetrics(mon.ownConnection);
     } else if (hub != null) {
       _source = hubChatSourceOf(_s, _via);
+      // A tablet: the bars by the hub, from the device it asks for the chats, as the phone's list has them (rt-now).
+      metrics = HubMetricSource(hub, via: _via).ls;
     }
     final source = _source;
     if (source == null) return;

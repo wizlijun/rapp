@@ -105,6 +105,11 @@ const CRON_FAILED: &str = "定时任务的文件 cron.json 读不了或不对，
 /// [`CRON_FAILED`]'s code.
 const CRON_FAILED_CODE: &str = "comp_cron_failed";
 
+/// The program a start line runs, as [`super::HostNow::program`] names it.
+fn program_of(start: &[String]) -> String {
+    start.first().map(|p| rapp_term::gate::split::prog_name(p).to_ascii_lowercase()).unwrap_or_default()
+}
+
 fn patrol_failed() -> Why {
     Why::coded(PATROL_FAILED_CODE, json!({}), PATROL_FAILED)
 }
@@ -258,7 +263,7 @@ impl Component<State> for HostComponent {
             *last_dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(cfg.dir.clone());
             let mem = Mem::new(opts.waits.clone(), now());
             *state.host_now.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(super::HostNow { dir: cfg.dir.clone(), name: cfg.name.clone(), term: None });
+                Some(super::HostNow { dir: cfg.dir.clone(), name: cfg.name.clone(), program: program_of(&cfg.start), term: None });
             let books = Arc::new(std::sync::Mutex::new(Books::new(opts.minute)));
             let mut host = Host {
                 state,

@@ -992,7 +992,7 @@ mod tests {
         assert_eq!((state.host_queue.len(), state.host_queue.typing()), (1, 0));
         assert_eq!(look(&state)["queue"][0]["held"], true);
         // The Host is in another terminal now: given up, unsent, and audited.
-        *state.host_now.lock().unwrap() = Some(super::super::HostNow { dir: d.dir.path().into(), name: "host".into(), term: Some("term:pty:00000000000000cc".into()) });
+        *state.host_now.lock().unwrap() = Some(super::super::HostNow { dir: d.dir.path().into(), name: "host".into(), program: String::new(), term: Some("term:pty:00000000000000cc".into()) });
         void_moved(&state);
         assert_eq!(state.host_queue.len(), 0);
         assert_eq!(look(&state)["done"][0]["result"], MOVED);

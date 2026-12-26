@@ -198,6 +198,9 @@ pub struct State {
     pub host_queue: crate::host::send::Queue,
     /// The Host component's last maze view and when it was made, for `host_get` (host roles and maze, review 8).
     pub maze_view: Mutex<Option<(u64, serde_json::Value)>>,
+    /// What this device last wrote of its two bars to the center service, and its part in the 「有人在看」 signal
+    /// (metric::now); memory only.
+    pub metric_now: Mutex<crate::metric::now::Local>,
     /// When this service started, in Unix seconds.
     pub started_at: u64,
 }

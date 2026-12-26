@@ -20,9 +20,11 @@ class _Hub extends HubClient {
   _Hub(this.reply) : super(_NoWire());
   final Object Function(String id, String act) reply;
   final asked = <String>[];
+  final args = <Map<String, Object?>>[];
   @override
   Future<Map<String, dynamic>> chat(String id, String act, Map<String, Object?> args) async {
     asked.add('$id $act');
+    this.args.add(args);
     final r = reply(id, act);
     if (r is Exception) throw r;
     return r as Map<String, dynamic>;
@@ -44,6 +46,9 @@ void main() {
         });
     final b = await HubMetricSource(hub, via: () => 'mac2').ls();
     expect(hub.asked, ['mac2 metric_ls']);
+    expect(hub.args, [
+      {'watch': true}
+    ], reason: 'somebody is looking: every device writes its two once a minute while this keeps asking (rt-now)');
     expect(b.slots('me').map((s) => (s.abbr, s.metric?.value)), [('HP', 62.0), ('AT', 80.0)]);
     expect(b.slots('me').first.metric?.level, MetricLevel.warn);
     expect(b.slots('mac2').map((s) => (s.abbr, s.metric?.value)), [('LD', 72.0), ('TK', null)]);

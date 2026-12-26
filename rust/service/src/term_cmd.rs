@@ -1070,7 +1070,7 @@ pub(crate) mod tests {
         let d = dev(|req| Some(json!({"ok": true, "term": req["term"], "seq": 3, "text": "x"}))).await;
         let send = |term: &str| json!({"cmd": "term_send", "term": term, "text": "x"});
         assert!(d.ask(send(CHILD)).await.get("host_agent").is_none(), "no Host");
-        *d.svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: "/h".into(), name: "host".into(), term: Some(CHILD.into()) });
+        *d.svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: "/h".into(), name: "host".into(), program: String::new(), term: Some(CHILD.into()) });
         let r = d.ask(send(CHILD)).await;
         assert_eq!((&r["ok"], &r["host_agent"]), (&json!(true), &json!(true)), "{r}");
         assert!(d.ask(send(ME)).await.get("host_agent").is_none(), "another terminal");
@@ -1088,7 +1088,7 @@ pub(crate) mod tests {
         std::fs::write(host.path().join("rapp-host.json"), config).unwrap();
         std::fs::write(host.path().join("LESSONS.md"), lessons).unwrap();
         let d = dev(move |req| Some(if req["check"] == true { checked.clone() } else { ended.clone() })).await;
-        *d.svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.path().into(), name: "host".into(), term: Some(ME.into()) });
+        *d.svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.path().into(), name: "host".into(), program: String::new(), term: Some(ME.into()) });
         (d, host)
     }
 

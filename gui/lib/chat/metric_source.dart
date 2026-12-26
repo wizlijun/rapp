@@ -10,9 +10,13 @@ import 'metric_bar.dart';
 abstract class MetricSource {
   /// Every Host's two bars and the owner's, as `rapp metric ls` lists them on the device asked: [MetricBoard.slots] of a
   /// device id for a Host, of `me` for the owner. Never throws: a device that does not know `metric_ls` (an older one),
-  /// none online, or a failed ask is an empty board, every bar 「还没接入」.
+  /// none online, or a failed ask is an empty board, every bar 「还没接入」. Each ask says somebody is looking
+  /// (`watch`): while one keeps asking, every device writes its two once a minute, else far less often (rt-now).
   Future<MetricBoard> ls();
 }
+
+/// What [MetricSource.ls] asks with: the board is on screen, the 「有人在看」 signal (rt-now).
+const metricLsArgs = <String, Object?>{'watch': true};
 
 /// By the hub: [via] is the device that answers for all (the one [HubChatSource] asks for the list); null while none is
 /// online.
@@ -26,7 +30,7 @@ class HubMetricSource implements MetricSource {
     final id = via();
     if (id == null) return const MetricBoard();
     try {
-      final m = await hub.chat(id, 'metric_ls', const {});
+      final m = await hub.chat(id, 'metric_ls', metricLsArgs);
       // `unknown cmd` from a device of before `metric_ls` went by the hub, `old version` from one before `chat`.
       return m['ok'] == false ? const MetricBoard() : MetricBoard.fromJson(m);
     } catch (_) {
@@ -47,7 +51,7 @@ class ServiceMetricSource implements MetricSource {
     try {
       final c = await connect();
       try {
-        final m = await c.requestRaw({'cmd': 'metric_ls'});
+        final m = await c.requestRaw({'cmd': 'metric_ls', ...metricLsArgs});
         return m['ok'] == false ? const MetricBoard() : MetricBoard.fromJson(m);
       } finally {
         unawaited(c.close());
