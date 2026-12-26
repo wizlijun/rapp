@@ -930,6 +930,42 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'Couldn\'t change the first ring: {why}'**
   String rtFirstNot(String why);
+
+  /// 在圆桌上点两位 Host 之间的线，卡片还在取他们说的话
+  ///
+  /// In en, this message translates to:
+  /// **'Looking…'**
+  String get rtLineLoading;
+
+  /// 点线弹出的卡片：这两位之间还没有说过话
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing between them yet'**
+  String get rtLineNone;
+
+  /// 点线弹出的卡片：这台设备问不到聊天记录
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t be looked up from here'**
+  String get rtLineNowhere;
+
+  /// 点线弹出的卡片上的按钮：打开大群，只显示这两位之间说的
+  ///
+  /// In en, this message translates to:
+  /// **'See all'**
+  String get rtLineAll;
+
+  /// 点线弹出的卡片：没取到这两位说的话，为什么
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t get it: {why}'**
+  String rtLineFailed(String why);
+
+  /// 点线弹出的卡片上，名字和那句话之间的冒号（中文、日文用全角）
+  ///
+  /// In en, this message translates to:
+  /// **': '**
+  String get rtLineColon;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

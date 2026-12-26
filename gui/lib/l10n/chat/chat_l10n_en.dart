@@ -550,4 +550,24 @@ class ChatL10nEn extends ChatL10n {
   String rtFirstNot(String why) {
     return 'Couldn\'t change the first ring: $why';
   }
+
+  @override
+  String get rtLineLoading => 'Looking…';
+
+  @override
+  String get rtLineNone => 'Nothing between them yet';
+
+  @override
+  String get rtLineNowhere => 'Can\'t be looked up from here';
+
+  @override
+  String get rtLineAll => 'See all';
+
+  @override
+  String rtLineFailed(String why) {
+    return 'Couldn\'t get it: $why';
+  }
+
+  @override
+  String get rtLineColon => ': ';
 }

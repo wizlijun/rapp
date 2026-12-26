@@ -312,6 +312,8 @@ a.node { text-decoration: none; color: inherit; }
 .edge.says { color: var(--muted); }
 .edge.says path { stroke-width: var(--stroke); opacity: .7; }
 .flat .edge.says path { opacity: 1; }
+/* The line whose card is out (rt-line): as plain as a line gets, a little wider. */
+.edge.says.on path { opacity: 1; stroke-width: calc(var(--stroke) * 2); }
 
 /* The card the app marked (select): its report is open. Over every border a card may have. */
 .node.picked { border: calc(var(--stroke) * 2) solid var(--select) !important; }

@@ -45,6 +45,14 @@ void main() {
       expect(place.r, isA<CanvasRect>());
     });
 
+    test('an open may say where it was tapped (rt-line)', () {
+      final at = CanvasDo.parse('rapp-do:open?node=${Uri.encodeComponent('rt/l/line:a:b')}&x=412&y=-3&width=0&height=0') as CanvasDoOpen;
+      expect(at.node, 'rt/l/line:a:b');
+      expect([at.at!.x, at.at!.y, at.at!.width, at.at!.height], [412, -3, 0, 0]);
+      expect((CanvasDo.parse('rapp-do:open?node=a') as CanvasDoOpen).at, isNull);
+      expect((CanvasDo.parse('rapp-do:open?node=a&x=1&y=2') as CanvasDoOpen).at, isNull, reason: 'not all four: an open all the same');
+    });
+
     test('hold_parses_with_node', () {
       final hold = CanvasDo.parse('rapp-do:hold?node=${Uri.encodeComponent('rt/k/seat:250068177')}&x=10&y=-4&width=180&height=150');
       expect(hold, isA<CanvasDoHold>());

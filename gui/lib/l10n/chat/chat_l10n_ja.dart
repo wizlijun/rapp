@@ -508,4 +508,24 @@ class ChatL10nJa extends ChatL10n {
   String rtFirstNot(String why) {
     return '最初の輪を変えられませんでした：$why';
   }
+
+  @override
+  String get rtLineLoading => 'やりとりを見ています…';
+
+  @override
+  String get rtLineNone => 'まだやりとりはありません';
+
+  @override
+  String get rtLineNowhere => 'ここからは確認できません';
+
+  @override
+  String get rtLineAll => 'すべて見る';
+
+  @override
+  String rtLineFailed(String why) {
+    return '取得できませんでした：$why';
+  }
+
+  @override
+  String get rtLineColon => '：';
 }
