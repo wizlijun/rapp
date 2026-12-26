@@ -218,6 +218,125 @@ impl Bucket {
     }
 }
 
+/// The largest TLS record a relayed stream may carry: 2^14 bytes of plaintext plus the 2048 that
+/// TLS 1.2 allows for expansion (TLS 1.3 allows only 256).
+pub const MAX_TLS_RECORD: usize = 16384 + 2048;
+
+/// Walks a byte stream as TLS records (public relay spec §3.1): each a 5-byte header (type 20-23,
+/// version 3.x, length up to `MAX_TLS_RECORD`) and its body, the first one a handshake. It only
+/// checks the shape: it cannot tell whether what is inside is encrypted.
+pub struct TlsShape {
+    head: [u8; 5],
+    have: usize,
+    /// Body bytes of the current record still to skip.
+    left: usize,
+    first: bool,
+    bad: bool,
+}
+
+impl Default for TlsShape {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TlsShape {
+    pub fn new() -> TlsShape {
+        TlsShape { head: [0; 5], have: 0, left: 0, first: true, bad: false }
+    }
+
+    /// The next bytes of the stream, cut anywhere; false once the stream cannot be TLS records.
+    pub fn feed(&mut self, mut b: &[u8]) -> bool {
+        while !self.bad && !b.is_empty() {
+            if self.left > 0 {
+                let k = self.left.min(b.len());
+                self.left -= k;
+                b = &b[k..];
+                continue;
+            }
+            let k = (5 - self.have).min(b.len());
+            self.head[self.have..self.have + k].copy_from_slice(&b[..k]);
+            self.have += k;
+            b = &b[k..];
+            let kind = self.head[0];
+            let len = usize::from(u16::from_be_bytes([self.head[3], self.head[4]]));
+            self.bad = !(20..=23).contains(&kind)
+                || (self.first && kind != 22)
+                || (self.have >= 2 && self.head[1] != 3)
+                || (self.have == 5 && len > MAX_TLS_RECORD);
+            if self.have == 5 && !self.bad {
+                (self.left, self.have, self.first) = (len, 0, false);
+            }
+        }
+        !self.bad
+    }
+}
+
+/// How long a tenant's relayed bytes are counted before the count starts over.
+pub const DAY: Duration = Duration::from_secs(24 * 3600);
+
+/// One tenant's relaying (public relay spec §3.1): a pace shared by all its streams, and the bytes of
+/// the current 24 hours, counted from the first byte (in memory: a restart starts it over).
+pub struct Usage {
+    pub bucket: Bucket,
+    cap: u64,
+    /// When this 24 hours started (None: no byte yet), and the bytes since.
+    day: Mutex<(Option<Instant>, u64)>,
+}
+
+impl Usage {
+    /// `bps` and `cap` (bytes per 24 hours): 0 is unlimited.
+    pub fn new(bps: u64, cap: u64) -> Usage {
+        Usage { bucket: Bucket::new(bps), cap, day: Mutex::new((None, 0)) }
+    }
+
+    fn rolled(&self, now: Instant) -> MutexGuard<'_, (Option<Instant>, u64)> {
+        let mut d = lock(&self.day);
+        if d.0.is_some_and(|start| now.saturating_duration_since(start) >= DAY) {
+            *d = (None, 0);
+        }
+        d
+    }
+
+    /// Whether the tenant has used up these 24 hours.
+    pub fn over(&self, now: Instant) -> bool {
+        self.cap > 0 && self.rolled(now).1 >= self.cap
+    }
+
+    /// Counts `n` more bytes; false when that goes past the cap.
+    pub fn add(&self, n: u64, now: Instant) -> bool {
+        if self.cap == 0 {
+            return true;
+        }
+        let mut d = self.rolled(now);
+        d.0.get_or_insert(now);
+        d.1 = d.1.saturating_add(n);
+        d.1 <= self.cap
+    }
+}
+
+/// Every tenant's `Usage`, made on first use. Tenants are bounded by `max_tenants`.
+pub struct Tenants {
+    bps: u64,
+    cap: u64,
+    map: Mutex<HashMap<String, Arc<Usage>>>,
+}
+
+impl Tenants {
+    pub fn new(bps: u64, cap: u64) -> Tenants {
+        Tenants { bps, cap, map: Mutex::new(HashMap::new()) }
+    }
+
+    /// Whether there is anything to count: a pace or a cap.
+    pub fn active(&self) -> bool {
+        self.bps > 0 || self.cap > 0
+    }
+
+    pub fn of(&self, tenant: &str) -> Arc<Usage> {
+        lock(&self.map).entry(tenant.to_string()).or_insert_with(|| Arc::new(Usage::new(self.bps, self.cap))).clone()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,6 +462,70 @@ mod tests {
         ok::<Conns>();
         ok::<ConnGuard>();
         ok::<Bucket>();
+    }
+
+    /// One handshake record of 5 bytes, then one application-data record of 2.
+    const TLS: &[u8] = &[22, 3, 1, 0, 5, 1, 2, 3, 4, 5, 23, 3, 3, 0, 2, 9, 9];
+
+    #[test]
+    fn tls_shape_takes_records_whole_or_byte_by_byte() {
+        assert!(TlsShape::new().feed(TLS));
+        let mut s = TlsShape::new();
+        assert!(TLS.iter().all(|b| s.feed(std::slice::from_ref(b))));
+        // An empty record and a record of the largest size are fine.
+        let mut s = TlsShape::new();
+        assert!(s.feed(&[22, 3, 3, 0, 0]));
+        assert!(s.feed(&[23, 3, 3, 0x48, 0x00]));
+        assert!(s.feed(&vec![0u8; MAX_TLS_RECORD]));
+        assert!(s.feed(&[21, 3, 3, 0, 2, 2, 40]));
+    }
+
+    #[test]
+    fn tls_shape_refuses_what_is_not_tls() {
+        for bad in [
+            &b"GET / HTTP/1.1\r\n"[..],
+            &[23, 3, 3, 0, 1, 0],    // first record is not a handshake
+            &[22, 3, 1, 0, 1, 0, 24], // a record of an unknown type
+            &[22, 4, 1, 0, 1],       // not version 3.x
+            &[22, 3, 3, 0x48, 0x01], // longer than any TLS record
+            &[5, 1, 0, 0],           // SOCKS5
+        ] {
+            assert!(!TlsShape::new().feed(bad), "{bad:?}");
+        }
+        // Once refused, it stays refused.
+        let mut s = TlsShape::new();
+        assert!(!s.feed(b"x"));
+        assert!(!s.feed(TLS));
+    }
+
+    #[test]
+    fn usage_counts_a_day_and_then_starts_over() {
+        let u = Usage::new(0, 100);
+        let t = Instant::now();
+        assert!(!u.over(t));
+        assert!(u.add(60, t));
+        assert!(!u.over(t));
+        assert!(u.add(40, t + Duration::from_secs(3600)));
+        assert!(u.over(t));
+        assert!(!u.add(1, t));
+        // The day is counted from the first byte.
+        assert!(u.over(t + DAY - Duration::from_secs(1)));
+        assert!(!u.over(t + DAY));
+        assert!(u.add(50, t + DAY));
+        assert!(!u.over(t + DAY));
+        // 0 is unlimited.
+        let free = Usage::new(0, 0);
+        assert!(free.add(u64::MAX, t) && free.add(u64::MAX, t) && !free.over(t));
+    }
+
+    #[test]
+    fn tenants_share_one_usage_each() {
+        let ts = Tenants::new(0, 100);
+        let t = Instant::now();
+        assert!(ts.of("a").add(100, t));
+        assert!(ts.of("a").over(t));
+        assert!(!ts.of("b").over(t));
+        assert!(Arc::ptr_eq(&ts.of("a"), &ts.of("a")));
     }
 
     #[tokio::test(start_paused = true)]
