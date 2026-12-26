@@ -6,6 +6,13 @@
 import 'service_args.dart';
 import 'service_l10n.dart';
 
+/// How far the clock is off (sf-clock): `n` in `unit` (`h` or `min`); empty when the service did not say.
+String _clockAmount(ServiceL10n w, Map<String, Object?> args) => switch (argText(args, 'unit')) {
+      'h' => w.svcUpdClockHours(argInt(args, 'n')),
+      'min' => w.svcUpdClockMinutes(argInt(args, 'n')),
+      _ => '',
+    };
+
 /// [code] filled with [args] in [w]'s language; null for a code this area does not have.
 String? updateWord(ServiceL10n w, String code, Map<String, Object?> args) => switch (code) {
     'upd_manifest_not_json' => w.svcUpdManifestNotJson,
@@ -123,5 +130,6 @@ String? updateWord(ServiceL10n w, String code, Map<String, Object?> args) => swi
     'upd_host_not_yet' => w.svcUpdHostNotYet,
     'upd_host_new_signature' => w.svcUpdHostNewSignature,
     'upd_host_auto_off' => w.svcUpdHostAutoOff(argText(args, 'version')),
+    'upd_clock_wrong' => w.svcUpdClockWrong(argText(args, 'dir'), _clockAmount(w, args), argText(args, 'os')),
     _ => null,
   };

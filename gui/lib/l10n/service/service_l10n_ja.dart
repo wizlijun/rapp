@@ -1089,6 +1089,36 @@ class ServiceL10nJa extends ServiceL10n {
   }
 
   @override
+  String svcUpdClockWrong(String dir, String amount, String os) {
+    String _temp0 = intl.Intl.selectLogic(
+      dir,
+      {
+        'slow': 'このコンピュータの時計が約 $amount遅れているため、新しいバージョンの署名が未来の日時に見えます',
+        'fast': 'このコンピュータの時計が約 $amount進んでいるため、新しいバージョンの署名の日時が合いません',
+        'other': 'このコンピュータの時計が正しくないため、新しいバージョンの署名が未来の日時に見えます',
+      },
+    );
+    String _temp1 = intl.Intl.selectLogic(
+      os,
+      {
+        'win': '設定 › 時刻と言語 › 日付と時刻',
+        'other': 'システム設定 › 一般 › 日付と時刻',
+      },
+    );
+    return '$_temp0。そのためインストールしていません。時刻を自動で設定するようにしてください（$_temp1）。時刻が正しくなれば、rApp が自動でインストールします。';
+  }
+
+  @override
+  String svcUpdClockHours(int n) {
+    return '$n 時間';
+  }
+
+  @override
+  String svcUpdClockMinutes(int n) {
+    return '$n 分';
+  }
+
+  @override
   String svcGateSays(String who, String act) {
     return '$who が$actをしようとしています';
   }

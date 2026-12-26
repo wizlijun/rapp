@@ -1143,6 +1143,48 @@ class ServiceL10nEn extends ServiceL10n {
   }
 
   @override
+  String svcUpdClockWrong(String dir, String amount, String os) {
+    String _temp0 = intl.Intl.selectLogic(
+      dir,
+      {
+        'slow': 'This computer\'s clock is about $amount behind, so the new version\'s signature looks like it is from the future',
+        'fast': 'This computer\'s clock is about $amount ahead, so the time of the new version\'s signature does not match',
+        'other': 'This computer\'s clock is wrong, so the new version\'s signature looks like it is from the future',
+      },
+    );
+    String _temp1 = intl.Intl.selectLogic(
+      os,
+      {
+        'win': 'Settings › Time & language › Date & time',
+        'other': 'System Settings › General › Date & Time',
+      },
+    );
+    return '$_temp0, and it was not installed. Set the time to be set automatically ($_temp1). Once the time is right, rApp installs it by itself.';
+  }
+
+  @override
+  String svcUpdClockHours(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n hours',
+      one: '1 hour',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String svcUpdClockMinutes(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n minutes',
+      one: '1 minute',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String svcGateSays(String who, String act) {
     return '$who wants to $act';
   }

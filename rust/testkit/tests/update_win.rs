@@ -132,6 +132,8 @@ struct WinEnv {
     switcher: Arc<FakeSwitcher>,
     quiet: Duration,
     svc: Option<Service>,
+    /// How far the servers' `Date` is ahead of this computer's clock, in seconds; None: curl writes no headers (sf-clock).
+    server_ahead: Arc<Mutex<Option<i64>>>,
 }
 
 impl WinEnv {
@@ -145,7 +147,13 @@ impl WinEnv {
         let cache = tmp.path().join("cache");
 
         let m_body = manifest_json(latest);
+        let server_ahead: Arc<Mutex<Option<i64>>> = Arc::default();
+        let ahead = server_ahead.clone();
         let runner = Arc::new(FakeRunner::new().on(&curl(), move |a| {
+            if let (Some(s), Some(head)) = (*ahead.lock().unwrap(), arg_after(a, "-D")) {
+                let date = rapp_update::clock::format_http_date((rapp_update::now_secs() as i64 + s) as u64);
+                std::fs::write(head, format!("HTTP/1.1 200 OK\r\nDate: {date}\r\n\r\n")).unwrap();
+            }
             let out = arg_after(a, "-o").unwrap();
             std::fs::write(out, &m_body).unwrap();
             Out::ok("")
@@ -161,6 +169,7 @@ impl WinEnv {
             switcher,
             quiet: Duration::ZERO,
             svc: None,
+            server_ahead,
         }
     }
 
@@ -250,6 +259,49 @@ async fn windows_auto_install_waits_for_the_idle_rule_then_applies() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(sw.st.lock().unwrap().applied, vec![("0.16.0".into(), false)]);
+}
+
+/// sf-clock (东家 12-26): the server's `Date` says this computer's clock is 7 hours slow. Windows' signature check says
+/// nothing of the clock, so the `Date` alone holds the version: not applied, and the status says why and how far. Once
+/// the clock is right it goes in by itself.
+#[tokio::test]
+async fn a_clock_hours_off_holds_the_install_until_it_is_right() {
+    let sw = FakeSwitcher::new("0.15.0");
+    sw.st.lock().unwrap().idle = Duration::from_secs(900);
+    let mut env = WinEnv::new("0.15.0", "0.16.0", sw.clone());
+    *env.server_ahead.lock().unwrap() = Some(7 * 3600 + 60);
+    env.start().await;
+    let u = env.wait_state("failed").await;
+    assert_eq!(u["error_codes"][0]["code"], "upd_clock_wrong", "{u}");
+    assert_eq!(u["error_codes"][0]["args"]["dir"], "slow", "{u}");
+    assert_eq!((&u["clock_wrong"], &u["needs_confirm"]), (&json!(true), &json!(false)), "{u}");
+    assert!(u["clock_skew_s"].as_i64().is_some_and(|s| s <= -7 * 3600), "{u}");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(sw.st.lock().unwrap().applied.is_empty(), "held for the clock");
+    // The clock is set right.
+    *env.server_ahead.lock().unwrap() = Some(1);
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while sw.st.lock().unwrap().applied.is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "never went in: {}", env.update().await);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(sw.st.lock().unwrap().applied, vec![("0.16.0".into(), false)]);
+}
+
+/// sf-clock: five minutes off is not a wrong clock: it goes in as usual.
+#[tokio::test]
+async fn five_minutes_off_still_installs() {
+    let sw = FakeSwitcher::new("0.15.0");
+    sw.st.lock().unwrap().idle = Duration::from_secs(900);
+    let mut env = WinEnv::new("0.15.0", "0.16.0", sw.clone());
+    *env.server_ahead.lock().unwrap() = Some(300);
+    env.start().await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while sw.st.lock().unwrap().applied.is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "never went in: {}", env.update().await);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(env.update().await.get("clock_wrong").is_none());
 }
 
 #[tokio::test]

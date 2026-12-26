@@ -137,6 +137,11 @@ pub struct UpdState {
     host_waited: Option<u64>,
     /// The proxy last logged as in use (`update_proxy`), so that it is logged once.
     proxy_noted: Option<String>,
+    /// How far this computer's clock is ahead of a server's, in seconds (behind: negative), from the `Date` of the last
+    /// response the update fetched with one (sf-clock). None: no server said, and the clock is not judged by it.
+    pub clock_skew: Option<i64>,
+    /// The version on offer is held because this computer's clock is wrong (sf-clock): why, as said.
+    clock_why: Option<String>,
 }
 
 impl Default for UpdState {
@@ -169,6 +174,8 @@ impl Default for UpdState {
             host_ready: None,
             host_waited: None,
             proxy_noted: None,
+            clock_skew: None,
+            clock_why: None,
         }
     }
 }
@@ -405,7 +412,49 @@ pub fn status_json(state: &State) -> Value {
     if u.by_installer {
         v["by_installer"] = json!(true);
     }
+    // sf-clock: how far this computer's clock is off, when a server said; held for it, when it is.
+    if let Some(s) = u.clock_skew {
+        v["clock_skew_s"] = json!(s);
+    }
+    if u.clock_why.is_some() {
+        v["clock_wrong"] = json!(true);
+    }
     v
+}
+
+/// The `Date` a server answered with (epoch seconds), measured against this computer's clock now (sf-clock).
+fn note_clock(state: &State, date: Option<u64>) {
+    let Some(d) = date else { return };
+    let skew = up::clock::skew(up::now_secs(), d);
+    modify(state, |u| u.clock_skew = Some(skew));
+}
+
+/// Whether the downloaded version is held for this computer's clock (sf-clock, 东家 12-26): codesign said so
+/// (`signature`), or the last server's `Date` is more than [`up::clock::SKEW_MAX_SECS`] away.
+pub(crate) fn clock_holds(signature: bool, skew: Option<i64>) -> bool {
+    signature || up::clock::skew_wrong(skew)
+}
+
+/// sf-clock: this computer's clock is wrong, so the download's signature cannot be judged. It does not go in and is
+/// not counted as a failure (nor as a new signature); every timer checks again until the clock is right, then it goes
+/// in as usual.
+fn hold_for_clock(state: &State) {
+    let (skew, first) = {
+        let u = state.update.lock().unwrap();
+        (u.clock_skew, u.clock_why.is_none())
+    };
+    let why = up::clock::clock_reason(skew);
+    if first {
+        state.log.event(Lvl::Warn, "update_clock", json!({"skew_s": skew, "version": state.update.lock().unwrap().latest}));
+    }
+    modify(state, |u| {
+        u.state = "failed";
+        u.error = Some(why.clone());
+        u.error_parts = parts(&why);
+        u.failed_stage = Some(Stage::Verify);
+        (u.progress, u.ready_app, u.needs_confirm) = (None, None, false);
+        u.clock_why = Some(why);
+    });
 }
 
 /// The app belongs to another account (multi-account §6.2): no update command runs here.
@@ -672,7 +721,10 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
     let cache = up::load_cache(&cache_file(state));
     let wanted = up::offer(&cache, &current);
     // A version waiting in the cache needs its manifest, which only lives in memory.
-    let fetch = force || up::should_check_every(&cache, now, check_every(state)) || (wanted.is_some() && have != wanted);
+    // Held for the clock: every timer fetches, to see the clock right again soon (sf-clock).
+    let held = state.update.lock().unwrap().clock_why.is_some();
+    let fetch =
+        force || held || up::should_check_every(&cache, now, check_every(state)) || (wanted.is_some() && have != wanted);
     if fetch {
         let (url, platform) = if let Some(sw) = o.switcher.clone() {
             let (default_url, platform) = sw.feed();
@@ -703,12 +755,13 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
         let running = current.clone();
         match blocking(state, move |r| {
             let urls: Vec<&str> = urls.iter().map(String::as_str).collect();
-            up::fetch_manifest_any(r, &urls, &dir, platform, manifest_proxy.as_deref(), &running)
+            up::fetch_manifest_any_dated(r, &urls, &dir, platform, manifest_proxy.as_deref(), &running)
         })
         .await
         {
             Err(reason) => return check_failed(state, &reason, was_ready),
-            Ok(m) => {
+            Ok((m, date)) => {
+                note_clock(state, date);
                 let latest = m.as_ref().and_then(|m| up::canonical_version(&m.version));
                 let p = cache_file(state);
                 let mut c = up::load_cache(&p);
@@ -753,6 +806,7 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
             u.latest = cache.latest_version.clone();
             (u.error, u.failed_stage, u.progress, u.ready_app) = (None, None, None, None);
             (u.needs_confirm, u.needs_admin, u.notes, u.page) = (false, false, None, None);
+            u.clock_why = None;
         });
     };
     {
@@ -806,6 +860,10 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
                             state.log.event(Lvl::Info, "update_download", json!({"version": v, "result": "ok"}));
                             let dismissed =
                                 up::load_cache(&cache_file(state)).dismissed_version.as_deref() == Some(v.as_str());
+                            // Windows has no word of the clock from its signature check: the server's Date alone.
+                            if !dismissed && clock_holds(false, state.update.lock().unwrap().clock_skew) {
+                                return hold_for_clock(state);
+                            }
                             modify(state, |u| {
                                 u.progress = None;
                                 u.needs_admin = false;
@@ -814,9 +872,14 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
                                 } else {
                                     u.state = "ready";
                                     u.needs_confirm = needs_confirm;
+                                    u.clock_why = None;
                                 }
                             });
                             return;
+                        }
+                        // rapp-daemon found codesign speaking of the clock (sf-clock).
+                        "failed" if err.as_deref().and_then(said::parts_of).is_some_and(|p| p.iter().any(|p| p.code == up::clock::CLOCK_CODE)) => {
+                            return hold_for_clock(state);
                         }
                         "failed" => {
                             let why = err.unwrap_or_else(|| said("upd_download_failed", "下载失败"));
@@ -835,10 +898,11 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
 
     let progress = tokio::spawn(report_progress(state.clone(), up::part_path(&o.cache_dir, &v), m.asset.size));
     let (dir, mm, dl_proxy) = (o.cache_dir.clone(), m.clone(), proxy.clone());
-    let res = blocking(state, move |r| up::download_with_proxy(r, &dir, &mm, dl_proxy.as_deref())).await;
+    let res = blocking(state, move |r| up::download_dated(r, &dir, &mm, dl_proxy.as_deref())).await;
     progress.abort();
     let zip = match res {
-        Ok((zip, bytes)) => {
+        Ok((zip, bytes, date)) => {
+            note_clock(state, date);
             state.log.event(Lvl::Info, "update_download", json!({"version": v, "result": "ok", "bytes": bytes}));
             zip
         }
@@ -851,6 +915,9 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
         Err(f) => fail(state, f.stage, &f.reason),
         Ok(ok) => {
             let dismissed = up::load_cache(&cache_file(state)).dismissed_version.as_deref() == Some(v.as_str());
+            if !dismissed && clock_holds(ok.clock, state.update.lock().unwrap().clock_skew) {
+                return hold_for_clock(state);
+            }
             modify(state, |u| {
                 u.progress = None;
                 if dismissed {
@@ -859,6 +926,7 @@ async fn pipeline(state: &Arc<State>, force: bool, proxy: Option<String>) {
                     u.state = "ready";
                     u.ready_app = Some(ok.app);
                     u.needs_confirm = ok.signature_changed;
+                    u.clock_why = None;
                 }
             });
         }
@@ -1273,10 +1341,13 @@ fn failed_body(version: &str, why: &str) -> Value {
 /// What a Host device's owner hears of its upgrade: under [`UPDATE_FAILED_KEY`], or [`UPDATE_OFF_KEY`] for `Off`.
 #[derive(Debug)]
 pub(crate) enum OwnerNotice {
-    /// The 需要你 row to send, and the version it is for.
-    Tell { version: String, body: Value },
+    /// The 需要你 row to send, and the version it is for; `clock`: it says this computer's clock is wrong (sf-clock).
+    Tell { version: String, body: Value, clock: bool },
     /// Take the row back.
     Clear,
+    /// The clock is right again and the version passed its checks (sf-clock): take the row back, and do not tell of
+    /// that version again.
+    TakeBack,
     /// The plain notice that `version` waits because automatic upgrades are off.
     Off { version: String, body: Value },
 }
@@ -1284,21 +1355,33 @@ pub(crate) enum OwnerNotice {
 /// What a Host device's owner is to hear of its upgrade now; None: nothing. Reads the cache: call it off the async
 /// threads.
 pub(crate) fn owner_notice(state: &State, now: u64) -> Option<OwnerNotice> {
-    let (current, fails, first_seen, why, ready, unsigned) = {
+    let (current, fails, first_seen, why, ready, unsigned, latest, clock, checked) = {
         let u = state.update.lock().unwrap();
         if u.state == "off" || u.by_installer {
             return None;
         }
         let ready = (u.state == "ready").then(|| u.latest.clone()).flatten();
-        (u.current.clone()?, u.fails, u.first_seen, not_installed_why(&u), ready, u.needs_confirm && !u.needs_admin)
+        // Held for the clock (sf-clock): the reason, while it is what the status says.
+        let clock = u.clock_why.clone().filter(|w| u.state == "failed" && u.error.as_ref() == Some(w));
+        // Checked with the clock right: downloaded and verified, or going in.
+        let checked = u.clock_why.is_none() && matches!(u.state, "ready" | "installing");
+        let unsigned = u.needs_confirm && !u.needs_admin;
+        (u.current.clone()?, u.fails, u.first_seen, not_installed_why(&u), ready, unsigned, u.latest.clone(), clock, checked)
     };
     let c = up::load_cache(&cache_file(state));
     let offered = up::offer(&c, &current);
     // The version on offer is downloaded and waits for its new signature to be confirmed.
     let unconfirmed = unsigned && ready.is_some() && ready == offered;
-    let due = notice_due(offered.as_deref(), &current, fails, first_seen, unconfirmed, c.failed_told.as_deref(), now);
+    // The version on offer is downloaded and held because this computer's clock is wrong: said at once (sf-clock).
+    let clock = clock.filter(|_| latest.is_some() && latest == offered);
+    let at_once = unconfirmed || clock.is_some();
+    let due = notice_due(offered.as_deref(), &current, fails, first_seen, at_once, c.failed_told.as_deref(), now);
     if matches!(due, Some(Due::Clear)) {
         return Some(OwnerNotice::Clear);
+    }
+    // The row said the clock is wrong; the clock is right now and the same version passed its checks (sf-clock).
+    if c.failed_told_clock && checked && latest.is_some() && c.failed_told == latest {
+        return Some(OwnerNotice::TakeBack);
     }
     // Nothing more when this service cannot install by itself (not started by launchd / rapp-svc).
     if !state.update_opts.as_ref().is_some_and(|o| o.launchd) {
@@ -1312,17 +1395,32 @@ pub(crate) fn owner_notice(state: &State, now: u64) -> Option<OwnerNotice> {
     match due? {
         Due::Clear => Some(OwnerNotice::Clear),
         Due::Tell(version) => {
-            let why = if unconfirmed { said(NEW_SIGNATURE_CODE, NEW_SIGNATURE) } else { why };
-            Some(OwnerNotice::Tell { body: failed_body(&version, &why), version })
+            let why = match &clock {
+                Some(w) => w.clone(),
+                None if unconfirmed => said(NEW_SIGNATURE_CODE, NEW_SIGNATURE),
+                None => why,
+            };
+            Some(OwnerNotice::Tell { body: failed_body(&version, &why), version, clock: clock.is_some() })
         }
     }
 }
 
-/// The owner was told of `version` (None: the row was taken back).
-pub(crate) fn told_owner(state: &State, version: Option<String>) {
+/// The owner was told of `version` (None: the row was taken back); `clock`: the row says the clock is wrong (sf-clock).
+pub(crate) fn told_owner(state: &State, version: Option<String>, clock: bool) {
     let p = cache_file(state);
     let mut c = up::load_cache(&p);
+    c.failed_told_clock = clock && version.is_some();
     c.failed_told = version;
+    if let Err(e) = up::save_cache(&p, &c) {
+        state.log.msg(Lvl::Warn, format!("update: save cache: {e}"));
+    }
+}
+
+/// The row that said the clock is wrong was taken back (sf-clock). The version stays told: it is not told of again.
+pub(crate) fn took_back(state: &State) {
+    let p = cache_file(state);
+    let mut c = up::load_cache(&p);
+    c.failed_told_clock = false;
     if let Err(e) = up::save_cache(&p, &c) {
         state.log.msg(Lvl::Warn, format!("update: save cache: {e}"));
     }
@@ -2011,6 +2109,36 @@ mod tests {
     /// [`updating`]; with `other`, the downloaded app is signed by someone else (it waits for a confirm).
     #[cfg(target_os = "macos")]
     async fn updating_signed(cfg: Value, other: bool) -> (crate::Service, tempfile::TempDir, Arc<rapp_update::fake::FakeRunner>, PathBuf) {
+        updating_with(cfg, other, FakeClock::default()).await
+    }
+
+    /// What the fakes say of this computer's clock (sf-clock): codesign calls the download's signature postdated, and
+    /// the servers answer with a `Date` this many seconds ahead of this computer's clock (None: no `Date`). Changed
+    /// while the service runs, as when the clock is set right.
+    #[cfg(target_os = "macos")]
+    #[derive(Clone, Default)]
+    struct FakeClock {
+        postdated: Arc<std::sync::atomic::AtomicBool>,
+        server_ahead: Arc<std::sync::Mutex<Option<i64>>>,
+    }
+
+    #[cfg(target_os = "macos")]
+    impl FakeClock {
+        fn new(postdated: bool, server_ahead: Option<i64>) -> FakeClock {
+            let c = FakeClock::default();
+            c.set(postdated, server_ahead);
+            c
+        }
+
+        fn set(&self, postdated: bool, server_ahead: Option<i64>) {
+            self.postdated.store(postdated, std::sync::atomic::Ordering::SeqCst);
+            *self.server_ahead.lock().unwrap() = server_ahead;
+        }
+    }
+
+    /// [`updating_signed`], with the clock as `clock` says.
+    #[cfg(target_os = "macos")]
+    async fn updating_with(cfg: Value, other: bool, clock: FakeClock) -> (crate::Service, tempfile::TempDir, Arc<rapp_update::fake::FakeRunner>, PathBuf) {
         use rapp_update::fake::{arg_after, FakeRunner};
         use rapp_update::runner::{Out, CODESIGN, DF, DITTO, PLUTIL, SCUTIL};
         use std::io::Write;
@@ -2036,6 +2164,7 @@ mod tests {
         }}})
         .to_string();
         let (cache_p, cache_s, b) = (cache.clone(), cache.clone(), bundle.display().to_string());
+        let (clock_s, clock_c) = (clock.clone(), clock);
         let dr = "designated => identifier \"com.rapp.rapp\" and anchor apple generic\n";
         let runner = FakeRunner::new()
             .on(PLUTIL, move |a| {
@@ -2046,6 +2175,11 @@ mod tests {
                 }
             })
             .on(CODESIGN, move |a| match a[0].as_str() {
+                _ if clock_s.postdated.load(std::sync::atomic::Ordering::SeqCst)
+                    && std::path::Path::new(a.last().unwrap()).starts_with(&cache_s) =>
+                {
+                    Out::fail(1, format!("{}: postdated timestamp or bad system clock\n", a.last().unwrap()))
+                }
                 "--verify" => Out::ok(""),
                 _ if other && std::path::Path::new(a.last().unwrap()).starts_with(&cache_s) => {
                     Out { code: 0, stdout: String::new(), stderr: dr.replace("generic", "generic and certificate leaf[subject.CN] = \"B\"") }
@@ -2053,6 +2187,10 @@ mod tests {
                 _ => Out { code: 0, stdout: String::new(), stderr: dr.into() },
             })
             .on(&rapp_update::runner::curl(), move |a| {
+                if let Some(ahead) = *clock_c.server_ahead.lock().unwrap() {
+                    let date = up::clock::format_http_date((up::now_secs() as i64 + ahead) as u64);
+                    std::fs::write(arg_after(a, "-D").unwrap(), format!("HTTP/2 200\r\ndate: {date}\r\n\r\n")).unwrap();
+                }
                 let o = arg_after(a, "-o").unwrap();
                 if o.ends_with("latest.json.tmp") {
                     std::fs::write(o, &manifest).unwrap();
@@ -2114,6 +2252,7 @@ mod tests {
         let m = up::read_marker(&svc.state.home).expect("marker");
         assert_eq!((m.from.as_str(), m.to.as_str()), ("0.4.1", "0.5.0"));
         assert!(rapp_patrol::round::wakes(&host).is_empty(), "the Host is woken for nothing");
+        assert!(status_json(&svc.state).get("clock_skew_s").is_none(), "no Date: the clock is not judged");
         let p = proxies(&runner);
         assert!(!p.is_empty() && p.iter().all(|p| p.as_deref() == Some("http://127.0.0.1:7890")), "{p:?}");
     }
@@ -2160,7 +2299,7 @@ mod tests {
         *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), program: String::new(), term: None });
         until_state(&svc, &["ready"]).await;
         assert!(svc.state.update.lock().unwrap().needs_confirm);
-        let Some(OwnerNotice::Tell { version, body }) = owner_notice(&svc.state, up::now_secs()) else { panic!("no notice") };
+        let Some(OwnerNotice::Tell { version, body, clock: false }) = owner_notice(&svc.state, up::now_secs()) else { panic!("no notice") };
         assert_eq!(version, "0.5.0");
         assert_eq!(body["level"], "ask");
         assert_eq!(
@@ -2168,7 +2307,7 @@ mod tests {
             "这台没能升级到 0.5.0：新版本的签名和原来的不一样，所以没装。要装就在 rApp 的「版本与升级」里点「仍然安装」，或运行 rapp update --yes"
         );
         assert_eq!((&body["text_code"], &body["text_why_codes"][0]["code"]), (&json!("upd_host_failed"), &json!("upd_host_new_signature")));
-        told_owner(&svc.state, Some(version));
+        told_owner(&svc.state, Some(version), false);
         assert!(owner_notice(&svc.state, up::now_secs()).is_none(), "once a version");
         assert!(tokio::time::timeout(Duration::from_millis(400), svc.restart_wanted()).await.is_err(), "it did not go in");
         assert!(up::read_marker(&svc.state.home).is_none());
@@ -2184,7 +2323,7 @@ mod tests {
         *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.clone(), name: "host".into(), program: String::new(), term: None });
         until_state(&svc, &["ready"]).await;
         let Some(OwnerNotice::Tell { version, .. }) = owner_notice(&svc.state, up::now_secs()) else { panic!("no notice") };
-        told_owner(&svc.state, Some(version));
+        told_owner(&svc.state, Some(version), false);
         for _ in 0..3 {
             check_now(&svc.state, None).await;
             until_state(&svc, &["ready"]).await;
@@ -2196,6 +2335,102 @@ mod tests {
         let later = up::now_secs() + 2 * 24 * 3600;
         assert!(owner_notice(&svc.state, later).is_none(), "nor a day or two later: {cache:?}");
         assert!(up::read_marker(&svc.state.home).is_none(), "it did not go in");
+    }
+
+    /// Makes the service's device a Host device (its Host component at work).
+    #[cfg(target_os = "macos")]
+    fn as_host(svc: &crate::Service, host: &std::path::Path) {
+        *svc.state.host_now.lock().unwrap() = Some(crate::host::HostNow { dir: host.to_path_buf(), name: "host".into(), program: String::new(), term: None });
+    }
+
+    /// sf-clock (东家 12-26): either sign holds a download for the clock; neither does not.
+    #[test]
+    fn the_clock_holds_on_either_sign() {
+        assert!(clock_holds(true, None), "codesign said so");
+        assert!(clock_holds(true, Some(3)), "codesign said so, though the server's Date is close");
+        assert!(clock_holds(false, Some(-7 * 3600)), "7 hours slow");
+        assert!(clock_holds(false, Some(7 * 3600)), "7 hours fast");
+        assert!(!clock_holds(false, Some(-300)), "5 minutes is not");
+        assert!(!clock_holds(false, None), "no Date: no judgement");
+    }
+
+    /// sf-clock (东家 12-26): codesign calls the new version's signature postdated (this Mac's clock is behind). That is
+    /// not a new signature: no confirm is asked and it is not counted as a failure; it does not go in; the owner hears at
+    /// once that the clock is wrong, and once a version however often it is checked. No server said its Date: the status
+    /// has no `clock_skew_s`.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_postdated_signature_is_the_clock_and_told_once() {
+        let (svc, _dir, _runner, host) = updating_with(json!({}), false, FakeClock::new(true, None)).await;
+        as_host(&svc, &host);
+        until_state(&svc, &["failed"]).await;
+        let s = status_json(&svc.state);
+        assert_eq!((&s["needs_confirm"], &s["clock_wrong"]), (&json!(false), &json!(true)), "{s}");
+        assert!(s.get("clock_skew_s").is_none(), "no Date, no skew: {s}");
+        assert_eq!(s["error_codes"][0]["code"], "upd_clock_wrong", "{s}");
+        let Some(OwnerNotice::Tell { version, body, clock: true }) = owner_notice(&svc.state, up::now_secs()) else {
+            panic!("no clock notice")
+        };
+        assert_eq!((version.as_str(), &body["level"]), ("0.5.0", &json!("ask")));
+        let text = body["text"].as_str().unwrap();
+        assert!(text.starts_with("这台没能升级到 0.5.0：这台电脑的时间不对，新版本的签名看起来在未来，所以没装。把系统时间改成自动设置（系统设置 › 通用 › 日期与时间），改好后 rApp 会自己装。"), "{text}");
+        assert_eq!((&body["text_code"], &body["text_why_codes"][0]["code"]), (&json!("upd_host_failed"), &json!("upd_clock_wrong")));
+        told_owner(&svc.state, Some(version), true);
+        for _ in 0..3 {
+            check_now(&svc.state, None).await;
+            until_state(&svc, &["failed"]).await;
+            assert!(owner_notice(&svc.state, up::now_secs()).is_none(), "once a version");
+        }
+        assert!(owner_notice(&svc.state, up::now_secs() + 2 * 24 * 3600).is_none(), "nor days later");
+        assert!(tokio::time::timeout(Duration::from_millis(400), svc.restart_wanted()).await.is_err(), "it did not go in");
+        assert!(up::read_marker(&svc.state.home).is_none());
+        let u = svc.state.update.lock().unwrap();
+        assert_eq!((u.fails, u.needs_confirm), (0, false), "neither a failure nor a new signature");
+    }
+
+    /// sf-clock: the servers' Date is 7 hours ahead of this Mac (its clock is slow); codesign says nothing. Held, and told
+    /// how far. Once the clock is right the next check finds it fine: it goes in by itself, the row is taken back, and
+    /// that version is not told of again.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_clock_seven_hours_slow_holds_until_it_is_right() {
+        let clock = FakeClock::new(false, Some(7 * 3600 + 120));
+        let (svc, _dir, _runner, host) = updating_with(json!({}), false, clock.clone()).await;
+        as_host(&svc, &host);
+        until_state(&svc, &["failed"]).await;
+        let s = status_json(&svc.state);
+        let skew = s["clock_skew_s"].as_i64().expect("clock_skew_s");
+        assert!((-(7 * 3600 + 135)..=-(7 * 3600 + 105)).contains(&skew), "{s}");
+        assert!(s["error"].as_str().unwrap().starts_with("这台电脑的时间慢了约 7 小时，新版本的签名看起来在未来，所以没装。"), "{s}");
+        assert_eq!(s["error_codes"][0]["args"], json!({"dir": "slow", "n": "7", "unit": "h", "os": "mac"}));
+        let Some(OwnerNotice::Tell { version, clock: true, .. }) = owner_notice(&svc.state, up::now_secs()) else {
+            panic!("no clock notice")
+        };
+        told_owner(&svc.state, Some(version), true);
+        assert!(tokio::time::timeout(Duration::from_millis(300), svc.restart_wanted()).await.is_err(), "held");
+        // The clock is set right: a server's Date and this Mac agree.
+        clock.set(false, Some(2));
+        tokio::time::timeout(Duration::from_secs(20), svc.restart_wanted()).await.expect("went in by itself");
+        assert_eq!(up::read_marker(&svc.state.home).expect("marker").to, "0.5.0");
+        assert!(matches!(owner_notice(&svc.state, up::now_secs()), Some(OwnerNotice::TakeBack)));
+        took_back(&svc.state);
+        assert!(owner_notice(&svc.state, up::now_secs()).is_none(), "taken back once");
+        assert!(owner_notice(&svc.state, up::now_secs() + 2 * 24 * 3600).is_none(), "and that version is not told again");
+        let s = status_json(&svc.state);
+        assert!(s.get("clock_wrong").is_none() && s["clock_skew_s"].as_i64().is_some_and(|k| k.abs() < 60), "{s}");
+    }
+
+    /// sf-clock: five minutes off is not a wrong clock: it goes in as usual; the status says how far.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn five_minutes_off_goes_in_as_usual() {
+        let (svc, _dir, _runner, host) = updating_with(json!({}), false, FakeClock::new(false, Some(-300))).await;
+        as_host(&svc, &host);
+        tokio::time::timeout(Duration::from_secs(20), svc.restart_wanted()).await.expect("installed");
+        let s = status_json(&svc.state);
+        assert!(s.get("clock_wrong").is_none(), "{s}");
+        assert!(s["clock_skew_s"].as_i64().is_some_and(|k| (285..=315).contains(&k)), "{s}");
+        assert!(owner_notice(&svc.state, up::now_secs()).is_none());
     }
 
     /// Reliability step 1 §5.4: a proxy set with `rapp update proxy` wins over the system's, which is not even asked.

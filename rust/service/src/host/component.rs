@@ -1922,7 +1922,8 @@ impl Host {
     }
 
     /// The owner hears once that this device could not upgrade to a version: 3 failures, a day without it going in
-    /// (reliability step 1 §5.2), or at once when its signature changed; the row goes once that version is in. With
+    /// (reliability step 1 §5.2), or at once when its signature changed or this computer's clock is wrong (sf-clock); the
+    /// row goes once that version is in, or once the clock is right again. With
     /// automatic upgrades off, a plain notice once a version instead. Sent again at each look until the center service
     /// takes it.
     async fn update_notice(&mut self) {
@@ -1937,14 +1938,20 @@ impl Host {
                     off_thread(move || crate::update::told_auto_off(&state, version)).await;
                 }
             }
-            OwnerNotice::Tell { version, body } => {
+            OwnerNotice::Tell { version, body, clock } => {
                 if emit(&state, "host_update_failed", crate::update::UPDATE_FAILED_KEY, body) {
-                    off_thread(move || crate::update::told_owner(&state, Some(version))).await;
+                    off_thread(move || crate::update::told_owner(&state, Some(version), clock)).await;
                 }
             }
             OwnerNotice::Clear => {
                 if emit(&state, "host_update_failed_clear", crate::update::UPDATE_FAILED_KEY, clear_body()) {
-                    off_thread(move || crate::update::told_owner(&state, None)).await;
+                    off_thread(move || crate::update::told_owner(&state, None, false)).await;
+                }
+            }
+            // The clock is right again (sf-clock): the row goes; the version goes in as usual.
+            OwnerNotice::TakeBack => {
+                if emit(&state, "host_update_failed_clear", crate::update::UPDATE_FAILED_KEY, clear_body()) {
+                    off_thread(move || crate::update::took_back(&state)).await;
                 }
             }
         }

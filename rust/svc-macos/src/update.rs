@@ -379,6 +379,11 @@ impl Updater {
         let current = apply::designated(self.r(), &self.app).unwrap_or_default();
         let v = apply::verify(self.r(), &zip, &self.cache_dir, version, &current)
             .map_err(|f| plain(f.reason))?;
+        // sf-clock: codesign says this computer's clock is behind the signature. Not a new signer: nothing goes in, and
+        // the next fetch looks again (the service holds it and tells the owner).
+        if v.clock {
+            return Err(plain(rapp_update::clock::clock_reason(None)));
+        }
         let new = apply::designated(self.r(), &v.app).unwrap_or_default();
         if !same_signer(&current, &new) {
             let _ = std::fs::remove_dir_all(self.cache_dir.join(version));
@@ -450,8 +455,12 @@ impl Updater {
             return Err(plain(say("upd_new_version_mismatch", "新版的版本号对不上")));
         }
         let current = apply::designated(self.r(), &self.app).unwrap_or_default();
-        let new = apply::designated(self.r(), new_app).unwrap_or_default();
-        if !same_signer(&current, &new) {
+        let (new, clock) = apply::designated_and_clock(self.r(), new_app);
+        // sf-clock: the clock went wrong since the fetch; not a new signer.
+        if clock {
+            return Err(plain(rapp_update::clock::clock_reason(None)));
+        }
+        if !same_signer(&current, new.as_deref().unwrap_or_default()) {
             return Err((SIGNER_CHANGED.to_string(), Some(MANUAL_INSTALL)));
         }
         install(self.r(), new_app, &self.app, &self.previous_dir()).map_err(plain)

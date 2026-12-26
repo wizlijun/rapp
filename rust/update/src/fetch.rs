@@ -1,7 +1,7 @@
 //! Fetching the manifest and downloading the asset into the cache, resumably.
 
 use crate::runner::{curl, Runner};
-use crate::said;
+use crate::{clock, said};
 use crate::{canonical_version, is_newer, parse_manifest_for, Manifest, PLATFORM};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -137,14 +137,45 @@ pub fn fetch_manifest_for_with_proxy(
     platform: &str,
     proxy: Option<&str>,
 ) -> Result<Option<Manifest>, String> {
+    fetch_one(r, url, cache_dir, platform, proxy).0
+}
+
+/// curl's `-D` file for a download into `out`: the response headers, read for their `Date` (sf-clock).
+fn head_path(out: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.head", out.display()))
+}
+
+/// The `Date` of the last response in `head` (none: no judgement of the clock), and the file gone.
+fn take_date(head: &Path) -> Option<u64> {
+    let date = std::fs::read_to_string(head).ok().and_then(|h| clock::header_date(&h));
+    let _ = std::fs::remove_file(head);
+    date
+}
+
+/// One manifest, and the `Date` its server answered with, when it did.
+fn fetch_one(
+    r: &dyn Runner,
+    url: &str,
+    cache_dir: &Path,
+    platform: &str,
+    proxy: Option<&str>,
+) -> (Result<Option<Manifest>, String>, Option<u64>) {
     let mut args: Vec<String> = ["-fsSL", "--proto-redir", "=https", "--max-time", "30", "--max-filesize", "65536"]
         .iter()
         .map(|a| a.to_string())
         .collect();
-    push_proxy_args(&mut args, proxy)?;
-    std::fs::create_dir_all(cache_dir).map_err(|_| say("upd_no_cache_dir", "建不了缓存目录"))?;
+    if let Err(e) = push_proxy_args(&mut args, proxy) {
+        return (Err(e), None);
+    }
+    if std::fs::create_dir_all(cache_dir).is_err() {
+        return (Err(say("upd_no_cache_dir", "建不了缓存目录")), None);
+    }
     let tmp = cache_dir.join("latest.json.tmp");
+    let head = head_path(&tmp);
     let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&head);
+    args.push("-D".to_string());
+    args.push(s(&head));
     args.push("-o".to_string());
     args.push(s(&tmp));
     args.push(url.to_string());
@@ -157,7 +188,8 @@ pub fn fetch_manifest_for_with_proxy(
         Err(e) => Err(e),
     };
     let _ = std::fs::remove_file(&tmp);
-    parse_manifest_for(&bytes?, platform)
+    let date = take_date(&head);
+    (bytes.and_then(|b| parse_manifest_for(&b, platform)), date)
 }
 
 /// Asks `urls` in order (reliability step 1 §5.3, usually [`crate::MANIFEST_URLS`]). The first manifest newer
@@ -172,12 +204,28 @@ pub fn fetch_manifest_any(
     proxy: Option<&str>,
     current: &str,
 ) -> Result<Option<Manifest>, String> {
+    fetch_manifest_any_dated(r, urls, cache_dir, platform, proxy, current).map(|(m, _)| m)
+}
+
+/// [`fetch_manifest_any`], with the `Date` of the last response that carried one (sf-clock: how far this computer's
+/// clock is off, from a request made anyway). None: no server said; the clock is not judged.
+pub fn fetch_manifest_any_dated(
+    r: &dyn Runner,
+    urls: &[&str],
+    cache_dir: &Path,
+    platform: &str,
+    proxy: Option<&str>,
+    current: &str,
+) -> Result<(Option<Manifest>, Option<u64>), String> {
     let mut best: Option<Manifest> = None;
     let mut answered = false;
     let mut last_err = None;
+    let mut date = None;
     for url in urls {
-        match fetch_manifest_for_with_proxy(r, url, cache_dir, platform, proxy) {
-            Ok(Some(m)) if is_newer(&m.version, current) => return Ok(Some(m)),
+        let (got, d) = fetch_one(r, url, cache_dir, platform, proxy);
+        date = d.or(date);
+        match got {
+            Ok(Some(m)) if is_newer(&m.version, current) => return Ok((Some(m), date)),
             Ok(Some(m)) => {
                 if best.as_ref().is_none_or(|b| is_newer(&m.version, &b.version)) {
                     best = Some(m);
@@ -188,9 +236,9 @@ pub fn fetch_manifest_any(
         }
     }
     match (best, last_err) {
-        (Some(m), _) => Ok(Some(m)),
+        (Some(m), _) => Ok((Some(m), date)),
         (None, Some(e)) if !answered => Err(e),
-        _ => Ok(None),
+        _ => Ok((None, date)),
     }
 }
 
@@ -251,6 +299,17 @@ pub fn download_with_proxy(
     m: &Manifest,
     proxy: Option<&str>,
 ) -> Result<(PathBuf, u64), Failure> {
+    download_dated(r, dir, m, proxy).map(|(zip, bytes, _)| (zip, bytes))
+}
+
+/// [`download_with_proxy`], with the `Date` of the last response that carried one (sf-clock); None when nothing was
+/// fetched (the zip was here already) or no server said.
+pub fn download_dated(
+    r: &dyn Runner,
+    dir: &Path,
+    m: &Manifest,
+    proxy: Option<&str>,
+) -> Result<(PathBuf, u64, Option<u64>), Failure> {
     let d = Stage::Download;
     let valid_proxy = match proxy {
         Some(p) => Some(validate_proxy(p).map_err(|reason| fail(d, reason))?),
@@ -262,7 +321,7 @@ pub fn download_with_proxy(
     let zip = zip_path(dir, &v);
     if zip.exists() {
         if sha_matches(&zip, &a.sha256).unwrap_or(false) {
-            return Ok((zip, 0));
+            return Ok((zip, 0, None));
         }
         let _ = std::fs::remove_file(&zip);
     }
@@ -272,6 +331,7 @@ pub fn download_with_proxy(
     }
     let part = part_path(dir, &v);
     let mut before = len_of(&part);
+    let mut date = None;
     if before > a.size {
         std::fs::remove_file(&part).map_err(|_| fail(d, say("upd_old_part", "删不掉旧的下载文件")))?;
         before = 0;
@@ -282,6 +342,7 @@ pub fn download_with_proxy(
         for (i, url) in sources.iter().enumerate() {
             let o = curl_part(r, &part, url, valid_proxy.as_deref(), i + 1 == sources.len())
                 .map_err(|_| fail(d, say("upd_no_curl", "无法运行 curl")))?;
+            date = take_date(&head_path(&part)).or(date);
             if o.code == 0 {
                 failed = None;
                 break;
@@ -307,7 +368,7 @@ pub fn download_with_proxy(
         return Err(fail(d, say("upd_wrong_sha", "sha256 不对")));
     }
     std::fs::rename(&part, &zip).map_err(|_| fail(d, say("upd_rename_failed", "下载完了但改名失败")))?;
-    Ok((zip, after.saturating_sub(before)))
+    Ok((zip, after.saturating_sub(before), date))
 }
 
 /// Under [`SLOW_BYTES_PER_SEC`] (50 KB/s) for [`SLOW_SECS`], curl gives up with exit 28 and the next source is
@@ -328,6 +389,10 @@ fn curl_part(r: &dyn Runner, part: &Path, url: &str, proxy: Option<&str>, last: 
         args.push("--proxy".to_string());
         args.push(p.to_string());
     }
+    let head = head_path(part);
+    let _ = std::fs::remove_file(&head);
+    args.push("-D".to_string());
+    args.push(s(&head));
     args.push("-o".to_string());
     args.push(s(part));
     args.push(url.to_string());
@@ -394,6 +459,40 @@ mod tests {
             f.write_all(&body).unwrap();
             Out::ok("")
         })
+    }
+
+    /// sf-clock: the `Date` of a response the update fetched anyway comes back with the manifest and with the download;
+    /// curl's `-D` file does not stay. No headers (a fake curl, a cached zip): no date, so no judgement.
+    #[test]
+    fn the_server_date_comes_with_the_manifest_and_the_download() {
+        let d = tempfile::tempdir().unwrap();
+        let r = FakeRunner::new().on(&curl(), |a| {
+            let head = "HTTP/2 302\r\ndate: Sat, 26 Dec 2026 05:59:59 GMT\r\n\r\nHTTP/2 200\r\ndate: Sat, 26 Dec 2026 06:00:00 GMT\r\n\r\n";
+            std::fs::write(arg_after(a, "-D").unwrap(), head).unwrap();
+            std::fs::write(arg_after(a, "-o").unwrap(), SAMPLE).unwrap();
+            Out::ok("")
+        });
+        let urls = ["https://x/latest.json"];
+        let (m, date) = fetch_manifest_any_dated(&r, &urls, d.path(), "macos-arm64", None, "0.4.0").unwrap();
+        assert_eq!((m.unwrap().version.as_str(), date), ("0.5.0", Some(1_798_264_800)));
+        assert!(std::fs::read_dir(d.path()).unwrap().next().is_none(), "nothing is left in the cache");
+        let plain = FakeRunner::new().on(&curl(), |a| {
+            std::fs::write(arg_after(a, "-o").unwrap(), SAMPLE).unwrap();
+            Out::ok("")
+        });
+        assert_eq!(fetch_manifest_any_dated(&plain, &urls, d.path(), "macos-arm64", None, "0.4.0").unwrap().1, None);
+
+        let body = data();
+        let r = FakeRunner::new().on(DF, |_| Out::ok(DF_PLENTY)).on(&curl(), move |a| {
+            std::fs::write(arg_after(a, "-D").unwrap(), "HTTP/1.1 200 OK\r\nDate: Sat, 26 Dec 2026 06:00:02 GMT\r\n\r\n").unwrap();
+            std::fs::write(arg_after(a, "-o").unwrap(), &body).unwrap();
+            Out::ok("")
+        });
+        let m = manifest("0.5.0", "https://x/rapp-0.5.0.zip", &data());
+        let (zip, _, date) = download_dated(&r, d.path(), &m, None).unwrap();
+        assert_eq!((zip, date), (zip_path(d.path(), "0.5.0"), Some(1_798_264_802)));
+        assert!(!head_path(&part_path(d.path(), "0.5.0")).exists());
+        assert_eq!(download_dated(&r, d.path(), &m, None).unwrap().2, None, "the zip was here: nothing fetched");
     }
 
     #[test]

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub mod apply;
+pub mod clock;
 pub mod fake;
 pub mod fetch;
 #[cfg(unix)]
@@ -19,7 +20,8 @@ pub use apply::{
     verify_local, write_marker, InstallError, Marker, Verified, ASIDE, LEGACY_ASIDE, MARKER,
 };
 pub use fetch::{
-    download, download_with_proxy, fetch_manifest, fetch_manifest_any, fetch_manifest_for, fetch_manifest_for_with_proxy,
+    download, download_dated, download_with_proxy, fetch_manifest, fetch_manifest_any, fetch_manifest_any_dated,
+    fetch_manifest_for, fetch_manifest_for_with_proxy,
     free_bytes, part_path, sha256_file, validate_proxy, zip_path, Failure, Stage,
 };
 pub use proxy::system_proxy;
@@ -254,6 +256,9 @@ pub struct Cache {
     /// The version the owner was told this device could not upgrade to: once a version, taken back once it is in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_told: Option<String>,
+    /// The row told of `failed_told` says this computer's clock is wrong (sf-clock): taken back once the clock is right.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub failed_told_clock: bool,
     /// The version the owner was told waits because automatic upgrades are off: once a version (森·太一 12-25).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub off_told: Option<String>,
@@ -639,6 +644,7 @@ mod tests {
             first_seen: Some(40),
             fails: 2,
             failed_told: Some("0.4.9".into()),
+            failed_told_clock: true,
             off_told: Some("0.4.8".into()),
         };
         save_cache(&p, &c).unwrap();

@@ -276,11 +276,18 @@ fn status(u: &Value, out: Out) -> ! {
     } else {
         u["current"].clone()
     };
-    let v = json!({
+    let mut v = json!({
         "state": u["state"], "current": current, "latest": u["latest"], "progress": u["progress"],
         "auto_update": u["auto_update"], "can_rollback": u["can_rollback"],
         "error": u["error"], "error_code": u["error_code"], "proxy": u["proxy"],
     });
+    // sf-clock: only when a server's Date said (and held for the clock, only when it is).
+    if let Some(s) = u["clock_skew_s"].as_i64() {
+        v["clock_skew_s"] = json!(s);
+    }
+    if u["clock_wrong"] == true {
+        v["clock_wrong"] = json!(true);
+    }
     let state = match text(&u["state"]) {
         "off" if cfg!(target_os = "linux") => "Linux 上还不能在线升级（请从发布页面下载安装包）".to_string(),
         "off" => "不能在线升级（不是从安装包装的）".to_string(),
@@ -308,8 +315,53 @@ fn status(u: &Value, out: Out) -> ! {
     if let Some(p) = u.get("proxy") {
         lines.push(format!("代理：{}", p.as_str().unwrap_or("没有")));
     }
+    if let Some(c) = clock_line(u) {
+        lines.push(c);
+    }
     if let Some(e) = u["error"].as_str() {
         lines.push(format!("错误：{e}"));
     }
     out.ok(v, &lines.join("\n"))
+}
+
+/// sf-clock: this computer's clock as the update's last server `Date` (`clock_skew_s`) and its signature check
+/// (`clock_wrong`) found it; None when neither said anything.
+fn clock_line(u: &Value) -> Option<String> {
+    use rapp_update::clock::{amount, skew_wrong};
+    let skew = u["clock_skew_s"].as_i64();
+    let held = u["clock_wrong"] == true;
+    let far = skew.filter(|s| skew_wrong(Some(*s))).map(|s| {
+        let (n, unit) = amount(s);
+        format!("{}了约 {n} {}", if s < 0 { "慢" } else { "快" }, if unit == "h" { "小时" } else { "分钟" })
+    });
+    match (far, held) {
+        (Some(far), true) => Some(format!("本机时间：{far}，新版本先不装，改成自动设置时间后会自己装")),
+        (Some(far), false) => Some(format!("本机时间：{far}")),
+        (None, true) => Some("本机时间：不对（新版本的签名看起来在未来），新版本先不装，改成自动设置时间后会自己装".into()),
+        (None, false) => skew.map(|_| "本机时间：准".into()),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// sf-clock: the status line of this computer's clock; nothing when no server said and nothing was held.
+    #[test]
+    fn the_clock_line() {
+        let line = |v: Value| clock_line(&v);
+        assert_eq!(line(json!({})), None);
+        assert_eq!(line(json!({"clock_skew_s": 3})), Some("本机时间：准".into()));
+        assert_eq!(line(json!({"clock_skew_s": -300})), Some("本机时间：准".into()));
+        assert_eq!(
+            line(json!({"clock_skew_s": -25_320, "clock_wrong": true})),
+            Some("本机时间：慢了约 7 小时，新版本先不装，改成自动设置时间后会自己装".into())
+        );
+        assert_eq!(line(json!({"clock_skew_s": 1500})), Some("本机时间：快了约 25 分钟".into()));
+        assert_eq!(
+            line(json!({"clock_wrong": true})),
+            Some("本机时间：不对（新版本的签名看起来在未来），新版本先不装，改成自动设置时间后会自己装".into())
+        );
+    }
 }
