@@ -910,7 +910,9 @@ impl Worker {
         let line = |all: Vec<Snapshot>, dir: &std::path::Path| {
             let mut v = json!({ "ok": true });
             v["hist"] = all.into_iter().map(ended_row).collect();
-            if let Ok(shelf) = archive::list(dir) {
+            // Only once there is an archive: an answer without one is as it was.
+            let shelf = archive::list(dir).unwrap_or_default();
+            if !shelf.is_empty() {
                 let (n, bytes) = archive::tally(&shelf);
                 v["archive"] = json!({ "n": n, "bytes": bytes, "max": archive::MAX_BYTES });
             }
