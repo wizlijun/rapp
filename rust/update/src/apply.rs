@@ -2,8 +2,8 @@
 
 use crate::fetch::{Failure, Stage};
 use crate::runner::{Runner, CODESIGN, DITTO, LSREGISTER, PLUTIL};
-use crate::said;
 use crate::{canonical_version, parse_dr};
+use crate::{clock, said};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::io;
@@ -75,8 +75,14 @@ pub fn bundle_version(r: &dyn Runner, app: &Path) -> Option<String> {
 
 /// The designated requirement; codesign prints it on either stream depending on version.
 pub fn designated(r: &dyn Runner, app: &Path) -> Option<String> {
-    let o = r.run(CODESIGN, &["-d".into(), "-r-".into(), s(app)]).ok()?;
-    parse_dr(&format!("{}\n{}", o.stdout, o.stderr))
+    designated_and_clock(r, app).0
+}
+
+/// [`designated`], and whether codesign said this computer's clock is behind the signature (sf-clock).
+pub fn designated_and_clock(r: &dyn Runner, app: &Path) -> (Option<String>, bool) {
+    let Ok(o) = r.run(CODESIGN, &["-d".into(), "-r-".into(), s(app)]) else { return (None, false) };
+    let both = format!("{}\n{}", o.stdout, o.stderr);
+    (parse_dr(&both), clock::clock_said(&both))
 }
 
 /// The new version may replace the current one only if both carry the same designated requirement,
@@ -103,6 +109,9 @@ pub struct Verified {
     pub app: PathBuf,
     /// The new app's designated requirement differs from the running one: manual install only.
     pub signature_changed: bool,
+    /// codesign said this computer's clock is behind the signature (sf-clock): what it said of the signature is not to
+    /// be trusted, so `signature_changed` stays false and nothing goes in until the clock is right.
+    pub clock: bool,
 }
 
 /// Unpacks `zip` into `<dir>/<x.y.z>/` and checks signature, version and designated requirement.
@@ -122,14 +131,28 @@ pub fn verify(r: &dyn Runner, zip: &Path, dir: &Path, version: &str, current_dr:
     if !app.is_dir() {
         return Err(fail(say("upd_no_app_in_zip", "包里没有 rapp.app")));
     }
-    verify_local(r, &app)?;
+    let clock_verify = check_signature(r, &app)?;
     let got = bundle_version(r, &app).ok_or_else(|| fail(say("upd_new_version_unreadable", "读不到新版的版本号")))?;
     if got != v {
         let got: String = got.chars().take(32).collect();
         return Err(fail(said::say("upd_zip_version", json!({"got": &got, "want": &v}), format!("包里的版本是 {got}，不是 {v}"))));
     }
-    let signature_changed = !same_signer(current_dr, designated(r, &app).as_deref().unwrap_or_default());
-    Ok(Verified { app, signature_changed })
+    let (dr, clock_dr) = designated_and_clock(r, &app);
+    let clock = clock_verify || clock_dr;
+    let signature_changed = !clock && !same_signer(current_dr, dr.as_deref().unwrap_or_default());
+    Ok(Verified { app, signature_changed, clock })
+}
+
+/// `codesign --verify`: Ok(true) when it failed, or warned, because this computer's clock is behind the signature
+/// (sf-clock); a failure for anything else is a bad signature.
+fn check_signature(r: &dyn Runner, app: &Path) -> Result<bool, Failure> {
+    let args = ["--verify".into(), "--deep".into(), "--strict".into(), s(app)];
+    let o = r.run(CODESIGN, &args).map_err(|_| fail(say("upd_no_codesign", "无法运行 codesign")))?;
+    let clock = clock::clock_said(&format!("{}\n{}", o.stdout, o.stderr));
+    if o.code != 0 && !clock {
+        return Err(fail(say("upd_bad_signature", "签名校验没通过")));
+    }
+    Ok(clock)
 }
 
 /// Signature check only: used for going back to `previous/`, an app this machine already ran.
@@ -400,7 +423,7 @@ mod tests {
         std::fs::create_dir_all(&stale).unwrap();
         let r = verifier(0, DR, "0.5.0");
         let v = verify(&r, &d.path().join("rapp-0.5.0.zip"), d.path(), "0.5.0", DR).unwrap();
-        assert_eq!(v, Verified { app: d.path().join("0.5.0/rapp.app"), signature_changed: false });
+        assert_eq!(v, Verified { app: d.path().join("0.5.0/rapp.app"), signature_changed: false, clock: false });
         assert!(!stale.exists(), "the old unpack dir is removed first");
     }
 
@@ -431,6 +454,46 @@ mod tests {
         let r = verifier(0, "cdhash H\"dee3c9\"", "0.5.0");
         let v = verify(&r, &d.path().join("rapp-0.5.0.zip"), d.path(), "0.5.0", DR).unwrap();
         assert!(v.signature_changed);
+    }
+
+    /// [`verifier`] whose codesign answers `verify` and `display` (`-d -r-`) as given.
+    fn clock_verifier(verify: Out, display: Out) -> FakeRunner {
+        FakeRunner::new()
+            .on(DITTO, |a| {
+                std::fs::create_dir_all(Path::new(&a[3]).join("rapp.app/Contents")).unwrap();
+                Out::ok("")
+            })
+            .on(CODESIGN, move |a| if a[0] == "--verify" { verify.clone() } else { display.clone() })
+            .on(PLUTIL, |_| Out::ok("0.5.0\n"))
+    }
+
+    /// sf-clock (东家 12-26): this computer's clock 7–8 hours behind. codesign says the signature is from the future, on
+    /// either call: that is a wrong clock, not a changed signature.
+    #[test]
+    fn a_postdated_signature_is_the_clock_not_a_new_signature() {
+        let d = tempfile::tempdir().unwrap();
+        let zip = d.path().join("rapp-0.5.0.zip");
+        let app = d.path().join("0.5.0/rapp.app");
+        let dr = Out { code: 0, stdout: String::new(), stderr: format!("designated => {DR}\n") };
+        let postdated = |what: &str| Out::fail(1, format!("{}: postdated {what} or bad system clock\n", app.display()));
+        // The display fails and gives no requirement: before sf-clock this read as a changed signature.
+        let v = verify(&clock_verifier(Out::ok(""), postdated("timestamp")), &zip, d.path(), "0.5.0", DR).unwrap();
+        assert_eq!(v, Verified { app: app.clone(), signature_changed: false, clock: true });
+        // The verify itself fails for the clock: not 「签名校验没通过」.
+        let v = verify(&clock_verifier(postdated("signing date"), dr.clone()), &zip, d.path(), "0.5.0", DR).unwrap();
+        assert_eq!(v, Verified { app: app.clone(), signature_changed: false, clock: true });
+        // A warning on a verify that passed.
+        let warn = Out { code: 0, stdout: String::new(), stderr: "rapp.app: WARNING: local time diverges from timestamp by 27000 seconds - check your system clock\n".into() };
+        assert!(verify(&clock_verifier(warn, dr.clone()), &zip, d.path(), "0.5.0", DR).unwrap().clock);
+        let not_yet = Out::fail(1, "rapp.app: CSSMERR_TP_CERT_NOT_VALID_YET\n");
+        assert!(verify(&clock_verifier(not_yet, dr.clone()), &zip, d.path(), "0.5.0", DR).unwrap().clock);
+        // Another signer with a wrong clock: not judged until the clock is right.
+        let other = Out { code: 0, stdout: String::new(), stderr: "designated => cdhash H\"dee3c9\"\nrapp.app: postdated timestamp or bad system clock\n".into() };
+        assert_eq!(verify(&clock_verifier(Out::ok(""), other), &zip, d.path(), "0.5.0", DR).unwrap(), Verified { app: app.clone(), signature_changed: false, clock: true });
+        // Any other failure of the verify is still a bad signature, and the clock is right when nothing says otherwise.
+        let f = verify(&clock_verifier(Out::fail(1, "rapp.app: a sealed resource is missing or invalid\n"), dr.clone()), &zip, d.path(), "0.5.0", DR).unwrap_err();
+        assert_eq!(said::parts_of(&f.reason).unwrap()[0].code, "upd_bad_signature");
+        assert!(!verify(&clock_verifier(Out::ok(""), dr), &zip, d.path(), "0.5.0", DR).unwrap().clock);
     }
 
     #[test]

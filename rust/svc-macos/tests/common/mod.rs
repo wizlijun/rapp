@@ -209,6 +209,10 @@ fn fake_runner(
             if a[0] == "--verify" {
                 return Out::ok("");
             }
+            // `fail:<words>`: codesign fails on the new app and says <words> (sf-clock).
+            if let Some(words) = new_dr.strip_prefix("fail:").filter(|_| Path::new(a.last().unwrap()) != app) {
+                return Out::fail(1, format!("{}: {words}\n", a.last().unwrap()));
+            }
             let dr = if Path::new(a.last().unwrap()) == app {
                 CURRENT_DR
             } else {

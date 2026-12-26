@@ -394,6 +394,26 @@ fn apply_refuses_other_signer() {
     assert!(!h.task.as_ref().unwrap().is_finished());
 }
 
+/// sf-clock (东家 12-26): codesign says the new version's signature is from the future (this Mac's clock is behind).
+/// That is the clock, not another signer: nothing goes in, it is not refused for good, and a later fetch looks again.
+#[test]
+fn a_postdated_signature_is_the_clock_not_another_signer() {
+    let h = H::start(Setup {
+        new_dr: "fail:postdated timestamp or bad system clock",
+        ..Setup::default()
+    });
+    assert_eq!(fetch(&h), json!({"ok":true}));
+    let st = h.wait_status("failed", |v| v["update"]["phase"] == "failed");
+    let u = &st["update"];
+    assert!(u["error"].as_str().unwrap().starts_with("这台电脑的时间不对，"), "{u}");
+    assert_eq!(u["error_codes"][0]["code"], "upd_clock_wrong", "{u}");
+    assert!(u["code"].is_null(), "not manual_install: {u}");
+    assert_eq!(fetch(&h), json!({"ok":true}), "not refused: a later fetch looks again");
+    h.wait_status("failed again", |v| v["update"]["phase"] == "failed");
+    assert!(has(&h.app, "marker-old") && !has(&h.app, "marker-new"));
+    assert!(h.ran(rapp_svc_macos::update::LAUNCHCTL).is_empty());
+}
+
 #[test]
 fn apply_swaps_and_keeps_previous() {
     let h = H::start(Setup::default());

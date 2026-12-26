@@ -1873,6 +1873,24 @@ abstract class ServiceL10n {
   /// **'Version {version} is out. 「Update automatically」 is off; to update, run rapp update'**
   String svcUpdHostAutoOff(String version);
 
+  /// code upd_clock_wrong (rust/update/src/clock.rs clock_reason(), sf-clock: why a new version did not go in; also a Host device's notice reason). dir: slow, fast or wrong (how far not known); amount: svcUpdClockHours or svcUpdClockMinutes; os: mac or win. The settings path is the one on that system's screen
+  ///
+  /// In en, this message translates to:
+  /// **'{dir, select, slow{This computer\'s clock is about {amount} behind, so the new version\'s signature looks like it is from the future} fast{This computer\'s clock is about {amount} ahead, so the time of the new version\'s signature does not match} other{This computer\'s clock is wrong, so the new version\'s signature looks like it is from the future}}, and it was not installed. Set the time to be set automatically ({os, select, win{Settings › Time & language › Date & time} other{System Settings › General › Date & Time}}). Once the time is right, rApp installs it by itself.'**
+  String svcUpdClockWrong(String dir, String amount, String os);
+
+  /// how far the clock is off in svcUpdClockWrong, in whole hours (code upd_clock_wrong, unit h)
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 hour} other{{n} hours}}'**
+  String svcUpdClockHours(int n);
+
+  /// how far the clock is off in svcUpdClockWrong, in whole minutes (code upd_clock_wrong, unit min)
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 minute} other{{n} minutes}}'**
+  String svcUpdClockMinutes(int n);
+
   /// code gate_says (rust/term/src/gate/words.rs headline(): who and act)
   ///
   /// In en, this message translates to:

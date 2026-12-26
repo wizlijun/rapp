@@ -1089,6 +1089,36 @@ class ServiceL10nZh extends ServiceL10n {
   }
 
   @override
+  String svcUpdClockWrong(String dir, String amount, String os) {
+    String _temp0 = intl.Intl.selectLogic(
+      dir,
+      {
+        'slow': '这台电脑的时间慢了约 $amount，新版本的签名看起来在未来',
+        'fast': '这台电脑的时间快了约 $amount，新版本的签名时间对不上',
+        'other': '这台电脑的时间不对，新版本的签名看起来在未来',
+      },
+    );
+    String _temp1 = intl.Intl.selectLogic(
+      os,
+      {
+        'win': '设置 › 时间和语言 › 日期和时间',
+        'other': '系统设置 › 通用 › 日期与时间',
+      },
+    );
+    return '$_temp0，所以没装。把系统时间改成自动设置（$_temp1），改好后 rApp 会自己装。';
+  }
+
+  @override
+  String svcUpdClockHours(int n) {
+    return '$n 小时';
+  }
+
+  @override
+  String svcUpdClockMinutes(int n) {
+    return '$n 分钟';
+  }
+
+  @override
   String svcGateSays(String who, String act) {
     return '$who 要$act';
   }

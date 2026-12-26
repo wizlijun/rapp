@@ -75,6 +75,22 @@ void main() {
     final off = {'level': 'info', 'text': '有新版本 0.5.0，自动升级关着，要升就运行 rapp update', 'text_code': 'upd_host_auto_off',
       'text_args': {'version': '0.5.0'}};
     expect(compNoticeOf(en, off), en.svcUpdHostAutoOff('0.5.0'));
+    // sf-clock: this computer's clock is wrong, with how far when known, in its own system's settings.
+    final slow = {...row, 'text_why_codes': [{'code': 'upd_clock_wrong', 'args': {'dir': 'slow', 'n': '7', 'unit': 'h', 'os': 'mac'}}]};
+    expect(compNoticeOf(en, slow), en.svcUpdHostFailed('0.5.0', en.svcUpdClockWrong('slow', en.svcUpdClockHours(7), 'mac')));
+    expect(en.svcUpdClockWrong('slow', en.svcUpdClockHours(7), 'mac'),
+        "This computer's clock is about 7 hours behind, so the new version's signature looks like it is from the future, and it was not installed. Set the time to be set automatically (System Settings › General › Date & Time). Once the time is right, rApp installs it by itself.");
+    expect(en.svcUpdClockWrong('fast', en.svcUpdClockMinutes(1), 'win'), allOf(contains('about 1 minute ahead'), contains('Settings › Time & language › Date & time')));
+    // The Chinese is the service's own words, word for word.
+    final zh = lookupServiceL10n(AppLanguage.zh.locale);
+    expect(zh.svcUpdClockWrong('slow', zh.svcUpdClockHours(7), 'mac'),
+        '这台电脑的时间慢了约 7 小时，新版本的签名看起来在未来，所以没装。把系统时间改成自动设置（系统设置 › 通用 › 日期与时间），改好后 rApp 会自己装。');
+    expect(zh.svcUpdClockWrong('fast', zh.svcUpdClockMinutes(25), 'mac'),
+        '这台电脑的时间快了约 25 分钟，新版本的签名时间对不上，所以没装。把系统时间改成自动设置（系统设置 › 通用 › 日期与时间），改好后 rApp 会自己装。');
+    expect(zh.svcUpdClockWrong('wrong', '', 'mac'),
+        '这台电脑的时间不对，新版本的签名看起来在未来，所以没装。把系统时间改成自动设置（系统设置 › 通用 › 日期与时间），改好后 rApp 会自己装。');
+    final ja = lookupServiceL10n(AppLanguage.ja.locale);
+    expect(ja.svcUpdClockWrong('slow', ja.svcUpdClockHours(7), 'mac'), startsWith('このコンピュータの時計が約 7 時間遅れているため'));
     // A reason this app does not know: the service's words.
     expect(compNoticeOf(en, {...row, 'text_why_codes': [{'code': 'zz_new', 'args': {}}]}), isNull);
   });
