@@ -50,6 +50,9 @@ class ChatReplyBar extends StatelessWidget {
   /// Hold to talk, left of the input; null without a microphone.
   final Widget? hold;
 
+  /// [b] as it is, or faded when nothing in the bar can be used: plainly not a button now, whatever the theme.
+  Widget _off(Widget b) => enabled ? b : Opacity(opacity: .38, child: b);
+
   Future<void> _menu(BuildContext context) async {
     final w = context.chatWords;
     final box = context.findRenderObject() as RenderBox?;
@@ -131,7 +134,7 @@ class ChatReplyBar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          Builder(
+          _off(Builder(
             // As wide whatever it says: while it works with 排到后面 first, 「说」 says so in small words under it.
             builder: (context) => button(const Key('chat-say'), w.chatSay, empty ? null : () => onSay(queue: working && queueFirst),
                 // It is free: 「说」 and 「排到后面」 are the same, so only 「说」 (spec §9 rule 1).
@@ -139,11 +142,11 @@ class ChatReplyBar extends StatelessWidget {
                 primary: true,
                 width: chatSayWidth,
                 under: working && queueFirst ? w.chatQueue : null),
-          ),
+          )),
           const SizedBox(width: 8),
           // 「■ 停」 (sketch 08), dim unless it works.
-          button(const Key('chat-stop'), w.chatStop, enabled && working ? onStop : null,
-              leading: Container(key: const Key('chat-stop-mark'), width: 10, height: 10, color: working ? t.text : t.muted)),
+          _off(button(const Key('chat-stop'), w.chatStop, enabled && working ? onStop : null,
+              leading: Container(key: const Key('chat-stop-mark'), width: 10, height: 10, color: working ? t.text : t.muted))),
         ]);
       },
     );

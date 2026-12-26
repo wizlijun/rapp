@@ -443,7 +443,8 @@ class ChatListRow extends StatelessWidget {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 // Its roles as tags after its name (PM · rApp, 畅想家).
-                ChatNameLine(host: h, text: '${h.name} · ${h.deviceName}', style: style.copyWith(color: t.text)),
+                // Not reached from this phone: its name greyed too, the whole row reads as out of reach (rt-reach).
+                ChatNameLine(host: h, text: '${h.name} · ${h.deviceName}', style: style.copyWith(color: h.notReached ? t.muted : t.text)),
                 // Has news: the line in the text's colour, as on the round table (spec §5.3); the others secondary.
                 if (line != null && line.isNotEmpty)
                   Text.rich(
