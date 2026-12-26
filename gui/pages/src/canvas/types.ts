@@ -111,7 +111,8 @@ export interface CanvasEdge {
   toEnd?: 'none' | 'arrow'
   color?: string
   label?: string
-  rapp?: { v: 1; role: 'link'; record?: string; rel?: string }
+  /** fade: how much of a line between two Hosts is left (1 just sent, 0 at ten minutes; rt-line); on: its card is out. */
+  rapp?: { v: 1; role: 'link'; record?: string; rel?: string; fade?: number; on?: boolean }
 }
 
 export interface Scene {

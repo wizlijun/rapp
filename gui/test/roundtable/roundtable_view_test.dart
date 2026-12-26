@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/canvas/canvas_pane.dart';
 import 'package:rapp/chat/chat_model.dart';
 import 'package:rapp/chat/chat_pinned_ask.dart';
 import 'package:rapp/chat/chat_source.dart';
+import 'package:rapp/chat/everyone_model.dart';
+import 'package:rapp/chat/everyone_page.dart' show EveryoneLoad;
 import 'package:rapp/chat/metric_bar.dart';
 import 'package:rapp/l10n/chat/chat_l10n.dart';
 import 'package:rapp/roundtable/roundtable_controller.dart';
@@ -48,6 +51,17 @@ class Rig {
 
   /// Where seats were put by hand.
   final spots = MemSpots();
+
+  /// The group chat as the view asks for it (a faint line's card, 看全部); null: as the source asks (here: nowhere).
+  EveryoneLoad? everyone;
+  final pairsAsked = <(String, String)?>[];
+
+  /// What two Hosts said, as `chat_log {all, pair}` answers it.
+  void said(List<Map<String, Object?>> rows, {Object? fail}) => everyone = ({pair, sent = const []}) async {
+        pairsAsked.add(pair);
+        if (fail != null) throw fail;
+        return Everyone.fromJson({'rows': rows, 'pair': pair == null ? null : [pair.$1, pair.$2]});
+      };
 
   /// The chat page's last answer slot, and what went the answer way (device, status number, words).
   Future<bool> Function(ChatHost host, String text)? chatAnswer;
@@ -101,6 +115,7 @@ class Rig {
           honorRight: () => honorRight,
           setHonorRight: (v) => honorRight = v,
           spots: spots,
+          everyone: everyone,
         ),
       );
 
@@ -125,8 +140,164 @@ class MemSpots implements RtSpotStore {
 Map<String, Object?> waiting(String d, int seat, String name, String msg, int since, {int seq = 1}) =>
     hostJson(d, seat, name: name, status: 'needs_you', since: since, ask: {'msg': msg, 'kind': 'permission', 'seq': seq});
 
+Map<String, Object?> turn(String device, String name, {String? text, String? from, String? answer, int at = 100}) => {
+      'kind': 'turn',
+      'at': at,
+      'device': device,
+      'name': name,
+      'who': {'kind': 'term'},
+      'text': ?text,
+      if (from != null) 'from_host': {'name': from},
+      if (answer != null) 'answer': {'text': answer, 'at': at + 5},
+    };
+
+/// A tap on the faint line from [from] to [to] at (x, y) of the page's window, as the page says it (rt-line).
+CanvasDoUrl lineTap(String from, String to, {int x = 640, int y = 400}) =>
+    CanvasDoUrl('rapp-do:open?node=${Uri.encodeComponent('rt/l/line:$from:$to')}&x=$x&y=$y&width=0&height=0');
+
 void main() {
   setUp(() {});
+
+  group('a faint line (rt-line)', () {
+    const now = 1000 * 1000 ~/ 1000;
+    List<Map<String, Object?>> two({int ago = 0}) => [
+          hostJson('a', 0, name: '小布'),
+          hostJson('b', 1, name: '老布', fromHost: {'device': 'a', 'name': '小布', 'at': now - ago}),
+        ];
+    Map edgeOf(Rig r) => ((r.c.shown!['edges'] as List).single as Map)['rapp'] as Map;
+
+    testWidgets('one line not answered: 「小布 → 老布：…」, by where it was tapped', (tester) async {
+      final r = Rig(two())..said([turn('b', '老布', text: '帮看一下 relay 的日志（来自 小布 #300000001/term:pty:1）', from: '小布')]);
+      await r.pump(tester);
+      r.pane.emit(lineTap('a', 'b', x: 500, y: 300));
+      await tester.pumpAndSettle();
+      final card = find.byKey(const Key('rt-line-card'));
+      expect(card, findsOneWidget);
+      expect(r.pairsAsked, [('a', 'b')]);
+      expect(find.byKey(const Key('rt-line-row-0')), findsOneWidget);
+      expect(find.byKey(const Key('rt-line-row-1')), findsNothing);
+      expect(find.byKey(const Key('rt-line-name-a')), findsOneWidget);
+      expect(find.byKey(const Key('rt-line-name-b')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('→', findRichText: true)), findsNothing);
+      expect(tester.widget<Text>(find.byKey(const Key('rt-line-text-0'))).data, '帮看一下 relay 的日志');
+      // Under the point tapped, its middle over it.
+      final box = tester.getRect(card);
+      expect(box.center.dx, closeTo(500, 1));
+      expect(box.top, closeTo(48 + 300 + 12, 1), reason: 'the bar above the canvas, then the gap');
+      expect(edgeOf(r)['on'], isTrue, reason: 'the line is drawn plainer while its card is out');
+      r.c.dispose();
+    });
+
+    testWidgets('answered: two rows, a question and an answer', (tester) async {
+      final r = Rig(two())..said([turn('b', '老布', text: '日志看了吗？', from: '小布', answer: '看了，证书过期，换掉了')]);
+      await r.pump(tester);
+      r.pane.emit(lineTap('a', 'b'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(const Key('rt-line-text-0'))).data, '日志看了吗？');
+      expect(tester.widget<Text>(find.byKey(const Key('rt-line-text-1'))).data, '看了，证书过期，换掉了');
+      expect(find.byKey(const Key('rt-line-row-2')), findsNothing, reason: 'two rows at most');
+      r.c.dispose();
+    });
+
+    testWidgets('a tap beside it, or on the line again, puts it away', (tester) async {
+      final r = Rig(two())..said([turn('b', '老布', text: '在吗', from: '小布')]);
+      await r.pump(tester);
+      r.pane.emit(lineTap('a', 'b'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rt-line-card')), findsOneWidget);
+      await tester.tapAt(const Offset(20, 500));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rt-line-card')), findsNothing);
+      expect(edgeOf(r).containsKey('on'), isFalse);
+      r.pane.emit(lineTap('a', 'b'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rt-line-card')), findsOneWidget);
+      r.pane.emit(lineTap('a', 'b'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rt-line-card')), findsNothing);
+      r.c.dispose();
+    });
+
+    testWidgets('a name opens that Host\'s chat', (tester) async {
+      final r = Rig(two())..said([turn('b', '老布', text: '在吗', from: '小布')]);
+      await r.pump(tester);
+      r.pane.emit(lineTap('a', 'b'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('rt-line-name-b')));
+      await tester.pumpAndSettle();
+      expect(r.chats.last.device, 'b');
+      expect(find.byKey(const Key('rt-line-card')), findsNothing);
+      r.c.dispose();
+    });
+
+    testWidgets('cannot be had: one line saying why, no error', (tester) async {
+      final r = Rig(two())..said(const [], fail: ChatException('offline'));
+      await r.pump(tester);
+      r.pane.emit(lineTap('a', 'b'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(const Key('rt-line-why'))).data, w.rtLineFailed(w.chatWhyOffline('dev-b')));
+      expect(find.byKey(const Key('rt-line-all')), findsNothing);
+      expect(tester.takeException(), isNull);
+      r.c.dispose();
+    });
+
+    testWidgets('nothing said between them: says so', (tester) async {
+      final r = Rig(two())..said(const []);
+      await r.pump(tester);
+      r.pane.emit(lineTap('a', 'b'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(const Key('rt-line-why'))).data, w.rtLineNone);
+      r.c.dispose();
+    });
+
+    testWidgets('nothing to ask from here: says so', (tester) async {
+      final r2 = Rig(two());
+      await r2.pump(tester);
+      r2.pane.emit(lineTap('a', 'b'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(const Key('rt-line-why'))).data, w.rtLineNowhere);
+      r2.c.dispose();
+    });
+
+    testWidgets('where the canvas is a window of its own (Windows, Linux): the card beside it, with a 「×」', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final r = Rig(two())..said([turn('b', '老布', text: '在吗', from: '小布')]);
+      await r.pump(tester);
+      r.pane.emit(lineTap('a', 'b'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rt-line-card')), findsOneWidget);
+      expect(find.byKey(const Key('rt-line-away')), findsNothing, reason: 'nothing lies over the canvas there');
+      expect(tester.getRect(find.byKey(const Key('rt-line-card'))).left, greaterThan(1200 - 300 - 24 - 1));
+      await tester.tap(find.byKey(const Key('rt-line-close')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rt-line-card')), findsNothing);
+      r.c.dispose();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('the line fades as its words get older, every round', (tester) async {
+      final r = Rig(two());
+      await r.pump(tester);
+      expect(edgeOf(r)['fade'], 1, reason: 'just sent: as dark as ever');
+      r.chat.hosts = two(ago: 300);
+      await r.c.round();
+      expect(edgeOf(r)['fade'], .5);
+      r.chat.hosts = two(ago: 600);
+      await r.c.round();
+      expect(edgeOf(r)['fade'], 0);
+      r.chat.hosts = two(ago: 601);
+      await r.c.round();
+      expect(r.c.shown!['edges'], isEmpty, reason: 'gone after 10 minutes');
+      r.chat.hosts = two(ago: 0);
+      await r.c.round();
+      expect(edgeOf(r)['fade'], 1, reason: 'a new line: dark again');
+      r.c.dispose();
+    });
+  });
 
   testWidgets('only_one_card_out', (tester) async {
     final r = Rig([
@@ -344,9 +515,16 @@ void main() {
   testWidgets('the group chat: a faint line shows what those two said; holding your seat talks to the lead', (tester) async {
     final r = Rig([hostJson('a', 0, name: '阿树', lead: true), hostJson('b', 1, name: '阿远')]);
     await r.pump(tester);
+    r.said([turn('a', '阿树', text: '看一下', from: '阿远')]);
+    await r.pump(tester);
     r.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fl%2Fline%3Ab%3Aa'));
     await tester.pumpAndSettle();
+    // The line's card first (rt-line); 看全部 there opens the group chat with only those two.
+    await tester.tap(find.byKey(const Key('rt-line-all')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('rt-line-card')), findsNothing);
     expect(find.byKey(const Key('everyone-page')), findsOneWidget);
+    expect(r.pairsAsked.last, ('b', 'a'));
     // Only those two: no input there.
     expect(find.byKey(const Key('everyone-input')), findsNothing);
     await tester.tap(find.byKey(const Key('everyone-close')));

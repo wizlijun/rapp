@@ -139,5 +139,11 @@
   "chatNotReachedHere": "この端末はつながっていないので、ここでは話せません",
   "rtFirstIs": "最初の輪：{n} 席",
   "rtFirstSeats": "{n} 席",
-  "rtFirstNot": "最初の輪を変えられませんでした：{why}"
+  "rtFirstNot": "最初の輪を変えられませんでした：{why}",
+  "rtLineLoading": "やりとりを見ています…",
+  "rtLineNone": "まだやりとりはありません",
+  "rtLineNowhere": "ここからは確認できません",
+  "rtLineAll": "すべて見る",
+  "rtLineFailed": "取得できませんでした：{why}",
+  "rtLineColon": "："
 }
