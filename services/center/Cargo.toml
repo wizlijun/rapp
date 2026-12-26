@@ -23,6 +23,7 @@ hyper-util.workspace = true
 http-body-util.workspace = true
 rapp-gather.workspace = true
 rapp-who.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

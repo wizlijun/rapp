@@ -161,6 +161,10 @@ impl Builtin for PrefsBlock {
         "prefs"
     }
 
+    fn store(&self) -> Option<String> {
+        Some(self.lock().store.clone())
+    }
+
     /// Stays 1: the apps of before only sync when it is 1. `open` says any name is taken, `projects`
     /// that `projects` and `workspace` are one document.
     fn version(&self) -> u32 {
