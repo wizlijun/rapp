@@ -402,12 +402,13 @@ impl Shared {
         *ps = new;
     }
 
-    /// What the box on the screen of OpenCode, Codex or dsh-tui asks.
+    /// What the box on the screen of OpenCode, Codex, dsh-tui or Gemini CLI asks.
     pub fn asks(&self, app: Option<&str>) -> Option<ask::Seen> {
         self.on_screen(|s| match app {
             Some("opencode") => ask::opencode(&s.lines, s.cols),
             Some("codex") => ask::codex(&s.lines, s.cols),
             Some("dsh") => ask::dsh(&s.lines, s.cols),
+            Some(ps::GEMINI) => ask::gemini(&s.lines, s.cols),
             _ => None,
         })
         .flatten()
