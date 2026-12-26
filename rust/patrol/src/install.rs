@@ -407,6 +407,39 @@ pub fn refresh(dir: &Path, harness: &Harness) -> Result<Refreshed, String> {
     Ok(done)
 }
 
+/// Where the names of skills [`refresh`] wrote wait to be said to the Host, in `.rapp-host/` (reliability step 1 §8.6).
+const NOTE: &str = "skills-note.json";
+
+/// Adds `names` to what the Host is to be told at its next wake, once.
+pub fn note_refreshed(dir: &Path, names: &[String]) -> Result<(), String> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    let s = crate::store::Store::of(dir);
+    let mut all: Vec<String> = s.load(NOTE).unwrap_or_default();
+    for n in names {
+        if !all.contains(n) {
+            all.push(n.clone());
+        }
+    }
+    s.save(NOTE, &all)
+}
+
+/// The words for the Host's next wake about the skills refresh wrote; none when there are none to say.
+pub fn refreshed_note(dir: &Path) -> Option<String> {
+    let all: Vec<String> = crate::store::Store::of(dir).load(NOTE)?;
+    (!all.is_empty()).then(|| format!("rApp 升级后更新了技能：{}，用到时重新读", all.join("、")))
+}
+
+/// The note went with a wake: not said again.
+pub fn clear_refreshed_note(dir: &Path) -> Result<(), String> {
+    let p = crate::store::Store::of(dir).root.join(NOTE);
+    match std::fs::remove_file(&p) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("删不了 {}：{e}", p.display())),
+        _ => Ok(()),
+    }
+}
+
 /// Puts `name` where [`refresh`] says what it did with it.
 fn sort(done: &mut Refreshed, name: String, state: SkillState) {
     match state {
@@ -795,6 +828,22 @@ mod tests {
         assert!(skills_state(d, &h).iter().all(|r| r.state == SkillState::Deleted));
         assert_eq!(refresh(d, &h).unwrap().deleted.len(), 4);
         assert_eq!(std::fs::read_to_string(d.join("AGENTS.md")).unwrap(), "只有我的\n");
+    }
+
+    /// §8.2: the names refresh wrote are said once, in one sentence.
+    #[test]
+    fn the_note_is_said_once() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        assert_eq!(refreshed_note(d), None);
+        note_refreshed(d, &[]).unwrap();
+        assert_eq!(refreshed_note(d), None);
+        note_refreshed(d, &["rapp-host-patrol".into()]).unwrap();
+        note_refreshed(d, &["rapp-host-patrol".into(), "rapp-host-who".into()]).unwrap();
+        assert_eq!(refreshed_note(d).as_deref(), Some("rApp 升级后更新了技能：rapp-host-patrol、rapp-host-who，用到时重新读"));
+        clear_refreshed_note(d).unwrap();
+        assert_eq!(refreshed_note(d), None);
+        clear_refreshed_note(d).unwrap();
     }
 
     /// Item 27: what refresh writes is not taken by the patrol for a change of the rules.
