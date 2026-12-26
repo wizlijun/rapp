@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.273",
+    "name": "rApp 0.15.273",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-26T01:55:53Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.273",
+    "body": "Show all Roundtable seats on phone and iPad with accurate reachability status\n- Phone and iPad Roundtable now show all seats with status determined by whether this device can reach each Host\n- Unreachable seats are clearly dimmed (faded name and disabled Speak/Stop buttons) instead of disappearing or failing silently\n- Compatible with 0.15.35 and later\n\n手机与 iPad 圆桌补齐全部座位并按本机连通状态显示\n- 手机与 iPad 圆桌现在显示全部座位，在线与否按本机是否连得上各 Host 判定\n- 本机连不上的座位会明显置灰（名字变淡、「说」与「停」按钮变淡不可对话）\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Show all Roundtable seats on phone and iPad with accurate reachability status\n- Phone and iPad Roundtable now show all seats with status determined by whether this device can reach each Host\n- Unreachable seats are clearly dimmed (faded name and disabled Speak/Stop buttons) instead of disappearing or failing silently\n- Compatible with 0.15.35 and later",
+      "zh": "手机与 iPad 圆桌补齐全部座位并按本机连通状态显示\n- 手机与 iPad 圆桌现在显示全部座位，在线与否按本机是否连得上各 Host 判定\n- 本机连不上的座位会明显置灰（名字变淡、「说」与「停」按钮变淡不可对话）\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1514,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.273/latest.json"
+      },
+      {
+        "name": "rapp-0.15.273-android-arm64.apk",
+        "size": 89842013,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.273/rapp-0.15.273-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.273-macos-arm64.pkg",
+        "size": 56027407,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.273/rapp-0.15.273-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.273-macos-arm64.zip",
+        "size": 56075848,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.273/rapp-0.15.273-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.273-macos-x86_64.pkg",
+        "size": 51797869,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.273/rapp-0.15.273-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.273-macos-x86_64.zip",
+        "size": 51856623,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.273/rapp-0.15.273-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.272",
     "name": "rApp 0.15.272",
     "draft": false,
