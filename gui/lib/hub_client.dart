@@ -1421,6 +1421,20 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// Device [id]'s Host settings (`host_get`, `host_set`, `host_init`). A stale `host_set` (`error: stale`, the newest file) and
   /// a `host_init` that stopped at a step (`steps`) are answers; other refusals (`old version`, …) are thrown.
   Future<Map<String, dynamic>> hostGet(String id) => _request({'cmd': 'host_get', 'id': id}, 'host_get');
+
+  /// `push_reg` to device [id] (push spec §6): [body] is `{on, ticket?, key?, quiet?, tz?, muted?}`; `{on: false}` drops it.
+  Future<void> pushReg(String id, Map<String, Object?> body) => _request({...body, 'cmd': 'push_reg', 'id': id}, 'push_reg');
+
+  /// `push_open`: a tapped push's [r] opened with this phone's [key]: `{ok, device, term, seq}`, or `{ok: false}`.
+  Future<Map<String, dynamic>> pushOpen(String key, String r) => _request({'cmd': 'push_open', 'key': key, 'r': r}, 'push_open');
+
+  /// Android's background alerts (push spec §5): `{on, fg, quiet, tz, muted}`. While on and not in front the hub says
+  /// [pushDue].
+  Future<void> alerts(Map<String, Object?> body) => _request({...body, 'cmd': 'alerts'}, 'alerts');
+
+  /// `push_due {id, n, term, seq}` as the hub says them.
+  Stream<Map<String, dynamic>> get pushDue => _pushDue.stream;
+  final _pushDue = StreamController<Map<String, dynamic>>.broadcast();
   Future<Map<String, dynamic>> hostSet(String id, Map<String, dynamic> body) =>
       _request({...body, 'cmd': 'host_set', 'id': id}, 'host_set');
   Future<Map<String, dynamic>> hostInit(String id, Map<String, dynamic> body) =>
@@ -1928,6 +1942,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         return;
       case {'event': 'doc_moved'}:
         _moved.add(m);
+        return;
+      case {'event': 'push_due'}:
+        _pushDue.add(m);
         return;
       case {'event': 'doc_more'}:
         _mores[m['tag']]?.add(DocMore.fromJson(m));

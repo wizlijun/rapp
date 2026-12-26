@@ -384,6 +384,78 @@
           }
         }
       }
+    },
+    "PUSH_TITLE": {
+      "comment": "Title of a push (push spec §4): loc-key set by the push gateway",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "rApp"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "rApp"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "rApp"
+          }
+        }
+      }
+    },
+    "PUSH_NEEDS_ONE": {
+      "comment": "Body of a push when one thing waits (push spec §4): loc-key set by the push gateway",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Something needs you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "対応待ちが 1 件あります"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 1 件事等你"
+          }
+        }
+      }
+    },
+    "PUSH_NEEDS": {
+      "comment": "Body of a push (push spec §4): %@ is how many things wait for the person (a string from the gateway, 1–99)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ things need you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 件の対応待ちがあります"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 %@ 件事等你"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

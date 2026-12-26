@@ -1719,4 +1719,87 @@ class PagesL10nJa extends PagesL10n {
 
   @override
   String get rimeRedeploy => '再デプロイ';
+
+  @override
+  String get pushPage => '通知';
+
+  @override
+  String get pushSwitchIos => 'プッシュ通知';
+
+  @override
+  String get pushSwitchAndroid => 'バックグラウンド通知';
+
+  @override
+  String get pushNoteIos => '対応が必要なことがあると、rApp を閉じていても「1 件の対応待ちがあります」と通知します。送るのは件数だけで、コマンド、セッション名、コンピュータ名は送りません。';
+
+  @override
+  String get pushNoteAndroid => '対応が必要なことがあると、rApp がバックグラウンドでも「1 件の対応待ちがあります」と通知します。そのため rApp は動き続け、電池を多く使います。';
+
+  @override
+  String get pushWorking => 'オンにしています…';
+
+  @override
+  String get pushDenied => 'rApp の通知がオフです。設定でオンにしてください。';
+
+  @override
+  String get pushNoEntitlement => 'このバージョンはまだプッシュ通知を受け取れません。';
+
+  @override
+  String get pushNotSetUp => 'プッシュ通知のサービスはまだ準備中です。';
+
+  @override
+  String get pushFailed => 'オンにできませんでした。あとでもう一度試してください。';
+
+  @override
+  String get pushQuiet => 'おやすみ時間';
+
+  @override
+  String pushQuietNote(String from, String to) {
+    return '$from〜$to は通知しません。';
+  }
+
+  @override
+  String get pushQuietFrom => '開始';
+
+  @override
+  String get pushQuietTo => '終了';
+
+  @override
+  String get pushVendor => 'バックグラウンド実行を許可';
+
+  @override
+  String get pushVendorNote => 'バックグラウンドのアプリを止める機種があります。rApp の自動起動とバックグラウンド実行を許可し、電池の制限をなしにしてください。';
+
+  @override
+  String get pushVendorNone => '設定を開けませんでした。設定のアプリ一覧から rApp を探してください。';
+
+  @override
+  String get pushTitle => 'rApp';
+
+  @override
+  String pushNeeds(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n 件の対応待ちがあります',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pushWatching(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'rApp が $n 台のコンピュータを見ています',
+      zero: 'rApp が対応待ちを見ています',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get pushChannelNeeds => '対応待ち';
+
+  @override
+  String get pushChannelWatch => 'バックグラウンド通知';
 }

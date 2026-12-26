@@ -162,6 +162,8 @@ pub struct State {
     pub own_name: crate::own_name::OwnName,
     /// The last remote use and the GUI's remote windows (what the auto-update waits out).
     pub activity: crate::activity::Activity,
+    /// The phones registered for push here, and which of them watch now (push spec).
+    pub push: crate::push::Push,
     /// The device-load history; None: sampling is off (see `Opts::load`).
     pub load: Option<Arc<crate::load::Load>>,
     /// The components (components spec): 系统资源 and the ones after it, each switched on or off on this device.

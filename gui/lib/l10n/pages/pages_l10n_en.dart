@@ -1775,4 +1775,89 @@ class PagesL10nEn extends PagesL10n {
 
   @override
   String get rimeRedeploy => 'Redeploy';
+
+  @override
+  String get pushPage => 'Notifications';
+
+  @override
+  String get pushSwitchIos => 'Push notifications';
+
+  @override
+  String get pushSwitchAndroid => 'Background alerts';
+
+  @override
+  String get pushNoteIos => 'When something needs you, your phone shows “Something needs you”, even when rApp is closed. Only the count is sent: no commands, session names or computer names.';
+
+  @override
+  String get pushNoteAndroid => 'When something needs you, your phone shows “Something needs you”, even when rApp is in the background. rApp keeps running for this, so it uses more battery.';
+
+  @override
+  String get pushWorking => 'Turning on…';
+
+  @override
+  String get pushDenied => 'Notifications are off for rApp. Turn them on in Settings.';
+
+  @override
+  String get pushNoEntitlement => 'This version can\'t receive push yet.';
+
+  @override
+  String get pushNotSetUp => 'Push service isn\'t set up yet.';
+
+  @override
+  String get pushFailed => 'Couldn\'t turn it on. Try again later.';
+
+  @override
+  String get pushQuiet => 'Quiet hours';
+
+  @override
+  String pushQuietNote(String from, String to) {
+    return 'No notifications from $from to $to.';
+  }
+
+  @override
+  String get pushQuietFrom => 'Start';
+
+  @override
+  String get pushQuietTo => 'End';
+
+  @override
+  String get pushVendor => 'Allow background running';
+
+  @override
+  String get pushVendorNote => 'Some phones close apps in the background. Let rApp start on its own and run in the background, and don\'t limit its battery.';
+
+  @override
+  String get pushVendorNone => 'Couldn\'t open the settings. Find rApp under Apps in Settings.';
+
+  @override
+  String get pushTitle => 'rApp';
+
+  @override
+  String pushNeeds(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n things need you',
+      one: 'Something needs you',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String pushWatching(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'rApp is watching $n computers',
+      one: 'rApp is watching 1 computer',
+      zero: 'rApp is watching for things that need you',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get pushChannelNeeds => 'Something needs you';
+
+  @override
+  String get pushChannelWatch => 'Background alerts';
 }

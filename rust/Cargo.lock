@@ -2261,6 +2261,7 @@ dependencies = [
  "rapp-docs",
  "rapp-net",
  "rapp-ports",
+ "rapp-push",
  "rapp-term",
  "rapp-wire",
  "serde",
@@ -2333,6 +2334,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rapp-push"
+version = "0.15.279"
+dependencies = [
+ "data-encoding",
+ "rand 0.9.5",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rapp-relay"
 version = "0.15.280"
 dependencies = [
@@ -2379,6 +2392,7 @@ dependencies = [
  "rapp-net",
  "rapp-patrol",
  "rapp-ports",
+ "rapp-push",
  "rapp-svc-macos",
  "rapp-svc-windows",
  "rapp-term",

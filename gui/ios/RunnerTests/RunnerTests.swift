@@ -1267,4 +1267,40 @@ class PosPluginTests: XCTestCase {
     plugin.handle(FlutterMethodCall(methodName: "nope", arguments: nil)) { other = $0 }
     XCTAssertTrue((other as AnyObject) === (FlutterMethodNotImplemented as AnyObject))
   }
+
+  /// A push (push spec §4, §9): the build's APNs environment from its profile, a tap kept until Dart hears it, and no
+  /// background mode for it (alert pushes need none).
+  func testThePushEnvironmentComesFromTheProfile() {
+    func profile(_ entitlements: String) -> Data {
+      Data(("junk\u{0}<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>Entitlements</key><dict>"
+        + entitlements + "</dict></dict></plist>\u{0}junk").utf8)
+    }
+    XCTAssertEqual(IosPlugin.pushEnv(profile: profile("<key>aps-environment</key><string>development</string>")), "dev")
+    XCTAssertEqual(IosPlugin.pushEnv(profile: profile("<key>aps-environment</key><string>production</string>")), "prod")
+    XCTAssertEqual(IosPlugin.pushEnv(profile: profile("<key>get-task-allow</key><true/>")), "dev")
+    XCTAssertEqual(IosPlugin.pushEnv(profile: profile("<key>get-task-allow</key><false/>")), "prod")
+    XCTAssertEqual(IosPlugin.pushEnv(profile: Data("no plist".utf8)), "prod")
+  }
+
+  func testAPushWithoutTheEntitlementSaysSo() {
+    let missing = NSError(domain: NSCocoaErrorDomain, code: 3000, userInfo: [
+      NSLocalizedDescriptionKey: "no valid “aps-environment” entitlement string found for application"])
+    XCTAssertEqual(IosPlugin.pushFailure(missing), "no_entitlement")
+    XCTAssertEqual(IosPlugin.pushFailure(NSError(domain: NSCocoaErrorDomain, code: 3010)), "failed")
+  }
+
+  func testATappedPushIsKeptUntilDartHearsIt() {
+    let center = PushCenter()
+    center.tapped("R1")
+    XCTAssertEqual(center.pending, "R1", "no one to hand it to yet")
+    center.deliver = { _, heard in heard(false) }
+    center.tapped("R2")
+    XCTAssertEqual(center.take(), "R2")
+    XCTAssertNil(center.take(), "once")
+    center.deliver = { _, heard in heard(true) }
+    center.tapped("R3")
+    XCTAssertNil(center.pending)
+    let info = Bundle.main.infoDictionary ?? [:]
+    XCTAssertFalse((info["UIBackgroundModes"] as? [String] ?? []).contains("remote-notification"))
+  }
 }

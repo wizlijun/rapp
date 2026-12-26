@@ -3090,6 +3090,138 @@ abstract class PagesL10n {
   /// In en, this message translates to:
   /// **'Redeploy'**
   String get rimeRedeploy;
+
+  /// 「全局设置」里的一页和手机设置里的一行：推送通知 / 后台提醒
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications'**
+  String get pushPage;
+
+  /// iOS 的开关
+  ///
+  /// In en, this message translates to:
+  /// **'Push notifications'**
+  String get pushSwitchIos;
+
+  /// 安卓的开关
+  ///
+  /// In en, this message translates to:
+  /// **'Background alerts'**
+  String get pushSwitchAndroid;
+
+  /// 开关下面的说明：发什么、不发什么
+  ///
+  /// In en, this message translates to:
+  /// **'When something needs you, your phone shows “Something needs you”, even when rApp is closed. Only the count is sent: no commands, session names or computer names.'**
+  String get pushNoteIos;
+
+  /// 开关下面的说明：发什么、耗电
+  ///
+  /// In en, this message translates to:
+  /// **'When something needs you, your phone shows “Something needs you”, even when rApp is in the background. rApp keeps running for this, so it uses more battery.'**
+  String get pushNoteAndroid;
+
+  /// 正在打开
+  ///
+  /// In en, this message translates to:
+  /// **'Turning on…'**
+  String get pushWorking;
+
+  /// 系统通知权限没给
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications are off for rApp. Turn them on in Settings.'**
+  String get pushDenied;
+
+  /// 这个包没有推送权限（entitlement）
+  ///
+  /// In en, this message translates to:
+  /// **'This version can\'t receive push yet.'**
+  String get pushNoEntitlement;
+
+  /// 推送网关还没配密钥
+  ///
+  /// In en, this message translates to:
+  /// **'Push service isn\'t set up yet.'**
+  String get pushNotSetUp;
+
+  /// 领票或令牌失败
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t turn it on. Try again later.'**
+  String get pushFailed;
+
+  /// 安静时段开关
+  ///
+  /// In en, this message translates to:
+  /// **'Quiet hours'**
+  String get pushQuiet;
+
+  /// 安静时段的说明
+  ///
+  /// In en, this message translates to:
+  /// **'No notifications from {from} to {to}.'**
+  String pushQuietNote(String from, String to);
+
+  /// 安静时段开始时间按钮的前缀
+  ///
+  /// In en, this message translates to:
+  /// **'Start'**
+  String get pushQuietFrom;
+
+  /// 安静时段结束时间按钮的前缀
+  ///
+  /// In en, this message translates to:
+  /// **'End'**
+  String get pushQuietTo;
+
+  /// 安卓：打开厂商的自启动/后台/电池设置
+  ///
+  /// In en, this message translates to:
+  /// **'Allow background running'**
+  String get pushVendor;
+
+  /// 安卓：为什么要去厂商设置
+  ///
+  /// In en, this message translates to:
+  /// **'Some phones close apps in the background. Let rApp start on its own and run in the background, and don\'t limit its battery.'**
+  String get pushVendorNote;
+
+  /// 安卓：厂商设置页一个都没打开
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t open the settings. Find rApp under Apps in Settings.'**
+  String get pushVendorNone;
+
+  /// 安卓通知的标题
+  ///
+  /// In en, this message translates to:
+  /// **'rApp'**
+  String get pushTitle;
+
+  /// 安卓通知的正文：有几件事等你
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{Something needs you} other{{n} things need you}}'**
+  String pushNeeds(int n);
+
+  /// 安卓常驻通知：替你看着几台电脑
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =0{rApp is watching for things that need you} =1{rApp is watching 1 computer} other{rApp is watching {n} computers}}'**
+  String pushWatching(int n);
+
+  /// 安卓通知渠道名：等你的事
+  ///
+  /// In en, this message translates to:
+  /// **'Something needs you'**
+  String get pushChannelNeeds;
+
+  /// 安卓通知渠道名：常驻的那一条
+  ///
+  /// In en, this message translates to:
+  /// **'Background alerts'**
+  String get pushChannelWatch;
 }
 
 class _PagesL10nDelegate extends LocalizationsDelegate<PagesL10n> {

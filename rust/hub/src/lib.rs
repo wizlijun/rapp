@@ -26,6 +26,7 @@ mod pause;
 mod peek;
 mod ports;
 mod presence;
+mod push;
 mod refusal;
 mod screen;
 mod register;
@@ -167,6 +168,8 @@ pub(crate) struct Hub {
     terms: terms::Watches,
     /// host id → its `watch_labels`.
     labels: terms::Watches,
+    /// Android's background alerts (push spec §5).
+    alerts: push::Alerts,
     /// host id → its `watch_load`.
     load: load::Watches,
     /// host id → its `watch_components`.
@@ -339,6 +342,7 @@ where
         pause_epoch: Mutex::new(0),
         terms: Default::default(),
         labels: Default::default(),
+        alerts: Default::default(),
         load: Default::default(),
         components: Default::default(),
         screens: Default::default(),
@@ -511,6 +515,7 @@ impl Hub {
                 let id = s("id")?;
                 self.hosts.remove(id)?;
                 self.forget(id);
+                self.alerts.forget(id);
                 self.refusals.lock().unwrap().forget(id);
                 self.rechecked.lock().unwrap().remove(id);
                 // Its LAN tries go too, even one held after a failed move (`forget` keeps those).
@@ -711,6 +716,9 @@ impl Hub {
             }
             Some("hand_over") => screen::hand_over(self, v).await?,
             Some(c @ ("set_label" | "reset_label")) => labels::command(self, c, v).await?,
+            Some("push_reg") => push::reg(self, v).await?,
+            Some("push_open") => push::open(v),
+            Some("alerts") => push::alerts(self, v)?,
             Some("peek") => peek::command(self, v).await?,
             Some("host_profile") => host_profile::command(self, v).await?,
             Some(c @ ("host_get" | "host_set" | "host_init" | "host_cron" | "host_act")) => host_settings::command(self, c, v).await?,

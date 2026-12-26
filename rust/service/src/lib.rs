@@ -28,6 +28,7 @@ mod id_change;
 pub mod forward_log;
 mod ipc;
 mod labels;
+mod push;
 pub mod load;
 mod maps;
 mod metric;
@@ -601,6 +602,7 @@ impl Service {
             own_name: own_name::OwnName::new(&name, opts.data_root.clone()),
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id).with_rebind(),
             activity: Default::default(),
+            push: Default::default(),
             load: opts.load.is_some().then(|| Arc::new(load::Load::new())),
             ai_usage: opts.ai_usage.clone().map(|o| Arc::new(ai_usage::Shared::new(o))),
             components,
@@ -660,6 +662,7 @@ impl Service {
             // Center services the relay no longer lists are tried before they are dropped (reliability spec §4.1).
             sink::spawn_probe(state.clone()),
             outbox::spawn(state.clone()),
+            push::spawn(state.clone()),
             gather::spawn(state.clone()),
             // The owner typing here goes to the center service for the Hosts' maze (spec 2026-12-20 §8).
             host::maze::seen::spawn(state.clone()),
@@ -808,6 +811,7 @@ impl Service {
             own_name: own_name::OwnName::new(&name, None),
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id).with_rebind(),
             activity: Default::default(),
+            push: Default::default(),
             load: None,
             ai_usage: None,
             components,

@@ -281,6 +281,7 @@ pub(crate) fn guest_may(_state: &State, v: &Value) -> bool {
             | Op::AdoptTerm { .. }
             | Op::ListTerms
             | Op::WatchTerms
+            | Op::PushReg { .. }
             | Op::AppCmd { .. }
             | Op::ResList { .. }
             | Op::ResDir { .. }
@@ -407,6 +408,11 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             | Op::ReplyTerm { .. }),
         ) => crate::term::request(state, &mut s, &peer, op).await,
         Ok(op @ Op::TermCmd { .. }) => crate::term_cmd::far::serve(state, s, &peer, op).await,
+        // A phone's push registration (push spec §3.1): for whoever may watch the sessions.
+        Ok(op @ Op::PushReg { .. }) => {
+            let r = crate::push::request(state, &peer, &op);
+            reply_and_finish(&mut s, r).await
+        }
         // `rapp app` from another device, which has logged in here.
         Ok(op @ Op::AppCmd { .. }) => crate::app_cmd::serve(state, s, &peer, op).await,
         Ok(op @ (Op::ResList { .. } | Op::ResDir { .. } | Op::ResGet { .. } | Op::ResPreview { .. } | Op::ResPut { .. } | Op::ResOpen { .. } | Op::ResLink { .. })) => {

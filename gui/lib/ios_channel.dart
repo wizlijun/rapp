@@ -26,6 +26,7 @@ class IosChannel with SystemUiScope implements MobileChannel {
   final MethodChannel _channel;
   StreamController<String>? _events;
   StreamController<PageEvent>? _readers;
+  StreamController<Map<String, Object?>>? _taps;
 
   @override
   Future<IosPaths> paths() async {
@@ -173,12 +174,20 @@ class IosChannel with SystemUiScope implements MobileChannel {
     return _events!.stream;
   }
 
-  /// One handler for both streams, set on the first listen to either (or the first reader).
+  /// A tapped push (`pushTap {r}`, push spec §9). The runner keeps a tap nobody heard (answered false) for `pushTaken`.
+  Stream<Map<String, Object?>> get pushTaps {
+    _listen();
+    return _taps!.stream;
+  }
+
+  /// One handler for every stream, set on the first listen to any (or the first reader).
   void _listen() {
     if (_events != null) return;
     final events = _events = StreamController<String>.broadcast();
     final readers = _readers = StreamController<PageEvent>.broadcast();
+    final taps = _taps = StreamController<Map<String, Object?>>.broadcast();
     _channel.setMethodCallHandler((call) async {
+      if (call.method == 'pushTap') return tapHeard(taps, call.arguments);
       if (RegExp(r'^(reader|page|web)[A-Z]').hasMatch(call.method)) {
         if (PageEvent.of(call.method, call.arguments) case final e?) readers.add(e);
       } else {

@@ -61,6 +61,8 @@ import '../canvas/gather_records.dart';
 import '../canvas/live.dart';
 import '../canvas/canvas_pane.dart';
 import '../pos/pos_channel.dart';
+import '../push/push_coordinator.dart' show PushCoordinator;
+import '../push/push_targets.dart' show pushMutedOf;
 import '../pos/pos_reporter.dart';
 import 'card_menu.dart' as card_menu show onCardAction;
 import 'diag_sheet.dart' show openDiag;
@@ -6728,7 +6730,8 @@ class MainState extends ChangeNotifier {
       // The ups go out over the sessions while they are still open.
       appLatch.releaseAll();
       final h = hub;
-      h?.pausePresence(true);
+      // Android's 后台提醒 (push spec §5): the hub keeps watching the devices, so it is not paused (and hushed).
+      if (!keepWatching()) h?.pausePresence(true);
       for (final t in _retryTimers.values) {
         t.cancel();
       }
@@ -11621,6 +11624,40 @@ class MainState extends ChangeNotifier {
 
   /// 汇报位置 (pos report spec): iOS, Android and macOS only; null elsewhere, and then there is no switch either.
   PosReporter? posReporter;
+
+  /// 推送通知 / 后台提醒 (push spec): iOS and Android only, set by main_mobile.dart; null elsewhere, and no 「通知」 page.
+  PushCoordinator? push;
+
+  /// While true the hub keeps watching the devices in the background (Android's 后台提醒 is on).
+  bool Function() keepWatching = () => false;
+
+  /// The sessions the push leaves out, by device (spec §7): 这类以后不提醒 in 需要你. A ✕ is not among them: it was
+  /// tapped with the app in front, so that question counts as seen there, and the session's next question is news.
+  Map<String, List<String>> pushMuted() => pushMutedOf(needsQuiet.mutedKeys);
+
+  /// A tapped push about session [term] of [device] (spec §9): its 需要你 row is waited for (the lists come in after a
+  /// start) at most [wait], then gone to as a tap on it would (the phone form stays on its home, where the row is). False:
+  /// there is no such row, it was dealt with elsewhere.
+  Future<bool> goToPushed(String device, String term, {Duration wait = const Duration(seconds: 10)}) async {
+    NeedItem? find() => needs.where((n) => n.kind == NeedKind.terminal && n.device == device && n.target == term).firstOrNull;
+    var n = find();
+    if (n == null && !_disposed) {
+      final found = Completer<void>();
+      void check() {
+        if (!found.isCompleted && find() != null) found.complete();
+      }
+      addListener(check);
+      try {
+        await found.future.timeout(wait, onTimeout: () {});
+      } finally {
+        if (!_disposed) removeListener(check);
+      }
+      n = _disposed ? null : find();
+    }
+    if (n == null) return false;
+    if (!phoneForm) goToNeed(n);
+    return true;
+  }
 
   /// 东家动静 (host roles and maze spec §8): while a session is on the stage with this app in front, the owner is
   /// around; written to the center service at most once a minute. Null in tests.

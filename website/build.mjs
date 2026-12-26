@@ -105,7 +105,7 @@ for (const [name, text] of Object.entries(seoFiles)) await writeFile(new URL(nam
 
 // Emit Cloudflare Build Output Specification v1 so `npx cf deploy --prebuilt` deploys
 // the Worker (worker.mjs) alongside static assets without requiring wrangler/workerd.
-const workerModules = ['worker.mjs', 'activate-api.mjs', 'activate-crypto.mjs', 'resources.mjs', 'trial-api.mjs'];
+const workerModules = ['worker.mjs', 'activate-api.mjs', 'activate-crypto.mjs', 'resources.mjs', 'trial-api.mjs', 'push-api.mjs'];
 const outputRoot = new URL('./.cloudflare/output/', import.meta.url);
 const outputV1 = new URL('./v1/', outputRoot);
 const defaultWorker = new URL('./workers/default/', outputV1);
@@ -144,6 +144,18 @@ const workerConfig = {
     TRIAL_LOG: { type: 'durable-object', worker: 'rapphub-site', exportName: 'TrialLog' },
     // Who may read that list: set with `npx cf workers secrets update TRIAL_ADMIN_KEY`, never in code.
     TRIAL_ADMIN_KEY: { type: 'secret' },
+    // The phone push gateway (push-api.mjs): set with `npx cf workers secrets update <NAME>`, never in
+    // code. Without all four, /api/push/* answers 503 push_not_set_up.
+    APNS_KEY_P8: { type: 'secret' },
+    APNS_KEY_ID: { type: 'secret' },
+    APNS_TEAM_ID: { type: 'secret' },
+    PUSH_TICKET_SECRET: { type: 'secret' },
+    // Sends per ticket (by its hash) and tickets per address; counts only, kept a minute.
+    PUSH_LIMIT: {
+      type: 'rate-limit',
+      namespace: '2026122701',
+      simple: { limit: 6, period: 60 },
+    },
   },
   exports: {
     TrialLog: { type: 'durable-object', storage: 'sqlite' },

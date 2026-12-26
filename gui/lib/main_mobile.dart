@@ -5,9 +5,16 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show MethodChannel, rootBundle;
 
+import 'android_channel.dart';
 import 'android_update.dart';
+import 'ios_channel.dart';
+import 'l10n/pages/pages_now.dart';
+import 'push/push_coordinator.dart';
+import 'push/push_gateway.dart';
+import 'push/push_native.dart';
+import 'push/push_settings.dart' show pushPhoneFile;
 import 'l10n/language.dart';
 import 'l10n/root/root_now.dart';
 import 'app_lock/app_lock.dart';
@@ -243,6 +250,7 @@ Future<void> mainMobile({
     AppLifecycleListener(onResume: () => unawaited(androidUpdate.resumed().catchError((Object e) => log('更新: $e'))));
   }
   final nav = PhoneNav(state, update: androidUpdate);
+  if (hubClient != null) _startPush(state: state, hub: hubClient, nav: nav, channel: channel, os: os, log: log);
   Widget mainWindow() => MainWindow(formChoice: nav.form, state: state, monitor: null, control: null, fullscreen: fullscreen, rime: rimeGlue,
       debugPanel: debugPanel?.call(state), onBack: onBack, androidUpdate: androidUpdate);
   // 看演示 takes the app's place with a state of its own; 退出 brings the app back as it was.
@@ -391,5 +399,82 @@ class _MobileApp extends StatelessWidget {
     final st = state;
     if (st == null) return _app(RappTheme.matrix);
     return ListenableBuilder(listenable: st, builder: (context, _) => _app(st.prefs.theme, st.prefs.language));
+  }
+}
+
+/// 推送通知 (iOS) / 后台提醒 (Android), push spec: nothing happens until its switch is on. Lives as long as the app.
+void _startPush(
+    {required MainState state,
+    required HubClient hub,
+    required PhoneNav nav,
+    required MobileChannel channel,
+    required String os,
+    required void Function(String) log}) {
+  final ios = os == 'ios';
+  void needsList() {
+    if (state.phoneForm) {
+      nav.home(); // the phone's home is where 需要你's cards are
+    } else {
+      state.showCorner(Corner.needs);
+    }
+  }
+
+  final push = state.push = PushCoordinator(
+    ios: ios,
+    file: '${state.data.localDir}/$pushPhoneFile',
+    native: ChannelPushNative(
+      ios: ios,
+      channel: MethodChannel(ios ? 'rapp/ios' : 'rapp/android'),
+      taps: switch (channel) {
+        final IosChannel c => c.pushTaps,
+        final AndroidChannel c => c.pushTaps,
+        _ => const Stream.empty(),
+      },
+      words: () {
+        final w = pagesNow;
+        return AlertWords(
+            title: w.pushTitle, watching: w.pushWatching, needs: w.pushNeeds, alertsChannel: w.pushChannelNeeds, watchChannel: w.pushChannelWatch);
+      },
+    ),
+    gateway: PushGateway(),
+    hub: HubPushLink(() => state.hub),
+    online: () => [
+      for (final h in hub.hosts)
+        if (state.deviceOnline(h.id) && !state.deviceFolded(h.id)) h.id,
+    ],
+    muted: state.pushMuted,
+    go: (device, term) async {
+      if (!await state.goToPushed(device, term) || state.phoneForm) needsList();
+    },
+    needsList: needsList,
+    unlocked: () => _whenUnlocked(state),
+    log: log,
+    // Started by the system again with no window (Android restarting 后台提醒's service): behind.
+    front: WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+  );
+  state.keepWatching = () => !ios && push.settings.on;
+  // Devices coming and going, 需要你 muted or ignored: looked at a second later, not on every change.
+  Timer? soon;
+  state.addListener(() => soon ??= Timer(const Duration(seconds: 1), () {
+        soon = null;
+        unawaited(push.sync());
+      }));
+  AppLifecycleListener(onStateChange: (s) => push.front(s == AppLifecycleState.resumed));
+  // After the first frame: a tap that started the app goes where it points once the app is up.
+  WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(push.start().catchError((Object e) => log('推送: $e'))));
+}
+
+/// Completes once the app lock is not up.
+Future<void> _whenUnlocked(MainState s) async {
+  if (!s.appLocked) return;
+  final open = Completer<void>();
+  void check() {
+    if (!s.appLocked && !open.isCompleted) open.complete();
+  }
+  s.addListener(check);
+  try {
+    await open.future;
+  } finally {
+    s.removeListener(check);
   }
 }
