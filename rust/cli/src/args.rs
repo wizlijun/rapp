@@ -162,6 +162,8 @@ rapp lock set              设密码；已有就先问旧的
 rapp lock off              关掉锁（要密码）
 rapp lock public on|off    这台是不是公共电脑（要密码）
 rapp wipe                  清除本机 rApp 数据（要手打 wipe 确认；--yes 跳过，给脚本用）
+rapp doctor [--net] [--json]         体检：本机服务、升级、数据、磁盘、中继、中心服务、终端、Host 各好不好，不好的说怎么办；--net 再问一声本机认识的每台设备
+                                     （退出码 0 都好，8 有要留意的，1 有不能用的）
 rapp diag [设备] [--tool 程序] [--json]         开一个终端，让你的 AI 工具找出这台电脑为什么忙、磁盘为什么满，并写出方案（macOS）
 rapp diag show [设备] [--run 编号] [--json]      看最近一次（或这一次）的方案
 rapp diag apply <方案号> [设备] [--run 编号] [--yes] [--json]   执行一个方案：先列出要做什么，问你一次；不能在 rApp 的终端里运行
@@ -224,6 +226,8 @@ pub enum Cmd {
     Canvas { what: crate::canvas::What, json: bool },
     /// `rapp who ls|show|log|put|rm|duty|check|scan` (who-directory spec §7).
     Who { what: crate::who::What, json: bool },
+    /// `rapp doctor [--net] [--json]` (reliability step 1 §7).
+    Doctor { net: bool, json: bool },
     /// `rapp auth give|take|ls|run`: passes to the key vault.
     Auth { what: crate::auth::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
@@ -263,6 +267,21 @@ fn port(s: &str) -> Result<u16, String> {
 }
 
 /// Err carries the line to print (in Chinese) before the usage.
+/// `rapp doctor [--net] [--json]`, in any order, each once.
+fn doctor(rest: &[String]) -> Result<Cmd, String> {
+    let (mut net, mut json) = (false, false);
+    for a in rest {
+        match a.as_str() {
+            "--net" if !net => net = true,
+            "--json" if !json => json = true,
+            "--net" | "--json" => return Err(format!("写了两次：{a}")),
+            f if f.starts_with('-') => return Err(format!("不认识的选项：{f}")),
+            extra => return Err(format!("多写了：{extra}")),
+        }
+    }
+    Ok(Cmd::Doctor { net, json })
+}
+
 pub fn parse(args: &[String]) -> Result<Cmd, String> {
     let Some((name, rest)) = args.split_first() else { return Err("要写命令".into()) };
     match name.as_str() {
@@ -354,6 +373,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "lock" => crate::lock::parse(rest).map(|(what, json)| Cmd::Lock { what, json }),
         "wipe" => wipe(rest),
         "audit" => crate::audit::parse(rest).map(|(days, json)| Cmd::Audit { days, json }),
+        "doctor" => doctor(rest),
         "diag" => crate::diag::parse(rest).map(|(what, device, json)| Cmd::Diag { what, device, json }),
         "owner" => match rest {
             [] => Ok(Cmd::Owner { name: None }),
@@ -673,6 +693,11 @@ mod tests {
     #[test]
     fn connect_takes_nothing() {
         assert_eq!(p("connect"), Ok(Cmd::Connect));
+        assert_eq!(p("doctor"), Ok(Cmd::Doctor { net: false, json: false }));
+        assert_eq!(p("doctor --json --net"), Ok(Cmd::Doctor { net: true, json: true }));
+        for bad in ["doctor x", "doctor --all", "doctor --net --net"] {
+            assert!(p(bad).is_err(), "{bad}");
+        }
         assert_eq!(p("connect x"), Err("多写了：x".into()));
         assert!(USAGE.contains("rapp connect "));
     }

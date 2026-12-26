@@ -20,6 +20,7 @@ mod components;
 mod ctx;
 mod ctx_pm;
 mod diag;
+mod doctor;
 mod doc;
 mod ctx_table;
 mod ctx_store;
@@ -119,7 +120,7 @@ async fn main() {
             }
             // An agent asking for JSON gets its usage error as JSON too.
             let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe" | "diag" | "gather" | "canvas" | "who" | "doc")) && own {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe" | "diag" | "gather" | "canvas" | "who" | "doc" | "doctor")) && own {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -229,6 +230,7 @@ async fn main() {
         Cmd::Lock { what, json } => lock::run(what, json).await,
         Cmd::Wipe { yes, json } => lock::wipe(yes, json).await,
         Cmd::Diag { what, device, json } => diag::run(what, device, json).await,
+        Cmd::Doctor { net, json } => std::process::exit(doctor::run(net, json).await),
         Cmd::Host { what, opts } => host::run(what, opts).await,
         Cmd::Statusline { agy } => statusline::run(agy),
         Cmd::Emit { .. } => emit::run(cmd).await,
