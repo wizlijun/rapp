@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.279",
+    "name": "rApp 0.15.279",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-26T10:12:25Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.279",
+    "body": "Remove any grid cell from its menu with 5-second undo.\n\n- Added a Remove cell action to each grid cell's menu (disabled when only one cell remains).\n- Removing a cell lets the neighboring cell or split take over its space while keeping existing sessions open and other cell numbers unchanged.\n- An undo bar appears at the bottom for 5 seconds so you can restore the removed cell and its session in one click.\n- Compatible with 0.15.35 and later.\n\n网格布局的格子菜单新增「删掉这一格」，支持 5 秒内撤销。\n\n- 网格中每个格子的 ⋯ 菜单新增「删掉这一格」（只剩 1 格时置灰不可点）。\n- 删掉后由相邻格子或分块接管空间，原有会话照常保持开启，其他格子编号不变。\n- 底部显示「已删掉第 N 格 · 撤销」，5 秒内可一键恢复删除前的布局与会话。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Remove any grid cell from its menu with 5-second undo.\n\n- Added a Remove cell action to each grid cell's menu (disabled when only one cell remains).\n- Removing a cell lets the neighboring cell or split take over its space while keeping existing sessions open and other cell numbers unchanged.\n- An undo bar appears at the bottom for 5 seconds so you can restore the removed cell and its session in one click.\n- Compatible with 0.15.35 and later.",
+      "zh": "网格布局的格子菜单新增「删掉这一格」，支持 5 秒内撤销。\n\n- 网格中每个格子的 ⋯ 菜单新增「删掉这一格」（只剩 1 格时置灰不可点）。\n- 删掉后由相邻格子或分块接管空间，原有会话照常保持开启，其他格子编号不变。\n- 底部显示「已删掉第 N 格 · 撤销」，5 秒内可一键恢复删除前的布局与会话。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1735,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.279/latest.json"
+      },
+      {
+        "name": "rapp-0.15.279-android-arm64.apk",
+        "size": 89860741,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.279/rapp-0.15.279-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.279-macos-arm64.pkg",
+        "size": 56130917,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.279/rapp-0.15.279-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.279-macos-arm64.zip",
+        "size": 56181017,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.279/rapp-0.15.279-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.279-macos-x86_64.pkg",
+        "size": 51921734,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.279/rapp-0.15.279-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.279-macos-x86_64.zip",
+        "size": 51970296,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.279/rapp-0.15.279-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.278",
     "name": "rApp 0.15.278",
     "draft": false,
