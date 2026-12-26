@@ -401,6 +401,9 @@ class _RoundtableViewState extends State<RoundtableView> {
   String? _draft, _why;
   int _opened = 0;
 
+  /// The turn the chat opened at (a bubble, a line's card; rt-handle); null: at its end.
+  int? _turnAt;
+
   /// The group chat is open over the table (the owner's seat); [_pair]: only what two said (a faint line).
   bool _group = false;
   (String, String)? _pair;
@@ -450,7 +453,7 @@ class _RoundtableViewState extends State<RoundtableView> {
 
   void _onOpen(String key) {
     final dev = rtSeatDevice(key) ?? rtFeedDevice(key);
-    if (dev != null) return _openChat(dev);
+    if (dev != null) return _openChat(dev, turnAt: rtFeedTurn(key));
     if (key == rtSummaryKey) return _next();
     // The owner's seat opens the group chat (spec §5.2); a faint line is [_onLine]'s.
     if (key == rtMeKey) return _openGroup();
@@ -487,6 +490,7 @@ class _RoundtableViewState extends State<RoundtableView> {
       nameOf: (d) => _c.hostOf(d)?.name,
       deviceNameOf: (d) => _c.hostOf(d)?.deviceName,
       onName: _openChat,
+      onLine: (device, at) => _openChat(device, turnAt: at),
       onAll: () => _openGroup(pair: pair),
       onClose: close ? _closeLine : null,
     );
@@ -719,11 +723,13 @@ class _RoundtableViewState extends State<RoundtableView> {
     return true;
   }
 
-  void _openChat(String device, {String? draft, String? why}) {
+  void _openChat(String device, {String? draft, String? why, int? turnAt}) {
     if (!mounted || _notLinked(device)) return;
     setState(() {
       _dropLine();
-      if (_chat != device || draft != null || _group) _opened++;
+      // At one line (rt-handle): opened again there, even over the same chat.
+      if (_chat != device || draft != null || _group || turnAt != null) _opened++;
+      _turnAt = turnAt;
       _chat = device;
       _group = false;
       _pair = null;
@@ -736,6 +742,7 @@ class _RoundtableViewState extends State<RoundtableView> {
 
   void _closeChat() => setState(() {
         _chat = null;
+        _turnAt = null;
         _group = false;
         _pair = null;
         _draft = _why = null;
@@ -787,6 +794,7 @@ class _RoundtableViewState extends State<RoundtableView> {
       onTerminal: widget.onTerminal == null || host == null ? null : () => widget.onTerminal!(_c.hostOf(device) ?? host),
       metrics: _c.metricBoard,
       hold: hold == null ? null : (context, say) => hold(context, device, say),
+      turnAt: _turnAt,
     );
   }
 

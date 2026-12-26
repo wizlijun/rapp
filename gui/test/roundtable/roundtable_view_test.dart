@@ -74,6 +74,9 @@ class Rig {
   /// What the view is given for hold to talk on a chat page; null: none.
   Widget Function(BuildContext context, String device, void Function(String text) say)? hold;
 
+  /// The turn each chat page was opened at (rt-handle); null: at its end.
+  final turnsAt = <int?>[];
+
   Widget chatPage({
     Key? key,
     required ChatSource source,
@@ -89,8 +92,10 @@ class Rig {
     MetricBoard? metrics,
     bool Function()? queueFirst,
     Widget Function(BuildContext context, void Function(String text) say)? hold,
+    int? turnAt,
   }) {
     chats.add((device: device, draft: draft, why: draftWhy));
+    turnsAt.add(turnAt);
     chatAnswer = answer;
     chatHold = hold;
     chatTop = top;
@@ -226,7 +231,30 @@ void main() {
       await tester.tap(find.byKey(const Key('rt-line-name-b')));
       await tester.pumpAndSettle();
       expect(r.chats.last.device, 'b');
+      expect(r.turnsAt.last, isNull, reason: 'a Host: its chat at the end (rt-handle)');
       expect(find.byKey(const Key('rt-line-card')), findsNothing);
+      r.c.dispose();
+    });
+
+    testWidgets('the words open the chat they are in, at that turn (rt-handle)', (tester) async {
+      final r = Rig(two())..said([turn('b', '老布', text: '日志看了吗？', from: '小布', answer: '看了', at: 420)]);
+      await r.pump(tester);
+      r.pane.emit(lineTap('a', 'b'));
+      await tester.pumpAndSettle();
+      // The question (小布's) and the answer (老布's) are one turn, in 老布's chat.
+      await tester.tap(find.byKey(const Key('rt-line-go-0')));
+      await tester.pumpAndSettle();
+      expect((r.chats.last.device, r.turnsAt.last), ('b', 420));
+      expect(find.byKey(const Key('rt-line-card')), findsNothing);
+      r.pane.emit(lineTap('a', 'b'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('rt-line-go-1')));
+      await tester.pumpAndSettle();
+      expect((r.chats.last.device, r.turnsAt.last), ('b', 420), reason: 'opened again there, over the same chat');
+      // A seat after: the end.
+      r.pane.emit(const CanvasDoUrl('rapp-do:open?node=rt%2Fk%2Fseat%3Aa'));
+      await tester.pumpAndSettle();
+      expect((r.chats.last.device, r.turnsAt.last), ('a', null));
       r.c.dispose();
     });
 

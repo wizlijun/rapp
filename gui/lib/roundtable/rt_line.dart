@@ -116,8 +116,9 @@ String rtLineShort(String s, {int width = rtLineWidth}) {
 }
 
 /// One row of the card: [name] (of [device]) said [text]; [to], [toName]: to whom, when the row says so (a line nobody has
-/// answered yet: 「小布 → 老布：…」).
-typedef RtLineRow = ({String device, String name, String? to, String? toName, String text});
+/// answered yet: 「小布 → 老布：…」). [chat], [at]: the turn it is of, in whose chat (the one it went to), where a tap on the
+/// words opens that chat (rt-handle).
+typedef RtLineRow = ({String device, String name, String? to, String? toName, String text, String chat, int at});
 
 /// What the card says of the two of [pair] from their lines in [g] (`chat_log {all, pair}`): the latest line one sent the
 /// other, short; answered, two rows, the question and the answer. Empty when they have said nothing yet. [nameOf]: a
@@ -143,12 +144,12 @@ List<RtLineRow> rtLineRows(Everyone g, (String, String) pair, {String? Function(
   final q = rtLineShort(t.text ?? ''), ans = rtLineShort(t.answer ?? '');
   return [
     if (q.isNotEmpty && ans.isNotEmpty) ...[
-      (device: from, name: fromName, to: null, toName: null, text: q),
-      (device: to, name: toName, to: null, toName: null, text: ans),
+      (device: from, name: fromName, to: null, toName: null, text: q, chat: to, at: t.at),
+      (device: to, name: toName, to: null, toName: null, text: ans, chat: to, at: t.at),
     ] else if (q.isNotEmpty)
-      (device: from, name: fromName, to: to, toName: toName, text: q)
+      (device: from, name: fromName, to: to, toName: toName, text: q, chat: to, at: t.at)
     else
-      (device: to, name: toName, to: null, toName: null, text: ans),
+      (device: to, name: toName, to: null, toName: null, text: ans, chat: to, at: t.at),
   ];
 }
 

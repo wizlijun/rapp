@@ -45,18 +45,37 @@ bool rtFeedNoisy(String? text) {
   return t.isNotEmpty && rtFeedNoise.any(t.startsWith);
 }
 
-/// The device of a bubble's key ([rtFeedOpen]); null for any other key.
-String? rtFeedDevice(String key) => key.startsWith(rtFeedOpen) && key.length > rtFeedOpen.length ? key.substring(rtFeedOpen.length) : null;
+/// What a tap on a Host's bubble of one turn opens (rt-handle): `feed@<at>:<device>`, its chat at that turn.
+const rtFeedOpenAt = 'feed@';
+
+final _feedAt = RegExp(r'^feed@(\d+):(.+)$');
+
+/// The device of a bubble's key ([rtFeedOpen], [rtFeedOpenAt]); null for any other key.
+String? rtFeedDevice(String key) {
+  if (_feedAt.firstMatch(key) case final m?) return m[2];
+  return key.startsWith(rtFeedOpen) && key.length > rtFeedOpen.length ? key.substring(rtFeedOpen.length) : null;
+}
+
+/// The turn a bubble's key opens its chat at ([rtFeedOpenAt]); null for a key that names none.
+int? rtFeedTurn(String key) => int.tryParse(_feedAt.firstMatch(key)?[1] ?? '');
+
+/// The key a tap on [l] opens: its Host's chat, at its turn when it has one.
+String rtFeedKey(RtFeedLine l) => l.turn == null ? '$rtFeedOpen${l.device}' : '$rtFeedOpenAt${l.turn}:${l.device}';
 
 /// One bubble: what the owner said ([owner]; [to] the Host it went to, null when said to everyone: the lead took it up),
 /// or what the Host of [device] said back.
 @immutable
 class RtFeedLine {
-  const RtFeedLine({required this.id, required this.at, required this.device, required this.name, required this.text, this.owner = false, this.to});
+  const RtFeedLine(
+      {required this.id, required this.at, required this.device, required this.name, required this.text, this.owner = false, this.to, this.turn});
   final String id;
 
   /// Unix seconds: when it was said.
   final int at;
+
+  /// The `at` of the turn it is of, in [device]'s chat (an answer's [at] is when it was answered): where a tap opens the
+  /// chat (rt-handle). Null: not known, the chat opens at its end.
+  final int? turn;
   final String device, name, text;
   final bool owner;
   final String? to;
@@ -64,10 +83,10 @@ class RtFeedLine {
   @override
   bool operator ==(Object other) =>
       other is RtFeedLine && other.id == id && other.at == at && other.device == device && other.name == name && other.text == text &&
-      other.owner == owner && other.to == to;
+      other.owner == owner && other.to == to && other.turn == turn;
 
   @override
-  int get hashCode => Object.hash(id, at, device, name, text, owner, to);
+  int get hashCode => Object.hash(id, at, device, name, text, owner, to, turn);
 
   @override
   String toString() => 'RtFeedLine($id, $name: $text)';
@@ -149,7 +168,7 @@ String rtFeedShort(String text, {int width = rtFeedWidth}) {
   void add(EveryoneTurn t, String kind, int at, String text, {bool owner = false, String? to}) {
     final short = rtFeedShort(text);
     if (short.isEmpty) return;
-    out.add(RtFeedLine(id: '${t.device}/${t.at}/$kind', at: at, device: t.device, name: t.name, text: short, owner: owner, to: to));
+    out.add(RtFeedLine(id: '${t.device}/${t.at}/$kind', at: at, device: t.device, name: t.name, text: short, owner: owner, to: to, turn: t.at));
   }
 
   for (final t in turns) {
@@ -332,7 +351,7 @@ Map<String, Object?> rtWithFeed(Map<String, Object?> scene, List<RtFeedLine> lin
           'name': l.name,
           'initial': rtInitial(l.name),
           'avatar': ?avatars[rtSeatKey(l.device)],
-          'open': '$rtFeedOpen${l.device}',
+          'open': rtFeedKey(l),
           'text': l.text,
         },
   ];

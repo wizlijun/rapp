@@ -372,14 +372,6 @@ class ChatLog {
       held: [for (final h in (m['held'] as List?) ?? const []) ?ChatHeld.fromJson(h)],
     );
   }
-
-  /// Where the page opens (spec §6): the first turn with an answer to the owner newer than [seenAt], else the last row.
-  int landing(int? seenAt) {
-    for (final (i, r) in rows.indexed) {
-      if (r is ChatTurn && r.who.owner && seenAt != null && (r.answer?.at ?? 0) > seenAt) return i;
-    }
-    return rows.isEmpty ? 0 : rows.length - 1;
-  }
 }
 
 /// What came of a line (spec §9 rule 3): it went in, it read it, it did not go, nobody can tell; or it is not in yet: the

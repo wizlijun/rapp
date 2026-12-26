@@ -2,6 +2,7 @@
 // it waits on pinned over the reply bar; what came of each line said here. The phone (S3) and the round table (S4) show the
 // same page; what differs comes in by the slots: the answer card, hold to talk, the terminal, the round table's own row.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
@@ -28,6 +29,14 @@ const chatRefresh = Duration(seconds: 5);
 /// How often 「等它空了再送」 tries again.
 const chatWaitGap = Duration(seconds: 3);
 
+/// How many turns are asked for at a time; opened at a turn older than those, one page more is asked (rt-handle).
+const chatLogPage = 20;
+
+/// Opened at one turn (rt-handle): where it is brought to in the list (0 its top at the top, 1 its bottom at the bottom: a
+/// little below the middle), and how long it is lit.
+const chatTurnAlign = .6;
+const chatTurnLit = Duration(milliseconds: 1500);
+
 /// The slack between two devices' clocks when a line said here is looked for among the turns.
 const _slack = 5;
 
@@ -49,7 +58,14 @@ class ChatPage extends StatefulWidget {
     this.refresh = chatRefresh,
     this.queueFirst,
     this.closeAtEnd = false,
+    this.turnAt,
   });
+
+  /// The turn to open at (rt-handle, 东家 12-26): the `at` of one of [device]'s turns, as its chat_log and the group chat
+  /// both have it (a bubble on the desk, a line's card). It is brought to a little below the middle ([chatTurnAlign]) and
+  /// lit for a moment ([chatTurnLit]; not with 减少动画 or Paper). Older than the turns that came: one page more is asked;
+  /// still not there, the end, no error. Null (a seat, a row of the list, a name): the end, the latest line.
+  final int? turnAt;
 
   /// [onClose] as an × at the right end of the top bar, right of 「进终端」, and no ← on the left: the round table, where
   /// the chat covers part of the table (sketch 06). False: a ← on the left (the phone).
@@ -107,6 +123,14 @@ class _ChatPageState extends State<ChatPage> {
   Timer? _timer;
   int _tick = 0;
 
+  /// How many turns are asked for: one page, two once opened at a turn older than the first page held (kept from then on,
+  /// so the turn stays).
+  int _limit = chatLogPage;
+
+  /// The turn opened at, once found (its row is [_landing]); the one lit for a moment.
+  int? _goTo, _lit;
+  Timer? _litTimer;
+
   /// Lines said here that went and are not among the turns yet.
   final List<ChatSend> _sends = [];
 
@@ -146,6 +170,7 @@ class _ChatPageState extends State<ChatPage> {
   void dispose() {
     _timer?.cancel();
     _waitTimer?.cancel();
+    _litTimer?.cancel();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -171,7 +196,7 @@ class _ChatPageState extends State<ChatPage> {
     }
     try {
       final pending = [for (final s in _sends) if (s.result != ChatResult.failed) s];
-      final log = await widget.source.log(widget.device, sent: pending);
+      final log = await widget.source.log(widget.device, limit: _limit, sent: pending);
       if (!mounted) return;
       setState(() {
         _log = log;
@@ -199,18 +224,24 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  /// Opens at the first answer not seen, else the last (spec §6); once. Seen from then on.
+  /// Opens once (spec §6, rt-handle): at [ChatPage.turnAt] when it is among the turns (one page more first when it is
+  /// older than they are), else at the end. Seen from then on.
   void _land(ChatLog log) {
     if (_landed || log.rows.isEmpty) return;
+    final at = widget.turnAt;
+    final i = at == null ? -1 : log.rows.indexWhere((r) => r is ChatTurn && r.at == at);
+    if (at != null && i < 0 && log.more && _limit == chatLogPage) {
+      _limit += chatLogPage;
+      unawaited(_load());
+      return;
+    }
     _landed = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final c = _landing.currentContext;
-      if (c != null && c.mounted) {
-        Scrollable.ensureVisible(c, alignment: 0.1);
-      } else if (_scroll.hasClients) {
-        _scroll.jumpTo(_scroll.position.maxScrollExtent);
-      }
-    });
+    if (i >= 0) {
+      setState(() => _goTo = at);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _bring(at!, i, log.rows.length));
+    } else {
+      _toEnd();
+    }
     if (!_seenSent && log.staleAt == null) {
       _seenSent = true;
       unawaited(widget.source.seen(widget.device).then((_) {}, onError: (_) {}));
@@ -254,6 +285,28 @@ class _ChatPageState extends State<ChatPage> {
     _toEnd();
     if (s.result == ChatResult.failed && s.reason == 'blocked') unawaited(_load(all: true));
     if (s.result != ChatResult.failed) unawaited(_load());
+  }
+
+  /// Brings the turn at [at] (row [i] of [n]) into sight, a little below the middle, and lights it unless animations are
+  /// off. A row far off is not built yet: the list goes about where it is first, then again (a few times at most; then the
+  /// end).
+  void _bring(int at, int i, int n, [int tries = 0]) {
+    if (!mounted) return;
+    final c = _landing.currentContext;
+    if (c != null && c.mounted) {
+      Scrollable.ensureVisible(c, alignment: chatTurnAlign);
+      if (!MediaQuery.disableAnimationsOf(context)) {
+        setState(() => _lit = at);
+        _litTimer?.cancel();
+        _litTimer = Timer(chatTurnLit, () {
+          if (mounted) setState(() => _lit = null);
+        });
+      }
+      return;
+    }
+    if (!_scroll.hasClients || tries >= 4) return _toEnd();
+    _scroll.jumpTo(_scroll.position.maxScrollExtent * i / math.max(1, n - 1));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _bring(at, i, n, tries + 1));
   }
 
   /// Scrolls to the end of the chat once this frame is laid out (the list may have just grown, or lost room).
@@ -580,13 +633,12 @@ class _ChatPageState extends State<ChatPage> {
     final w = context.chatWords;
     final style = Theme.of(context).textTheme.bodyMedium!;
     if (log == null) return const SizedBox.shrink();
-    final land = log.landing(_host?.seenAt);
     // Held for the end of the turn: as the Host's device has it, once it says; one that went nowhere until a newer turn.
     final heldIds = {for (final h in log.held) h.id};
     final lastAt = log.rows.isEmpty ? 0 : log.rows.last.at;
     (String, VoidCallback)? undo(int id, String text) => (w.chatUnsay, () => unawaited(_unsay(id, text)));
     final items = <Widget>[
-      for (final (i, r) in log.rows.indexed) KeyedSubtree(key: i == land ? _landing : null, child: _row(context, w, r)),
+      for (final r in log.rows) KeyedSubtree(key: r is ChatTurn && r.at == _goTo ? _landing : null, child: _row(context, w, r)),
       for (final s in _sends)
         if (s.result != ChatResult.held || !heldIds.contains(s.heldId))
           _said(context, s.text, chatSendWord(w, s, device: _deviceName),
@@ -620,26 +672,32 @@ class _ChatPageState extends State<ChatPage> {
       case ChatTurn():
         final mark = chatWhoWord(w, r.who);
         final said = r.text ?? (r.who.kind == ChatWhoKind.keys ? w.chatTypedInTerm : '');
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (r.who.owner)
-            _said(context, said, _readAt.contains(r.at) ? w.chatRead : null, key: Key('chat-said-${r.at}'), at: r.at)
-          else
-            Padding(
-              key: Key('chat-said-${r.at}'),
-              padding: const EdgeInsets.only(top: 8),
-              // Where it came from, the words, when (sketch 11: 「来自 小布 帮看一下 relay 的日志 10:31」).
-              child: Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: [?mark, said].join(' ')),
-                  const TextSpan(text: '  '),
-                  TextSpan(text: chatClock(r.at), style: t.monoOf(Theme.of(context).textTheme.bodySmall!.copyWith(color: t.muted))),
-                ]),
-                key: Key('chat-time-${r.at}'),
-                style: style.copyWith(color: t.muted),
+        // The turn opened at (rt-handle): a faint wash of the accent for a moment, going as it came.
+        return AnimatedContainer(
+          key: Key('chat-turn-${r.at}'),
+          duration: const Duration(milliseconds: 300),
+          decoration: BoxDecoration(color: chatTint(t, t.on, _lit == r.at ? .16 : 0), borderRadius: BorderRadius.circular(t.r)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (r.who.owner)
+              _said(context, said, _readAt.contains(r.at) ? w.chatRead : null, key: Key('chat-said-${r.at}'), at: r.at)
+            else
+              Padding(
+                key: Key('chat-said-${r.at}'),
+                padding: const EdgeInsets.only(top: 8),
+                // Where it came from, the words, when (sketch 11: 「来自 小布 帮看一下 relay 的日志 10:31」).
+                child: Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: [?mark, said].join(' ')),
+                    const TextSpan(text: '  '),
+                    TextSpan(text: chatClock(r.at), style: t.monoOf(Theme.of(context).textTheme.bodySmall!.copyWith(color: t.muted))),
+                  ]),
+                  key: Key('chat-time-${r.at}'),
+                  style: style.copyWith(color: t.muted),
+                ),
               ),
-            ),
-          if (r.answer case final a?) _answer(context, w, r.at, a),
-        ]);
+            if (r.answer case final a?) _answer(context, w, r.at, a),
+          ]),
+        );
     }
   }
 

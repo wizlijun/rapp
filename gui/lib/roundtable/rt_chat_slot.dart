@@ -28,6 +28,7 @@ typedef RtChatPageBuilder = Widget Function({
   MetricBoard? metrics,
   bool Function()? queueFirst,
   Widget Function(BuildContext context, void Function(String text) say)? hold,
+  int? turnAt,
 });
 
 /// S3's [ChatPage] with the round table's slots: [top] is the row of the Hosts it covers and the summary button; [hold] is
@@ -47,6 +48,7 @@ Widget rtChatPage({
   MetricBoard? metrics,
   bool Function()? queueFirst,
   Widget Function(BuildContext context, void Function(String text) say)? hold,
+  int? turnAt,
 }) =>
     ChatPage(
       key: key,
@@ -63,6 +65,7 @@ Widget rtChatPage({
       metrics: metrics,
       queueFirst: queueFirst,
       hold: hold,
+      turnAt: turnAt,
       // Over the table the round table's bar has its own back on the left: the chat's close is the × on its right
       // (sketch 06), so the two never sit one over the other.
       closeAtEnd: true,

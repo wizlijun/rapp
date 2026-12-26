@@ -264,6 +264,13 @@ void main() {
       ]);
       expect(rtFeedDevice('feed:m4'), 'm4');
       expect(rtFeedDevice('seat:m4'), isNull);
+      // Of one turn (rt-handle): the Host's chat at it; a device id may hold a colon.
+      final one = rtWithFeed(scene(), [const RtFeedLine(id: 'm4/7/a', at: 9, device: 'm4', name: '小布', text: '一', turn: 7)], w: w, still: false);
+      expect(((summarySeat(one)['feed'] as Map)['rows'] as List).single['open'], 'feed@7:m4');
+      expect((rtFeedDevice('feed@7:m4'), rtFeedTurn('feed@7:m4')), ('m4', 7));
+      expect((rtFeedDevice('feed@7:a:b'), rtFeedTurn('feed@7:a:b')), ('a:b', 7));
+      expect(rtFeedTurn('feed:m4'), isNull);
+      expect(rtFeedTurn('feed@x:m4'), isNull);
       // English and Japanese say 「你」 their way.
       final en = rtWithFeed(scene(), lines.sublist(1, 2), w: lookupChatL10n(const Locale('en')), still: false);
       expect(((summarySeat(en)['feed'] as Map)['rows'] as List).single['name'], 'You → 森·太一');
@@ -271,6 +278,15 @@ void main() {
       expect(((summarySeat(ja)['feed'] as Map)['rows'] as List).single['name'], 'あなた');
       // The rest of the scene is as it was.
       expect(s['nodes'], hasLength((scene()['nodes'] as List).length));
+    });
+
+    test('each bubble knows its turn, so a tap opens the chat there (rt-handle)', () {
+      final (lines, _) = rtFeedPick(roll(2), now: now);
+      expect([for (final l in lines) (l.id, l.device, l.turn)], [
+        ('m4/${now - 100}/o', 'm4', now - 100),
+        ('m4/${now - 100}/a', 'm4', now - 100),
+        ('mac2/${now - 98}/a', 'mac2', now - 98),
+      ]);
     });
 
     test('the controller draws it on the summary and patches it as it moves', () async {
@@ -316,6 +332,7 @@ void main() {
       clock: () => DateTime.fromMillisecondsSinceEpoch(1000 * 1000),
     );
     final opened = <String>[];
+    final turns = <int?>[];
     await c.round();
     await tester.pumpWidget(MaterialApp(
       theme: themeDataFor(RappTheme.matrix),
@@ -326,8 +343,9 @@ void main() {
         answer: (h, ask, text) async => false,
         actions: (context, h) => null,
         tell: (_) {},
-        chatPage: ({key, required source, required device, host, top, onClose, draft, draftWhy, askCard, answer, onTerminal, metrics, queueFirst, hold}) {
+        chatPage: ({key, required source, required device, host, top, onClose, draft, draftWhy, askCard, answer, onTerminal, metrics, queueFirst, hold, turnAt}) {
           opened.add(device);
+          turns.add(turnAt);
           return Material(key: Key('chat-$device'), child: Text('chat of $device'));
         },
       ),
@@ -336,7 +354,12 @@ void main() {
     pane.emit(CanvasDoUrl('rapp-do:open?node=${Uri.encodeComponent('feed:mac2')}'));
     await tester.pumpAndSettle();
     expect(opened.last, 'mac2');
+    expect(turns.last, isNull, reason: 'no turn named: the end');
     expect(find.byKey(const Key('chat-mac2')), findsOneWidget);
+    // One of its turns (rt-handle): the chat at that turn.
+    pane.emit(CanvasDoUrl('rapp-do:open?node=${Uri.encodeComponent('feed@900:m4')}'));
+    await tester.pumpAndSettle();
+    expect((opened.last, turns.last), ('m4', 900));
     c.dispose();
   });
 }

@@ -84,7 +84,7 @@ void main() {
     expect(ChatLog.fromJson('d', {'rows': []}).held, isEmpty, reason: 'an older device tells none');
   });
 
-  test('a log opens at the first answer not seen', () {
+  test('a log reads its rows', () {
     final log = ChatLog.fromJson('d', {
       'rows': [
         {'kind': 'turn', 'at': 1, 'who': {'kind': 'me'}, 'text': 'a', 'answer': {'at': 2, 'text': 'A'}},
@@ -94,9 +94,6 @@ void main() {
       ],
     });
     expect(log.rows.map((r) => r.runtimeType), [ChatTurn, ChatNew, ChatTurn, ChatTurn]);
-    expect(log.landing(2), 3, reason: "another terminal's turn is not the owner's");
-    expect(log.landing(0), 0);
-    expect(log.landing(9), 3, reason: 'all seen: the last');
     final t = log.rows[2] as ChatTurn;
     expect(chatWhoWord(zh, t.who), '（来自 小布）');
     expect(chatWhoWord(zh, (log.rows[3] as ChatTurn).who), isNull);
