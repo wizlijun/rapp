@@ -138,6 +138,14 @@
 
 森·太一 12-25 定，等东家看：**新版本的签名和原来的不一样**（`needs_confirm`）时不装，下载好就**马上**发上面那条「需要你」，不等 24 小时，原因是「新版本的签名和原来的不一样，所以没装。要装就在 rApp 的「版本与升级」里点「仍然安装」，或运行 rapp update --yes」（代码 `upd_host_new_signature`）。同一个版本只发一次（和失败那条共用 `failed_told`）。之后照常检查（有 Host 时约 4 分钟一次），东家确认之前不装；装上了这条收回。
 
+东家 12-26 定（sf-clock）：**本机时间不对**时，不当成签名变了。起因：一台 Mac 的时钟慢了 7–8 小时，codesign 报「postdated timestamp or bad system clock」，读不出新版的签名要求，被当成「签名和原来的不一样」，东家收到的提示像是包被换了，其实只要校准时间。
+- **怎么判**，两条任一条：① 验签的输出（`codesign --verify`、`codesign -d -r-`，两路都看）带 `postdated`、`bad system clock`、`check your system clock`、`not yet valid`、`NOT_VALID_YET`、`NotValidYet`、`-67819` 这一类（macOS codesign 和 Security 框架的原文，见 `rust/update/src/clock.rs`）；② 本机时间和服务器 `Date` 头差超过 10 分钟。`Date` 取自升级本来就发的请求（取 latest.json、下载包，curl 加 `-D`），不为它另发请求；没拿到 `Date` 就不按 ② 判断。
+- **判出来以后**：不置 `needs_confirm`、不发「签名变了」那条，不算失败次数，也不装（状态 `failed`，原因代码 `upd_clock_wrong`，参数 `dir`=slow/fast/wrong、`n`、`unit`=h/min、`os`=mac/win）。下载好就马上发「需要你」，同一版本只发一次（和别的原因共用 `failed_told`，另记 `failed_told_clock`）：「这台没能升级到 <版本>：这台电脑的时间慢了约 7 小时，新版本的签名看起来在未来，所以没装。把系统时间改成自动设置（系统设置 › 通用 › 日期与时间），改好后 rApp 会自己装。」快了写「快了约 …，新版本的签名时间对不上」；差多少不知道（只有 ①）写「这台电脑的时间不对」；不到一小时按分钟写；Windows 写「设置 › 时间和语言 › 日期和时间」。
+- **等时间改对**：等着的时候每个计时都取一次清单（有 Host 约 4 分钟，没有约 1 小时），顺带量一次时间差。验签不再提时间、而且时间差回到 10 分钟内，就照常自己装，那条「需要你」收回，这一版不再提。
+- `rapp update status --json` 多 `clock_skew_s`（本机减服务器，秒，慢是负数；拿到过 `Date` 才有）和 `clock_wrong`（因为时间不对没装时才有）；文字多一行「本机时间：…」。
+- rapp-daemon（macOS 系统模式）验签时同样认 ①，不再记成「换了签名、只能手动装」。
+- **Windows**：Authenticode（`WinVerifyTrust`）没有专门说时间不对的结果（`CERT_E_EXPIRED` 分不清证书过期和时钟不对，而且 rapp-svc 只把失败当成「没签名」），所以只用 ②。rapp-svc 自己在没人登录时取新版装的那条路不经过本机服务，不受这条约束。
+
 ### 5.3 下载不只一个来源
 
 - 清单里每个平台的 `url` 旁边加一个可以没有的 `urls`（一组地址，先后就是先试谁）。老版本只认 `url`，不受影响。
