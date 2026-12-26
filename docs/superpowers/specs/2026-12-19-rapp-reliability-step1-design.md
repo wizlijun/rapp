@@ -518,8 +518,9 @@ rapp center restore <目录>         用这一份恢复，并在这台上开中�
 - **三张认工具的表不并**【我定的】：它们各管一件事（默认型号、Host 的技能放哪、Host 终端里怎么排话），并起来要动三处的调用。新表用同一套工具名，工具名一律小写比较。
 - **`local/term.json` 多三个键**：`hostHint`（默认 `true`）、`hostHintText`（换成自己的那句话）、`hostHintTools`（`[{"tool","how","name"}]`，加自己的工具、或盖掉自带的一行；`how` 只认 `arg`、`config`、`none`）。读不懂的行跳过，不让整个文件失效。
 - **终端的 holder 怎么知道 Host 开着、自己是不是 Host 终端**：Host 组件开始一轮运行时写 `local/host-now.json`（`{"name": Host 终端的名字}`），停下时删掉；本机服务启动时先删一次，防止上次没删干净。holder 开 shell 时看：这个文件在、自己的名字不是它写的名字、`hostHint` 没关，就把那句话和各工具的带法放进环境变量（`RAPP_AI_HINT`、`RAPP_AI_HINT_TOOLS`、`RAPP_AI_<工具>_HINT`）。条件 1（是不是开一个会话）和条件 4（用户自己写了同一个参数）在钩子里、启动那一刻判断。
+- **`rapp --help` 的头三行**：读 `host_health`，最多等 1 秒；组件没开、还没有 Host、本机服务连不上或版本旧，都不出现。
 - **钩子**：zsh、bash、fish 三种都改。`claude`、`codex` 走原来加默认型号的同一个函数；表里别的工具（用户自己加的）另有一个只加那句话的函数：参数里有 `-h`、`--help`、`-v`、`-V`、`--version` 就不加，别的都加【我定的：不认识它的子命令】。用户自己已经有同名函数的，照旧不动。
-- **续接**：续接命令里那句话去掉（`rust/term/src/pty/resume.rs` 认得 `--append-system-prompt` 带一个值，codex 的 `-c developer_instructions=…` 也去掉），由钩子在启动时再加。
+- **续接**：钩子是在启动那一刻加这句话的，终端记下来的是人敲的那一行（OSC 7502 `run`），所以填好的续接命令里本来就没有它，不用另去掉；接回时钩子再加一次（`tests/host_hint.rs` 钉着「只出现一次」）。
 - **Windows**：没有 shell 钩子，这一版不带那句话；只有 `rapp --help` 头三行和说明文件那一节。
 
 ### 10.6 考虑过的做法

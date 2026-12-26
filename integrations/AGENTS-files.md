@@ -70,6 +70,19 @@ rapp doc put <文件> --base <rev> < /tmp/a.md
 - 说「这篇现在以某台为主」：照它说的加 `--on` 再交。
 - `rapp doc diff <文件> --from <第几版>` 看两版差在哪里。
 
+## 6 要本机的 Host 或别的设备帮忙
+
+这台电脑有 Host 时，它管着东家各台设备上的活。要它帮忙、要找另一台设备，就给它送一句话，不要干等：
+
+```
+rapp who ls                          先看哪台设备能做什么
+rapp host send '<一句话>'             给本机的 Host
+rapp host send --on <设备> '<一句话>'  给那台设备的 Host
+```
+
+- 说「Host 在忙」：照它说的加 `--wait 秒` 再送，或者过一会儿再送。
+- 说没有 Host：这台没开 Host，照常做事。
+
 ## 规则
 
 - 只在环境变量 `RAPP_TERM` 有值时运行。没有值就跳过。

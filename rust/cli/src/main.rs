@@ -106,6 +106,12 @@ async fn main() {
         return;
     }
     if argv.is_empty() || argv[0] == "-h" || argv[0] == "--help" {
+        // This device's Host first, when it has one (reliability step 1 §10.3): asked for 1 s at most, never holding the help up.
+        if let Ok(r) = ipc::call(json!({"cmd": "host_health"}), std::time::Duration::from_secs(1)).await {
+            if let Some(head) = args::help_head(&r) {
+                println!("{head}\n");
+            }
+        }
         println!("{}", args::USAGE);
         return;
     }

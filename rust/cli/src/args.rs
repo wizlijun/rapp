@@ -267,6 +267,23 @@ fn port(s: &str) -> Result<u16, String> {
 }
 
 /// Err carries the line to print (in Chinese) before the usage.
+/// The three lines `rapp --help` starts with when this device has a Host (reliability step 1 §10.3), from `host_health`;
+/// none without one.
+pub fn help_head(r: &serde_json::Value) -> Option<String> {
+    let h = r["host"].as_object().filter(|_| r["ok"] == true && r["on"] == true)?;
+    let plain = crate::say::plain;
+    let name = plain(h.get("name").and_then(|n| n.as_str()).filter(|n| !n.is_empty())?);
+    let device = match (r["device"].as_str().map(plain).filter(|d| !d.is_empty()), r["id"].as_str()) {
+        (Some(d), Some(id)) => format!("{d} ({id})"),
+        (Some(d), None) => d,
+        (None, Some(id)) => id.to_string(),
+        (None, None) => "本机".into(),
+    };
+    Some(format!(
+        "这台设备：{device}，Host「{name}」在岗\n找它帮忙：rapp host send '<一句话>'　找别的设备的 Host：rapp host send --on <设备> '<一句话>'\n谁能做什么：rapp who ls"
+    ))
+}
+
 /// `rapp doctor [--net] [--json]`, in any order, each once.
 fn doctor(rest: &[String]) -> Result<Cmd, String> {
     let (mut net, mut json) = (false, false);
@@ -694,6 +711,19 @@ mod tests {
     fn connect_takes_nothing() {
         assert_eq!(p("connect"), Ok(Cmd::Connect));
         assert_eq!(p("doctor"), Ok(Cmd::Doctor { net: false, json: false }));
+        // Item 40: the three lines with a Host, none without.
+        let on = serde_json::json!({"ok": true, "on": true, "id": "250068177", "device": "森的 MacBook", "host": {"name": "森·太一"}});
+        let head = help_head(&on).unwrap();
+        assert_eq!(head.lines().count(), 3);
+        assert!(head.starts_with("这台设备：森的 MacBook (250068177)，Host「森·太一」在岗\n找它帮忙：rapp host send '<一句话>'"), "{head}");
+        assert!(head.ends_with("谁能做什么：rapp who ls"));
+        for none in [
+            serde_json::json!({"ok": true, "on": false, "host": null}),
+            serde_json::json!({"ok": true, "on": true, "host": null}),
+            serde_json::json!({"ok": false, "error": "unknown cmd"}),
+        ] {
+            assert_eq!(help_head(&none), None, "{none}");
+        }
         assert_eq!(p("doctor --json --net"), Ok(Cmd::Doctor { net: true, json: true }));
         for bad in ["doctor x", "doctor --all", "doctor --net --net"] {
             assert!(p(bad).is_err(), "{bad}");
