@@ -9,8 +9,15 @@ import 'package:rapp/trust_model.dart';
 
 import 'ui/helpers.dart';
 
-class _Fake implements TrustSource {
+class _Fake implements TrustSource, ApproveRevoker {
   _Fake(this.view);
+  @override
+  Future<TrustView> revokeApprove(String id) async {
+    asked.add('revoke $id');
+    view = TrustView(approve: [for (final r in view.approve) if (r.id != id) r]);
+    return view;
+  }
+
   TrustView view;
   final asked = <String>[];
   @override
@@ -54,6 +61,60 @@ List<AuditLine> _allowed(String kind, int n, {String? text}) => [
     ];
 
 void main() {
+  testWidgets('approve_section: the rules, each with 撤掉 (approve-tier spec §3.8)', (tester) async {
+    final f = _Fake(const TrustView(approve: [
+      ApproveRule('p:/w/rapp:cargo test', 'project', 'cargo test', project: '/w/rapp', since: 1767000000, text: 'approve Bash: cargo test'),
+      ApproveRule('s:t:1:claude-code:write-in-dir', 'session', 'write-in-dir', project: '/w/rapp', term: 't', termName: '工作', since: 1767000000),
+    ], recent: [
+      AuditLine(9, 'answer', 'rule', 'allowed_by_rule', kinds: ['cargo test'], text: 'approve Bash: cargo test'),
+    ]));
+    tester.view.physicalSize = const Size(1000, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(wrap(TrustPage(source: f)));
+    await tester.pumpAndSettle();
+    expect(find.text('审批放行'), findsOneWidget);
+    expect(find.textContaining('这个项目 · rapp'), findsOneWidget);
+    expect(find.textContaining('这个会话 · 工作'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('trust-approve-s:t:1:claude-code:write-in-dir')), matching: find.text('在任务目录里写')),
+        findsOneWidget,
+        reason: 'a class in its words');
+    expect(find.textContaining('审批放行  按审批放行自动允许'), findsOneWidget, reason: 'the record says who and what');
+    await tester.tap(find.byKey(const Key('trust-approve-revoke-p:/w/rapp:cargo test')));
+    await tester.pumpAndSettle();
+    expect(f.asked, ['revoke p:/w/rapp:cargo test']);
+    expect(find.textContaining('这个项目 · rapp'), findsNothing);
+    // None: no section.
+    await tester.pumpWidget(wrap(TrustPage(key: const Key('none'), source: _Fake(const TrustView()))));
+    await tester.pumpAndSettle();
+    expect(find.text('审批放行'), findsNothing);
+  });
+
+  test('this machine: approve.json read, a rule taken away with a line', () async {
+    final d = Directory.systemTemp.createTempSync('approve_local');
+    addTearDown(() => d.deleteSync(recursive: true));
+    final rule = {'id': 'p:/w/a:ls', 'scope': 'project', 'kind': 'ls', 'project': '/w/a', 'since': 5, 'device': 'phone'};
+    final other = {'id': 'p:/w/a:pwd', 'scope': 'project', 'kind': 'pwd', 'project': '/w/a', 'since': 6};
+    File('${d.path}/approve.json').writeAsStringSync(jsonEncode({'version': 1, 'rules': [rule, other]}));
+    final s = LocalTrustSource(d.path, deviceName: '本机', deviceId: 'mac', now: () => DateTime(2026, 12, 27, 9));
+    final v = await s.load();
+    expect([for (final r in v.approve) r.id], ['p:/w/a:ls', 'p:/w/a:pwd']);
+    expect(v.approve.first.projectName, 'a');
+    final after = await revokeApprove(s, 'p:/w/a:ls');
+    expect([for (final r in after.approve) r.id], ['p:/w/a:pwd']);
+    final lines = File('${d.path}/audit/2026-12-27.jsonl').readAsLinesSync().map((l) => jsonDecode(l) as Map).toList();
+    expect(lines.single['via'], 'approve');
+    expect((lines.single['decision'], lines.single['device']), ('closed', 'mac'));
+    expect(lines.single['by'], ['p:/w/a:ls']);
+    expect(after.recent.single.decision, 'closed');
+    // Not there: nothing written.
+    await revokeApprove(s, 'nope');
+    expect(File('${d.path}/audit/2026-12-27.jsonl').readAsLinesSync(), hasLength(1));
+    // A file that cannot be read says so.
+    File('${d.path}/approve.json').writeAsStringSync('[]');
+    expect((await s.load()).approveWhy, isNotNull);
+  });
+
   testWidgets('proposals_section', (tester) async {
     final f = _Fake(TrustView(seen: [..._allowed('touch', 5), ..._allowed('lit:0123456789abcdef', 5, text: 'make test')]));
     await tester.pumpWidget(wrap(TrustPage(source: f)));
