@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.275",
+    "name": "rApp 0.15.275",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-26T04:18:37Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.275",
+    "body": "Show Host reply bubbles on the center table in Roundtable\n- Replies from Hosts to you now appear chronologically as speech bubbles on the center table of the Roundtable canvas, so you can follow updates at a glance without opening each seat\n- Compatible with 0.15.35 and later\n\n圆桌中间桌面新增回话泡泡\n- 各位 Host 给你的最新回复现在会按时间顺序以泡泡形式出现在圆桌中间桌面，不用逐个点开座位即可一览进展\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Show Host reply bubbles on the center table in Roundtable\n- Replies from Hosts to you now appear chronologically as speech bubbles on the center table of the Roundtable canvas, so you can follow updates at a glance without opening each seat\n- Compatible with 0.15.35 and later",
+      "zh": "圆桌中间桌面新增回话泡泡\n- 各位 Host 给你的最新回复现在会按时间顺序以泡泡形式出现在圆桌中间桌面，不用逐个点开座位即可一览进展\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1338,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.275/latest.json"
+      },
+      {
+        "name": "rapp-0.15.275-android-arm64.apk",
+        "size": 89843417,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.275/rapp-0.15.275-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.275-macos-arm64.pkg",
+        "size": 56055371,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.275/rapp-0.15.275-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.275-macos-arm64.zip",
+        "size": 56103034,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.275/rapp-0.15.275-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.275-macos-x86_64.pkg",
+        "size": 51846393,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.275/rapp-0.15.275-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.275-macos-x86_64.zip",
+        "size": 51890203,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.275/rapp-0.15.275-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.274",
     "name": "rApp 0.15.274",
     "draft": false,
