@@ -346,6 +346,7 @@
   "termSessionPortSending": "正在送 {index}/{total} {name}",
   "termWireExited": "{command} · 已退出",
   "termStageSelected": "{count, plural, other{选中了 {count} 个字 · 复制到本机}}",
+  "termStageKeptWhileDown": "连接断了，打的字先放在输入框里，连上后按发送",
   "termStageAtEarliest": "已到最早 · 回到最新",
   "termStageNewOutput": "有新输出 · 回到最新",
   "termStageHistory": "正在看历史 · 回到最新",

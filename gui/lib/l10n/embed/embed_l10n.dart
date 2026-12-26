@@ -2173,6 +2173,12 @@ abstract class EmbedL10n {
   /// **'{count, plural, =1{1 character selected · Copy to this device} other{{count} characters selected · Copy to this device}}'**
   String termStageSelected(int count);
 
+  /// No description provided for @termStageKeptWhileDown.
+  ///
+  /// In en, this message translates to:
+  /// **'The connection dropped. What you type goes into the input box: send it once you\'re back'**
+  String get termStageKeptWhileDown;
+
   /// No description provided for @termStageAtEarliest.
   ///
   /// In en, this message translates to:

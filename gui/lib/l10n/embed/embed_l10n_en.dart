@@ -1237,6 +1237,9 @@ class EmbedL10nEn extends EmbedL10n {
   }
 
   @override
+  String get termStageKeptWhileDown => 'The connection dropped. What you type goes into the input box: send it once you\'re back';
+
+  @override
   String get termStageAtEarliest => 'At the start · Back to latest';
 
   @override

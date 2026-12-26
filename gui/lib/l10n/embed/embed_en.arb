@@ -1210,6 +1210,7 @@
       }
     }
   },
+  "termStageKeptWhileDown": "The connection dropped. What you type goes into the input box: send it once you're back",
   "termStageAtEarliest": "At the start · Back to latest",
   "termStageNewOutput": "New output · Back to latest",
   "termStageHistory": "Viewing history · Back to latest",

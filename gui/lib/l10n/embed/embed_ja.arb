@@ -347,6 +347,7 @@
   "termSessionPortSending": "送信中 {index}/{total} {name}",
   "termWireExited": "{command} · 終了",
   "termStageSelected": "{count, plural, other{{count} 文字を選択中 · このデバイスにコピー}}",
+  "termStageKeptWhileDown": "接続が切れました。入力した文字は入力欄に入れておきます。つながったら送信してください",
   "termStageAtEarliest": "いちばん古い位置です · 最新に戻る",
   "termStageNewOutput": "新しい出力があります · 最新に戻る",
   "termStageHistory": "履歴を表示中 · 最新に戻る",

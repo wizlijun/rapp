@@ -1227,6 +1227,9 @@ class EmbedL10nJa extends EmbedL10n {
   }
 
   @override
+  String get termStageKeptWhileDown => '接続が切れました。入力した文字は入力欄に入れておきます。つながったら送信してください';
+
+  @override
   String get termStageAtEarliest => 'いちばん古い位置です · 最新に戻る';
 
   @override

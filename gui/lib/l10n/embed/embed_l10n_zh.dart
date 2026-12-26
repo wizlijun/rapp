@@ -1227,6 +1227,9 @@ class EmbedL10nZh extends EmbedL10n {
   }
 
   @override
+  String get termStageKeptWhileDown => '连接断了，打的字先放在输入框里，连上后按发送';
+
+  @override
   String get termStageAtEarliest => '已到最早 · 回到最新';
 
   @override
