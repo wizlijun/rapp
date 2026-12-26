@@ -287,6 +287,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "tokens_all" => tokens_all(state, &cmd).await,
                     // `rapp metric` (roundtable spec §10).
                     c if c.starts_with("metric_") => crate::metric::ipc(state, &cmd).await,
+                    "host_health" => crate::host::health::reply(state).await,
                     "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
                     "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,

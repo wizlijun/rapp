@@ -351,6 +351,7 @@ impl Component<State> for HostComponent {
             let unmark = host.ask(json!({"op": "mark_host", "term": null}), LAST_REPLY);
             let _ = tokio::time::timeout(LAST_REPLY, unmark).await;
             *host.state.host_now.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            host.state.host_down.store(false, Ordering::Relaxed);
             Ok(())
         })
     }
@@ -835,6 +836,7 @@ impl Host {
         }
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         self.seen.clone_from(&terms);
+        self.state.host_down.store(plan::down(&self.mem, now()), Ordering::Relaxed);
         let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
         if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref(), self.cfg.patrol && dir_ok, &self.mem) {
             let r = unless_stopped(ctx, self.ask(json!({"op": "mark_host", "term": want}), term::ASK_WAIT)).await?;

@@ -190,6 +190,9 @@ pub struct State {
     pub docs: Arc<crate::docs::Docs>,
     /// The Host, while the Host component runs one (set by it, read by the AI usage component).
     pub host_now: Mutex<Option<crate::host::HostNow>>,
+    /// Whether the Host's program is down as `rapp host send` would say (reliability step 1 §7.7): the component writes it at
+    /// every look, `host_health` reads it.
+    pub host_down: std::sync::atomic::AtomicBool,
     /// The way in to the Host component's run, for `host_act` (Host apply-now spec).
     pub host_ctl: crate::host::Ctl,
     /// The last refusal of each that sends lines to the Host (`rapp host send --wait` asks again and again).

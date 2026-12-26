@@ -931,6 +931,11 @@ async fn status(out: Out, dir: &Path) {
         _ => None,
     };
     lines.push(adopted_lines(adopted.as_deref()));
+    // The skills, as this version has them or not (reliability step 1 §8.3).
+    let health = ipc::call(json!({"cmd": "host_health"}), CALL).await.ok().filter(|r| r["ok"] == true);
+    let skills = health.as_ref().map(|h| h["skills"].clone()).unwrap_or(Value::Null);
+    let program = health.as_ref().and_then(|h| h["host"]["program"].as_str().map(String::from));
+    lines.push(skills_lines(&skills, program.as_deref()));
     let v = json!({
         "dir": dir,
         "config_ok": cfg.is_ok(),
@@ -942,8 +947,38 @@ async fn status(out: Out, dir: &Path) {
         "component_patrol": patrol_on,
         "models": models,
         "adopted": adopted,
+        "skills": skills,
     });
     out.ok(v, &lines.join("\n"))
+}
+
+/// The 「技能」 part of `rapp host status` (reliability step 1 §8.3): one line a skill. `program`: the Host's, for the command
+/// that puts this version's in place of one the user changed.
+pub fn skills_lines(skills: &Value, program: Option<&str>) -> String {
+    let Some(rows) = skills.as_array().filter(|a| !a.is_empty()) else {
+        return "技能：看不到（Host 组件没开，或本机的 rApp 服务没有在运行）".into();
+    };
+    let mut out = vec!["技能：".to_string()];
+    let mut changed = false;
+    for r in rows {
+        let state = match r["state"].as_str().unwrap_or("") {
+            "current" => "是这个版本的",
+            "old" => "是旧的，rApp 下次启动时会换",
+            "changed" => {
+                changed = true;
+                "是旧的，你改过所以没换"
+            }
+            "deleted" => "被删了，没补",
+            "missing" => "没装，rApp 下次启动时会装",
+            _ => "看不出来",
+        };
+        out.push(format!("  {}：{state}", crate::say::plain(r["name"].as_str().unwrap_or(""))));
+    }
+    if changed {
+        let p = program.filter(|p| !p.is_empty()).unwrap_or("<程序名>");
+        out.push(format!("  要换成新的，运行 rapp host install --harness {p}（会盖掉你的改动）"));
+    }
+    out.join("\n")
 }
 
 #[cfg(test)]
@@ -969,6 +1004,22 @@ mod tests {
         ] {
             assert!(p(bad).unwrap_err().contains(why), "{bad}");
         }
+    }
+
+    #[test]
+    fn skills_in_status() {
+        let s = json!([
+            {"name": "rapp-host-patrol", "state": "current"},
+            {"name": "rapp-host-dispatch", "state": "changed"},
+            {"name": "rapp-host-who", "state": "deleted"},
+            {"name": "rapp-host-maze", "state": "missing"}
+        ]);
+        assert_eq!(
+            skills_lines(&s, Some("claude")),
+            "技能：\n  rapp-host-patrol：是这个版本的\n  rapp-host-dispatch：是旧的，你改过所以没换\n  rapp-host-who：被删了，没补\n  rapp-host-maze：没装，rApp 下次启动时会装\n  要换成新的，运行 rapp host install --harness claude（会盖掉你的改动）"
+        );
+        assert!(!skills_lines(&json!([{"name": "a", "state": "current"}]), None).contains("install"));
+        assert!(skills_lines(&Value::Null, None).contains("看不到"));
     }
 
     #[test]
