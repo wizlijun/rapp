@@ -544,6 +544,8 @@ impl Service {
             list.push(Arc::new(ai_usage::AiUsageComponent));
         }
         if let (Some(h), Some(root)) = (opts.host, &opts.data_root) {
+            // What an earlier run left of the Host's terminal: the component marks it again once it runs one.
+            host::skills::mark_host_now(&opts.home, None);
             // A device that gets another id restarts its service (`id_change`).
             list.push(Arc::new(host::HostComponent::new(h, root, cfg.id.as_deref())));
         }

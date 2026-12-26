@@ -264,6 +264,9 @@ impl Component<State> for HostComponent {
             let mem = Mem::new(opts.waits.clone(), now());
             *state.host_now.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(super::HostNow { dir: cfg.dir.clone(), name: cfg.name.clone(), program: program_of(&cfg.start), term: None });
+            // Terminals started from now on tell their AI tools how to reach the Host, except the Host's own (reliability
+            // step 1 §10.7).
+            super::skills::mark_host_now(&state.home, Some(&cfg.name));
             let books = Arc::new(std::sync::Mutex::new(Books::new(opts.minute)));
             let mut host = Host {
                 state,
@@ -352,6 +355,7 @@ impl Component<State> for HostComponent {
             let _ = tokio::time::timeout(LAST_REPLY, unmark).await;
             *host.state.host_now.lock().unwrap_or_else(|e| e.into_inner()) = None;
             host.state.host_down.store(false, Ordering::Relaxed);
+            super::skills::mark_host_now(&host.state.home, None);
             Ok(())
         })
     }

@@ -44,6 +44,23 @@ pub(crate) fn with_note(line: String, note: Option<&str>) -> (String, bool) {
     }
 }
 
+/// `<local>/host-now.json` (reliability step 1 §10.7): the name of the Host's terminal while the component runs a Host,
+/// for the terminals started meanwhile; taken away with `None`. Small, on rApp's own disk: written in place.
+pub(crate) fn mark_host_now(local: &Path, name: Option<&str>) {
+    let p = local.join(rapp_term::ai_start::HOST_NOW);
+    match name {
+        Some(n) => {
+            let tmp = p.with_extension("tmp");
+            if std::fs::write(&tmp, json!({"name": n}).to_string()).is_ok() {
+                let _ = std::fs::rename(&tmp, &p);
+            }
+        }
+        None => {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,6 +86,16 @@ mod tests {
         assert_eq!(at_start(t.path(), ""), (None, None));
         assert_eq!(state_json(t.path(), ""), Value::Null);
         assert!(!t.path().join(".claude").exists());
+    }
+
+    #[test]
+    fn host_now_is_marked_and_taken_away() {
+        let t = tempfile::tempdir().unwrap();
+        mark_host_now(t.path(), Some("host"));
+        assert_eq!(rapp_term::ai_start::host_now(t.path()).as_deref(), Some("host"));
+        mark_host_now(t.path(), None);
+        assert_eq!(rapp_term::ai_start::host_now(t.path()), None);
+        mark_host_now(t.path(), None);
     }
 
     #[test]
