@@ -474,7 +474,7 @@ class TermRow {
   /// it was not, or a person opened it since, and from an old device.
   final int restarted;
 
-  /// Its question may be let through beyond once (approve-tier spec §3.9): 「这个会话都允许」, and 「在 <project> 里都允许」
+  /// Its question may be let through beyond once (approve-tier spec §3.9): 「这个会话都允许」, and 「在 `project` 里都允许」
   /// where [TermTier.project] says one. Null when it may only be allowed once, and from an old device.
   final TermTier? tier;
 

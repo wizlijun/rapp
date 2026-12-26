@@ -340,7 +340,7 @@ Iterable<String> _unwrapped(String text) {
 const tierSessionKeys = ['Rapp-Allow-Session'];
 const tierProjectKeys = ['Rapp-Allow-Project'];
 
-/// 「这个会话都允许」 and, where the device names the project, 「在 <project> 里都允许」 (approve-tier spec §3.9): only where the
+/// 「这个会话都允许」 and, where the device names the project, 「在 `project` 里都允许」 (approve-tier spec §3.9): only where the
 /// device says the question may be let through beyond once. What the card warns cannot be undone gets none here either.
 List<ReplyButton> _tiers(TermTier? tier, PhoneL10n w, {required bool risky}) {
   if (tier == null || risky) return const [];
