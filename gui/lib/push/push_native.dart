@@ -62,7 +62,11 @@ class AlertWords {
 Map<String, Object?> _map(Object? v) => v is Map ? {for (final e in v.entries) if (e.key is String) e.key as String: e.value} : const {};
 
 class ChannelPushNative implements PushNative {
-  ChannelPushNative({required this.ios, required MethodChannel channel, required this.taps, this.words}) : _ch = channel;
+  ChannelPushNative({required this.ios, required MethodChannel channel, required this.taps, this.words, this.tokenWait = const Duration(seconds: 30)})
+      : _ch = channel;
+
+  /// How long APNs may take to give a token (no network: it never says).
+  final Duration tokenWait;
 
   final bool ios;
   final MethodChannel _ch;
@@ -84,12 +88,14 @@ class ChannelPushNative implements PushNative {
   @override
   Future<PushToken> token() async {
     try {
-      final m = _map(await _ch.invokeMethod<Object?>('pushToken'));
+      final m = _map(await _ch.invokeMethod<Object?>('pushToken').timeout(tokenWait));
       final token = m['token'], env = m['env'];
       if (token is String && token.isNotEmpty && (env == 'prod' || env == 'dev')) return PushToken(token, env as String);
     } on PlatformException catch (e) {
       throw PushNativeError(e.code == 'no_entitlement' ? 'no_entitlement' : 'failed');
     } on MissingPluginException {
+      throw const PushNativeError('failed');
+    } on TimeoutException {
       throw const PushNativeError('failed');
     }
     throw const PushNativeError('failed');

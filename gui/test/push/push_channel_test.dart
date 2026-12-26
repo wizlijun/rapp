@@ -77,6 +77,12 @@ void main() {
       expect(calls.map((c) => c.method), ['pushAllow', 'pushToken', 'pushToken', 'pushToken', 'pushTaken']);
     });
 
+    test('iOS: APNs saying nothing is a failure, not a wait forever', () async {
+      final n = ChannelPushNative(ios: true, channel: channel, taps: const Stream.empty(), tokenWait: const Duration(milliseconds: 20));
+      answer = (c) => Completer<Object?>().future;
+      await expectLater(n.token(), throwsA(isA<PushNativeError>().having((e) => e.code, 'code', 'failed')));
+    });
+
     test('Android: the words go with the service and each notification', () async {
       final n = ChannelPushNative(
         ios: false,

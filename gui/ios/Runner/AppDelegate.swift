@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UserNotifications
 import rapp_rime
 
 @main
@@ -8,6 +9,8 @@ import rapp_rime
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // Before launching ends, or the tap on a push that starts the app is not told (push spec §9). Asks for nothing.
+    UNUserNotificationCenter.current().delegate = PushCenter.shared
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

@@ -3,6 +3,7 @@ import GameController
 import Network
 import QuickLook
 import UIKit
+import UserNotifications
 import WebKit
 
 /// The `rapp/ios` channel: paths, device facts, network state, background time, the share sheet and attachments.
@@ -16,6 +17,8 @@ final class IosPlugin: NSObject, FlutterPlugin {
   private let readers = NSMapTable<NSString, ReaderPane>.strongToWeakObjects()
   /// The copy pages and web pages that are up, by the id Dart gave them. Flutter holds them, as long as they are on its stack.
   private let pages = NSMapTable<NSString, AnyObject>.strongToWeakObjects()
+  /// `pushToken` calls waiting for APNs's answer (push spec §4).
+  private var tokenWaiters: [FlutterResult] = []
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -32,6 +35,11 @@ final class IosPlugin: NSObject, FlutterPlugin {
     pathMonitor.start(queue: DispatchQueue(label: "rapp.ios.path"))
     AttachPicker.sweep()
     attach.coming = { [weak self] in self?.attachmentsComing() }
+    // A tapped push goes to Dart as `pushTap`; one Dart did not hear stays for `pushTaken`.
+    PushCenter.shared.deliver = { [weak self] r, heard in
+      guard let self else { return heard(false) }
+      self.channel.invokeMethod("pushTap", arguments: ["r": r]) { heard(($0 as? Bool) == true) }
+    }
   }
 
   static func register(with registrar: FlutterPluginRegistrar) {
@@ -240,9 +248,67 @@ final class IosPlugin: NSObject, FlutterPlugin {
       }
     case "clipboard":
       AttachPicker.clipboard(.general, coming: attachmentsComing) { result(Self.map($0)) }
+    // 推送通知 (push spec §4, §9): asked only once the person turns the switch on.
+    case "pushAllow":
+      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { ok, _ in
+        DispatchQueue.main.async { result(ok) }
+      }
+    case "pushToken":
+      tokenWaiters.append(result)
+      UIApplication.shared.registerForRemoteNotifications()
+    case "pushOff":
+      UIApplication.shared.unregisterForRemoteNotifications()
+      result(nil)
+    case "pushTaken":
+      result(PushCenter.shared.take().map { ["r": $0] })
+    case "pushClear":
+      let center = UNUserNotificationCenter.current()
+      center.removeAllDeliveredNotifications()
+      center.setBadgeCount(0)
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  // FlutterAppDelegate hands these to the plugins that are application delegates (`register`).
+  func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    tokenAnswer(["token": deviceToken.map { String(format: "%02x", $0) }.joined(), "env": Self.pushEnv])
+  }
+
+  func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    tokenAnswer(FlutterError(code: Self.pushFailure(error), message: "\(error)", details: nil))
+  }
+
+  private func tokenAnswer(_ answer: Any) {
+    let waiting = tokenWaiters
+    tokenWaiters = []
+    for w in waiting { w(answer) }
+  }
+
+  /// `no_entitlement` when this build was signed without `aps-environment` (the App ID has no push yet), else `failed`.
+  static func pushFailure(_ error: Error) -> String {
+    "\(error)".contains("aps-environment") ? "no_entitlement" : "failed"
+  }
+
+  /// APNs's environment for this build: what the embedded profile's `aps-environment` says; a development profile without
+  /// it is `dev`; no profile (App Store, TestFlight) is `prod`.
+  static let pushEnv: String = {
+    guard let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
+      let data = FileManager.default.contents(atPath: path)
+    else { return "prod" }
+    return pushEnv(profile: data)
+  }()
+
+  static func pushEnv(profile data: Data) -> String {
+    guard let text = String(data: data, encoding: .isoLatin1), let start = text.range(of: "<?xml"),
+      let end = text.range(of: "</plist>", range: start.upperBound..<text.endIndex),
+      let plist = try? PropertyListSerialization.propertyList(
+        from: Data(text[start.lowerBound..<end.upperBound].utf8), format: nil) as? [String: Any],
+      let entitlements = plist["Entitlements"] as? [String: Any]
+    else { return "prod" }
+    if let aps = entitlements["aps-environment"] as? String { return aps == "development" ? "dev" : "prod" }
+    return (entitlements["get-task-allow"] as? Bool) == true ? "dev" : "prod"
   }
 
   /// A SessionCopy map; an image has the text beside it as `text`.
@@ -426,4 +492,47 @@ final class FilePreview: QLPreviewController, QLPreviewControllerDataSource {
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {}
   override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {}
   override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {}
+}
+
+/// The notification center's delegate (push spec §9), set by AppDelegate before the app finishes launching so the tap that
+/// starts the app is not lost. In front nothing is shown: 需要你 is on the screen. A tap's `r` goes to Dart through [deliver];
+/// one Dart did not hear stays until `pushTaken`.
+final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
+  static let shared = PushCenter()
+
+  /// The last tap nobody heard yet.
+  private(set) var pending: String?
+
+  /// Hands a tap to Dart and calls back whether Dart heard it (IosPlugin).
+  var deliver: ((String, @escaping (Bool) -> Void) -> Void)?
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    completionHandler([])
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    defer { completionHandler() }
+    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+    tapped(response.notification.request.content.userInfo["r"] as? String ?? "")
+  }
+
+  /// A tap with [r] ("" when the push had none: the app opens on 需要你).
+  func tapped(_ r: String) {
+    pending = r
+    deliver?(r) { [weak self] heard in
+      if heard, self?.pending == r { self?.pending = nil }
+    }
+  }
+
+  /// The tap nobody heard, once.
+  func take() -> String? {
+    defer { pending = nil }
+    return pending
+  }
 }
