@@ -500,4 +500,37 @@ void main() {
     expect(last.bottom, lessThanOrEqualTo(list.bottom), reason: 'the last line in full over the bar');
     await close(tester);
   });
+
+  testWidgets('a seat this phone does not reach (rt-reach): the seat and why, the input and hold to talk shown unusable, no error', (tester) async {
+    final s = _NotReached(host: {...host('offline'), 'error': 'not reached', 'last': {'at': 1, 'text': '上次的话', 'who': 'host'}});
+    await tester.pumpWidget(app(ChatPage(
+      source: s,
+      device: 'mac2',
+      refresh: const Duration(hours: 1),
+      hold: (context, say) => TextButton(key: const Key('hold'), onPressed: () => say('x'), child: const Text('按住说')),
+    )));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('本机没连上它，这里不能和它说话'), findsOneWidget);
+    expect(find.byKey(const Key('chat-offline')), findsNothing, reason: 'not 「离线」');
+    expect(find.byKey(const Key('chat-error')), findsNothing, reason: 'the log could not be read: no error over it');
+    expect(find.text('森·太一'), findsWidgets, reason: 'its seat is shown');
+    final input = tester.widget<TextField>(find.byKey(const Key('chat-input')));
+    expect(input.enabled, isFalse);
+    expect(input.decoration?.hintText, '本机没连上它');
+    expect(inkOf(tester, 'chat-say').onTap, isNull);
+    expect(inkOf(tester, 'chat-stop').onTap, isNull);
+    expect(find.byKey(const Key('chat-hold-off')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('hold')), warnIfMissed: false);
+    await tester.pump();
+    expect(s.said, isEmpty);
+    await close(tester);
+  });
+}
+
+/// A source whose log cannot be read: a seat this phone does not reach, unknown to the one that answers too.
+class _NotReached extends FakeSource {
+  _NotReached({required super.host});
+  @override
+  Future<ChatLog> log(String device, {int limit = 20, List<ChatSend> sent = const []}) async => throw ChatException('not reached');
 }

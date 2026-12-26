@@ -152,6 +152,10 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   bool get _offline => (_host?.status == ChatStatus.offline) || _log?.staleAt != null;
+
+  /// This phone or tablet does not reach its device (rt-reach): its seat and what [ChatSource.log] could read show, the
+  /// reply bar shows unusable, and why; no error over it.
+  bool get _notReached => _host?.notReached ?? false;
   String get _deviceName => _host?.deviceName ?? _log?.deviceName ?? widget.device;
   String get _name => _host?.name ?? _log?.name ?? _deviceName;
 
@@ -377,9 +381,12 @@ class _ChatPageState extends State<ChatPage> {
         _top(context),
         if (_notFound)
           _banner(context, w.chatTermNotFound(_name), key: const Key('chat-not-found'), action: (w.chatTryAgain, _terminal), alert: true),
-        if (_offline) _banner(context, w.chatOfflineSeen, key: const Key('chat-offline'), alert: true),
+        if (_notReached)
+          _banner(context, w.chatNotReachedHere, key: const Key('chat-not-reached'), alert: true)
+        else if (_offline)
+          _banner(context, w.chatOfflineSeen, key: const Key('chat-offline'), alert: true),
         if (log != null && log.oldDevice) _banner(context, w.chatOldDevice, key: const Key('chat-old-device')),
-        if (error != null && (log == null || log.rows.isEmpty))
+        if (error != null && !_notReached && (log == null || log.rows.isEmpty))
           _banner(context, w.chatLogFailed(chatWhyWord(w, error, device: _deviceName)),
               key: const Key('chat-error'), action: (w.chatTryAgain, () => _load(all: true))),
         Expanded(child: _list(context, log)),
@@ -427,7 +434,22 @@ class _ChatPageState extends State<ChatPage> {
             ),
           ),
         ],
-        if ((waits && widget.answer == null) || _offline) SizedBox(height: MediaQuery.paddingOf(context).bottom),
+        if (_notReached)
+          Padding(
+            key: const Key('chat-reply-bar'),
+            padding: EdgeInsets.fromLTRB(12, 8, 12, 8 + MediaQuery.paddingOf(context).bottom),
+            child: ChatReplyBar(
+              input: _input,
+              working: false,
+              enabled: false,
+              hint: w.chatNotReached,
+              onSay: ({required queue}) {},
+              onStop: () {},
+              hold: widget.hold?.call(context, (_) {}),
+            ),
+          )
+        else if ((waits && widget.answer == null) || _offline)
+          SizedBox(height: MediaQuery.paddingOf(context).bottom),
       ]),
     );
   }

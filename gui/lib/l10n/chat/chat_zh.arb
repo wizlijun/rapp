@@ -134,6 +134,8 @@
   "chatRolePmShort": "PM",
   "rtSwapNot": "没换成座位：{why}",
   "chatWhyNotLinked": "这台设备没连过 {device}，连上才能说话",
+  "chatNotReached": "本机没连上它",
+  "chatNotReachedHere": "本机没连上它，这里不能和它说话",
   "rtFirstIs": "第一圈坐 {n} 位",
   "rtFirstSeats": "{n} 位",
   "rtFirstNot": "第一圈没改成：{why}"

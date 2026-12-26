@@ -269,6 +269,9 @@ Map<String, Object?> rtHostSeat(ChatL10n w, ChatHost h, MetricBoard m, DateTime 
     // A device the one that answered never connected to: nothing to be said or read from here (rt-ring).
     if (h.unknownDevice)
       'note': w.chatWhyNotLinked(h.deviceName)
+    // This phone or tablet does not reach its device: said so, never 「离线」 (rt-reach).
+    else if (h.notReached)
+      'note': w.chatNotReached
     else if (offline)
       'note': seen == null ? w.chatStatusOffline : w.rtOfflineSince(metricAge(w, seen, now)),
     'marks': [if (h.honor) w.rtHonor, if (h.lead) w.rtLead],

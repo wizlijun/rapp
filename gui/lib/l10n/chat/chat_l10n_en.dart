@@ -531,6 +531,12 @@ class ChatL10nEn extends ChatL10n {
   }
 
   @override
+  String get chatNotReached => 'This device isn\'t connected to it';
+
+  @override
+  String get chatNotReachedHere => 'This device isn\'t connected to it, so you can\'t talk to it here';
+
+  @override
   String rtFirstIs(int n) {
     return 'First ring: $n seats';
   }

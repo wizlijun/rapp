@@ -489,6 +489,12 @@ class ChatL10nZh extends ChatL10n {
   }
 
   @override
+  String get chatNotReached => '本机没连上它';
+
+  @override
+  String get chatNotReachedHere => '本机没连上它，这里不能和它说话';
+
+  @override
   String rtFirstIs(int n) {
     return '第一圈坐 $n 位';
   }

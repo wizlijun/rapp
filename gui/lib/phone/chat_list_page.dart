@@ -12,6 +12,7 @@ import '../chat/chat_role_tags.dart';
 import '../chat/chat_model.dart';
 import '../chat/chat_page.dart';
 import '../chat/chat_pinned_ask.dart' show chatTint;
+import '../chat/chat_reach.dart';
 import '../chat/chat_source.dart';
 import '../chat/chat_words.dart';
 import '../chat/everyone_page.dart';
@@ -39,7 +40,8 @@ String? chatViaOf(MainState state) {
 }
 
 /// The phone's chats: by the hub.
-ChatSource phoneChatSource(MainState state) => HubChatSource(state.hub!, via: () => chatViaOf(state));
+/// Each Host's state as this phone reaches its device (rt-reach).
+ChatSource phoneChatSource(MainState state) => hubChatSourceOf(state, () => chatViaOf(state));
 
 /// The phone's bars (spec §7.1, §10): `rapp metric ls` of the same device, by the hub; an older one gives none (还没接入).
 MetricSource phoneMetricSource(MainState state) => HubMetricSource(state.hub!, via: () => chatViaOf(state));
@@ -410,8 +412,10 @@ class ChatListRow extends StatelessWidget {
     final h = host;
     final waits = h.status == ChatStatus.needsYou;
     final offline = h.status == ChatStatus.offline;
-    // Offline: says so first (sketch 09), the last line seen after it.
-    final line = waits ? h.ask?.msg : (offline ? [w.chatStatusOffline, ?h.last?.text].join(' · ') : h.last?.text);
+    // Offline: says so first (sketch 09), the last line seen after it; not reached from this phone: that, not 「离线」 (rt-reach).
+    final line = waits
+        ? h.ask?.msg
+        : (offline ? [h.notReached ? w.chatNotReached : w.chatStatusOffline, ?h.last?.text].join(' · ') : h.last?.text);
     // 有话说: its line in the body colour (spec §5.3), as on the round table.
     // The latest line is one another Host sent it (an older service: a newer one gives the Host's latest answer to the
     // owner only, 东家 12-25): say from whom (sketch 09, spec §5.7: no faint line on the phone).
@@ -439,7 +443,8 @@ class ChatListRow extends StatelessWidget {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 // Its roles as tags after its name (PM · rApp, 畅想家).
-                ChatNameLine(host: h, text: '${h.name} · ${h.deviceName}', style: style.copyWith(color: t.text)),
+                // Not reached from this phone: its name greyed too, the whole row reads as out of reach (rt-reach).
+                ChatNameLine(host: h, text: '${h.name} · ${h.deviceName}', style: style.copyWith(color: h.notReached ? t.muted : t.text)),
                 // Has news: the line in the text's colour, as on the round table (spec §5.3); the others secondary.
                 if (line != null && line.isNotEmpty)
                   Text.rich(

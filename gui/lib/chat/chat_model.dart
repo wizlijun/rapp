@@ -146,6 +146,10 @@ class ChatHost {
   /// said to it or read from it from here (rt-ring).
   bool get unknownDevice => error == 'unknown device';
 
+  /// This phone or tablet does not reach its device (rt-reach, 峻哥 12-26): grey, nothing said to it from here; the devices
+  /// that reach it still pass words to it. Only [HubChatSource] says so (`not reached`, never a service).
+  bool get notReached => error == 'not reached';
+
   static ChatHost? fromJson(Object? v) {
     if (v is! Map) return null;
     final device = v['device'];
