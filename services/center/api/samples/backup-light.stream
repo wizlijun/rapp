@@ -1,0 +1,15 @@
+{"backup":1,"store":"7b37fd6df3d28bac","tier":"light"}
+{"bytes":103,"path":"prefs.json"}
+{"store":"7b37fd6df3d28bac","docs":{"phrases":{"at":1798000000,"data":["你好","继续"]}},"usage":{}}
+{"bytes":80,"path":"devices.json"}
+{"devices":{"250068177":{"name":"MacBook","at":1798000000,"put_at":1798294596}}}
+{"bytes":53,"path":"rules/636c61756465/1798000000-250068177.json"}
+{"at":1798000000,"device":"250068177","text":"rules"}
+{"bytes":28,"path":"rules/meta.json"}
+{"store":"a25b00a3c2fdd6d6"}
+{"bytes":238,"path":"who/log.ndjson"}
+{"at":1798294596716,"by":"250068177","id":"svc:250068177:asr","rec":{"check":{"port":8790},"device":"250068177","does":"把录音转成文字","name":"asr","ports":[8790],"runs_in":{"term":"asr"},"title":"语音转文字"},"seq":1,"v":1}
+
+{"bytes":28,"path":"who/meta.json"}
+{"store":"984dcde94e285f68"}
+{"bytes":530,"end":true,"files":6,"sha256":"2b7f221d34553239361cae563270fefaec313c67c2700fb00cf9fca937caba02"}

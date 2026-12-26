@@ -4,6 +4,7 @@
 //! location log (`pos`) and the directory of what each Host takes on (`who`). Listens on 127.0.0.1
 //! only.
 
+mod backup;
 mod builtin;
 pub mod devices;
 pub mod disk;
@@ -15,6 +16,7 @@ mod ledger_http;
 pub mod pins;
 mod pos;
 pub mod prefs;
+pub mod restore;
 pub mod rules;
 pub mod state;
 mod web;
@@ -125,7 +127,11 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
 }
 
 /// Returns the process exit code: 2 for bad arguments, 1 when the service cannot start or stops.
+/// `restore …` restores a backup instead ([`restore::cli`]).
 pub async fn cli(args: Vec<String>) -> i32 {
+    if args.first().map(String::as_str) == Some("restore") {
+        return restore::cli(&args[1..]);
+    }
     let cfg = match parse_args(&args) {
         Ok(c) => c,
         Err(e) => {

@@ -5,6 +5,7 @@
 mod app;
 mod args;
 mod auth;
+mod backup;
 mod canvas;
 mod center;
 mod chat;
@@ -220,6 +221,7 @@ async fn main() {
             print!("{}", say::state(&r));
         }
         Cmd::CenterPrefs => center::prefs().await,
+        Cmd::CenterBackup(what) => backup::run(what).await,
         Cmd::Pipe { to, port } => pipe(to, port).await,
         Cmd::Load { .. } | Cmd::LoadPick { .. } => load::run(cmd).await,
         Cmd::Components { what, device, json } => components::run(what, device, json).await,

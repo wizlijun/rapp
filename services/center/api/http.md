@@ -8,13 +8,18 @@ changes). What else the service has is in `GET /v1/routes` (`api/routes.md`).
 
 ## GET /v1/health
 
-200 `{"name":"rapp-state","service":"rapp-center","v":2,"routes":true,"size":{"state":n,"prefs":n,"devices":n,"inputs":n,"gather":n,"pins":n,"rules":n,"pos":n}}`
+200 `{"name":"rapp-state","service":"rapp-center","v":2,"routes":true,"size":{"state":n,"prefs":n,"devices":n,"inputs":n,"gather":n,"pins":n,"rules":n,"pos":n,"who":n},"backup":{…}}`
 
 `name` stays `rapp-state` for what checks it; `routes: true` says `GET /v1/routes` is there.
 `size`: the bytes each builtin takes in the data directory (its file, or every file in its
 directory); without a data directory, its data serialized in memory. Nothing is ever cleaned up by
 the service: apps warn the user when it grows and the user cleans up by hand. Older services have no
-`size`.
+`size`. `backup`: the store, each tier's bytes and the copies devices hold (`api/backup.md`); older
+services have none.
+
+## GET /v1/backup, POST /v1/backup/held
+
+The backup stream of a tier and the copies devices hold: `api/backup.md`.
 
 Unknown paths: 404 `{"error":"not found"}`.
 

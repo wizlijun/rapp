@@ -269,6 +269,35 @@ fn turned(mut map: Map<String, Value>, c: &Companion, on: bool) -> Map<String, V
     map
 }
 
+/// `center.backup` and `center.backup_full` of `services.json` (reliability spec §9.8): whether this device keeps the
+/// light tier of the center's backups (default yes) and the full one (default no). A broken file reads as the defaults.
+pub(crate) fn backup_switches(home: &Path) -> (bool, bool) {
+    let map = read_file(home).unwrap_or_default();
+    let c = &TABLE[0];
+    let e = map.get(c.key).or_else(|| c.old_key.and_then(|k| map.get(k)));
+    let flag = |k: &str, default: bool| e.and_then(|e| e.get(k)).and_then(Value::as_bool).unwrap_or(default);
+    (flag("backup", true), flag("backup_full", false))
+}
+
+/// Sets `key` (`backup` or `backup_full`) of the center's entry in `services.json`, every other field kept; an entry
+/// made for it is off. A file that cannot be read is not written over.
+pub(crate) async fn set_backup_switch(state: &State, key: &str, on: bool) -> Result<(), String> {
+    let _one = state.companions.setting.lock().await;
+    let map = read_file(&state.home).map_err(|why| format!("services.json 读不了：{why}"))?;
+    rapp_net::config::write_json(&state.home.join(FILE), &Value::Object(backup_switched(map, key, on))).map_err(|e| format!("{e:#}"))
+}
+
+/// `map` with `key` of the center's entry set to `on`, under `center` (an old `state` entry moved there), `on` as it was.
+fn backup_switched(map: Map<String, Value>, key: &str, on: bool) -> Map<String, Value> {
+    let c = &TABLE[0];
+    let is_on = cfg_in(&map, c).on;
+    let mut map = turned(map, c, is_on);
+    if let Some(Value::Object(e)) = map.get_mut(c.key) {
+        e.insert(key.into(), json!(on));
+    }
+    map
+}
+
 /// At start: every companion `services.json` turns on is started.
 pub fn spawn(state: Arc<State>) -> JoinHandle<()> {
     let map = load(&state).unwrap_or_default();
@@ -961,6 +990,26 @@ mod tests {
         // An entry of a service rApp does not know is not looked at.
         std::fs::write(dir.path().join(FILE), r#"{"llm":"anything"}"#).unwrap();
         assert!(read_file(dir.path()).is_ok());
+    }
+
+    #[test]
+    fn backup_switches_default_and_keep_the_rest() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(backup_switches(home.path()), (true, false));
+        let map = |v: Value| v.as_object().unwrap().clone();
+        let m = backup_switched(map(json!({"center": {"on": true, "port": 9001}, "llm": {"on": true}})), "backup_full", true);
+        assert_eq!(Value::Object(m.clone()), json!({"center": {"on": true, "port": 9001, "backup_full": true}, "llm": {"on": true}}));
+        std::fs::write(home.path().join(FILE), Value::Object(m).to_string()).unwrap();
+        assert_eq!(backup_switches(home.path()), (true, true));
+        let m = backup_switched(map(json!({})), "backup", false);
+        assert_eq!(Value::Object(m.clone()), json!({"center": {"on": false, "backup": false}}));
+        std::fs::write(home.path().join(FILE), Value::Object(m).to_string()).unwrap();
+        assert_eq!(backup_switches(home.path()), (false, false));
+        // The old key moves to center; the center stays as it was.
+        assert_eq!(Value::Object(backup_switched(map(json!({"state": {"on": true}})), "backup", true)), json!({"center": {"on": true, "backup": true}}));
+        // A broken file reads as the defaults (and is not written over by set_backup_switch).
+        std::fs::write(home.path().join(FILE), "{nope").unwrap();
+        assert_eq!(backup_switches(home.path()), (true, false));
     }
 
     #[test]

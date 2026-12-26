@@ -148,6 +148,12 @@
 - [ ] **中继的数据卷**：在中继主机上把数据卷整个打包存到别处。最要紧的是 `relay.key` 和 `users/`（配置规范 §5.1：`relay.key` 丢了全网换 key）。
 - [ ] **中心服务的数据**：在开着中心服务的那台上，把数据根下的 `local/center/` 整个拷一份到别处。第 1 步做完以后这件事由程序每天做。
 
+怎么做（rel-f，2026-12-27 补）：
+
+- 安卓密钥：在发版那台 Mac 上运行 `scripts/backup-android-key.sh <目标目录>`。只拷那两个文件、核对摘要，不打印内容；目标在仓库里、和源头是同一处、已有同名但内容不同的文件，都停下不拷。目标放哪由东家定（U 盘、另一台电脑、加密的云盘）。
+- 中继数据卷：照 `docker/relay/README.md`「Back up」那一行，在中继主机上 `docker run --rm -v rapp-relay-data:/data -v "$PWD":/backup alpine tar czf /backup/rapp-relay-data.tgz -C /data .`，再把 `rapp-relay-data.tgz` 拷离那台主机。
+- 中心服务的数据：F 合并、发版以后，每台电脑自己每天留一份（第 1 步规格 §9、§9.8），这一条就由程序做了；在那之前手动拷 `local/center/`。手动拷的整份也能用 `rapp center restore <目录>` 恢复。
+
 ## 8. 不做，和做出来也算失败的
 
 不做：

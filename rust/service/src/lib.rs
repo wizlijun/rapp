@@ -23,6 +23,7 @@ pub mod docs;
 pub mod daemon_link;
 mod forward;
 pub mod gather;
+mod center_backup;
 mod host;
 mod id_change;
 pub mod forward_log;
@@ -560,6 +561,7 @@ impl Service {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
             gather: gather::Gather::new(opts.home.join("gather")),
+            backups: Default::default(),
             docs: Arc::new(docs::Docs::new(&opts.home)),
             home: opts.home,
             bin_dir: opts.bin_dir,
@@ -667,6 +669,8 @@ impl Service {
             outbox::spawn(state.clone()),
             push::spawn(state.clone()),
             gather::spawn(state.clone()),
+            // A copy of the center service's data now and then (reliability spec §9).
+            center_backup::spawn(state.clone()),
             // The owner typing here goes to the center service for the Hosts' maze (spec 2026-12-20 §8).
             host::maze::seen::spawn(state.clone()),
             // This device's two bars to the center service, as often as somebody looks (roundtable spec §10.3).
@@ -769,6 +773,7 @@ impl Service {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
             gather: gather::Gather::new(opts.home.join("gather")),
+            backups: Default::default(),
             docs: Arc::new(docs::Docs::new(&opts.home)),
             home: opts.home,
             // Prelogin ignores `RAPP_BIN_DIR` and config paths (Plan F Task 7).

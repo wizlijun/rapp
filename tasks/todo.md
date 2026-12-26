@@ -5624,3 +5624,10 @@ rt-desk 12-25 东家追加的（都在 fix/rt-desk）：
 - [ ] G：Host 自己的终端里起 claude，不带那句话（`ps -o command` 里没有 `--append-system-prompt`）；`local/term.json` 写 `"hostHint": false` 后新开的终端也不带。
 - [ ] G：有 Host 时 `rapp --help` 头三行是「这台设备：…，Host「…」在岗」等三行；关掉 Host 组件后没有。
 - [ ] G：fish 用户（本机没装 fish，钩子的 fish 那份没跑过）：装上 fish、把它设成 rApp 终端的 shell，起一次 claude，参数里有那句话。
+
+F 备份（feat/rel-f，未合 main，等 Windows 门禁）：
+
+- [ ] F：第二台电脑什么都不设，第二天 `rapp center backup` 看到两台都有轻的那一档（「中心服务记着谁留了」里两台都在「轻的」）。开着中心服务的那台两档都有。
+- [ ] F：在第二台上运行 `rapp center backup full on`（要在自己的终端里，Host 的终端里会被拒）；第二天它也在「重的」里，`~/rapp/local/center-backups/<store>/` 下多一份 `…-full`，最多留 3 份。
+- [ ] F：在第二台上 `rapp center restore <那份快照的目录>`：确认那一步列出时间、档、各块大小和回不来的几块；恢复后中心服务在第二台上起来，座位、项目经理和畅想家、常用语都在；原来的 `local/center/` 改名成 `center.replaced-<时间>/` 留着。几分钟内各台 app 把快照以后改过的常用语、布局、钉住的文字交上来（app 见到新 store 当第一次接上）。恢复完把原来那台的中心服务关掉，免得开着两个。
+- [ ] F：Windows 上同样看一遍 `rapp center backup`、`now`、目录权限（只有本人能读）。

@@ -22,8 +22,10 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc, Notify};
 
+use crate::backup::{self, tier_of, Held, Want, TIERS};
 use crate::builtin::{self, Builtin, Disk};
 use crate::disk;
+use crate::web::{bad, no_content, not_allowed, param, read_object};
 use crate::{Config, Log};
 
 pub(crate) type Body = BoxBody<Bytes, Infallible>;
@@ -122,7 +124,7 @@ impl Drop for Ends {
     }
 }
 
-/// The body of a `GET /v1/watch` reply: whatever its watcher task sends, until that task ends.
+/// The body of a `GET /v1/watch` or `GET /v1/backup` reply: whatever its task sends, until that task ends.
 struct SseBody(mpsc::Receiver<Bytes>);
 
 impl hyper::body::Body for SseBody {
@@ -189,6 +191,8 @@ struct Entry {
     blocks: Vec<Mounted>,
     /// The data directory; None in memory mode.
     data: Option<PathBuf>,
+    /// The backup copies devices hold.
+    held: Held,
 }
 
 async fn route(e: &Entry, req: Request<Incoming>) -> Response<Body> {
@@ -202,6 +206,18 @@ async fn route(e: &Entry, req: Request<Incoming>) -> Response<Body> {
             "/v1/routes" => reply(StatusCode::OK, e.routes()),
             _ => get_watch(&e.cx),
         };
+    }
+    match path.as_str() {
+        "/v1/backup" if req.method() == Method::GET => return e.get_backup(req.uri().query()),
+        "/v1/backup/held" if req.method() == Method::POST => {
+            return match read_object(req, 4096).await {
+                Ok(body) if e.held.take(&body, &e.cx.log).is_some() => no_content(),
+                Ok(_) => bad(),
+                Err(r) => r.reply(),
+            };
+        }
+        "/v1/backup" | "/v1/backup/held" => return not_allowed(),
+        _ => {}
     }
     // The old paths at the root stay the state block's for good.
     let (name, rest) = if path.starts_with("/v1/") { ("state", path.as_str()) } else { prefixed(&path) };
@@ -223,19 +239,59 @@ fn prefixed(path: &str) -> (&str, &str) {
 impl Entry {
     /// `name` stays `rapp-state` for what checks it today (the outbox, the app). `size`: each
     /// builtin's bytes on disk, or serialized in memory without a data directory.
+    /// `backup`: the store backups are known by, each tier's bytes now (the same sums as `size`) and
+    /// the copies devices said they hold (`api/backup.md`).
     fn health(&self) -> Value {
-        let size: serde_json::Map<String, Value> = self
-            .blocks
+        let sizes: Vec<(&Mounted, u64)> = self.blocks.iter().map(|m| (m, self.size_of(m))).collect();
+        let size: serde_json::Map<String, Value> = sizes.iter().map(|(m, n)| (m.b.name().to_string(), json!(n))).collect();
+        let tier = |w: Want| -> u64 { sizes.iter().filter(|(m, _)| w.has(tier_of(m.b.name()))).map(|(_, n)| n).sum() };
+        let backup = json!({
+            "store": self.store(),
+            "tiers": {"light": tier(Want::Light), "full": tier(Want::Full)},
+            "held": self.held.rows(),
+        });
+        json!({"name": "rapp-state", "service": "rapp-center", "v": 2, "routes": true, "size": size, "backup": backup})
+    }
+
+    /// A builtin's bytes on disk, or serialized in memory without a data directory.
+    fn size_of(&self, m: &Mounted) -> u64 {
+        match (&self.data, m.b.disk()) {
+            (Some(d), Disk::File(f) | Disk::Dir(f)) => disk::size(&d.join(f)),
+            (None, _) => m.b.mem_size(),
+        }
+    }
+
+    /// The store backups and apps know this service by: the `prefs` builtin's.
+    fn store(&self) -> Option<String> {
+        self.blocks.iter().find_map(|m| m.b.store())
+    }
+
+    /// `GET /v1/backup?tier=light|full`: the tier's files as one stream, the builtins in the order of
+    /// [`TIERS`] (any not in it last), each one's files by path.
+    fn get_backup(&self, query: Option<&str>) -> Response<Body> {
+        let Some(want) = param(query, "tier").flatten().as_deref().and_then(Want::parse) else {
+            return reply(StatusCode::BAD_REQUEST, json!({"error": "bad tier"}));
+        };
+        let Some(data) = &self.data else {
+            return reply(StatusCode::CONFLICT, json!({"error": "no data directory"}));
+        };
+        let rank = |m: &&Mounted| TIERS.iter().position(|(n, _)| *n == m.b.name()).unwrap_or(TIERS.len());
+        let mut blocks: Vec<&Mounted> = self.blocks.iter().filter(|m| want.has(tier_of(m.b.name()))).collect();
+        blocks.sort_by_key(rank);
+        let paths: Vec<String> = blocks
             .iter()
-            .map(|m| {
-                let n = match (&self.data, m.b.disk()) {
-                    (Some(d), Disk::File(f) | Disk::Dir(f)) => disk::size(&d.join(f)),
-                    (None, _) => m.b.mem_size(),
-                };
-                (m.b.name().to_string(), json!(n))
+            .flat_map(|m| match m.b.disk() {
+                Disk::File(f) | Disk::Dir(f) => backup::files_of(data, f),
             })
             .collect();
-        json!({"name": "rapp-state", "service": "rapp-center", "v": 2, "routes": true, "size": size})
+        let head = json!({"backup": 1, "tier": want.as_str(), "store": self.store()});
+        let (out, body) = mpsc::channel(4);
+        tokio::spawn(backup::feed(data.clone(), paths, head, out, self.cx.log.clone()));
+        Response::builder()
+            .header("content-type", "application/x-rapp-backup")
+            .header("cache-control", "no-store")
+            .body(SseBody(body).boxed())
+            .expect("static response parts are valid")
     }
 
     fn routes(&self) -> Value {
@@ -284,7 +340,8 @@ pub async fn serve_with_log(cfg: Config, listener: TcpListener, log: Log) -> any
         blocks.push(Mounted { b, cx });
     }
     let _tasks = tasks;
-    accept_loop(Arc::new(Entry { cx: base, blocks, data: cfg.data.clone() }), listener).await
+    let held = Held::open(cfg.data.clone());
+    accept_loop(Arc::new(Entry { cx: base, blocks, data: cfg.data.clone(), held }), listener).await
 }
 
 async fn accept_loop(e: Arc<Entry>, listener: TcpListener) -> anyhow::Result<()> {

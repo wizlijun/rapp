@@ -58,6 +58,10 @@ rapp update rollback [--timeout 秒] [--json]    回到上一版
 rapp center                                     看中心服务
 rapp center on|off                              在这台上开、关中心服务
 rapp center prefs                               中心服务上存的各份设置：时间和大小（不显示内容）
+rapp center backup                              看中心服务的备份：这台留哪一档、几份、上次什么时候、哪些设备上有
+rapp center backup on|off|now                   这台留不留备份（默认留轻的那一档）；now 马上取一份
+rapp center backup full on|off                  这台也留输入历史、钉住的文字、项目数据、位置（默认不留）
+rapp center restore <目录> [--yes]              用一份备份恢复中心服务，并在这台上开着（原来的数据改名留着）
 rapp load [设备…] [--top] [--json]   各设备的余力、各项数值、警告；不写设备名就列出全部，含本机
 rapp load pick [--json]              推荐一台设备，并说明原因
 rapp components [设备] [--json]               列出组件和状态（不写设备就是本机）
@@ -202,6 +206,8 @@ pub enum Cmd {
     Center { on: Option<bool> },
     /// `rapp center prefs`: what the center service in use keeps, by name, time and size.
     CenterPrefs,
+    /// `rapp center backup …` and `rapp center restore <dir>` (reliability step 1 spec §9.4).
+    CenterBackup(crate::backup::What),
     Load { devices: Vec<String>, top: bool, json: bool },
     LoadPick { json: bool },
     /// `rapp components …` (components spec §8.4).
@@ -357,6 +363,8 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
                 [] => Ok(Cmd::CenterPrefs),
                 [extra, ..] => Err(format!("多写了：{extra}")),
             },
+            [w, rest @ ..] if w == "backup" => crate::backup::parse(rest).map(Cmd::CenterBackup),
+            [w, rest @ ..] if w == "restore" => crate::backup::parse_restore(rest).map(Cmd::CenterBackup),
             [w, rest @ ..] if w == "on" || w == "off" => match rest {
                 [] => Ok(Cmd::Center { on: Some(w == "on") }),
                 [extra, ..] => Err(format!("多写了：{extra}")),
@@ -750,6 +758,14 @@ mod tests {
         assert_eq!(p("center prefs x"), Err("多写了：x".into()));
         assert_eq!(p("center prefs --json"), Err("多写了：--json".into()));
         assert!(USAGE.contains("rapp center prefs"));
+        use crate::backup::What;
+        assert_eq!(p("center backup"), Ok(Cmd::CenterBackup(What::Show)));
+        assert_eq!(p("center backup full on"), Ok(Cmd::CenterBackup(What::Full(true))));
+        assert_eq!(p("center restore /x --yes"), Ok(Cmd::CenterBackup(What::Restore { dir: "/x".into(), yes: true })));
+        assert_eq!(p("center backup x"), Err("不认识的命令：center backup x".into()));
+        for l in ["rapp center backup ", "rapp center backup full on|off", "rapp center restore <目录>"] {
+            assert!(USAGE.contains(l), "{l}");
+        }
     }
 
     #[test]

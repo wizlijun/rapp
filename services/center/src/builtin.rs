@@ -65,6 +65,10 @@ pub(crate) trait Builtin: Send + Sync + 'static {
     fn mem_size(&self) -> u64 {
         self.save().map_or(0, |b| b.len() as u64)
     }
+    /// The store the service is known by (only `prefs` gives one): backups and apps go by it.
+    fn store(&self) -> Option<String> {
+        None
+    }
     /// Its own background work, ended with the service. None by default.
     fn spawn(self: Arc<Self>, _cx: Ctx) -> Option<JoinHandle<()>> {
         None

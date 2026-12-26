@@ -279,7 +279,7 @@ pub struct Ipc {
 }
 
 /// The commands that want the owner's token (`rapp_service::ipc::OWNER_ONLY`, SF-261213-31 ①).
-pub const OWNER_ONLY: [&str; 4] = ["connect", "show_key", "set_password", "set_relay"];
+pub const OWNER_ONLY: [&str; 6] = ["connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore"];
 
 impl Ipc {
     pub async fn open(svc: &Service, home: &Path) -> Ipc {
