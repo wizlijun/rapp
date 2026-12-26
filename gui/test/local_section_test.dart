@@ -677,6 +677,55 @@ void main() {
     expect(find.text('「不锁屏」开着，暂不自动锁屏'), findsNothing);
   });
 
+  group('有活在跑时不睡 (awake spec §2.3)', () {
+    const awake = '有活在跑时不睡';
+    const awakeNote = '终端在跑或在等你时，这台电脑不会自己睡着。合上盖子、电量低时照常睡。';
+
+    testWidgets('the switch shows the status and sends set_awake', (tester) async {
+      svc = FakeService('tok');
+      svc.extraStatus = {'awake': true, 'awake_held': false, 'awake_busy': 0};
+      await pump(tester, platform: TargetPlatform.macOS);
+      expect(find.text(awake), findsOneWidget);
+      expect(find.text(awakeNote), findsOneWidget);
+      expect(tester.widget<Switch>(find.byKey(const Key('awake-switch'))).value, isTrue);
+      await tester.runAsync(() async {
+        tester.widget<Switch>(find.byKey(const Key('awake-switch'))).onChanged!(false);
+        await until(() => svc.received.any((r) => r['cmd'] == 'set_awake'));
+      });
+      expect(svc.received.where((r) => r['cmd'] == 'set_awake'), [
+        {'cmd': 'set_awake', 'on': false},
+      ]);
+    });
+
+    for (final (status, said) in [
+      ({'awake': true, 'awake_held': true, 'awake_busy': 2}, '2 个终端在干活，这台电脑先不睡'),
+      ({'awake': true, 'awake_held': true, 'awake_busy': 0}, '终端刚闲下来，约 2 分钟后就能睡了'),
+      ({'awake': true, 'awake_held': false, 'awake_busy': 1, 'awake_failing': true}, '没能让这台电脑保持唤醒，它可能照常睡着。'),
+    ]) {
+      testWidgets('it says: $said', (tester) async {
+        svc = FakeService('tok');
+        svc.extraStatus = status;
+        await pump(tester, platform: TargetPlatform.macOS);
+        expect(find.text(said), findsOneWidget);
+        expect(find.text(awakeNote), findsOneWidget, reason: 'the note stays');
+      });
+    }
+
+    testWidgets('off: the switch is off and nothing is said held, on Windows too', (tester) async {
+      svc = FakeService('tok');
+      svc.extraStatus = {'awake': false, 'awake_held': false, 'awake_busy': 3};
+      await pump(tester, platform: TargetPlatform.windows);
+      expect(tester.widget<Switch>(find.byKey(const Key('awake-switch'))).value, isFalse);
+      expect(find.textContaining('个终端在干活'), findsNothing);
+    });
+
+    testWidgets('an old service that says no awake: no row', (tester) async {
+      svc = FakeService('tok');
+      await pump(tester, platform: TargetPlatform.linux);
+      expect(find.text(awake), findsNothing);
+    });
+  });
+
   testWidgets('the auto-lock switch shows on Linux too, now that Linux can host', (tester) async {
     svc = FakeService('tok')
       ..extraStatus = {'capabilities': {'desktop': true, 'terminal': true, 'ports': true, 'applications': false}};

@@ -272,6 +272,44 @@ class _LocalSectionState extends State<LocalSection> {
     }
   }
 
+  Future<void> _setAwake(bool on) async {
+    try {
+      await m.setAwake(on);
+    } catch (e) {
+      _sayFailed(e);
+    }
+  }
+
+  /// 有活在跑时不睡 (awake spec §2.3): the switch, what holds it now, and what it does not hold back.
+  Widget _awakeRow(ServiceStatus st) {
+    final t = RappTokens.of(context);
+    final w = context.pagesWords;
+    final on = st.awake == true;
+    final now = !on
+        ? null
+        : st.awakeFailing
+            ? w.localAwakeFailing
+            : st.awakeHeld
+                ? (st.awakeBusy > 0 ? w.localAwakeHeld(st.awakeBusy) : w.localAwakeHeldIdle)
+                : null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320),
+          child: RappSwitchRow(
+            switchKey: const Key('awake-switch'),
+            label: w.localAwake,
+            value: on,
+            onChanged: _setAwake,
+          ),
+        ),
+        if (now != null) Text(now, style: TextStyle(color: t.muted)),
+        Text(w.localAwakeNote, style: TextStyle(color: t.muted)),
+      ]),
+    );
+  }
+
   Widget _autoLockRow(ServiceStatus st) {
     final t = RappTokens.of(context);
     final w = context.pagesWords;
@@ -750,6 +788,12 @@ class _LocalSectionState extends State<LocalSection> {
                 _platform == TargetPlatform.linux ||
                 (_platform == TargetPlatform.windows && st.resident == 'system'))
               _autoLockRow(st),
+            // An old service says no `awake`: no row.
+            if (st.awake != null &&
+                (_platform == TargetPlatform.macOS ||
+                    _platform == TargetPlatform.linux ||
+                    _platform == TargetPlatform.windows))
+              _awakeRow(st),
             if (_platform == TargetPlatform.linux && st.capabilities?['desktop'] == true)
               _row(w.localDesktop, st.desktopError ?? (st.screenRecording && st.accessibility ? w.localDesktopReady : w.localNoDesktop)),
             if (_platform == TargetPlatform.linux)

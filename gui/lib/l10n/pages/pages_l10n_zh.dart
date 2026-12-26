@@ -561,6 +561,23 @@ class PagesL10nZh extends PagesL10n {
   String get localCopiedConnect => '已复制连接串。它等同于密码，只发给本人';
 
   @override
+  String get localAwake => '有活在跑时不睡';
+
+  @override
+  String get localAwakeNote => '终端在跑或在等你时，这台电脑不会自己睡着。合上盖子、电量低时照常睡。';
+
+  @override
+  String localAwakeHeld(int count) {
+    return '$count 个终端在干活，这台电脑先不睡';
+  }
+
+  @override
+  String get localAwakeHeldIdle => '终端刚闲下来，约 2 分钟后就能睡了';
+
+  @override
+  String get localAwakeFailing => '没能让这台电脑保持唤醒，它可能照常睡着。';
+
+  @override
   String get localAutoLock => '远程 app 都关闭后自动锁屏';
 
   @override

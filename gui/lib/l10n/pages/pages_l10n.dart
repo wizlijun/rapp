@@ -1129,6 +1129,36 @@ abstract class PagesL10n {
   /// **'Connect string copied. It works like a password: send it only to yourself.'**
   String get localCopiedConnect;
 
+  /// No description provided for @localAwake.
+  ///
+  /// In en, this message translates to:
+  /// **'Stay awake while a terminal is working'**
+  String get localAwake;
+
+  /// No description provided for @localAwakeNote.
+  ///
+  /// In en, this message translates to:
+  /// **'While a terminal is working or waiting for you, this computer won\'t go to sleep by itself. Closing the lid or a low battery still puts it to sleep.'**
+  String get localAwakeNote;
+
+  /// No description provided for @localAwakeHeld.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 terminal is working, so this computer stays awake} other{{count} terminals are working, so this computer stays awake}}'**
+  String localAwakeHeld(int count);
+
+  /// No description provided for @localAwakeHeldIdle.
+  ///
+  /// In en, this message translates to:
+  /// **'The terminals just went idle. This computer can sleep again in about 2 minutes'**
+  String get localAwakeHeldIdle;
+
+  /// No description provided for @localAwakeFailing.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t keep this computer awake. It may go to sleep as usual.'**
+  String get localAwakeFailing;
+
   /// No description provided for @localAutoLock.
   ///
   /// In en, this message translates to:

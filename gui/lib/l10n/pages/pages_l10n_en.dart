@@ -567,6 +567,29 @@ class PagesL10nEn extends PagesL10n {
   String get localCopiedConnect => 'Connect string copied. It works like a password: send it only to yourself.';
 
   @override
+  String get localAwake => 'Stay awake while a terminal is working';
+
+  @override
+  String get localAwakeNote => 'While a terminal is working or waiting for you, this computer won\'t go to sleep by itself. Closing the lid or a low battery still puts it to sleep.';
+
+  @override
+  String localAwakeHeld(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count terminals are working, so this computer stays awake',
+      one: '1 terminal is working, so this computer stays awake',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get localAwakeHeldIdle => 'The terminals just went idle. This computer can sleep again in about 2 minutes';
+
+  @override
+  String get localAwakeFailing => 'Couldn\'t keep this computer awake. It may go to sleep as usual.';
+
+  @override
   String get localAutoLock => 'Lock the screen when all remote apps close';
 
   @override
