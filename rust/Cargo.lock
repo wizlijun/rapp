@@ -2390,6 +2390,7 @@ dependencies = [
  "rapp-net",
  "rapp-patrol",
  "rapp-ports",
+ "rapp-push",
  "rapp-svc-macos",
  "rapp-svc-windows",
  "rapp-term",

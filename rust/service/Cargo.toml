@@ -28,6 +28,7 @@ rapp-wire.workspace = true
 rapp-conn.workspace = true
 rapp-ports.workspace = true
 rapp-update.workspace = true
+rapp-push.workspace = true
 rapp-term.workspace = true
 rapp-patrol.workspace = true
 rapp-applock.workspace = true

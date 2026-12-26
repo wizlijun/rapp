@@ -342,6 +342,22 @@ pub enum Op {
     SetLabel { app: String, title: String, note: String },
     /// Clear session `app`'s label; a missing one is not an error.
     ResetLabel { app: String },
+    /// The asking phone's push registration here (push spec §3.1, §6): `on` with the gateway's `ticket` and the phone's
+    /// `key` for the card reference, its quiet hours (`[from, to]`, minutes of its day), its `tz` (minutes east of UTC)
+    /// and the sessions it muted; `on:false` takes it off (ticket and key with it).
+    PushReg {
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ticket: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quiet: Option<(u16, u16)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tz: Option<i32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        muted: Vec<String>,
+    },
     /// The ports this device shares with the caller.
     ListShares,
     /// Open a TCP forward to one of the ports this device shares with the caller.
@@ -1260,6 +1276,10 @@ mod tests {
     #[test]
     fn label_ops_have_their_json_shape() {
         assert_eq!(serde_json::to_value(Op::WatchLabels).unwrap(), json!({"op":"watch_labels"}));
+        let off = Op::PushReg { on: false, ticket: None, key: None, quiet: None, tz: None, muted: vec![] };
+        assert_eq!(serde_json::to_value(&off).unwrap(), json!({"op":"push_reg","on":false}));
+        let on: Op = serde_json::from_value(json!({"op":"push_reg","on":true,"ticket":"t","key":"k","quiet":[1380,480],"tz":480,"muted":["a"]})).unwrap();
+        assert!(matches!(on, Op::PushReg { on: true, quiet: Some((1380, 480)), tz: Some(480), .. }));
         let set = Op::SetLabel { app: "term:pty:k".into(), title: "后端".into(), note: "n".into() };
         assert_eq!(serde_json::to_value(&set).unwrap(), json!({"op":"set_label","app":"term:pty:k","title":"后端","note":"n"}));
         assert_eq!(serde_json::from_value::<Op>(serde_json::to_value(&set).unwrap()).unwrap(), set);

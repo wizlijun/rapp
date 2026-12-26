@@ -472,6 +472,8 @@ async fn watch<S: AsyncRead + AsyncWrite + Unpin + Send>(
             return finish(s, &r).await;
         }
     };
+    // While it follows, that phone sees for itself: no push to it (push spec §7).
+    let _watching = crate::push::watching(state, peer);
     follow(state, s, peer, what, port, &token).await
 }
 
