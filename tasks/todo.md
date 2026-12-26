@@ -5608,7 +5608,7 @@ rt-desk 12-25 东家追加的（都在 fix/rt-desk）：
 
 ## 可靠性第 1 步（2026-12-19-rapp-reliability-step1-design.md）真机检查
 
-规格 §11.2。A、B、C 做了（feat/reliability-1，已合 main）；D、E、G 做了（feat/rel-dg，2026-12-27，未合 main，等 Windows 门禁）；F 归 rel-f。
+规格 §11.2。A、B、C 做了（feat/reliability-1，已合 main）；D、E、G 做了（feat/rel-dg，已合 main 74590222f，随 0.15.282 发）；F 归 rel-f。
 
 - [ ] 中心服务那台断网 10 秒再连上：别的设备上 `rapp center` 一直显示在用它，`rapp emit` 不报 `no_center`。设备一侧（A1–A4）不靠中继；中继那一侧（A5）要中继镜像重新发布、东家重新部署后才生效。
 - [ ] B：发一个新版本。有 Host 的设备 5 分钟左右自己装上，Host 的终端里没有多出一句话；Host 正在干活的那台，干活没被打断。没开 Host 组件的设备照旧在没人用时装。
@@ -5625,7 +5625,7 @@ rt-desk 12-25 东家追加的（都在 fix/rt-desk）：
 - [ ] G：有 Host 时 `rapp --help` 头三行是「这台设备：…，Host「…」在岗」等三行；关掉 Host 组件后没有。
 - [ ] G：fish 用户（本机没装 fish，钩子的 fish 那份没跑过）：装上 fish、把它设成 rApp 终端的 shell，起一次 claude，参数里有那句话。
 
-F 备份（feat/rel-f，未合 main，等 Windows 门禁）：
+F 备份（feat/rel-f，已合 main 6c782f620，未发版）：
 
 - [ ] F：第二台电脑什么都不设，第二天 `rapp center backup` 看到两台都有轻的那一档（「中心服务记着谁留了」里两台都在「轻的」）。开着中心服务的那台两档都有。
 - [ ] F：在第二台上运行 `rapp center backup full on`（要在自己的终端里，Host 的终端里会被拒）；第二天它也在「重的」里，`~/rapp/local/center-backups/<store>/` 下多一份 `…-full`，最多留 3 份。
