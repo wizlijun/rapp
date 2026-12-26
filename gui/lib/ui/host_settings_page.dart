@@ -22,6 +22,7 @@ import '../l10n/service/service_words.dart';
 import '../l10n/ui_a/ui_a_l10n.dart';
 import '../l10n/words.dart';
 import '../model_tier.dart';
+import '../name_line.dart';
 import '../platform_caps.dart';
 import '../project_pm_model.dart';
 import '../l10n/root/root_now.dart';
@@ -1481,8 +1482,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         value: d.termName.isEmpty ? '—' : d.termName,
         onTap: comp
             ? () async {
-                final v = await _askText(context, w.hostSettingsTermName, d.termName);
-                if (v != null && v.trim().isNotEmpty) d.termName = v.trim();
+                final v = await _askText(context, w.hostSettingsTermName, d.termName, oneLine: true);
+                final n = oneLineName(v ?? '');
+                if (n.isNotEmpty) d.termName = n;
               }
             : null,
       ),
@@ -1658,8 +1660,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       if (what == 'avatar') return _pickAvatar(link, d);
     }
     if (!mounted) return;
-    final v = await _askText(context, w.hostSettingsName, d.name, maxLength: 40);
-    if (v != null && v.trim().isNotEmpty) d.name = v.trim();
+    final v = await _askText(context, w.hostSettingsName, d.name, maxLength: 40, oneLine: true);
+    final n = oneLineName(v ?? '');
+    if (n.isNotEmpty) d.name = n;
   }
 
   Future<void> _pickAvatar(HostSettingsLink link, HostSettingsDraft d) async {
@@ -1729,17 +1732,21 @@ String get hostNoToolText => _w.hostSettingsNoTool;
 Future<String?> askHostProgram(BuildContext context) async =>
     (await _askText(context, context.uiAWords.hostSettingsTool, '', hint: context.uiAWords.hostSettingsProgramHint))?.trim();
 
-Future<String?> _askText(BuildContext context, String title, String initial, {String? hint, int? maxLength, int lines = 1}) async {
-  final a = await _askForm(context, title, [_Field('host-ask-field', initial, hint: hint, maxLength: maxLength, lines: lines)]);
+Future<String?> _askText(BuildContext context, String title, String initial,
+    {String? hint, int? maxLength, int lines = 1, bool oneLine = false}) async {
+  final a = await _askForm(context, title, [_Field('host-ask-field', initial, hint: hint, maxLength: maxLength, lines: lines, oneLine: oneLine)]);
   return a?.values.first;
 }
 
 /// One text field of [_FormDialog].
 class _Field {
-  const _Field(this.key, this.initial, {this.hint, this.maxLength, this.lines = 1});
+  const _Field(this.key, this.initial, {this.hint, this.maxLength, this.lines = 1, this.oneLine = false});
   final String key, initial;
   final String? hint;
   final int? maxLength;
+
+  /// A name: what is typed or pasted stays on one line ([OneLineNameFormatter]).
+  final bool oneLine;
 
   /// More than one: a text of several lines, Enter starts a new one.
   final int lines;
@@ -1793,6 +1800,7 @@ class _FormDialogState extends State<_FormDialog> {
             controller: _controllers[i],
             autofocus: i == 0,
             maxLength: f.maxLength,
+            inputFormatters: [if (f.oneLine) const OneLineNameFormatter()],
             minLines: f.lines > 1 ? f.lines : null,
             maxLines: f.lines > 1 ? f.lines * 2 : 1,
             keyboardType: f.lines > 1 ? TextInputType.multiline : null,

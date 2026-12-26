@@ -316,6 +316,97 @@ async fn a_reply_that_takes_too_long_does_not_hold_up_the_switch() {
     assert!(!log_events(&a.home()).iter().any(|v| v["ev"] == "component_stuck"));
 }
 
+// ---- the terminal's name follows the profile's (name-line) ----
+
+/// A `rapp-term serve` of the test's own with one terminal at an empty prompt, whose name the requests change: what
+/// it was renamed to, and the names it was asked for, kept.
+struct Named {
+    port: u16,
+    name: Arc<Mutex<String>>,
+    renamed: Arc<Mutex<Vec<String>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Named {
+    async fn start(name: &str) -> Named {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let n = Named { port: l.local_addr().unwrap().port(), name: Arc::new(Mutex::new(name.into())), renamed: Arc::default(), asked: Arc::default() };
+        let (name, renamed, asked) = (n.name.clone(), n.renamed.clone(), n.asked.clone());
+        tokio::spawn(async move {
+            while let Ok((s, _)) = l.accept().await {
+                let (name, renamed, asked) = (name.clone(), renamed.clone(), asked.clone());
+                tokio::spawn(async move {
+                    let mut s = BufReader::new(s);
+                    let (mut req, mut token) = (String::new(), String::new());
+                    s.read_line(&mut req).await.unwrap();
+                    s.read_line(&mut token).await.unwrap();
+                    let req: Value = serde_json::from_str(&req).unwrap();
+                    let now = name.lock().unwrap().clone();
+                    let row = json!({"id": "term:pty:1", "name": now, "fg": "zsh", "shell": true, "prompt": true});
+                    let answer = match req["op"].as_str() {
+                        Some("named") => {
+                            let want = req["name"].as_str().unwrap_or_default().to_string();
+                            asked.lock().unwrap().push(want.clone());
+                            json!({"ok": true, "busy": false, "terms": if want == now { vec![row] } else { vec![] }})
+                        }
+                        Some("rename") => {
+                            let to = req["name"].as_str().unwrap().to_string();
+                            renamed.lock().unwrap().push(to.clone());
+                            *name.lock().unwrap() = to;
+                            json!({"ok": true})
+                        }
+                        Some("open_named") => {
+                            *name.lock().unwrap() = req["name"].as_str().unwrap().into();
+                            json!({"id": "term:pty:1"})
+                        }
+                        Some("reply") | Some("mark_host") => json!({"ok": true}),
+                        _ => json!({"terms": [row], "busy": false}),
+                    };
+                    let _ = s.write_all(format!("{answer}\n").as_bytes()).await;
+                });
+            }
+        });
+        n
+    }
+
+    fn renamed(&self) -> Vec<String> {
+        self.renamed.lock().unwrap().clone()
+    }
+}
+
+/// The profile's name (on one line) becomes the Host's terminal's, and its settings keep it: the next run looks for the
+/// terminal by it. Renamed again when the file is edited by hand and a round reads it; never opened a second time.
+#[tokio::test]
+async fn the_host_terminal_follows_the_profile_name() {
+    let fake = Named::start("host").await;
+    let first = json!({"every_minutes": 2, "profile": {"name": "小三\u{2028}xi 小加"}}).to_string();
+    let a = Rig::start(host_opts(), |root| {
+        let says = json!({"event": "listening", "port": fake.port});
+        script(&root.join("serve.sh"), &format!("#!/bin/sh\necho '{says}'\nexec cat >/dev/null\n"));
+        std::fs::write(root.join("agent").join(ID).join("rapp-host.json"), &first).unwrap();
+        saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol": true}));
+    })
+    .await;
+    let name_saved = |a: &Rig| saved_file(&a.root)["components"]["host"]["config"]["name"].clone();
+    a.until("the terminal takes the profile's name", |a| name_saved(a) == "小三 xi 小加").await;
+    assert_eq!(fake.renamed(), ["小三 xi 小加"]);
+    a.until("the next run looks for it by that name", |_| fake.asked.lock().unwrap().last().is_some_and(|n| n == "小三 xi 小加")).await;
+    let dir = a.root.join("agent").join(ID);
+    let seen: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(".rapp-host/profile-name.json")).unwrap()).unwrap();
+    assert_eq!(seen["profile"], "小三 xi 小加");
+    assert_eq!(std::fs::read_to_string(dir.join("rapp-host.json")).unwrap(), first, "the file is left as it was");
+
+    // Renamed in the file by hand: a round reads it.
+    std::fs::write(dir.join("rapp-host.json"), json!({"every_minutes": 2, "profile": {"name": "小三"}}).to_string()).unwrap();
+    a.until("the terminal follows the file", |a| name_saved(a) == "小三").await;
+    assert_eq!(fake.renamed(), ["小三 xi 小加", "小三"]);
+    // Nothing more while the profile stays as it is.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(fake.renamed().len(), 2, "{:?}", fake.renamed());
+    assert!(!log_events(&a.home()).iter().any(|v| v["ev"] == "host_open"), "never a second terminal");
+    wait_log(&a.home(), "host_term_name", |v| v["ok"] == true).await;
+}
+
 // ---- the reminder ----
 
 fn free_port() -> u16 {

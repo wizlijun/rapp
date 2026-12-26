@@ -326,6 +326,21 @@ void main() {
     expect(link.noted, ['']);
   });
 
+  testWidgets('name-line: a name pasted with a line break in it starts the Host with a space', (tester) async {
+    final link = OnboardLink();
+    await open(tester, link);
+    await tester.enterText(find.byKey(const Key('onboard-name')), '小三\u{2028}xi 小加 ');
+    await tester.pump();
+    expect(fieldText(tester, 'onboard-name'), '小三 xi 小加 ');
+    await next(tester);
+    await tester.tap(find.byKey(const Key('onboard-tool-codex')));
+    await tester.pump();
+    await next(tester);
+    await tester.tap(find.byKey(const Key('onboard-go')));
+    await tester.pumpAndSettle();
+    expect(link.inits.single['name'], '小三 xi 小加');
+  });
+
   testWidgets('the chosen frequency goes in after the Host is at work', (tester) async {
     final link = OnboardLink();
     final result = await open(tester, link);

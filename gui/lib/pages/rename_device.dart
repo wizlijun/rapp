@@ -9,6 +9,7 @@ import '../data_dir.dart' show isValidDeviceId;
 import '../l10n/pages/pages_l10n.dart';
 import '../l10n/pages/pages_now.dart';
 import '../l10n/words.dart';
+import '../name_line.dart';
 import '../state/device_names.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
@@ -99,6 +100,7 @@ class _NameBoxState extends State<_NameBox> {
           key: const Key('name-field'),
           controller: _field,
           autofocus: true,
+          inputFormatters: const [OneLineNameFormatter()],
           decoration: InputDecoration(labelText: context.pagesWords.renameNewName, errorText: _error),
           onChanged: (_) {
             if (_error != null) setState(() => _error = null);

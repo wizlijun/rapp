@@ -696,9 +696,11 @@ async fn rename_refuses_bad_names() {
     let _win = Window::start(&w.pty_dir(), &["--name", "t", "--", "/bin/cat"]);
     pty::wait_status(&w.pty_dir(), "t").await;
     let id = only_id(&w).await;
-    for bad in ["".to_string(), "a\u{7}".into(), "x".repeat(65)] {
+    for bad in ["".to_string(), "\u{7} \u{2028}".into(), "x".repeat(65)] {
         assert_eq!(w.ask(rename_req(&id, &bad)).await, [json!({"error": "invalid name"})], "{bad:?}");
     }
+    // name-line: a line break or a control character is a space, not a refusal.
+    assert_eq!(w.ask(rename_req(&id, "小三\u{2028}xi\u{7}")).await, [json!({"ok": true})]);
     assert_eq!(w.ask(rename_req(&id, &"x".repeat(64))).await, [json!({"ok": true})]);
     w.stop().await;
 }

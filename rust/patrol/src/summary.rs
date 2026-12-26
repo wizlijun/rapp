@@ -121,7 +121,7 @@ pub fn build(dir: &Path, today: NaiveDate, now: u64, fallback_name: &str) -> Res
     });
 
     Ok(json!({
-        "name": p.name.clone().unwrap_or_else(|| fallback_name.to_string()),
+        "name": p.name.clone().unwrap_or_else(|| rapp_net::name::one_line(fallback_name)),
         "named": p.name.is_some(),
         "call": p.call,
         "since": p.since.map(|s| s.to_string()),
@@ -294,6 +294,23 @@ mod tests {
 
     const PROFILE: &str = r#"{"profile":{"name":"Taichi Mori","since":"2026-12-04","versions":[
         {"since":"2026-12-04","note":"Claude Code，Opus 5.5"},{"since":"2026-12-07","note":"换成 Fable 5.2"}]}}"#;
+
+    /// name-line: `rapp host profile` shows an old file's name with a line break in it on one line, and leaves the file.
+    #[test]
+    fn a_name_with_a_line_break_is_shown_on_one_line() {
+        let t = tempfile::tempdir().unwrap();
+        let file = "{\"profile\":{\"name\":\"小三\u{2028}xi 小加\",\"since\":\"2026-12-04\"}}";
+        config(t.path(), file);
+        let v = build(t.path(), date("2026-12-10"), at("2026-12-10", 9, 0), "host").unwrap();
+        assert_eq!(v["name"], "小三 xi 小加");
+        let shown = text(&v);
+        assert!(shown.starts_with("小三 xi 小加    入职") && !shown.contains('\u{2028}'), "{shown}");
+        assert!(!v.to_string().contains('\u{2028}'));
+        assert_eq!(std::fs::read_to_string(t.path().join("rapp-host.json")).unwrap(), file);
+        // No name of its own: the stand-in's, on one line too.
+        config(t.path(), "{}");
+        assert_eq!(build(t.path(), date("2026-12-10"), at("2026-12-10", 9, 0), "a\nb").unwrap()["name"], "a b");
+    }
 
     fn full_row(day: &str) -> Value {
         json!({"date": day, "work_min": 60, "busy_min": 30, "self_min": 20, "tasks": 2, "usd": 10.0, "fee_usd": 2.0,

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 
 import 'l10n/root/root_now.dart';
+import 'name_line.dart';
 
 /// Asks device [deviceId] for its Host's profile (`host_profile`); [avatarTag] is the tag of the picture already held,
 /// whose data then does not come again. Throws with the reply's error (`component_off`, `old version`, `offline`…).
@@ -13,6 +14,9 @@ typedef HostProfileFetch = Future<Map<String, dynamic>> Function(String deviceId
 num? _num(Object? v) => v is num ? v : null;
 int? _int(Object? v) => v is num ? v.toInt() : null;
 String? _str(Object? v) => v is String ? v : null;
+
+/// A name on one line ([oneLineName]): an old `rapp-host.json` can have a line break in it. Null when there is none.
+String? _name(Object? v) => switch (v is String ? oneLineName(v) : '') { '' => null, final n => n };
 
 /// The Host's last version: the [n]th, from [since], with what changed in [note].
 class HostVersion {
@@ -170,7 +174,7 @@ class HostProfile {
   final HostSoulCompare? soulCompare;
 
   static HostProfile fromJson(Map m) => HostProfile(
-        name: _str(m['name']) ?? 'Host',
+        name: _name(m['name']) ?? 'Host',
         named: m['named'] == true,
         since: _str(m['since']),
         day: _int(m['day']),

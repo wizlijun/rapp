@@ -13,12 +13,16 @@ class InlineEdit extends StatefulWidget {
     this.placeholder = '',
     this.style,
     this.semanticLabel,
+    this.inputFormatters,
   });
   final String text;
   final ValueChanged<String> onCommit;
   final String placeholder;
   final TextStyle? style;
   final String? semanticLabel;
+
+  /// What the field takes as it is typed (a name's [OneLineNameFormatter]); none by default.
+  final List<TextInputFormatter>? inputFormatters;
 
   @override
   State<InlineEdit> createState() => _InlineEditState();
@@ -90,6 +94,7 @@ class _InlineEditState extends State<InlineEdit> {
               focusNode: _focus,
               style: style,
               maxLines: 1,
+              inputFormatters: widget.inputFormatters,
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => _finish(commit: true),
             ),

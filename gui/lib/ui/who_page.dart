@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/ui_m/ui_m_l10n.dart';
 import '../l10n/words.dart';
+import '../name_line.dart';
 import '../state/who_dir.dart';
 import 'lamp.dart';
 import 'tokens.dart';
@@ -113,8 +114,10 @@ class WhoPage extends StatelessWidget {
     final head = Theme.of(context).textTheme.titleSmall?.copyWith(color: t.text);
     final w = context.uiMWords;
     final h = g.host;
-    final deviceName = _str(h?['device_name']).isNotEmpty ? _str(h?['device_name']) : (nameOf?.call(device) ?? '');
-    final names = [if (h != null) _str(h['name']), deviceName].where((n) => n.isNotEmpty).toList();
+    // On one line ([oneLineName]): an entry written before names were cleaned can have a line break in them.
+    final written = oneLineName(_str(h?['device_name']));
+    final deviceName = written.isNotEmpty ? written : oneLineName(nameOf?.call(device) ?? '');
+    final names = [if (h != null) oneLineName(_str(h['name'])), deviceName].where((n) => n.isNotEmpty).toList();
     final title = names.isEmpty ? w.whoDeviceTitle(device) : '${names.join(' · ')} ($device)';
     final duties = [
       if (h?['duties'] is List)

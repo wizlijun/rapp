@@ -382,9 +382,9 @@ async fn two_runs_with_the_same_name_after_a_rename_stay_apart() {
     let mut va = Viewer::connect_op_at(&socket_of(d.path(), sa.pid), d.path(), "view").await;
     va.open().await;
     assert_eq!(va.count("bee"), 0);
-    // A bad name is refused by the run itself.
+    // A bad name is refused by the run itself: nothing left once it is on one line (name-line).
     assert_eq!(
-        local::rename(&socket_of(d.path(), sa.pid), &token, "a\u{7}").await.unwrap_err(),
+        local::rename(&socket_of(d.path(), sa.pid), &token, "\u{7} \u{2028}").await.unwrap_err(),
         local::Probe::Refused("invalid name".into())
     );
 }

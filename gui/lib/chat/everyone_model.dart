@@ -4,6 +4,11 @@
 // table's owner seat (S3, S4 give the page its frame). No stop here: to stop one, open its own chat.
 import 'package:flutter/foundation.dart';
 
+import '../name_line.dart';
+
+/// A Host's or a device's name on one line ([oneLineName]); null when there is none.
+String? _name(Object? v) => switch (v is String ? oneLineName(v) : '') { '' => null, final n => n };
+
 /// What a Host waits for the owner to answer: the question and its state number, for the answer to go the way answers go.
 @immutable
 class EveryoneAsk {
@@ -35,8 +40,8 @@ class EveryoneHost {
     if (v is! Map || v['device'] is! String) return null;
     return EveryoneHost(
       device: v['device'] as String,
-      name: (v['name'] as String?) ?? (v['device_name'] as String?) ?? v['device'] as String,
-      deviceName: (v['device_name'] as String?) ?? '',
+      name: _name(v['name']) ?? _name(v['device_name']) ?? v['device'] as String,
+      deviceName: _name(v['device_name']) ?? '',
       status: (v['status'] as String?) ?? 'idle',
       ask: EveryoneAsk.fromJson(v['ask']),
       lead: v['lead'] == true,
@@ -169,7 +174,7 @@ class Everyone {
       hosts: [for (final h in (v['hosts'] as List?) ?? const []) ?EveryoneHost.fromJson(h)],
       offline: [
         for (final o in (v['offline'] as List?) ?? const [])
-          if (o is Map) ((o['name'] as String?) ?? '', (o['device_name'] as String?) ?? ''),
+          if (o is Map) (_name(o['name']) ?? '', _name(o['device_name']) ?? ''),
       ],
       lead: v['lead'] as String?,
       notes: (v['notes'] as String?) ?? 'ok',

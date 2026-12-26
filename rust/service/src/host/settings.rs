@@ -374,6 +374,10 @@ fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
         Err(e) => return fail("hset_program_rule", json!({}), e),
     };
     let mut set = r.set;
+    // The Host's name is saved on one line (rapp_net::name); the rest of `set` as it came.
+    if let Some(n) = set.as_mut().and_then(|s| s.get_mut("profile")).and_then(|p| p.get_mut("name")).filter(|n| n.is_string()) {
+        *n = json!(rapp_net::name::one_line(n.as_str().unwrap_or_default()));
+    }
     if (set.is_some() || r.avatar.is_some()) && r.rev.is_none() {
         return err("rev required");
     }
@@ -564,7 +568,9 @@ fn check_init(op: Op, today: NaiveDate) -> Result<InitReq, Said> {
     if !path.is_absolute() || dir.chars().any(char::is_control) {
         return Err(Said::coded("hset_dir_not_full", json!({}), "目录要写完整的路径"));
     }
-    if name.trim().is_empty() || name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
+    // Saved on one line (rapp_net::name): a line break from an input method is a space.
+    let name = rapp_net::name::one_line(&name);
+    if name.is_empty() || name.chars().count() > NAME_MAX {
         return Err(Said::coded("hset_name_rule", json!({"max": NAME_MAX}), format!("名字要写，最多 {NAME_MAX} 个字")));
     }
     let mut profile = json!({"name": name, "since": since});
@@ -1280,6 +1286,34 @@ mod tests {
         assert_eq!(greet, "你刚上岗。读 MISSION.md、CORE.md、SOUL.md，然后用你自己的口吻跟峻哥打个招呼，一两句就好");
         // The new documents wake nobody: the patrol takes them as they are.
         assert_eq!(round::view_rules(&dir).unwrap(), Vec::<String>::new());
+    }
+
+    /// name-line: the Host's name is saved on one line, whichever way it is written.
+    #[test]
+    fn the_name_is_saved_on_one_line() {
+        let t = host(FIXTURE);
+        let rev = get_at(t.path(), t.path(), &[]).unwrap()["rev"].as_str().unwrap().to_string();
+        let out = set_at(t.path(), req(Some(&rev), Some(json!({"profile": {"name": "小三\u{2028}xi 小加", "since": "2026-12-01"}}))), today());
+        assert_eq!(out["ok"], true, "{out}");
+        let bytes = std::fs::read(t.path().join(FILE)).unwrap();
+        assert!(!bytes.windows(3).any(|w| w == [0xe2, 0x80, 0xa8]), "{}", String::from_utf8_lossy(&bytes));
+        assert_eq!(get_at(t.path(), t.path(), &[]).unwrap()["config"]["profile"]["name"], "小三 xi 小加");
+        assert_eq!(Config::load(t.path()).unwrap().profile.unwrap().name.as_deref(), Some("小三 xi 小加"));
+        // 上岗 too.
+        let dir = tempfile::tempdir().unwrap();
+        let op = Op::HostInit {
+            dir: dir.path().join("h").to_string_lossy().into(),
+            harness: "claude".into(),
+            name: " 小三\u{2028}xi\r\n小加\t".into(),
+            since: "2026-12-10".into(),
+            call: None,
+            avatar: None,
+            note: None,
+        };
+        let r = check_init(op, today()).unwrap();
+        assert_eq!((r.name.as_str(), &r.profile["name"]), ("小三 xi 小加", &json!("小三 xi 小加")));
+        let blank = Op::HostInit { dir: dir.path().join("b").to_string_lossy().into(), harness: "claude".into(), name: "\u{2028}\n".into(), since: "2026-12-10".into(), call: None, avatar: None, note: None };
+        assert!(check_init(blank, today()).is_err());
     }
 
     #[test]

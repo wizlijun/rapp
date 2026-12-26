@@ -11,6 +11,7 @@ import '../l10n/language.dart';
 import '../l10n/service/comp_words.dart';
 import '../l10n/ui_a/ui_a_l10n.dart';
 import '../l10n/words.dart';
+import '../name_line.dart';
 import 'host_avatar.dart';
 import 'host_settings_page.dart';
 import 'step_slider.dart';
@@ -179,7 +180,7 @@ class _HostOnboardState extends State<HostOnboard> {
   }
 
   bool get _canNext => switch (_step) {
-        0 => _name.text.trim().isNotEmpty,
+        0 => oneLineName(_name.text).isNotEmpty,
         _ => _got != null && _harness != null && _dir.text.trim().isNotEmpty,
       };
 
@@ -207,7 +208,7 @@ class _HostOnboardState extends State<HostOnboard> {
       final r = await link.hostInit(_id, {
         'dir': _dir.text.trim(),
         'harness': _harness,
-        'name': _name.text.trim(),
+        'name': oneLineName(_name.text),
         'since': _since.text.trim(),
         if (call.isNotEmpty) 'call': call,
         'note': _note.text.trim(),
@@ -337,7 +338,7 @@ class _HostOnboardState extends State<HostOnboard> {
     final base = _base(context);
     final w = context.uiAWords;
     final canPick = _link?.canPickAvatar ?? false;
-    final avatar = HostAvatar(name: _name.text.trim(), id: _id, bytes: _avatar, size: 78);
+    final avatar = HostAvatar(name: oneLineName(_name.text), id: _id, bytes: _avatar, size: 78);
     return [
       Row(children: [
         canPick
@@ -352,7 +353,7 @@ class _HostOnboardState extends State<HostOnboard> {
         ),
       ]),
       const SizedBox(height: 20),
-      _field(context, 'onboard-name', w.hostOnboardName, _name, max: 40),
+      _field(context, 'onboard-name', w.hostOnboardName, _name, max: 40, oneLine: true),
       const SizedBox(height: 16),
       _field(context, 'onboard-call', w.hostOnboardCall, _call, max: 20, hint: w.hostOnboardCallHint),
     ];
@@ -457,14 +458,14 @@ class _HostOnboardState extends State<HostOnboard> {
   }
 
   Widget _field(BuildContext context, String key, String label, TextEditingController c,
-      {int? max, String? hint, bool enabled = true}) {
+      {int? max, String? hint, bool enabled = true, bool oneLine = false}) {
     final base = _base(context);
     return TextField(
       key: Key(key),
       controller: c,
       enabled: enabled,
       style: base,
-      inputFormatters: [if (max != null) LengthLimitingTextInputFormatter(max)],
+      inputFormatters: [if (oneLine) const OneLineNameFormatter(), if (max != null) LengthLimitingTextInputFormatter(max)],
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,

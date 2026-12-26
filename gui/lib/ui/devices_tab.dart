@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
 import '../l10n/words.dart';
+import '../name_line.dart';
 import '../pages/app_profile_page.dart';
 import '../permissions.dart';
 import '../shares.dart';
@@ -806,6 +807,7 @@ class _TermRow extends StatelessWidget {
                             text: row.shown,
                             semanticLabel: context.uiAWords.devicesTabRenameSemantics(name),
                             style: TextStyle(color: t.text, fontWeight: FontWeight.w600),
+                            inputFormatters: const [OneLineNameFormatter()],
                             onCommit: onRename!,
                           ),
                   ),

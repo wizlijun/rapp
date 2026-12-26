@@ -469,7 +469,7 @@ pub(crate) struct RoundOut {
 
 /// A line for a wake: on one line.
 fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    rapp_net::name::one_line(s)
 }
 
 /// The patrol's part (spec §5.5, §7.5), without the component: nothing when the directory has no service or Host entry

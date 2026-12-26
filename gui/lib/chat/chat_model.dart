@@ -3,6 +3,8 @@
 // (S3) and the round table (S4). Nothing here asks anyone: [ChatSource] does.
 import 'package:flutter/foundation.dart';
 
+import '../name_line.dart';
+
 /// The five states of a Host, the most urgent only (spec §2, §5.3).
 enum ChatStatus { needsYou, news, working, idle, offline }
 
@@ -16,6 +18,9 @@ ChatStatus chatStatusOf(Object? v) => switch (v) {
 
 int? _int(Object? v) => v is num ? v.toInt() : null;
 String? _str(Object? v) => v is String && v.isNotEmpty ? v : null;
+
+/// A Host's or a device's name on one line ([oneLineName]); null when there is none.
+String? _name(Object? v) => _str(v is String ? oneLineName(v) : null);
 
 /// What a Host that waits for the owner asks (`ask` of `chat_ls`, of a `blocked` `chat_say`): the status number goes with
 /// the answer, so an answer to a question gone by is not sent.
@@ -159,11 +164,11 @@ class ChatHost {
         if (r is Map && r['role'] is String) ChatRole(r['role'] as String, _str(r['project'])),
     ];
     final fh = v['from_host'];
-    final dn = _str(v['device_name']) ?? device;
+    final dn = _name(v['device_name']) ?? device;
     return ChatHost(
       device: device,
       deviceName: dn,
-      name: _str(v['name']) ?? dn,
+      name: _name(v['name']) ?? dn,
       status: chatStatusOf(v['status']),
       seat: _int(v['seat']),
       local: v['local'] == true,
@@ -361,8 +366,8 @@ class ChatLog {
     final m = v is Map ? v : const {};
     return ChatLog(
       device: _str(m['device']) ?? device,
-      deviceName: _str(m['device_name']),
-      name: _str(m['name']),
+      deviceName: _name(m['device_name']),
+      name: _name(m['name']),
       term: _str(m['term']),
       rows: [for (final r in (m['rows'] as List?) ?? const []) ?ChatRow.fromJson(r)],
       more: m['more'] == true,

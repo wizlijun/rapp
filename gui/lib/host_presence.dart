@@ -2,6 +2,7 @@
 // phone home.
 import 'components_model.dart';
 import 'hub_client.dart' show TermRow;
+import 'name_line.dart';
 
 /// none: never set up here; off: set up but off (下岗); starting: on, its terminal not yet there; failed: on, and the
 /// component says it did not come up; on: its terminal is there.
@@ -30,12 +31,13 @@ HostPresence? decideHostPresence({
 }) {
   if (!online || host == null || !host.supported || host.status == 'unsupported') return null;
   final configName = host.config?['name'];
+  // On one line ([oneLineName]): a name saved before names were cleaned can have a line break in it.
   final own = [
-    profileName,
-    if (configName is String) configName,
-  ].firstWhere((s) => s != null && s.isNotEmpty, orElse: () => null);
-  final name = own ?? 'Host';
-  final named = own != null;
+    if (profileName != null) oneLineName(profileName),
+    if (configName is String) oneLineName(configName),
+  ].firstWhere((s) => s.isNotEmpty, orElse: () => '');
+  final name = own.isEmpty ? 'Host' : own;
+  final named = own.isNotEmpty;
   if (!host.on) {
     final bool? has = oldService ? configuredDir != null : hasConfig;
     if (has == null) return null;

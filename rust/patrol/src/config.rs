@@ -190,7 +190,8 @@ impl Config {
 
     /// `default_json_with`, naming a file the old Chinese name where `dir` has that one and not the new one.
     pub fn default_json_in(dir: Option<&Path>, name: &str, today: NaiveDate) -> String {
-        let name: String = name.chars().take(crate::profile::NAME_MAX).collect();
+        let name: String = rapp_net::name::one_line(name).chars().take(crate::profile::NAME_MAX).collect();
+        let name = name.trim_end();
         Config::default_json_inner(dir, Some(json!({"name": name, "since": today.format("%Y-%m-%d").to_string()})))
     }
 
