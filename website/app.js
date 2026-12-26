@@ -1,5 +1,5 @@
 import { PLATFORMS, TESTFLIGHT, selectDownloads, detectOS, fetchReleases } from './releases.mjs';
-import { TRIAL_COPY, mountTrial } from './trial.js';
+import { TRIAL_COPY, mountTrial, showTrial } from './trial.js';
 import { COPY } from './copy.mjs';
 
 const copy = Object.fromEntries(Object.entries(COPY).map(([language, words]) => [language, { ...words, ...TRIAL_COPY[language] }]));
@@ -277,6 +277,7 @@ $('#copy').addEventListener('click', async () => {
 });
 
 trial = mountTrial(document, (url, init) => fetch(url, init), () => copy[language]);
+showTrial(document);
 render();
 
 // Refine CPU architecture asynchronously on Chromium browsers (accurately tells Intel x86_64 from Apple silicon).

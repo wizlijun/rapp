@@ -83,6 +83,18 @@ Users opened by email are not seen by the old image.
 `/data/users/default` to `/data/users/<your id>`, start it again.
 停掉 relay，把 `/data/users/default` 改名为 `/data/users/<你的 id>`，再启动。
 
+## A relay for other people / 给别人用的中继
+
+Four limits, all off by default, are meant for a relay that strangers use: `relay_max_secs` (the longest one
+relayed stream may last), `relay_bps_per_tenant` (one user's streams together), `relay_bytes_per_tenant_per_day`
+(what one user may relay in 24 hours) and `relay_tls_only` (relay only what has the shape of TLS records). Set
+them in `/data/config.json` under `"limits"`, or as `RAPP_RELAY_LIMIT_<NAME>`. `public/` holds the config, the
+compose file and the steps for the public relay.
+四个上限默认都关，给陌生人用的中继才需要：`relay_max_secs`（一条中继流最长多少秒）、`relay_bps_per_tenant`
+（一个用户所有流合起来的速度）、`relay_bytes_per_tenant_per_day`（一个用户 24 小时能中继多少字节）、
+`relay_tls_only`（只转 TLS 记录）。写在 `/data/config.json` 的 `"limits"` 里，或者用 `RAPP_RELAY_LIMIT_<大写名字>`。
+公共中继的配置、compose 和步骤在 `public/`。
+
 ## Back up
 
 Back up `/data`. The files that matter most are `relay.key` (the relay's identity: lose it and every device

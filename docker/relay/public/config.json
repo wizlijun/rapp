@@ -1,0 +1,13 @@
+{
+  "limits": {
+    "max_tenants": 200,
+    "max_devices_per_tenant": 10,
+    "max_devices": 2000,
+    "relay_bps_per_tenant": 1500000,
+    "relay_bps_total": 12500000,
+    "relay_bytes_per_tenant_per_day": 10000000000,
+    "relay_max_secs": 43200,
+    "relay_tls_only": true
+  },
+  "metrics": "127.0.0.1:9116"
+}

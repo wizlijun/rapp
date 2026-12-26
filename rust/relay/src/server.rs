@@ -33,7 +33,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, R
 use crate::admin::{self, Control};
 use crate::audit::Audit;
 use crate::config::{Config, Enroll};
-use crate::limits::{source_key, Backoff, Bucket, ConnGuard, Conns, Rate};
+use crate::limits::{source_key, Backoff, Bucket, ConnGuard, Conns, Rate, Tenants, TlsShape, Usage};
 use crate::link::{self, BiStream, Link, RecvStream, SendStream, TcpLimits, TcpLink};
 use crate::metrics::{MetricsServer, Stats};
 use crate::store::{short, Bind, Enrolled, InviteError, Registry, Revoked};
@@ -124,6 +124,8 @@ struct Shared {
     relayed: Arc<Mutex<HashMap<Fp, usize>>>,
     /// All relayed bytes together (`relay_bps_total`).
     relay_total: Arc<Bucket>,
+    /// Each tenant's pace and bytes per 24 hours (`relay_bps_per_tenant`, `relay_bytes_per_tenant_per_day`).
+    tenants: Tenants,
     stats: Arc<Stats>,
     /// The activation entry's caps and allow list.
     activate: crate::activate::Gate,
@@ -242,6 +244,7 @@ impl Relay {
             online: Mutex::new(Online::default()),
             relayed: Arc::default(),
             relay_total: Arc::new(Bucket::new(l.relay_bps_total)),
+            tenants: Tenants::new(l.relay_bps_per_tenant, l.relay_bytes_per_tenant_per_day),
             stats: Arc::default(),
             activate: crate::activate::Gate::new(config.activate.allow.clone()),
             tcp_live: Mutex::default(),
@@ -958,6 +961,12 @@ impl Shared {
     /// `relay`: splices `st` to a fresh stream on the target's connection. Success gets no reply
     /// line (the target's bytes come next); a failure gets one.
     async fn relay(&self, peer: &Arc<Peer>, id: &str, st: BufReader<BiStream>) {
+        let usage = self.tenants.active().then(|| self.tenants.of(&peer.tenant()));
+        if usage.as_ref().is_some_and(|u| u.over(Instant::now())) {
+            self.limit("relay_bytes_per_tenant_per_day", Some(&peer.fp), peer.from);
+            self.relay_failed(peer, id, "limit");
+            return reply(st, err("limit")).await;
+        }
         let (target, slot) = match self.relay_target(peer, id) {
             Ok(t) => t,
             Err(e) => {
@@ -984,18 +993,28 @@ impl Shared {
             via: peer.conn.via(),
             to: id.to_string(),
         };
-        let per_stream = self.config.limits.relay_bps_per_stream;
-        let total = self.relay_total.clone();
+        let l = &self.config.limits;
+        let meter = Meter {
+            own: Bucket::new(l.relay_bps_per_stream),
+            total: self.relay_total.clone(),
+            usage,
+            tls_only: l.relay_tls_only,
+            max: (l.relay_max_secs > 0).then(|| Duration::from_secs(l.relay_max_secs)),
+        };
         // No request timeout from here on: QUIC's idle timeout ends a splice with a dead side.
         tokio::spawn(async move {
             let start = Instant::now();
-            let (up, down) = if per_stream == 0 && total.unlimited() {
-                splice(st, to).await
+            let (up, down, cut) = if meter.off() {
+                let (up, down) = splice(st, to).await;
+                (up, down, None)
             } else {
-                splice_metered(st, to, &Bucket::new(per_stream), &total).await
+                splice_metered(st, to, &meter).await
             };
             // Free the target's slot first: whoever sees the audit line may retry at once.
             drop(slot);
+            if let Some(what) = cut {
+                end.cut(what);
+            }
             end.record(start.elapsed(), up, down);
         });
     }
@@ -1327,6 +1346,13 @@ struct SpliceEnd {
 }
 
 impl SpliceEnd {
+    /// A splice the relay cut for `what` (a `limits` item): audited like any other limit.
+    fn cut(&self, what: &str) {
+        Stats::add(&self.stats.limited, 1);
+        let (fp, from) = (self.fp.to_string(), self.from.to_string());
+        self.audit.event("limit", json!({"what": what, "fp": fp, "from": from}), false);
+    }
+
     /// `took` is wall time since the splice started; `secs` in the record is that rounded down
     /// to the millisecond. `up` is initiator → target, `down` the other way.
     fn record(&self, took: Duration, up: u64, down: u64) {
@@ -1355,38 +1381,79 @@ async fn splice(a: BufReader<BiStream>, b: BiStream) -> (u64, u64) {
     counts
 }
 
-/// The metered splice: every chunk passes the stream's `own` bucket (shared by both directions)
-/// and the relay-wide `total` one before it is written. Ends like `splice`.
-async fn splice_metered(a: BufReader<BiStream>, b: BiStream, own: &Bucket, total: &Bucket) -> (u64, u64) {
+/// What a metered splice checks (public relay spec §3.1).
+struct Meter {
+    /// This stream, both directions together (`relay_bps_per_stream`).
+    own: Bucket,
+    /// The whole relay (`relay_bps_total`).
+    total: Arc<Bucket>,
+    /// The initiator's tenant: its pace and its bytes per 24 hours.
+    usage: Option<Arc<Usage>>,
+    tls_only: bool,
+    /// `relay_max_secs`.
+    max: Option<Duration>,
+}
+
+impl Meter {
+    /// Nothing to check: the unmetered splice will do.
+    fn off(&self) -> bool {
+        self.own.unlimited() && self.total.unlimited() && self.usage.is_none() && !self.tls_only && self.max.is_none()
+    }
+}
+
+/// Why the relay cut a splice: the `limits` item.
+#[derive(Debug)]
+struct Cut(&'static str);
+
+impl std::fmt::Display for Cut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Cut {}
+
+fn cut(what: &'static str) -> io::Error {
+    io::Error::other(Cut(what))
+}
+
+/// The metered splice: every chunk passes the stream's bucket (shared by both directions), the
+/// relay-wide one and the tenant's before it is written, and is checked against the TLS record shape
+/// and the tenant's bytes per 24 hours; the whole splice against `relay_max_secs`. Ends like `splice`;
+/// also returns the limit that cut it, if one did.
+async fn splice_metered(a: BufReader<BiStream>, b: BiStream, m: &Meter) -> (u64, u64, Option<&'static str>) {
     let first = a.buffer().to_vec();
     let (mut a_recv, mut a_send) = a.into_inner().into_inner();
     let (mut b_recv, mut b_send) = b.into_inner();
     let (mut up, mut down) = (0, 0);
-    let res = tokio::try_join!(
-        pace(&mut a_recv, &mut b_send, &first, [own, total], &mut up),
-        pace(&mut b_recv, &mut a_send, &[], [own, total], &mut down),
-    );
-    if res.is_err() {
+    let res = {
+        let both = async {
+            tokio::try_join!(
+                pace(&mut a_recv, &mut b_send, &first, m, &mut up),
+                pace(&mut b_recv, &mut a_send, &[], m, &mut down),
+            )
+        };
+        match m.max {
+            Some(max) => tokio::time::timeout(max, both).await.unwrap_or_else(|_| Err(cut("relay_max_secs"))),
+            None => both.await,
+        }
+    };
+    let mut why = None;
+    if let Err(e) = res {
+        why = e.get_ref().and_then(|e| e.downcast_ref::<Cut>()).map(|c| c.0);
         reset_bi(tokio::io::join(a_recv, a_send));
         reset_bi(tokio::io::join(b_recv, b_send));
     }
-    (up, down)
+    (up, down, why)
 }
 
 /// One metered direction: `first` (already read), then everything from `from`, then finish `to`.
-async fn pace(
-    from: &mut RecvStream,
-    to: &mut SendStream,
-    first: &[u8],
-    buckets: [&Bucket; 2],
-    n: &mut u64,
-) -> io::Result<()> {
+async fn pace(from: &mut RecvStream, to: &mut SendStream, first: &[u8], m: &Meter, n: &mut u64) -> io::Result<()> {
+    let mut shape = m.tls_only.then(TlsShape::new);
     let mut buf = vec![0u8; SPLICE_BUF];
     // `first` goes out as it is, so its size never has to fit `buf`.
     if !first.is_empty() {
-        for b in buckets {
-            b.take(first.len()).await;
-        }
+        pass(first, m, shape.as_mut()).await?;
         to.write_all(first).await?;
         *n += first.len() as u64;
     }
@@ -1395,13 +1462,27 @@ async fn pace(
         if k == 0 {
             break;
         }
-        for b in buckets {
-            b.take(k).await;
-        }
+        pass(&buf[..k], m, shape.as_mut()).await?;
         to.write_all(&buf[..k]).await?;
         *n += k as u64;
     }
     to.finish().await?;
+    Ok(())
+}
+
+/// The checks and the pace for one chunk, before it is written.
+async fn pass(chunk: &[u8], m: &Meter, shape: Option<&mut TlsShape>) -> io::Result<()> {
+    if shape.is_some_and(|s| !s.feed(chunk)) {
+        return Err(cut("relay_tls_only"));
+    }
+    if m.usage.as_ref().is_some_and(|u| !u.add(chunk.len() as u64, Instant::now())) {
+        return Err(cut("relay_bytes_per_tenant_per_day"));
+    }
+    m.own.take(chunk.len()).await;
+    m.total.take(chunk.len()).await;
+    if let Some(u) = &m.usage {
+        u.bucket.take(chunk.len()).await;
+    }
     Ok(())
 }
 

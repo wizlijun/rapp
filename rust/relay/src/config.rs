@@ -57,6 +57,14 @@ pub struct Limits {
     pub relay_bps_per_stream: u64,
     /// 0 means unlimited.
     pub relay_bps_total: u64,
+    /// The longest one relayed stream may last, in seconds; 0 means unlimited (public relay spec §3.1).
+    pub relay_max_secs: u64,
+    /// One tenant's relayed streams together, bytes per second; 0 means unlimited.
+    pub relay_bps_per_tenant: u64,
+    /// What one tenant may relay in 24 hours, both directions together; 0 means unlimited.
+    pub relay_bytes_per_tenant_per_day: u64,
+    /// Relay only what has the shape of TLS records (public relay spec §3.1).
+    pub relay_tls_only: bool,
 }
 
 /// An address range (`activate.allow`): `1.2.3.0/24`, `2001:db8::/32`, or one address.
@@ -202,6 +210,10 @@ impl Default for Limits {
             register_per_min: 30,
             relay_bps_per_stream: 0,
             relay_bps_total: 0,
+            relay_max_secs: 0,
+            relay_bps_per_tenant: 0,
+            relay_bytes_per_tenant_per_day: 0,
+            relay_tls_only: false,
         }
     }
 }
@@ -259,6 +271,10 @@ struct FileLimits {
     register_per_min: Option<Value>,
     relay_bps_per_stream: Option<Value>,
     relay_bps_total: Option<Value>,
+    relay_max_secs: Option<Value>,
+    relay_bps_per_tenant: Option<Value>,
+    relay_bytes_per_tenant_per_day: Option<Value>,
+    relay_tls_only: Option<Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -373,6 +389,10 @@ pub fn load(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Config>
                     register_per_min,
                     relay_bps_per_stream,
                     relay_bps_total,
+                    relay_max_secs,
+                    relay_bps_per_tenant,
+                    relay_bytes_per_tenant_per_day,
+                    relay_tls_only,
                 );
             }
         }
@@ -432,6 +452,10 @@ pub fn load(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Config>
         register_per_min,
         relay_bps_per_stream,
         relay_bps_total,
+        relay_max_secs,
+        relay_bps_per_tenant,
+        relay_bytes_per_tenant_per_day,
+        relay_tls_only,
     );
     check_positive(&c.limits)?;
     // The TCP relay gives yamux twice as many streams, at 256 KiB of window each, and yamux asserts
@@ -442,7 +466,7 @@ pub fn load(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Config>
 }
 
 /// Refuses a limit of 0 where 0 would silently refuse everything (0 means "off" only for
-/// `lock_after`, `lock_max_secs` and the two `relay_bps_*`).
+/// `lock_after`, `lock_max_secs`, the `relay_bps_*`, `relay_max_secs` and `relay_bytes_per_tenant_per_day`).
 fn check_positive(l: &Limits) -> Result<()> {
     let items: [(&str, u64); 12] = [
         ("max_conns", l.max_conns as u64),
@@ -496,6 +520,33 @@ mod tests {
             (5, 300, 60, 0, 0)
         );
         assert_eq!(l.register_per_min, 30);
+    }
+
+    #[test]
+    fn public_relay_limits_are_off_by_default_and_load_from_file_and_env() {
+        let d = tempdir().unwrap();
+        let l = load(d.path(), &|_| None).unwrap().limits;
+        assert_eq!((l.relay_max_secs, l.relay_bps_per_tenant, l.relay_bytes_per_tenant_per_day), (0, 0, 0));
+        assert!(!l.relay_tls_only);
+        std::fs::write(
+            d.path().join("config.json"),
+            r#"{"limits":{"relay_max_secs":60,"relay_bps_per_tenant":1000,"relay_bytes_per_tenant_per_day":5000,"relay_tls_only":true}}"#,
+        )
+        .unwrap();
+        let l = load(d.path(), &|_| None).unwrap().limits;
+        assert_eq!((l.relay_max_secs, l.relay_bps_per_tenant, l.relay_bytes_per_tenant_per_day), (60, 1000, 5000));
+        assert!(l.relay_tls_only);
+        let env = env_of(&[
+            ("RAPP_RELAY_LIMIT_RELAY_MAX_SECS", "0"),
+            ("RAPP_RELAY_LIMIT_RELAY_BPS_PER_TENANT", "0"),
+            ("RAPP_RELAY_LIMIT_RELAY_BYTES_PER_TENANT_PER_DAY", "0"),
+            ("RAPP_RELAY_LIMIT_RELAY_TLS_ONLY", "false"),
+        ]);
+        let l = load(d.path(), &env).unwrap().limits;
+        assert_eq!((l.relay_max_secs, l.relay_bps_per_tenant, l.relay_bytes_per_tenant_per_day), (0, 0, 0));
+        assert!(!l.relay_tls_only);
+        let err = load(d.path(), &env_of(&[("RAPP_RELAY_LIMIT_RELAY_TLS_ONLY", "yes")])).unwrap_err();
+        assert!(err.to_string().contains("RAPP_RELAY_LIMIT_RELAY_TLS_ONLY"), "{err}");
     }
 
     #[test]
