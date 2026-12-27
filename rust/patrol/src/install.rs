@@ -17,7 +17,7 @@ pub const SKILLS: [&str; 4] = [
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 61] = [
+const SHIPPED: [&str; 62] = [
     "f842238ac1d89c9d",
     "58766ab5eb512982",
     "681597e70d2c37d1",
@@ -98,6 +98,7 @@ const SHIPPED: [&str; 61] = [
     "f9ab6fea2a08780e",
     // The patrol skill where rApp updates itself and the Host acts only on 「已升级到 …。要你做：…」 (reliability step 1 §5.5).
     "f96b07004080aad0",
+    "317ad726ded2d275",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
