@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.287",
+    "name": "rApp 0.15.287",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-27T08:57:36Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.287",
+    "body": "Gemini CLI support: live status tracking, one-tap approvals on desktop and mobile, and AI usage tracking.\n\n- rApp now recognizes Gemini CLI terminals from their window title, tracking working, waiting-for-you, and finished states automatically.\n- Confirmation dialogs from Gemini CLI now surface the command, edited file, or question on desktop and phone cards with one-tap approve and reject.\n- AI usage tracking now includes Gemini CLI session logs alongside Claude Code, Codex, and Antigravity.\n- Compatible with 0.15.35 and later.\n\n新增 Gemini CLI 支持：自动识别运行状态、手机与电脑一键审批确认框及 AI 用量统计。\n\n- 根据窗口标题自动识别 Gemini CLI 的工作中、等你确认和已完成状态。\n- 自动读出 Gemini CLI 确认框里的命令、修改的文件与提问，在电脑和手机上支持一键允许（按 1）或拒绝（按 Esc）。\n- AI 用量统计新增读取 Gemini CLI 会话记录。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Gemini CLI support: live status tracking, one-tap approvals on desktop and mobile, and AI usage tracking.\n\n- rApp now recognizes Gemini CLI terminals from their window title, tracking working, waiting-for-you, and finished states automatically.\n- Confirmation dialogs from Gemini CLI now surface the command, edited file, or question on desktop and phone cards with one-tap approve and reject.\n- AI usage tracking now includes Gemini CLI session logs alongside Claude Code, Codex, and Antigravity.\n- Compatible with 0.15.35 and later.",
+      "zh": "新增 Gemini CLI 支持：自动识别运行状态、手机与电脑一键审批确认框及 AI 用量统计。\n\n- 根据窗口标题自动识别 Gemini CLI 的工作中、等你确认和已完成状态。\n- 自动读出 Gemini CLI 确认框里的命令、修改的文件与提问，在电脑和手机上支持一键允许（按 1）或拒绝（按 Esc）。\n- AI 用量统计新增读取 Gemini CLI 会话记录。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1838,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.287/latest.json"
+      },
+      {
+        "name": "rapp-0.15.287-android-arm64.apk",
+        "size": 90418885,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.287/rapp-0.15.287-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.287-macos-arm64.pkg",
+        "size": 56922369,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.287/rapp-0.15.287-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.287-macos-arm64.zip",
+        "size": 56974534,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.287/rapp-0.15.287-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.287-macos-x86_64.pkg",
+        "size": 52756451,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.287/rapp-0.15.287-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.287-macos-x86_64.zip",
+        "size": 52812134,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.287/rapp-0.15.287-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.286",
     "name": "rApp 0.15.286",
     "draft": false,
