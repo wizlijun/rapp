@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.283",
+    "name": "rApp 0.15.283",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-27T00:00:43Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.283",
+    "body": "Two-tier automatic center service backups and one-command restore.\n\n- Center service now streams two-tier backups (light essential state and optional full snapshots) that your computers can pull automatically on a schedule.\n- Added `rapp center backup [on|off|full on|off|now]` to check backup status, toggle light or full backups, or run a backup immediately.\n- Added `rapp center restore` to restore center service data cleanly from a saved backup on this or another computer.\n- Compatible with 0.15.35 and later.\n\n中心服务新增两档自动备份与一键恢复能力。\n\n- 中心服务新增轻量与全量两档备份流，联网电脑可按计划自动拉取备份。\n- 新增 `rapp center backup [on|off|full on|off|now]` 命令，用于查看备份状态、开关轻量/全量备份或立即备份一次。\n- 新增 `rapp center restore` 命令，支持从备份快照在本机或另一台电脑上恢复中心服务数据。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Two-tier automatic center service backups and one-command restore.\n\n- Center service now streams two-tier backups (light essential state and optional full snapshots) that your computers can pull automatically on a schedule.\n- Added `rapp center backup [on|off|full on|off|now]` to check backup status, toggle light or full backups, or run a backup immediately.\n- Added `rapp center restore` to restore center service data cleanly from a saved backup on this or another computer.\n- Compatible with 0.15.35 and later.",
+      "zh": "中心服务新增两档自动备份与一键恢复能力。\n\n- 中心服务新增轻量与全量两档备份流，联网电脑可按计划自动拉取备份。\n- 新增 `rapp center backup [on|off|full on|off|now]` 命令，用于查看备份状态、开关轻量/全量备份或立即备份一次。\n- 新增 `rapp center restore` 命令，支持从备份快照在本机或另一台电脑上恢复中心服务数据。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1823,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.283/latest.json"
+      },
+      {
+        "name": "rapp-0.15.283-android-arm64.apk",
+        "size": 90435265,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.283/rapp-0.15.283-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.283-macos-arm64.pkg",
+        "size": 56682210,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.283/rapp-0.15.283-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.283-macos-arm64.zip",
+        "size": 56734693,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.283/rapp-0.15.283-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.283-macos-x86_64.pkg",
+        "size": 52546413,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.283/rapp-0.15.283-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.283-macos-x86_64.zip",
+        "size": 52603299,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.283/rapp-0.15.283-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.282",
     "name": "rApp 0.15.282",
     "draft": false,
