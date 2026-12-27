@@ -6882,7 +6882,8 @@ async fn agy_two_in_one_directory_only_the_shell() {
         wait_snap(&w, &id, |s| s.prog.as_deref() == Some("agy")).await;
         ids.push(id);
     }
-    wait_log(&agy_log, |l| l.len() == 3).await;
+    // Each one writes its arguments over the last one's.
+    wait_log(&agy_log, |l| !l.is_empty()).await;
     std::fs::remove_file(&agy_log).unwrap();
     let w = reboot(w, &logs, &ids.iter().map(String::as_str).collect::<Vec<_>>(), None).await;
     for id in &ids {
@@ -6898,4 +6899,35 @@ async fn agy_two_in_one_directory_only_the_shell() {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].split_whitespace().any(|w| w == "--continue"), "{lines:?}");
     stop_all(w).await;
+}
+
+/// Spec §4.1: a codex the owner started, that rested after its first turn, is given the tag `rapp-<key>` by itself; after the
+/// machine starts again it is taken up by that tag.
+#[tokio::test]
+async fn a_codex_is_tagged_after_its_first_turn_and_taken_up_by_it_after_a_boot() {
+    let (w, _, codex) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_d, cwd) = real_dir();
+    let id = opened(&one(&w, open_person("cx", &cwd, &["codex"])).await);
+    let key = key_in(&id).to_string();
+    wait_log(&codex, |l| !l.is_empty()).await;
+    wait_st(&w, &id, "idle").await;
+    assert_eq!(one(&w, json!({"op": "reply", "term": id, "text": "hi", "enter": true})).await, json!({"ok": true}));
+    let tag = format!("/rename rapp-{key}");
+    let lines = wait_log(&codex, |l| l.contains(&tag)).await;
+    eprintln!("boot-resume: codex was sent {lines:?}");
+    assert_eq!(lines.iter().filter(|l| **l == tag).count(), 1, "once");
+    let s = wait_snap(&w, &id, |s| s.convo.is_some()).await;
+    assert_eq!(s.convo.map(|c| (c.how, c.value)), Some(("tag".into(), format!("rapp-{key}"))));
+    let logs = codex.parent().unwrap().to_path_buf();
+    let w = reboot(w, &logs, &[&id], None).await;
+    back(&w, &id, None, Duration::from_secs(20)).await;
+    let again = wait_log(&codex, |l| !l.is_empty()).await;
+    assert_eq!(again[0], format!("resume rapp-{key}"), "{again:?}");
+    let v = boot_done(&w).await;
+    assert_eq!((&boot_row(&v, &id)["how"], &boot_row(&v, &id)["ran"]), (&json!("tag"), &json!("convo")), "{v}");
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
 }

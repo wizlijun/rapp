@@ -327,6 +327,9 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         end: tokio::sync::Notify::new(),
         end_by: Default::default(),
         parking: AtomicBool::new(false),
+        tagging: AtomicBool::new(false),
+        tag_tries: Default::default(),
+        tag_prog: Default::default(),
         parked: AtomicBool::new(false),
         filled: filled.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
         prompted: tokio::sync::Notify::new(),
@@ -534,6 +537,7 @@ async fn run_unix(
                 probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0));
                 follow_ai(&shared);
                 forget_need(&shared);
+                super::autotag::tick(&shared);
                 clear_leftovers(&window, &shared, &mut leftover_probes);
                 drop_stale(&shared, &mut stale);
                 sweep_resumes(&shared, Instant::now());
@@ -743,6 +747,7 @@ async fn run_win(
             status = &mut exited => break win_exit_end(status),
             _ = fg_tick.tick() => {
                 probe_fg(&shared, super::fg::foreground(child_pid), child_pid);
+                super::autotag::tick(&shared);
                 clear_leftovers(&window, &shared, &mut leftover_probes);
                 drop_stale(&shared, &mut stale);
                 sweep_resumes(&shared, Instant::now());
@@ -2496,6 +2501,9 @@ mod tests {
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
             parking: AtomicBool::new(false),
+        tagging: AtomicBool::new(false),
+        tag_tries: Default::default(),
+        tag_prog: Default::default(),
             parked: AtomicBool::new(false),
             filled: Default::default(),
             prompted: tokio::sync::Notify::new(),
