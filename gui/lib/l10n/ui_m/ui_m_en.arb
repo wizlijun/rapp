@@ -293,6 +293,7 @@
   },
   "msHubUnavailable": "rapp-hub isn't available",
   "msHubExited": "rapp-hub has quit. Restart rApp to get it back.",
+  "msHubRestarting": "rapp-hub has quit. Starting it again…",
   "msAnotherDevice": "another device",
   "msNeedRappRun": "{by} wants to run {what} in {title} · needs your OK",
   "@msNeedRappRun": {

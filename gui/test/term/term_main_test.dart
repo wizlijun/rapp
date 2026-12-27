@@ -350,7 +350,7 @@ void main() {
     expect(find.byKey(const Key('composer-open')), findsOneWidget);
   });
 
-  testWidgets('a frozen terminal sends no keys, text or paste, but still copies', (tester) async {
+  testWidgets('a frozen terminal sends no keys, text or paste, but still copies; a letter goes to the writing panel', (tester) async {
     final copied = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
@@ -374,7 +374,6 @@ void main() {
     await g.up();
     await tester.pump();
     expect(find.byKey(const Key('term-copy')), findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     final mac = defaultTargetPlatform == TargetPlatform.macOS;
     await tester.sendKeyDownEvent(mac ? LogicalKeyboardKey.metaLeft : LogicalKeyboardKey.controlLeft);
@@ -393,6 +392,12 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(copied, isNotEmpty);
     expect(copied.first, startsWith('a'));
+    // A letter typed now is kept in the writing panel, never sent (awake spec §3.2 B).
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.pump();
+    expect(term.calls.where((c) => {'keys', 'type', 'paste'}.contains(c.$1)), isEmpty);
+    expect(s.currentRemote!.composer.open, isTrue);
+    await tester.pump(const Duration(seconds: 5));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS)..values.add(TargetPlatform.linux));
 
   testWidgets('a terminal has the KeyBar, no keyrow-* (iOS and the desktop)', (tester) async {

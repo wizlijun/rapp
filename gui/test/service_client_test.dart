@@ -125,6 +125,7 @@ class FakeService {
               'set_update' ||
               'set_auto_lock' ||
               'set_no_lock' ||
+              'set_awake' ||
               'gui_windows' ||
               'state' ||
               'set_name' ||
@@ -632,6 +633,23 @@ void main() {
       await c.setAutoLock(false);
       expect(svc.received, [
         {'cmd': 'set_auto_lock', 'on': false},
+      ]);
+      await c.close();
+      await svc.stop();
+    });
+
+    test('status reads the awake keys; an old service says none (awake spec §2.3)', () async {
+      final old = ServiceStatus.fromJson({'id': '1'});
+      expect((old.awake, old.awakeHeld, old.awakeBusy, old.awakeFailing), (null, false, 0, false));
+      final st = ServiceStatus.fromJson({'id': '1', 'awake': true, 'awake_held': true, 'awake_busy': 2, 'awake_failing': true});
+      expect((st.awake, st.awakeHeld, st.awakeBusy, st.awakeFailing), (true, true, 2, true));
+      expect(ServiceStatus.fromJson({'id': '1', 'awake': false}).awake, isFalse);
+      final svc = FakeService('tok-aw');
+      await svc.start();
+      final c = await ServiceConnection.connect(token: 'tok-aw', port: svc.port);
+      await c.setAwake(false);
+      expect(svc.received, [
+        {'cmd': 'set_awake', 'on': false},
       ]);
       await c.close();
       await svc.stop();

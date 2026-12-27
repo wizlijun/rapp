@@ -4075,7 +4075,7 @@ class MainState extends ChangeNotifier {
 
   String? get hubProblem {
     if (hub == null) return hubError ?? uiMNow.msHubUnavailable;
-    if (!hub!.alive) return uiMNow.msHubExited;
+    if (!hub!.alive) return hub!.respawn != null ? uiMNow.msHubRestarting : uiMNow.msHubExited;
     return null;
   }
 
@@ -5375,9 +5375,13 @@ class MainState extends ChangeNotifier {
     final h = hub!;
     if (!h.alive) {
       for (final r in _records.values) {
-        _stopRetry(r);
+        // A hub that comes back by itself reopens what waits: only the timers stop (awake spec §3.2 A).
+        h.respawn != null ? _retryTimers.remove(r.key)?.cancel() : _stopRetry(r);
       }
     }
+    final back = h.alive && !_hubWasAlive;
+    _hubWasAlive = h.alive;
+    if (back) Future.microtask(_hubBack);
     for (final r in _records.values.toList()) {
       final sid = r.sid;
       if (r.phase != Phase.live || sid == null || _hubHas(sid) || _waiting.containsKey(sid)) continue;
@@ -6058,7 +6062,7 @@ class MainState extends ChangeNotifier {
         !needsPassword(r.reason) &&
         !takenOver(r.reason) &&
         _panelInUse(r, rs);
-    r.frozen = (autoReconnects(r.reason) || inUse) && rs != null;
+    r.frozen = (_comesBack(r.reason) || inUse) && rs != null;
     if (r.frozen) {
       r.frozeFor = r.reason;
       rs?.policy.cancel();
@@ -6082,6 +6086,25 @@ class MainState extends ChangeNotifier {
     if (hint && (!auto || (failedOpen && r.retry?.$1 == 0))) this.hint = hintText ?? uiMNow.msSessionDropped(r.appName, disconnectWord(r.reason));
   }
 
+  /// The hub was running at the last look: to see it come back (awake spec §3.2 A).
+  bool _hubWasAlive = true;
+
+  /// A drop for this reason is tried again by itself: the network's (`autoReconnects`), or the hub's own exit when
+  /// the hub comes back by itself (awake spec §3.2 A).
+  bool _comesBack(String? raw) =>
+      autoReconnects(raw) || ((raw == 'rapp-hub exited' || raw == 'rapp-hub restarted') && hub?.respawn != null);
+
+  /// The hub came back by itself: every record that waits reconnects, one every 200 ms, then the devices quietly.
+  void _hubBack() {
+    if (_disposed || !hubUsable) return;
+    _retryEach([
+      for (final r in _records.values)
+        if (r.phase == Phase.disconnected && r.retry != null && !waitsForPeer(r)) r,
+    ]);
+    devicesBack();
+    notifyListeners();
+  }
+
   /// Per-record timers of the automatic reconnect (the record's `retry` says the rest).
   final Map<String, Timer> _retryTimers = {};
 
@@ -6102,12 +6125,17 @@ class MainState extends ChangeNotifier {
         return false;
       }
       attempt = cur.$1 + 1;
-    } else if (autoReconnects(r.reason)) {
+    } else if (_comesBack(r.reason)) {
       attempt = 0;
     } else {
       return false;
     }
     _retryTimers.remove(r.key)?.cancel();
+    // The hub is down and comes back by itself (awake spec §3.2 A): no timer, its coming back reconnects.
+    if (!hubUsable && hub?.respawn != null) {
+      r.retry = (attempt, DateTime.now());
+      return true;
+    }
     // An offline host: no timer, the hub watches for it (`presence online` reconnects). A relayed
     // session while the link to the relay is down: no timer, the link coming back reconnects.
     if (waitsForPeer(r) || _held(r)) {
@@ -6120,6 +6148,7 @@ class MainState extends ChangeNotifier {
     _retryTimers[r.key] = Timer(wait, () {
       _retryTimers.remove(r.key);
       if (_disposed || _records[r.key] != r || r.retry == null) return;
+      if (!hubUsable && r.phase == Phase.disconnected && hub?.respawn != null) return; // the hub coming back retries
       if (r.phase != Phase.disconnected || !hubUsable) {
         r.retry = null;
         notifyListeners();

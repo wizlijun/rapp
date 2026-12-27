@@ -105,6 +105,10 @@ class ServiceStatus {
     this.autoLock = true,
     this.noLock = false,
     this.noLockHeld = false,
+    this.awake,
+    this.awakeHeld = false,
+    this.awakeBusy = 0,
+    this.awakeFailing = false,
     this.relayAddr,
     this.relay = 'off',
     this.relayError,
@@ -149,6 +153,13 @@ class ServiceStatus {
   /// 「不锁屏」 is on, and whether the stay-awake hold is in place.
   final bool noLock;
   final bool noLockHeld;
+
+  /// 有活在跑时不睡 (awake spec §2.3): the switch, null from a service too old to have it; whether the hold is in
+  /// place now, how many terminals were at work at the last look, and whether holding failed and has not worked since.
+  final bool? awake;
+  final bool awakeHeld;
+  final int awakeBusy;
+  final bool awakeFailing;
 
   /// `host:port` of the rapp-relay access point; null when none is set.
   final String? relayAddr;
@@ -211,6 +222,10 @@ class ServiceStatus {
       autoLock: m['auto_lock'] != false,
       noLock: m['no_lock'] == true,
       noLockHeld: m['no_lock_held'] == true,
+      awake: m['awake'] is bool ? m['awake'] as bool : null,
+      awakeHeld: m['awake_held'] == true,
+      awakeBusy: m['awake_busy'] is int ? m['awake_busy'] as int : 0,
+      awakeFailing: m['awake_failing'] == true,
       relayAddr: (m['relay_addr']?.toString() ?? '').isEmpty ? null : m['relay_addr'].toString(),
       relay: m['relay']?.toString() ?? 'off',
       relayError: (m['relay_error']?.toString() ?? '').isEmpty ? null : m['relay_error'].toString(),
@@ -365,6 +380,7 @@ class ServiceConnection {
       request({'cmd': 'set_update', 'auto_update': ?autoUpdate, 'check_updates': ?checkUpdates});
   Future<Map<String, Object?>> setAutoLock(bool on) => request({'cmd': 'set_auto_lock', 'on': on});
   Future<Map<String, Object?>> setNoLock(bool on) => request({'cmd': 'set_no_lock', 'on': on});
+  Future<Map<String, Object?>> setAwake(bool on) => request({'cmd': 'set_awake', 'on': on});
 
   /// 「记录终端历史」; null from a service that does not know it.
   Future<bool?> termHistory() async => switch ((await request({'cmd': 'term'}))['history']) {
@@ -1136,6 +1152,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
       _then((c) => c.setUpdate(autoUpdate: autoUpdate, checkUpdates: checkUpdates));
   Future<Map<String, Object?>> setAutoLock(bool on) => _then((c) => c.setAutoLock(on));
   Future<Map<String, Object?>> setNoLock(bool on) => _then((c) => c.setNoLock(on));
+  Future<Map<String, Object?>> setAwake(bool on) => _then((c) => c.setAwake(on));
   Future<Map<String, Object?>> permissionsReset() => _then((c) => c.permissionsReset());
 
   /// A call to another device can wait seconds for it, so these commands get a connection of their own,

@@ -543,6 +543,18 @@
   "localCheckData": "The data location can't be read at startup: this Mac can't be reached until someone logs in",
   "localCheckAutoRestart": "Won't start up by itself after a power failure: turn it on in System Settings → Energy",
   "localCopiedConnect": "Connect string copied. It works like a password: send it only to yourself.",
+  "localAwake": "Stay awake while a terminal is working",
+  "localAwakeNote": "While a terminal is working or waiting for you, this computer won't go to sleep by itself. Closing the lid or a low battery still puts it to sleep.",
+  "localAwakeHeld": "{count, plural, =1{1 terminal is working, so this computer stays awake} other{{count} terminals are working, so this computer stays awake}}",
+  "@localAwakeHeld": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localAwakeHeldIdle": "The terminals just went idle. This computer can sleep again in about 2 minutes",
+  "localAwakeFailing": "Couldn't keep this computer awake. It may go to sleep as usual.",
   "localAutoLock": "Lock the screen when all remote apps close",
   "localNoLockOn": "“Don't lock” is on, so the screen won't lock for now",
   "@localNoLockOn": {

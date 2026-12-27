@@ -228,6 +228,9 @@ class UiML10nZh extends UiML10n {
   String get msHubExited => 'rapp-hub 已退出 — 重启 rApp 以恢复';
 
   @override
+  String get msHubRestarting => 'rapp-hub 已退出，正在自动重启…';
+
+  @override
   String get msAnotherDevice => '另一台设备';
 
   @override

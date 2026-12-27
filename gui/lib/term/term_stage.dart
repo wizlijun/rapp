@@ -348,6 +348,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     }
     if (!identical(old.session, widget.session)) _bindZoom(force: true);
     _bindFiles();
+    if (old.frozen && !widget.frozen) _keptTold = false;
     if (!old.frozen && widget.frozen) {
       // Gestures in flight at the drop end here.
       _touch.reset();
@@ -1221,6 +1222,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   KeyEventResult _sendInput(TermInput? input, {bool repeat = false}) {
     // An exited pane (T4) takes nothing: nothing is sent or kept, and the window's own keys
     // (Esc, Ctrl+[ / ], Ctrl+O, F11) are the window's again.
+    if (widget.frozen && _keepTyped(input)) return KeyEventResult.handled;
     if (!_canInput || widget.frozen) return KeyEventResult.ignored;
     // The key bar's sticky ⌃ ⌥: a letter goes as `Ctrl-<letter>` / `Alt-<letter>`, a named key with them added.
     // Its sticky ⌘: a letter is rApp's ⌘ shortcut ([_command]), a named key goes plain.
@@ -1257,6 +1259,26 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     }
     // A key the live terminal would take is never the window's.
     return KeyEventResult.handled;
+  }
+
+  /// Told once per drop that typing went into the writing panel.
+  bool _keptTold = false;
+
+  /// The link is down (awake spec §3.2 B): plain text typed here goes into the writing panel, which opens with the
+  /// caret, so nothing typed is lost; sent once the link is back and the person presses 发送, never by itself (the
+  /// screen may ask something else by then). Keys and chords are neither sent nor kept, as before. True: taken.
+  bool _keepTyped(TermInput? input) {
+    final s = widget.session;
+    if (input is! TermText || !_canInput || !s.composerAllowed || s.keyLatch.flags != 0) return false;
+    final c = s.composer;
+    c.typeLetters(input.text);
+    c.open = true;
+    c.wantFocus();
+    if (!_keptTold) {
+      _keptTold = true;
+      setState(() => _showNote(context.embedWords.termStageKeptWhileDown));
+    }
+    return true;
   }
 
   /// A direct-typing stroke from the soft keyboard: the same path as a hardware key (latch, exited pane, frozen).

@@ -57,6 +57,7 @@
   "msDetachFailed": "分离没成功：{error}",
   "msHubUnavailable": "rapp-hub 不可用",
   "msHubExited": "rapp-hub 已退出 — 重启 rApp 以恢复",
+  "msHubRestarting": "rapp-hub 已退出，正在自动重启…",
   "msAnotherDevice": "另一台设备",
   "msNeedRappRun": "{by} 想在 {title} 运行 {what} · 要你允许",
   "msNeedSessionDropped": "{app} @ {device} 已断开：{why}",

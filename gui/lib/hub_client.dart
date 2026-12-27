@@ -992,6 +992,26 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   HubTransport _t;
   late StreamSubscription<String> _sub;
 
+  /// Starts a hub again after this one exits by itself (awake spec §3.2 A): not after [shutdown], not for [restart].
+  /// Null: a hub that exits stays down ([alive] false), as before.
+  FutureOr<HubTransport> Function()? respawn;
+
+  /// The wait before the [n]th start in a row (0 the first): 1, 2, 4, 8, 16, then 30 s.
+  static Duration respawnDelay(int n) => Duration(seconds: n >= 5 ? 30 : 1 << n);
+
+  /// A hub that stayed up this long starts the waits over.
+  static const respawnSteady = Duration(seconds: 60);
+
+  @visibleForTesting
+  Duration Function(int n) respawnWait = respawnDelay;
+
+  bool _closing = false;
+  /// The lines of the hub now running ended.
+  bool _ended = false;
+  int _respawns = 0;
+  Timer? _respawnTimer;
+  DateTime _upSince = DateTime.now();
+
   /// The relay said this device's id is taken (once per hub run; mobile only, where the hub is in the app).
   void Function(String id)? onIdTaken;
   final _pending = <int, _Pending>{};
@@ -1744,6 +1764,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
       _send({'cmd': 'note', 'sid': sid, 'what': what, 'windows': windows});
 
   Future<void> shutdown() async {
+    _closing = true;
+    _respawnTimer?.cancel();
     await _t.close();
   }
 
@@ -1753,7 +1775,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// hub is down ([alive] false, [lastError] is [hubRestartFailed]) and the error, with the reason, is thrown on.
   Future<void> restart(FutureOr<HubTransport> Function() start) async {
     final old = _t;
-    await _sub.cancel();
+    // A hub whose lines already ended has nothing left to cancel: its cancel need not be waited for.
+    final cancelled = _sub.cancel();
+    if (!_ended) await cancelled;
     alive = false; // nothing more goes to the old hub while it ends
     _forget('rapp-hub restarted');
     _docsNow('catching');
@@ -1777,6 +1801,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     }
     _t = next;
     _sub = _t.lines.listen(_onLine, onDone: _onDone);
+    _ended = false;
     alive = true;
     lastError = null;
     // The new hub waits for the list before it dials anything by itself.
@@ -2117,11 +2142,32 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   }
 
   void _onDone() {
+    _ended = true;
     alive = false;
     lastError = 'rapp-hub exited';
     _forget('rapp-hub exited');
     _docsNow('late');
     notifyListeners();
+    // A hub that ran a good while went for its own reason: the waits start over.
+    if (DateTime.now().difference(_upSince) >= respawnSteady) _respawns = 0;
+    _respawnLater();
+  }
+
+  /// The hub went by itself: a new one after [respawnWait], and again after a longer wait while starts fail.
+  void _respawnLater() {
+    final again = respawn;
+    if (again == null || _closing) return;
+    _respawnTimer?.cancel();
+    _respawnTimer = Timer(respawnWait(_respawns++), () async {
+      _respawnTimer = null;
+      if (_closing || alive) return;
+      try {
+        await restart(again);
+        _upSince = DateTime.now();
+      } catch (_) {
+        _respawnLater();
+      }
+    });
   }
 
   void _forget(String why) {

@@ -561,6 +561,23 @@ class PagesL10nJa extends PagesL10n {
   String get localCopiedConnect => '接続文字列をコピーしました。パスワードと同じなので、自分にだけ送ってください';
 
   @override
+  String get localAwake => '作業中のターミナルがある間はスリープしない';
+
+  @override
+  String get localAwakeNote => 'ターミナルが作業中か返事待ちの間、このコンピューターは自動ではスリープしません。蓋を閉じたときやバッテリーが少ないときは通常どおりスリープします。';
+
+  @override
+  String localAwakeHeld(int count) {
+    return '$count 個のターミナルが作業中なので、スリープしません';
+  }
+
+  @override
+  String get localAwakeHeldIdle => 'ターミナルが落ち着きました。2 分ほどでスリープできるようになります';
+
+  @override
+  String get localAwakeFailing => 'スリープを止められませんでした。通常どおりスリープすることがあります。';
+
+  @override
   String get localAutoLock => 'リモートのアプリがすべて閉じたら画面をロック';
 
   @override

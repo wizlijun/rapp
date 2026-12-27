@@ -1392,6 +1392,26 @@ async fn set_no_lock_holds_and_releases() {
     assert_eq!((&r["ok"], &r["error"]), (&json!(false), &json!("on required")), "{r}");
 }
 
+/// 有活在跑时不睡 (awake spec §2.3): on by default, saved when switched, nothing held without a terminal at work.
+#[tokio::test]
+async fn set_awake_saves_and_shows() {
+    let a = service().await;
+    let home = a.home.path();
+    let mut ipc = Ipc::open(&a.svc, home).await;
+    let st = ipc.call(json!({"cmd":"status"})).await;
+    assert_eq!((&st["awake"], &st["awake_held"], &st["awake_busy"]), (&json!(true), &json!(false), &json!(0)), "{st}");
+    let r = ipc.call(json!({"cmd":"set_awake","on":false})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(home.join("service.json")).unwrap()).unwrap();
+    assert_eq!(saved["awake"], false, "{saved}");
+    assert_eq!(ipc.call(json!({"cmd":"status"})).await["awake"], false);
+    let set = wait_log(home, "awake_set", |v| v["on"] == false).await;
+    assert_eq!(set["by"], "local", "{set}");
+    let r = ipc.call(json!({"cmd":"set_awake"})).await;
+    assert_eq!((&r["ok"], &r["error"]), (&json!(false), &json!("on required")), "{r}");
+    assert!(!log_events(home).iter().any(|v| v["ev"] == "awake_hold"), "no terminal at work: {:?}", log_events(home));
+}
+
 #[tokio::test]
 async fn no_lock_skips_auto_lock() {
     let a = service_for_autolock().await;

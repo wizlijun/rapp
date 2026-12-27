@@ -26,7 +26,7 @@ const STEADY: Duration = Duration::from_secs(60);
 /// How long a released child gets to exit after its stdin closes, before it is killed.
 const RELEASE_WAIT: Duration = Duration::from_secs(2);
 /// How long a child must stay up before it counts as holding: a failing hold exits within milliseconds.
-const SETTLE: Duration = Duration::from_millis(500);
+pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 /// How much of a failing child's stderr line goes into the log.
 const STDERR_MAX: usize = 200;
 
@@ -51,7 +51,7 @@ impl NoLock {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Report {
+pub(crate) enum Report {
     Held(bool),
     Failed { code: Option<i32>, stderr: String },
     /// The switch went off and any child is let go: not held, and the failure streak is over.
@@ -187,7 +187,7 @@ async fn command(state: &State) -> Option<Result<Command, String>> {
 
 /// Whether `r` is the first failure of a streak, the only one logged so the retries do not fill
 /// 访问记录. A real hold (`Held(true)`, after the settle) or the switch going off ends the streak.
-fn first_of_streak(failing: &AtomicBool, r: &Report) -> bool {
+pub(crate) fn first_of_streak(failing: &AtomicBool, r: &Report) -> bool {
     match r {
         Report::Held(true) | Report::Off => {
             failing.store(false, Ordering::SeqCst);
@@ -210,7 +210,7 @@ fn backoff(base: Duration, failures: u32) -> Duration {
 /// child's stdin, waits `RELEASE_WAIT`, then kills it; each time `want` goes false, `Off` is reported.
 /// Returns once `want` closes, after letting go. `make()` giving None (this platform cannot hold) holds
 /// nothing and reports nothing.
-async fn supervise<F, Fut, R>(mut want: watch::Receiver<bool>, make: F, base: Duration, settle: Duration, report: R)
+pub(crate) async fn supervise<F, Fut, R>(mut want: watch::Receiver<bool>, make: F, base: Duration, settle: Duration, report: R)
 where
     F: Fn() -> Fut,
     Fut: Future<Output = Option<Result<Command, String>>>,
@@ -296,7 +296,7 @@ where
 }
 
 /// Waits until `want` is `value`; false once it closes without being so.
-async fn wait_for(want: &mut watch::Receiver<bool>, value: bool) -> bool {
+pub(crate) async fn wait_for(want: &mut watch::Receiver<bool>, value: bool) -> bool {
     loop {
         if *want.borrow_and_update() == value {
             return true;

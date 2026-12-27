@@ -240,6 +240,9 @@ class UiML10nEn extends UiML10n {
   String get msHubExited => 'rapp-hub has quit. Restart rApp to get it back.';
 
   @override
+  String get msHubRestarting => 'rapp-hub has quit. Starting it again…';
+
+  @override
   String get msAnotherDevice => 'another device';
 
   @override

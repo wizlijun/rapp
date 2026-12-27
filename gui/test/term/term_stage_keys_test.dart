@@ -137,11 +137,11 @@ void main() {
       tmp.deleteSync(recursive: true);
     });
 
-    Future<void> show(WidgetTester t) async {
+    Future<void> show(WidgetTester t, {bool frozen = false}) async {
       await t.pumpWidget(wrap(windowKeys(SizedBox(
         width: 800,
         height: 480,
-        child: TermStage(state: state, session: session, port: port),
+        child: TermStage(state: state, session: session, port: port, frozen: frozen),
       ))));
     }
 
@@ -201,6 +201,25 @@ void main() {
         'type:x',
       ]);
       expect(fired, isEmpty);
+    }, variant: _macLinux);
+
+    testWidgets('typed while the link is down: the letters go into the writing panel, nothing to the terminal (awake spec §3.2 B)',
+        (t) async {
+      model.apply(scr(['\$ ']));
+      await show(t, frozen: true);
+      await focusStage(t);
+      await chord(t, [], LogicalKeyboardKey.keyX);
+      expect(session.composer.open, isTrue, reason: 'the writing panel opens to show what was typed');
+      expect(find.text('连接断了，打的字先放在输入框里，连上后按发送'), findsOneWidget);
+      await chord(t, [], LogicalKeyboardKey.keyY);
+      // Keys that only mean something to the terminal are neither sent nor kept, Enter and ⌃C least of all.
+      await chord(t, [], LogicalKeyboardKey.arrowUp);
+      await chord(t, [], LogicalKeyboardKey.enter);
+      await chord(t, [LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.keyC);
+      expect(sent(), isEmpty);
+      session.composer.open = false; // no editor here: the letters stay as the draft
+      expect(session.composer.draft, 'xy');
+      await t.pump(const Duration(seconds: 5));
     }, variant: _macLinux);
 
     testWidgets('while a file is looked at no key reaches the terminal below, whatever it asks for', (t) async {
