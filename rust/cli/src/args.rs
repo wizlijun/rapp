@@ -1,7 +1,46 @@
 //! The command line: `rapp share|unshare|hosts|pipe|term|update`.
 
+/// What the JetKVM build answers (rapp-edge design §3.1): no Host, no update, no center service.
+#[cfg(not(feature = "full"))]
 pub const USAGE: &str = "\
-rapp share [端口…] [--allow 设备,设备] [--raw] [--note 备注] [--proto http|https|tcp|ssh]
+rApp（JetKVM 版）：只有终端、端口共享和设置
+rapp share [端口…] [--allow 设备,设备] [--raw] [--note 备注] [--proto http|https|tcp|ssh|kvm]
+rapp unshare <端口>
+rapp hosts
+rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
+rapp password set [--stdin]          改本机的被控端密码：输两遍，不显示；改了以后已登录的设备都要重新输（--stdin 从标准输入读一行）
+rapp relay                           看本机的中继：地址、key 设了没有、连上没有
+rapp relay set <地址:端口> <key>      设中继：和别的设备不在同一个网里时，经它按 ID 连上
+rapp relay off                       不用中继
+rapp pipe <名字> <端口>
+rapp term ls [设备] [--json]          列出终端：编号、名字、状态、状态号、前台程序、目录、谁开的、常驻（不是常驻的写 -）
+rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--hold 秒] [--no-pin] [--keep] [--json] [-- 命令…]   开一个终端，不抢到前台
+rapp term send <会话> <文字> [--no-enter] [--keys 键,键…] [--note 一句话] [--hold 秒] [--json]   送文字，默认带回车
+rapp term send <会话> --allow-once|--deny --answer <状态号> [--note 一句话]   答复权限确认框
+rapp term send <会话> --note <意见> --answer <状态号>   只给确认框附一句意见，什么都不送
+rapp term read <会话> [--lines N] [--json]   读当前这一屏
+rapp term wait <会话> [--after 状态号] [--timeout 秒] [--json]   等终端不在忙
+rapp term end <会话> [--json]   结束自己开的终端
+rapp term park <会话> [--force] [--json]     收起自己开的终端：结束进程，记录留着，以后能接回
+rapp term resume <会话> [--run] [--json]     接回自己开的、收起或结束了的终端，原目录、原对话
+rapp term keep <会话> [--off] [--json]       把自己开的终端标成常驻；--off 取消
+rapp term hist [--json]               列出结束了的终端，新的在前：编号、名字、怎么结束的、结束时状态、结束时间、起因
+rapp term show <会话> [--json]        看一个终端干过什么：开着的、结束了的都行
+（<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）
+（hist、show 只看本机的）
+（park 时程序在干活或在等确认就不收，--force 照收；resume 默认只把命令填好，--run 直接运行）
+（--on 别的设备时，--cwd 不写就是那台设备的家目录，相对路径也从那里算起）
+（答复提问时，文字就是答案；权限确认框只认 --allow-once、--deny，只有开它的终端能答）
+rapp term restore [名字或序号…]
+rapp term restore --list
+rapp term restore --forget            不再提示恢复这些终端，历史还留着
+rapp term restore --forget <编号>…    删掉这几个终端的历史，找不回来
+（序号是 --list 里的；几个终端同名时，写名字就是全恢复）
+";
+
+#[cfg(feature = "full")]
+pub const USAGE: &str = "\
+rapp share [端口…] [--allow 设备,设备] [--raw] [--note 备注] [--proto http|https|tcp|ssh|kvm]
 rapp unshare <端口>
 rapp hosts
 rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
@@ -191,6 +230,7 @@ pub enum Cmd {
     /// `rapp relay [set <addr> <key>|off]` (headless design §4): None shows it; Some(None) turns it off.
     Relay { set: Option<Option<(String, String)>> },
     /// `rapp update proxy <url>|off` (headless design §5): the proxy scheduled checks go through.
+    #[cfg(feature = "full")]
     UpdateProxy { proxy: Option<String> },
     Pipe { to: String, port: u16 },
     /// `rapp term ls|open|send|read|wait|end|park|resume|hist|show` ([`crate::term`]).
@@ -200,6 +240,7 @@ pub enum Cmd {
     /// `rapp term restore`: no picks = all; `list` stands alone. With `forget` the picks are keys, whose records are deleted; with
     /// none nothing is, and the terminals are only not offered any more.
     TermRestore { list: bool, forget: bool, picks: Vec<String> },
+    #[cfg(feature = "full")]
     Update { what: Upd, yes: bool, timeout: Option<u64>, proxy: Option<String>, json: bool },
     /// `rapp center [on|off]` (`rapp state` is the old name): None shows, Some turns the center
     /// service on or off.
@@ -223,14 +264,19 @@ pub enum Cmd {
     /// `rapp res …` (session-resources spec §4.2).
     Res { what: crate::res::What, json: bool },
     /// `rapp doc …` (live documents step 2 spec §10).
+    #[cfg(feature = "full")]
     Doc { what: crate::doc::What, json: bool },
     /// `rapp ctx init|here|ls`: a project's context entries.
+    #[cfg(feature = "full")]
     Ctx { what: crate::ctx::What, json: bool },
     /// `rapp gather add|link|move|ls|watch` (project-canvas spec §6.3).
+    #[cfg(feature = "full")]
     Gather { what: crate::gather::What, json: bool },
     /// `rapp canvas new|add|set|check|rules|show|export` (project-canvas spec §11).
+    #[cfg(feature = "full")]
     Canvas { what: crate::canvas::What, json: bool },
     /// `rapp who ls|show|log|put|rm|duty|check|scan` (who-directory spec §7).
+    #[cfg(feature = "full")]
     Who { what: crate::who::What, json: bool },
     /// `rapp doctor [--net] [--json]` (reliability step 1 §7).
     Doctor { net: bool, json: bool },
@@ -241,18 +287,23 @@ pub enum Cmd {
     /// `rapp screen install|uninstall|status` (macOS): the parts the desktop needs to follow the screen.
     Screen { what: crate::screen::What },
     /// `rapp lock [set|off|public on|off]` (app-lock spec §3): the app lock of this device.
+    #[cfg(feature = "full")]
     Lock { what: crate::lock::What, json: bool },
     /// `rapp wipe [--yes] [--json]`: forget everything this device keeps, as a new device.
+    #[cfg(feature = "full")]
     Wipe { yes: bool, json: bool },
     /// `rapp chat ls|log|seen|seat|say|stop|note` (round-table spec 2026-12-22 §11).
+    #[cfg(feature = "full")]
     Chat { what: crate::chat::What, json: bool },
     /// `rapp host …` (host-cli spec §6).
+    #[cfg(feature = "full")]
     Host { what: crate::host::What, opts: crate::host::Opts },
     /// `rapp trust ls|close` (exec-permission spec §4.3).
     Trust { what: crate::trust::What, json: bool },
     /// `rapp audit [--days N] [--json]` (§4.9).
     Audit { days: u32, json: bool },
     /// `rapp diag …` (resource-diag spec §10).
+    #[cfg(feature = "full")]
     Diag { what: crate::diag::What, device: Option<String>, json: bool },
 }
 
@@ -266,7 +317,7 @@ pub enum Upd {
 
 /// The one line for a `--proto` that is missing or not a protocol the service knows: the
 /// service would otherwise answer with an error in English, or guess.
-const PROTO_ERROR: &str = "--proto 只能是 http、https、tcp、ssh";
+const PROTO_ERROR: &str = "--proto 只能是 http、https、tcp、ssh、kvm";
 
 fn port(s: &str) -> Result<u16, String> {
     s.parse::<u16>().ok().filter(|&p| p != 0).ok_or_else(|| format!("端口要在 1 到 65535 之间：{s}"))
@@ -356,6 +407,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             Some((c, rest)) if crate::app::VERBS.contains(&c.as_str()) => crate::app::parse(c, rest).map(|(what, json)| Cmd::App { what, json }),
             Some((c, _)) => Err(format!("不认识的命令：app {c}")),
         },
+        #[cfg(feature = "full")]
         "update" => update(rest),
         name @ ("center" | "state") => match rest {
             [] => Ok(Cmd::Center { on: None }),
@@ -385,20 +437,30 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [a, ..] => Err(format!("不认识的选项：{a}")),
         },
         "auth" => crate::auth::parse(rest).map(|(what, json)| Cmd::Auth { what, json }),
+        #[cfg(feature = "full")]
         "ctx" => crate::ctx::parse(rest).map(|(what, json)| Cmd::Ctx { what, json }),
+        #[cfg(feature = "full")]
         "gather" => crate::gather::parse(rest).map(|(what, json)| Cmd::Gather { what, json }),
+        #[cfg(feature = "full")]
         "canvas" => crate::canvas::parse(rest).map(|(what, json)| Cmd::Canvas { what, json }),
+        #[cfg(feature = "full")]
         "who" => crate::who::parse(rest).map(|(what, json)| Cmd::Who { what, json }),
+        #[cfg(feature = "full")]
         "chat" => crate::chat::parse(rest).map(|(what, json)| Cmd::Chat { what, json }),
         "emit" => emit(rest),
+        #[cfg(feature = "full")]
         "doc" => crate::doc::parse(rest).map(|(what, json)| Cmd::Doc { what, json }),
         "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
         "trust" => crate::trust::parse(rest).map(|(what, json)| Cmd::Trust { what, json }),
+        #[cfg(feature = "full")]
         "host" => crate::host::parse(rest).map(|(what, opts)| Cmd::Host { what, opts }),
+        #[cfg(feature = "full")]
         "lock" => crate::lock::parse(rest).map(|(what, json)| Cmd::Lock { what, json }),
+        #[cfg(feature = "full")]
         "wipe" => wipe(rest),
         "audit" => crate::audit::parse(rest).map(|(days, json)| Cmd::Audit { days, json }),
         "doctor" => doctor(rest),
+        #[cfg(feature = "full")]
         "diag" => crate::diag::parse(rest).map(|(what, device, json)| Cmd::Diag { what, device, json }),
         "owner" => match rest {
             [] => Ok(Cmd::Owner { name: None }),
@@ -411,6 +473,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
     }
 }
 
+#[cfg(feature = "full")]
 fn wipe(args: &[String]) -> Result<Cmd, String> {
     let (mut yes, mut json) = (false, false);
     for a in args {
@@ -509,6 +572,7 @@ fn relay_set(addr: &str, key: &str) -> Result<Cmd, String> {
     Ok(Cmd::Relay { set: Some(Some((addr.to_string(), key.to_string()))) })
 }
 
+#[cfg(feature = "full")]
 fn update(args: &[String]) -> Result<Cmd, String> {
     if args.first().is_some_and(|w| w == "proxy") {
         return match &args[1..] {
@@ -578,7 +642,7 @@ fn share(args: &[String]) -> Result<Cmd, String> {
             "--note" => note = Some(it.next().ok_or("--note 后面要写备注")?.clone()),
             "--proto" => {
                 let v = it.next().ok_or(PROTO_ERROR)?;
-                if !["http", "https", "tcp", "ssh"].contains(&v.as_str()) {
+                if !["http", "https", "tcp", "ssh", "kvm"].contains(&v.as_str()) {
                     return Err(PROTO_ERROR.into());
                 }
                 proto = Some(v.clone());
@@ -600,7 +664,7 @@ fn share(args: &[String]) -> Result<Cmd, String> {
     Ok(Cmd::Share { ports, allow, raw, note, proto })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "full"))]
 mod tests {
     use super::*;
 
@@ -886,8 +950,8 @@ mod tests {
             let args: Vec<String> = ["share", "8000", "--allow", bad].map(String::from).to_vec();
             assert_eq!(parse(&args).unwrap_err(), "--allow 后面要写设备", "{bad:?}");
         }
-        assert_eq!(p("share 8007 --proto ftp").unwrap_err(), "--proto 只能是 http、https、tcp、ssh");
-        assert_eq!(p("share 8007 --proto").unwrap_err(), "--proto 只能是 http、https、tcp、ssh");
+        assert_eq!(p("share 8007 --proto ftp").unwrap_err(), "--proto 只能是 http、https、tcp、ssh、kvm");
+        assert_eq!(p("share 8007 --proto").unwrap_err(), "--proto 只能是 http、https、tcp、ssh、kvm");
         assert_eq!(p("share --proto tcp").unwrap_err(), "要写端口");
         assert_eq!(p("unshare").unwrap_err(), "要写端口");
         // An option says how to share a port: without a port it would be dropped and the table shown.

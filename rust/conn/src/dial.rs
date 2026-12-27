@@ -883,7 +883,7 @@ async fn send_on(mux: &Mux, fp: &OnceLock<Fp>, op: &Op) -> Result<Sent> {
 /// as one on a channel does; any other request keeps quinn's default.
 pub fn priority_of(op: &Op) -> i32 {
     match op {
-        Op::Forward { .. } | Op::ResPut { .. } => FORWARD_PRIORITY,
+        Op::Forward { .. } | Op::KvmUdp { .. } | Op::ResPut { .. } => FORWARD_PRIORITY,
         _ => 0,
     }
 }

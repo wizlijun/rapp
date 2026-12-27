@@ -23,6 +23,18 @@ impl rapp_ports::Carrier for State {
         crate::pipe::open(self, id, port).await.map(|(pipe, _)| pipe).map_err(|e| e.as_str().to_string())
     }
 
+    async fn open_reply(&self, id: &str, port: u16) -> Result<(rapp_conn::Pipe, serde_json::Value), String> {
+        crate::pipe::open_reply(self, id, port).await.map(|(pipe, reply, _)| (pipe, reply)).map_err(|e| e.as_str().to_string())
+    }
+
+    async fn open_udp(&self, id: &str, port: u16) -> Result<rapp_conn::Pipe, String> {
+        let (pipe, reply) = crate::pipe::stream(self, id, &rapp_net::msg::Op::KvmUdp { port }).await.map_err(|e| e.as_str().to_string())?;
+        if reply["ok"] != true {
+            return Err(reply["error"].as_str().unwrap_or("bad reply").to_string());
+        }
+        Ok(pipe)
+    }
+
     fn traffic(&self) {
         self.activity.touch();
     }

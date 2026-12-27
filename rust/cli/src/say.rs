@@ -208,19 +208,29 @@ pub fn table(reply: &Value) -> String {
     let mut notes: Vec<Option<String>> = vec![None];
     for s in shares {
         rows.push(vec![
-            if s["lease"] == true { format!("{} 临时", s["port"]) } else { s["port"].to_string() },
+            {
+                let port = if s["lease"] == true { format!("{} 临时", s["port"]) } else { s["port"].to_string() };
+                // A KVM share's address is a web page's: the mark says its video goes through too.
+                if s["proto"] == "kvm" { format!("{port} KVM") } else { port }
+            },
             address(s).unwrap_or_else(|| "没有空的号".into()),
             if s["listening"] == true { "有服务在听" } else { "没有服务在听" }.into(),
             names(&s["allow"]).join(","),
         ]);
         // Both notices name the share's number: one with none (the range had none left) has neither.
         let local = s["local"].as_u64();
-        notes.push(match (local, s.get("renumbered").filter(|r| r.is_object())) {
+        let note = match (local, s.get("renumbered").filter(|r| r.is_object())) {
             (Some(local), _) if s["taken"] == true => {
                 Some(format!("本机上 {local} 被别的程序占着，本机请用 localhost:{}", s["port"]))
             }
             (Some(local), Some(r)) => Some(format!("{} 和 {} 撞了，换成 {local}", r["from"], plain(r["with"].as_str().unwrap_or("")))),
             _ => None,
+        };
+        // A KVM share whose video may not connect says so under its row too.
+        let warn = s["warn"].as_str().map(plain);
+        notes.push(match (note, warn) {
+            (Some(n), Some(w)) => Some(format!("{n}\n{w}")),
+            (n, w) => n.or(w),
         });
     }
     let mut text = String::new();
@@ -259,6 +269,9 @@ pub fn hosts(reply: &Value) -> String {
                     // This device yielded: its address is not the share number.
                     if let Some(w) = s["wanted"].as_u64() {
                         row.push(format!("这台上是 {}（{w} 被占）", s["local"]));
+                    }
+                    if let Some(w) = s["warn"].as_str() {
+                        row.push(plain(w));
                     }
                     rows.push(row);
                 }

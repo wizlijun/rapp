@@ -7,6 +7,7 @@
 //! service is reached (a new one, and each time the outbox connects again), every `EVERY`, and
 //! right after `set_name`. A center without `devices` answers 404: skipped, without a word.
 
+#[cfg(feature = "full")]
 use crate::outbox::{backoff, Dial, DialErr, StateDial};
 use crate::state::State;
 use rapp_net::line::{err, ok};
@@ -92,6 +93,7 @@ pub fn set(state: &State, cmd: &Value) -> Value {
     }
     state.own_name.wake.notify_one();
     // The outbox's run for the chosen service starts again, so what it sends from now on carries the new name.
+    #[cfg(feature = "full")]
     state.outbox.renamed();
     state.log.event(Lvl::Info, "name_set", json!({"id": id}));
     state.notify();
@@ -106,6 +108,7 @@ fn now_ms() -> u64 {
 /// `PUT /devices/v1/name/<id>` `{"name","at"}` on a fresh connection to the service `dial`
 /// reaches: the status of any 2xx or 4xx (404: a center without `devices`); a failure to reach
 /// it, a service that is not the center, a 5xx or a timeout is an `Err`.
+#[cfg(feature = "full")]
 pub async fn put<D: Dial>(dial: &D, id: &str, name: &str, at: u64) -> Result<u16, &'static str> {
     let go = async {
         let io = dial.dial().await.map_err(|e| match e {
@@ -123,6 +126,7 @@ pub async fn put<D: Dial>(dial: &D, id: &str, name: &str, at: u64) -> Result<u16
 /// `backoff`; it is logged once for a run of them. A refusal (a 4xx other than 404, e.g. a name
 /// from an old `service.json` that does not pass the rule) is not tried again before `EVERY`;
 /// it is a warning, once for a run of them. Never returns.
+#[cfg(feature = "full")]
 pub async fn keep<D, W>(dial: &D, me: impl Fn() -> Option<(String, String)>, wake: impl Fn() -> W, log: &Log)
 where
     D: Dial,
@@ -161,6 +165,7 @@ where
 
 /// Keeps this device's name in the chosen center service for as long as the service runs:
 /// `keep` for each chosen one, started again when another is chosen; nothing while none is.
+#[cfg(feature = "full")]
 pub fn spawn(state: Arc<State>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut changes = state.sinks.subscribe();

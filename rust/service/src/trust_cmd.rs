@@ -72,7 +72,14 @@ fn today() -> chrono::NaiveDate {
     chrono::Local::now().date_naive()
 }
 
+/// The JetKVM build has no Host component (rapp-edge design §3.1).
+#[cfg(not(feature = "full"))]
+fn host_name(_state: &State) -> Option<String> {
+    None
+}
+
 /// The Host component's terminal name, or None when this service has no Host component.
+#[cfg(feature = "full")]
 fn host_name(state: &State) -> Option<String> {
     if !state.components.has("host") {
         return None;

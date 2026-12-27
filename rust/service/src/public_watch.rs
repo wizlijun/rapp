@@ -15,7 +15,14 @@ pub const EVERY: Duration = Duration::from_secs(5);
 pub const CLOSE_PUBLIC: u32 = 1;
 pub const PUBLIC_DEVICE: &str = "public device";
 
+/// The JetKVM build has no app lock, so no public mark (rapp-edge design §3.1).
+#[cfg(not(feature = "full"))]
+pub fn spawn(_state: Arc<State>, _every: Duration) -> Option<JoinHandle<()>> {
+    None
+}
+
 /// Looks at the public mark every `every`; when it turns on, every connection in is closed. None without app-lock places.
+#[cfg(feature = "full")]
 pub fn spawn(state: Arc<State>, every: Duration) -> Option<JoinHandle<()>> {
     state.applock.as_ref()?;
     Some(tokio::spawn(async move {

@@ -91,6 +91,24 @@ impl Carrier for HubPorts {
         let way = Way { out: &self.out, home: &self.home, relay: s.relay.as_deref(), key: s.key.as_ref() };
         rapp_ports::open(&way, id, port).await.map(|(pipe, _)| pipe).map_err(|e| e.as_str().to_string())
     }
+
+    async fn open_reply(&self, id: &str, port: u16) -> Result<(Pipe, Value), String> {
+        if self.paused() {
+            return Err("in the background".into());
+        }
+        let s = rapp_conn::settings::load(&self.home);
+        let way = Way { out: &self.out, home: &self.home, relay: s.relay.as_deref(), key: s.key.as_ref() };
+        rapp_ports::open_reply(&way, id, port).await.map(|(pipe, reply, _)| (pipe, reply)).map_err(|e| e.as_str().to_string())
+    }
+
+    async fn open_udp(&self, id: &str, port: u16) -> Result<Pipe, String> {
+        if self.paused() {
+            return Err("in the background".into());
+        }
+        let s = rapp_conn::settings::load(&self.home);
+        let way = Way { out: &self.out, home: &self.home, relay: s.relay.as_deref(), key: s.key.as_ref() };
+        rapp_ports::open_udp(&way, id, port).await.map_err(|e| e.as_str().to_string())
+    }
 }
 
 impl HubPorts {

@@ -147,7 +147,13 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
             ("park", "--force") => force = true,
             ("end", "--used") => {
                 const HOW: &str = "--used 后面写用到的经验序号，用逗号分开，比如 --used 3,4；一条也没用到写 --used none";
-                used = Some(rapp_patrol::lessons::parse_used(&value(&mut it, HOW)?)?);
+                #[cfg(feature = "full")]
+                {
+                    used = Some(rapp_patrol::lessons::parse_used(&value(&mut it, HOW)?)?);
+                }
+                // The JetKVM build has no Host, so no lessons to name (rapp-edge design §3.1).
+                #[cfg(not(feature = "full"))]
+                return Err(format!("这台设备上没有 Host，不用写 --used（{HOW}）"));
             }
             ("resume", "--run") => run = true,
             ("send", "--no-enter") => enter = false,

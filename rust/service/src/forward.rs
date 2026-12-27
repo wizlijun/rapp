@@ -2,7 +2,8 @@
 //! the live forwards, and serving `list_shares` and `forward`.
 
 use crate::forward_log::Mode;
-use crate::shares::Share;
+use crate::shares::{Proto, Share};
+use rapp_net::log::Lvl;
 use crate::state::{Peer, State};
 use anyhow::Result;
 use rapp_conn::Pipe;
@@ -186,7 +187,7 @@ pub async fn serve_list(state: &Arc<State>, mut s: Pipe, peer: Peer) -> Result<(
     let reply = match offered(&caller, true, &shares) {
         // `lease`: this device answers lease requests (a `share` with `lease`), so a visitor
         // knows before it asks for one.
-        Ok(shares) => ok(json!({"lease": true, "shares": shares.into_iter().map(listed).collect::<Vec<Value>>()})),
+        Ok(shares) => ok(json!({"lease": true, "shares": shares.iter().map(|s| listed_here(state, s)).collect::<Vec<Value>>()})),
         Err(d) => {
             state.forward_log.refused(&peer, None, d.as_str());
             err(d.as_str())
@@ -214,6 +215,20 @@ fn listed(share: &Share) -> Value {
     v
 }
 
+/// `listed`, with why video may not connect when this share is a KVM one whose last session found so.
+fn listed_here(state: &State, share: &Share) -> Value {
+    let mut v = listed(share);
+    if let Some(w) = kvm_warn(state, share) {
+        v["warn"] = json!(w);
+    }
+    v
+}
+
+/// Why the video of a KVM share may not connect (`rapp_ports::kvm::Device::note`).
+pub(crate) fn kvm_warn(state: &State, share: &Share) -> Option<String> {
+    (share.protocol() == Proto::Kvm).then(|| state.kvm.warn(share.port)).flatten()
+}
+
 /// Connects the stream to this device's own `port`, once the checkpoint allows it.
 pub async fn serve_forward(state: &Arc<State>, mut s: Pipe, port: u16, peer: Peer) -> Result<()> {
     // Before the checkpoint, so a cut that comes after it is not missed.
@@ -234,7 +249,10 @@ pub async fn serve_forward(state: &Arc<State>, mut s: Pipe, port: u16, peer: Pee
     // Before the reply: the record of an access must not wait for the connection to end.
     state.forward_log.opened(mode, &peer, port);
     let (meter, began) = (Meter::default(), Instant::now());
-    if write_json(&mut s, &ok(json!({}))).await.is_ok() {
+    // A KVM share's visitor is told this device's addresses: the ones its candidates carry.
+    let kvm = state.shares.get(port).is_some_and(|s| s.protocol() == Proto::Kvm);
+    let reply = if kvm { rapp_ports::kvm::reply(&rapp_net::addr::local_ipv4s()) } else { json!({}) };
+    if write_json(&mut s, &ok(reply)).await.is_ok() {
         tokio::select! {
             // However it ends (closed, reset), the line below records what moved.
             _ = splice_watched(&mut s, &mut tcp, &meter, TRAFFIC_TICK, || state.activity.touch()) => {}
@@ -246,6 +264,44 @@ pub async fn serve_forward(state: &Arc<State>, mut s: Pipe, port: u16, peer: Pee
     state.forward_log.done(mode, &peer, port, began.elapsed().as_secs_f64(), bytes_in, bytes_out);
     Ok(())
 }
+
+/// The UDP half of a session on a KVM share (`kvm_udp`, rapp-edge design §4): the same checkpoint as a forward,
+/// one session per share at a time (`rapp_ports::kvm::BUSY` to a second one), then datagrams between the stream
+/// and this device's own addresses only.
+pub async fn serve_kvm_udp(state: &Arc<State>, mut s: Pipe, port: u16, peer: Peer) -> Result<()> {
+    let mut cuts = state.forwards.cuts();
+    let caller = Caller { fp: peer.fp.as_ref(), server: false };
+    let share = state.shares.get(port);
+    let fp = match authorize(&caller, true, share.as_ref()) {
+        Ok(fp) => fp,
+        Err(d) => return refuse(state, s, &peer, port, d.as_str()).await,
+    };
+    if share.is_none_or(|s| s.protocol() != Proto::Kvm) {
+        return refuse(state, s, &peer, port, NOT_KVM).await;
+    }
+    let Some(_held) = state.kvm.enter(port) else {
+        return refuse(state, s, &peer, port, rapp_ports::kvm::BUSY).await;
+    };
+    let Some(_slot) = state.forwards.enter(&fp, port) else {
+        return refuse(state, s, &peer, port, LIMIT).await;
+    };
+    write_json(&mut s, &ok(json!({}))).await?;
+    let began = Instant::now();
+    state.log.event(Lvl::Info, "kvm_udp_open", json!({"port": port, "fp": fp.short()}));
+    let own = rapp_net::addr::local_ipv4s();
+    let st = state.clone();
+    let counts = tokio::select! {
+        c = rapp_ports::kvm::serve_udp(s, own, move |note| st.kvm.note(port, note)) => c.ok(),
+        _ = cut_of(&mut cuts, port, &fp) => None,
+    };
+    let c = counts.unwrap_or_default();
+    let fields = json!({"port": port, "fp": fp.short(), "secs": began.elapsed().as_secs(), "sent": c.sent, "got": c.got, "dropped": c.dropped, "refused": c.refused});
+    state.log.event(Lvl::Info, "kvm_udp_close", fields);
+    Ok(())
+}
+
+/// A `kvm_udp` for a share that is not a KVM one.
+const NOT_KVM: &str = "not kvm";
 
 async fn refuse(state: &State, mut s: Pipe, peer: &Peer, port: u16, why: &str) -> Result<()> {
     state.forward_log.refused(peer, Some(port), why);

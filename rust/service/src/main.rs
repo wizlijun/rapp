@@ -9,7 +9,10 @@
 //! macOS: `--resident system` without `--prelogin` says `hello` to `rapp-daemon` first, so the
 //! prelogin instance is stopped before this one goes online (design §5.3).
 
-use rapp_service::{autolock, LoadOpts, Opts, Service, SystemRunner, UpdateOpts, WORKER_IDLE};
+use rapp_service::{autolock, Opts, Service, WORKER_IDLE};
+#[cfg(feature = "full")]
+use rapp_service::{LoadOpts, SystemRunner, UpdateOpts};
+#[cfg(any(feature = "full", target_os = "macos"))]
 use std::sync::Arc;
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -82,21 +85,26 @@ async fn main() {
     let marker_dir = std::env::var_os("RAPP_MARKER_DIR")
         .filter(|v| !v.is_empty() && args.prelogin)
         .map_or_else(rapp_net::config::platform_config_dir, Into::into);
+    #[cfg(feature = "full")]
     let applock = rapp_applock::wipe::Places {
         data_root: root.clone(),
         marker_dir,
         log_dir: rapp_net::log::log_dir(),
         legacy_dir: rapp_net::config::legacy_dir(),
     };
+    #[cfg(feature = "full")]
+    let (marker_dir, legacy_dir) = (&applock.marker_dir, &applock.legacy_dir);
+    #[cfg(not(feature = "full"))]
+    let (marker_dir, legacy_dir) = (&marker_dir, &rapp_net::config::legacy_dir());
     if !args.prelogin {
         // A wipe that was cut short is finished before anything reads or migrates data.
-        if let Err(e) = rapp_service::startup_prelude(&applock.marker_dir, &root, &applock.legacy_dir) {
+        if let Err(e) = rapp_service::startup_prelude(marker_dir, &root, legacy_dir) {
             eprintln!("rapp-service: {e:#}");
             std::process::exit(1);
         }
     }
     let home = rapp_net::config::local(&root);
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "full"))]
     let update = if args.prelogin { None } else { update_opts(&home, args.resident) };
     let data_root = if args.prelogin { None } else { Some(root) };
     let opts = Opts {
@@ -106,6 +114,7 @@ async fn main() {
         worker_idle: WORKER_IDLE,
         lock_grace: autolock::GRACE,
         log_dir: rapp_net::log::log_dir(),
+        #[cfg(feature = "full")]
         runner: Arc::new(SystemRunner),
         // Only a service running from a `.app` updates itself.
         data_root,
@@ -116,16 +125,20 @@ async fn main() {
         pacing: true,
         map_ports: rapp_service::MAP_PORTS,
         own_ports: !args.prelogin,
+        #[cfg(feature = "full")]
         load: if args.prelogin { None } else { Some(LoadOpts::system()) },
+        #[cfg(feature = "full")]
         ai_usage: if args.prelogin { None } else { Some(rapp_service::AiUsageOpts::system()) },
+        #[cfg(feature = "full")]
         host: if args.prelogin { None } else { Some(rapp_service::HostOpts::system()) },
         resident: args.resident,
         prelogin: args.prelogin,
+        #[cfg(feature = "full")]
         applock: Some(applock),
         // The prelogin instance never updates itself: on macOS `rapp-daemon` does (Task 6).
-        #[cfg(unix)]
+        #[cfg(all(unix, feature = "full"))]
         update,
-        #[cfg(windows)]
+        #[cfg(all(windows, feature = "full"))]
         update: if args.prelogin {
             None
         } else {
@@ -162,10 +175,17 @@ async fn main() {
     match start_res {
         Ok(svc) => {
             // Ports and id are in service.log (`service_start`).
+            #[cfg(feature = "full")]
             let restart = tokio::select! {
                 _ = stopped(args.supervised) => false,
                 _ = svc.restart_wanted() => true,
                 _ = svc.wipe_wanted() => wipe_and_exit(&svc).await,
+            };
+            // The JetKVM build neither updates nor wipes itself (rapp-edge design §3.1).
+            #[cfg(not(feature = "full"))]
+            let restart = {
+                stopped(args.supervised).await;
+                false
             };
             svc.stop();
             if restart {
@@ -183,6 +203,7 @@ async fn main() {
 /// The IPC `wipe` (its reply has been sent): stop, delete, and exit [`rapp_service::WIPED_EXIT`] so that the supervisor
 /// (launchd, systemd, the Windows service) starts a fresh device. Exit 1 when something would not go: the marker stays
 /// and the next start finishes it.
+#[cfg(feature = "full")]
 async fn wipe_and_exit(svc: &Service) -> ! {
     svc.stop();
     let Some(places) = svc.applock_places() else { std::process::exit(1) };
@@ -195,13 +216,13 @@ async fn wipe_and_exit(svc: &Service) -> ! {
 
 /// Only a service running from a `.app` (macOS) or, in the headless Linux package, from `<root>/<version>/` with a
 /// `<root>/current` link updates itself.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "full"))]
 fn update_opts(home: &std::path::Path, resident: Option<rapp_service::Resident>) -> Option<UpdateOpts> {
     update_opts_for(&std::env::current_exe().ok()?, home, resident)
 }
 
 /// [`update_opts`] for the program at `exe` (its resolved path).
-#[cfg(unix)]
+#[cfg(all(unix, feature = "full"))]
 fn update_opts_for(exe: &std::path::Path, home: &std::path::Path, resident: Option<rapp_service::Resident>) -> Option<UpdateOpts> {
     #[cfg(all(target_os = "linux", feature = "headless"))]
     if let Some(root) = rapp_update::headless::root_of(exe) {
@@ -211,7 +232,7 @@ fn update_opts_for(exe: &std::path::Path, home: &std::path::Path, resident: Opti
     rapp_update::bundle_of(exe).map(|b| UpdateOpts::system(b, resident))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, feature = "full"))]
 mod tests {
     use super::update_opts_for;
 

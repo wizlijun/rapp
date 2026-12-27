@@ -279,6 +279,7 @@ pub(crate) fn guest_may(_state: &State, v: &Value) -> bool {
             | Op::StateSink { .. }
             | Op::ListShares
             | Op::Forward { .. }
+            | Op::KvmUdp { .. }
             | Op::Shares
             | Op::Share { .. }
             | Op::Unshare { .. }
@@ -372,6 +373,7 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         // Device load (device-load spec §10): whoever may `list_apps` may ask. Polled like `ping`: a success writes
         // nothing. Without sampling (pre-login) it is an unknown op, as on an older device; with the 系统资源 component
         // switched off, `component_off`.
+        #[cfg(feature = "full")]
         Ok(Op::Load { history, top }) if state.load.is_some() => {
             let r = crate::load::serve::reply(state, history, top);
             if r["ok"] != true {
@@ -379,6 +381,7 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             }
             reply_and_finish(&mut s, r).await
         }
+        #[cfg(feature = "full")]
         Ok(Op::WatchLoad) if state.load.is_some() => crate::load::serve::follow(state, &mut s).await,
         Ok(Op::Open { app, side, .. }) if state.prelogin_mode.is_some() => {
             let pre = state.prelogin_mode.unwrap();
@@ -416,24 +419,30 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         ) => crate::term::request(state, &mut s, &peer, op).await,
         Ok(op @ Op::TermCmd { .. }) => crate::term_cmd::far::serve(state, s, &peer, op).await,
         // A phone's push registration (push spec §3.1): for whoever may watch the sessions.
+        #[cfg(feature = "full")]
         Ok(op @ Op::PushReg { .. }) => {
             let r = crate::push::request(state, &peer, &op);
             reply_and_finish(&mut s, r).await
         }
         // `rapp app` from another device, which has logged in here.
+        #[cfg(feature = "full")]
         Ok(op @ Op::AppCmd { .. }) => crate::app_cmd::serve(state, s, &peer, op).await,
+        #[cfg(feature = "full")]
         Ok(op @ (Op::ResList { .. } | Op::ResDir { .. } | Op::ResGet { .. } | Op::ResPreview { .. } | Op::ResPut { .. } | Op::ResOpen { .. } | Op::ResLink { .. })) => {
             crate::res::serve::request(state, s, &peer, op).await
         }
         // Told again and again that an open document changed (live documents spec §5.2): not for a guest.
+        #[cfg(feature = "full")]
         Ok(op @ Op::DocWatch { .. }) => crate::docs::serve::request(state, s, &peer, op).await,
         // Its notes, versions and changes (step 2 spec §13.1): not for a guest either.
+        #[cfg(feature = "full")]
         Ok(op) if op.is_doc() => crate::docs::serve::request(state, s, &peer, op).await,
         Ok(op @ (Op::WatchLabels | Op::SetLabel { .. } | Op::ResetLabel { .. })) => {
             crate::labels::request(state, &mut s, &peer, op).await
         }
         Ok(Op::Open { app, .. }) if rapp_term::id::is_term(&app) => crate::term::open(state, &mut s, &app, peer).await,
         // 看一眼 (peek spec): polled from B's session list, so a success writes nothing; failures stay visible.
+        #[cfg(feature = "full")]
         Ok(Op::Peek { app, rules }) => {
             let r = match crate::peek::look(state, &app, &rules).await {
                 Ok(v) => ok(v),
@@ -450,17 +459,23 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         Ok(Op::ListShares) => crate::forward::serve_list(state, s, peer).await,
         Ok(op @ (Op::Shares | Op::Share { .. } | Op::Unshare { .. })) => crate::sharing::serve(state, s, op, peer).await,
         Ok(Op::Forward { port }) => crate::forward::serve_forward(state, s, port, peer).await,
+        Ok(Op::KvmUdp { port }) => crate::forward::serve_kvm_udp(state, s, port, peer).await,
+        #[cfg(feature = "full")]
         Ok(op @ Op::StateSink { .. }) => crate::sink::serve(state, s, op, peer).await,
+        #[cfg(feature = "full")]
         Ok(op @ Op::SetService { .. }) => crate::companion::serve(state, s, op, peer).await,
         Ok(op @ Op::NoLock { .. }) => crate::no_lock::serve(state, s, op, peer).await,
+        #[cfg(feature = "full")]
         Ok(Op::AuthGet) => crate::auth::serve(state, s, peer).await,
         // The trust record and its page (exec-permission spec §4.3), and the rules of approve-tier (spec §3.8): a key-trusted
         // device only.
         Ok(op @ (Op::Trust | Op::SetTrust { .. } | Op::SetApprove { .. })) => crate::trust_cmd::request(state, s, &peer, op).await,
         // Components (components spec §8.1): reading and watching like `load`, never logged on success.
+        #[cfg(feature = "full")]
         Ok(op @ (Op::Components | Op::WatchComponents | Op::SetComponent { .. })) => {
             crate::components::serve::request(state, s, &peer, op).await
         }
+        #[cfg(feature = "full")]
         Ok(
             op @ (Op::AiUsage
             | Op::WatchAiUsage
@@ -471,18 +486,23 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             | Op::AiUsageClear),
         ) => crate::ai_usage::serve::request(state, s, &peer, op).await,
         // The Host's profile (Host profile spec §4.7): a key-trusted device only.
+        #[cfg(feature = "full")]
         Ok(Op::HostProfile { avatar }) => crate::host::serve::request(state, s, &peer, avatar.as_deref()).await,
         // The Host's settings and putting a Host to work (Host settings spec §6): a key-trusted device only.
+        #[cfg(feature = "full")]
         Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. } | Op::HostCron { .. } | Op::HostAct { .. })) => {
             crate::host::settings::request(state, s, &peer, op).await
         }
         // The canvas file channel (canvas spec §9, D30, D31): a key-trusted device only.
+        #[cfg(feature = "full")]
         Ok(op @ (Op::CanvasList { .. } | Op::CanvasFiles { .. } | Op::ProjectFile { .. } | Op::CanvasPlace { .. })) => {
             crate::canvas::request(state, s, &peer, op).await
         }
         // 主机资源诊断 (resource-diag spec §8): a key-trusted device only.
+        #[cfg(feature = "full")]
         Ok(op @ Op::Diag { .. }) => crate::diag::request(state, s, &peer, op).await,
         // `rapp chat` from a phone or tablet (round-table spec §7): a paired key-trusted device only.
+        #[cfg(feature = "full")]
         Ok(op @ Op::Chat { .. }) => crate::chat::request(state, s, &peer, op).await,
         _ => reply_and_finish(&mut s, err("unknown op")).await,
     }
@@ -511,6 +531,7 @@ fn open_fields(app: &str, side: bool, follow: bool) -> Value {
 
 async fn open(state: &Arc<State>, mut s: Pipe, app: &str, side: bool, follow: bool, peer: Peer) -> Result<()> {
     // Refused while an install goes in; counts as remote use for the auto-update.
+    #[cfg(feature = "full")]
     if let Err(e) = crate::update::begin_open(state) {
         let r = err(e);
         log_request(state, &peer, open_fields(app, side, follow), &r);

@@ -8,7 +8,15 @@
 
 use super::*;
 use crate::serve::adopt::{self, Entry, MAX_ADOPTED};
+#[cfg(feature = "full")]
 use rapp_patrol::people::{self, Node, Whose};
+/// Without `full` (the JetKVM build) there is no Host, so nobody is one of its people.
+#[cfg(not(feature = "full"))]
+type Whose = ();
+#[cfg(not(feature = "full"))]
+const STEPS: usize = 8;
+#[cfg(feature = "full")]
+const STEPS: usize = rapp_patrol::people::STEPS;
 use std::collections::BTreeMap;
 
 /// Why a terminal may not be handed to the Host: `{"error": CANNOT, "why": …, "msg": …}`.
@@ -95,6 +103,13 @@ impl Worker {
     }
 
     /// The terminals of `live` as the rule of the Host's people sees them (§2.1.3).
+    #[cfg(not(feature = "full"))]
+    pub(super) fn people_of(&self, _live: &[Status]) -> BTreeMap<String, Whose> {
+        BTreeMap::new()
+    }
+
+    /// The terminals of `live` as the rule of the Host's people sees them (§2.1.3).
+    #[cfg(feature = "full")]
     pub(super) fn people_of(&self, live: &[Status]) -> BTreeMap<String, Whose> {
         let here = super::super::lock(&self.here).clone();
         let nodes: Vec<Node> = live
@@ -214,7 +229,7 @@ impl Worker {
         }
         // Up the chain of who opened it: each one on this device.
         let mut by = st.by().cloned();
-        for _ in 0..rapp_patrol::people::STEPS {
+        for _ in 0..STEPS {
             let Some(b) = by else { break };
             if b.dev != here {
                 return Some(cannot(&id, "far", "是别的电脑开的"));

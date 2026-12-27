@@ -27,31 +27,7 @@ pub const BAD_CONFIG: &str = "设置有错，先按默认的跑";
 /// [`BAD_CONFIG`]'s code.
 pub const BAD_CONFIG_CODE: &str = "comp_bad_config";
 
-/// Words the app says in its own language (i18n spec §2.3): `code` is an English word that never changes with the
-/// language, `args` (an object, maybe empty) fills in its blanks. The service's Chinese stays next to it, for an app
-/// that does not know the code and for the CLI.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Coded {
-    pub code: String,
-    pub args: Value,
-}
-
-impl Coded {
-    pub fn new(code: impl Into<String>, args: Value) -> Coded {
-        let args = if args.is_object() { args } else { json!({}) };
-        Coded { code: code.into(), args }
-    }
-
-    /// `{"code":…,"args":{…}}`.
-    pub fn json(&self) -> Value {
-        json!({"code": self.code, "args": self.args})
-    }
-
-    /// A list of them as sent: `[{"code":…,"args":{…}},…]`.
-    pub fn list(all: &[Coded]) -> Value {
-        Value::Array(all.iter().map(Coded::json).collect())
-    }
-}
+pub use crate::said::Coded;
 
 /// What a component says about itself: `say` is for everybody; `fix` is the technical way out, for who wants it.
 /// `say_codes` / `fix_codes` say the same in the app's language, one part each (a reason can be two joined with 「；」);

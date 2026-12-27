@@ -108,6 +108,7 @@ impl Config {
         rapp_net::config::write_json(&home.join("service.json"), self)
     }
 
+    #[cfg(feature = "full")]
     pub fn update_url(&self) -> String {
         self.update_url.clone().unwrap_or_else(|| rapp_update::DEFAULT_URL.to_string())
     }

@@ -240,13 +240,20 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left
         }
         Ok((verb, req))
     });
+    #[cfg(feature = "full")]
     let lessons = match (&asked, caller.as_ref()) {
         (Ok((verb, req)), Some(caller)) if verb.word == "end" => lessons_asked(state, caller, !req["caller_pid"].is_null()).await,
         _ => None,
     };
+    // The JetKVM build has no Host, so no lessons to name (rapp-edge design §3.1).
+    #[cfg(not(feature = "full"))]
+    let lessons: Option<std::convert::Infallible> = None;
     let mut v = match asked {
         Ok((verb, req)) => match lessons {
+            #[cfg(feature = "full")]
             Some(asked) => end_with_lessons(state, verb, &req, &cmd["used"], asked, left).await,
+            #[cfg(not(feature = "full"))]
+            Some(never) => match never {},
             None => crate::term::local_watched(state, &req, Within::Up(verb.wait_for(&req)), left, verb.silent()).await,
         },
         Err(e) => err(e),
@@ -263,8 +270,13 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left
     v
 }
 
+/// The JetKVM build has no Host (rapp-edge design §3.1): nothing to say.
+#[cfg(not(feature = "full"))]
+fn to_the_host(_state: &State, _verb: &Verb, _v: &mut Value) {}
+
 /// `v`, the answer to a send that went to this device's Host's terminal, says so (`host_agent`): `rapp term send` then
 /// points to `rapp host send` (host-send spec §5).
+#[cfg(feature = "full")]
 fn to_the_host(state: &State, verb: &Verb, v: &mut Value) {
     if verb.word != "send" || v["ok"] != true {
         return;
@@ -299,6 +311,7 @@ fn done_for(state: &State, caller: Option<Caller>, v: &mut Value) -> Option<Call
 
 /// Lessons the Host must name for an end (lesson-used spec §1): its directory, the numbered entries, and, when the caller
 /// was not given as the Host's terminal, that terminal: serve may still take it for the caller ([`handle`]).
+#[cfg(feature = "full")]
 struct LessonsAsked {
     dir: std::path::PathBuf,
     entries: Vec<rapp_patrol::lessons::Entry>,
@@ -309,6 +322,7 @@ struct LessonsAsked {
 /// `rapp-host.json`'s `lessons.ask`, a lessons file with numbered entries); with `by_process` (serve is told the
 /// process that ran the command) also for another caller, which serve may find to be the Host's terminal by that process.
 /// Whether the terminal to end is the caller's is serve's to say.
+#[cfg(feature = "full")]
 async fn lessons_asked(state: &State, caller: &Caller, by_process: bool) -> Option<LessonsAsked> {
     let (dir, only_for) = {
         let host = state.host_now.lock().unwrap_or_else(|e| e.into_inner());
@@ -330,6 +344,7 @@ async fn lessons_asked(state: &State, caller: &Caller, by_process: bool) -> Opti
 /// `used.jsonl`. Nothing is written for an end that was refused or may not have happened. A line that cannot be written
 /// leaves the end as it is, with `used_error`. An end that serve would do for another caller than the Host's terminal
 /// (`only_for`) is done as any.
+#[cfg(feature = "full")]
 async fn end_with_lessons(
     state: &Arc<State>,
     verb: &Verb,

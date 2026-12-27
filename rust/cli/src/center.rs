@@ -177,6 +177,8 @@ fn data_size(data: &Value) -> usize {
 /// `YYYY-MM-DD HH:MM:SS` in the local time zone.
 #[cfg(unix)]
 pub fn local_time(ms: u64) -> String {
+    // musl (the JetKVM build) marks `time_t` deprecated ahead of its change to 64 bits; the cast is right either way.
+    #[allow(deprecated)]
     let t = (ms / 1000) as libc::time_t;
     // SAFETY: an all-zero `tm` is valid; `localtime_r` only writes into it.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };

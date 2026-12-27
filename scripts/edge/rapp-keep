@@ -1,0 +1,84 @@
+#!/bin/sh
+# Keeps rapp-service running on the JetKVM (rapp-edge design §3.4). S95rapp start puts it in the background.
+# 1. Waits for the network (a default route in /proc/net/route), looking every 5 seconds, for as long as it takes.
+# 2. Starts rapp-service. When it ends, starts it again after 5 s, 10 s, 30 s, 1 min, 2 min, then every 5 min at most;
+#    a run of 5 minutes or more was a good one, and the next wait is 5 s again.
+# 3. Logs in <here>/log/: keep.log (this script) and service.out (the service's own output), each rolled at 1 MB with
+#    two old files kept (.1, .2). The service writes service.log there too (1 MB, and one old file).
+# S95rapp stop writes run/stopping and ends this script, its log roller and the service. Terminals (tmux) are left be.
+trap '' HUP
+R=$(dirname "$(readlink -f "$0")")
+LOG=$R/log
+RUN=$R/run
+mkdir -p "$LOG" "$RUN" "$R/data" "$R/home"
+export RAPP_HOME="$R/data" RAPP_LOG_DIR="$LOG" RAPP_BIN_DIR="$R" PATH="$R:${PATH:-/usr/sbin:/usr/bin:/sbin:/bin}"
+# At boot there may be no HOME, or it may be /: the shells of new terminals start in <here>/home then.
+case "${HOME:-/}" in /) export HOME="$R/home" ;; esac
+MAX=1048576
+
+roll() {
+    [ -f "$1" ] || return 0
+    [ "$(wc -c <"$1")" -gt $MAX ] || return 0
+    mv -f "$1.1" "$1.2" 2>/dev/null
+    # Copied, then emptied: the service keeps writing to the same open file.
+    cp -f "$1" "$1.1" && : >"$1"
+}
+
+say() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >>"$LOG/keep.log"
+    roll "$LOG/keep.log"
+}
+
+net_up() {
+    awk 'NR > 1 && $2 == "00000000" { up = 1 } END { exit !up }' /proc/net/route 2>/dev/null
+}
+
+stopping() {
+    [ -f "$RUN/stopping" ]
+}
+
+echo $$ >"$RUN/keep.pid"
+say "keeper started (pid $$)"
+(
+    trap '' HUP
+    while :; do
+        sleep 30
+        roll "$LOG/service.out"
+    done
+) </dev/null >/dev/null 2>&1 &
+echo $! >"$RUN/roll.pid"
+
+told=
+until net_up; do
+    [ -n "$told" ] || say "waiting for the network (no default route yet)"
+    told=1
+    stopping && exit 0
+    sleep 5
+done
+say "network is up"
+
+delay=5
+while ! stopping; do
+    started=$(date +%s)
+    say "starting rapp-service"
+    # Its own pid goes to run/service.pid before it runs, so S95rapp stop can end it.
+    sh -c 'echo $$ >"$1"; exec "$2"' sh "$RUN/service.pid" "$R/rapp-service" </dev/null >>"$LOG/service.out" 2>&1
+    code=$?
+    rm -f "$RUN/service.pid"
+    ran=$(($(date +%s) - started))
+    say "rapp-service ended: exit $code after ${ran}s"
+    stopping && break
+    [ "$ran" -lt 300 ] || delay=5
+    say "starting it again in ${delay}s"
+    sleep $delay
+    case $delay in
+    5) delay=10 ;;
+    10) delay=30 ;;
+    30) delay=60 ;;
+    60) delay=120 ;;
+    *) delay=300 ;;
+    esac
+done
+kill "$(cat "$RUN/roll.pid" 2>/dev/null)" 2>/dev/null
+rm -f "$RUN/keep.pid" "$RUN/roll.pid"
+say "keeper stopped"
