@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.289",
+    "name": "rApp 0.15.289",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-27T13:57:10Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.289",
+    "body": "Automatic terminal and AI conversation recovery after a reboot or system update.\n\n- After a reboot or OS update, Host-launched terminals and your own terminals with running programs automatically reopen with their original IDs across macOS and Windows (empty shells stay in history instead of popping back up).\n- AI tools (`claude`, `codex`, `agy`, `opencode`, `dsh-tui`) automatically pick up their conversations after reboot, with automatic first-turn naming for `codex`, `agy`, and untagged `claude`, while keeping all existing approval gates intact.\n- The local Host receives a single wake-up summary once restored terminals are ready, and the updated `rapp-host-patrol` skill refreshes automatically with this version.\n- Compatible with 0.15.35 and later.\n\n新增「开机接回」：电脑重启或系统升级后自动按原编号恢复未结束的终端与 AI 对话。\n\n- 重启或系统升级后，Host 派出的终端与自己开着且有程序在跑的终端会自动按原编号恢复（支持 macOS 与 Windows，空 shell 不会弹出、留在历史记录里）。\n- 支持自动接回 `claude`、`codex`、`agy`、`opencode`、`dsh-tui` 对话（`codex`、`agy` 与未钉对话号的 `claude` 在首轮完成后自动起名以便重启接回），原有审批门禁规则不变。\n- 终端恢复就绪后自动叫醒本机 Host 一次并给出汇总单，新版 `rapp-host-patrol` 技能随版本自动刷新。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Automatic terminal and AI conversation recovery after a reboot or system update.\n\n- After a reboot or OS update, Host-launched terminals and your own terminals with running programs automatically reopen with their original IDs across macOS and Windows (empty shells stay in history instead of popping back up).\n- AI tools (`claude`, `codex`, `agy`, `opencode`, `dsh-tui`) automatically pick up their conversations after reboot, with automatic first-turn naming for `codex`, `agy`, and untagged `claude`, while keeping all existing approval gates intact.\n- The local Host receives a single wake-up summary once restored terminals are ready, and the updated `rapp-host-patrol` skill refreshes automatically with this version.\n- Compatible with 0.15.35 and later.",
+      "zh": "新增「开机接回」：电脑重启或系统升级后自动按原编号恢复未结束的终端与 AI 对话。\n\n- 重启或系统升级后，Host 派出的终端与自己开着且有程序在跑的终端会自动按原编号恢复（支持 macOS 与 Windows，空 shell 不会弹出、留在历史记录里）。\n- 支持自动接回 `claude`、`codex`、`agy`、`opencode`、`dsh-tui` 对话（`codex`、`agy` 与未钉对话号的 `claude` 在首轮完成后自动起名以便重启接回），原有审批门禁规则不变。\n- 终端恢复就绪后自动叫醒本机 Host 一次并给出汇总单，新版 `rapp-host-patrol` 技能随版本自动刷新。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2313,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.289/latest.json"
+      },
+      {
+        "name": "rapp-0.15.289-android-arm64.apk",
+        "size": 90713793,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.289/rapp-0.15.289-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.289-macos-arm64.pkg",
+        "size": 57295530,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.289/rapp-0.15.289-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.289-macos-arm64.zip",
+        "size": 57348315,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.289/rapp-0.15.289-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.289-macos-x86_64.pkg",
+        "size": 53235255,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.289/rapp-0.15.289-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.289-macos-x86_64.zip",
+        "size": 53285754,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.289/rapp-0.15.289-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.288",
     "name": "rApp 0.15.288",
     "draft": false,
