@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.291",
+    "name": "rApp 0.15.291",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-27T18:11:44Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.291",
+    "body": "Fixes for Roundtable voice input reliability and built-in web views on iOS, Android, and desktop.\n\n- Reliable Roundtable hold-to-talk: voice messages sent from Roundtable are no longer silently dropped and now carry traceable IDs with clear delivery feedback.\n- Built-in web view media playback: web panes and canvas web views now allow automatic and inline media playback by default across macOS, iOS, Android, and Linux.\n- Interactive web dialogs on mobile: pages opened in the built-in browser on iOS and Android now show native alert, confirm, and prompt dialogs (with protection against runaway dialog loops).\n- Compatible with 0.15.35 and later.\n\n修复圆桌语音发话可靠性及手机/电脑内置网页视图的播放与弹窗交互。\n\n- 圆桌按住说话不再悄悄丢：在圆桌按住发出的语音消息现带编号可追踪，避免发送失败时静默丢失。\n- 内置网页媒体自动播放：macOS、iOS、安卓和 Linux 的内置网页与画布视图默认允许媒体自动播放与页内播放。\n- 手机内置浏览器支持网页弹框：iOS 和安卓内置浏览器打开的网页现可正常弹出 alert、confirm、prompt 对话框供确认或输入（并防无限弹窗卡死）。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Fixes for Roundtable voice input reliability and built-in web views on iOS, Android, and desktop.\n\n- Reliable Roundtable hold-to-talk: voice messages sent from Roundtable are no longer silently dropped and now carry traceable IDs with clear delivery feedback.\n- Built-in web view media playback: web panes and canvas web views now allow automatic and inline media playback by default across macOS, iOS, Android, and Linux.\n- Interactive web dialogs on mobile: pages opened in the built-in browser on iOS and Android now show native alert, confirm, and prompt dialogs (with protection against runaway dialog loops).\n- Compatible with 0.15.35 and later.",
+      "zh": "修复圆桌语音发话可靠性及手机/电脑内置网页视图的播放与弹窗交互。\n\n- 圆桌按住说话不再悄悄丢：在圆桌按住发出的语音消息现带编号可追踪，避免发送失败时静默丢失。\n- 内置网页媒体自动播放：macOS、iOS、安卓和 Linux 的内置网页与画布视图默认允许媒体自动播放与页内播放。\n- 手机内置浏览器支持网页弹框：iOS 和安卓内置浏览器打开的网页现可正常弹出 alert、confirm、prompt 对话框供确认或输入（并防无限弹窗卡死）。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2105,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.291/latest.json"
+      },
+      {
+        "name": "rapp-0.15.291-android-arm64.apk",
+        "size": 90731081,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.291/rapp-0.15.291-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.291-macos-arm64.pkg",
+        "size": 57476276,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.291/rapp-0.15.291-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.291-macos-arm64.zip",
+        "size": 57525738,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.291/rapp-0.15.291-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.291-macos-x86_64.pkg",
+        "size": 53395711,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.291/rapp-0.15.291-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.291-macos-x86_64.zip",
+        "size": 53446539,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.291/rapp-0.15.291-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.290",
     "name": "rApp 0.15.290",
     "draft": false,
