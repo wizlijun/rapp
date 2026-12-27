@@ -4,7 +4,7 @@
 #[cfg(not(feature = "full"))]
 pub const USAGE: &str = "\
 rApp（JetKVM 版）：只有终端、端口共享和设置
-rapp share [端口…] [--allow 设备,设备] [--raw] [--note 备注] [--proto http|https|tcp|ssh]
+rapp share [端口…] [--allow 设备,设备] [--raw] [--note 备注] [--proto http|https|tcp|ssh|kvm]
 rapp unshare <端口>
 rapp hosts
 rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
@@ -40,7 +40,7 @@ rapp term restore --forget <编号>…    删掉这几个终端的历史，找�
 
 #[cfg(feature = "full")]
 pub const USAGE: &str = "\
-rapp share [端口…] [--allow 设备,设备] [--raw] [--note 备注] [--proto http|https|tcp|ssh]
+rapp share [端口…] [--allow 设备,设备] [--raw] [--note 备注] [--proto http|https|tcp|ssh|kvm]
 rapp unshare <端口>
 rapp hosts
 rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
@@ -317,7 +317,7 @@ pub enum Upd {
 
 /// The one line for a `--proto` that is missing or not a protocol the service knows: the
 /// service would otherwise answer with an error in English, or guess.
-const PROTO_ERROR: &str = "--proto 只能是 http、https、tcp、ssh";
+const PROTO_ERROR: &str = "--proto 只能是 http、https、tcp、ssh、kvm";
 
 fn port(s: &str) -> Result<u16, String> {
     s.parse::<u16>().ok().filter(|&p| p != 0).ok_or_else(|| format!("端口要在 1 到 65535 之间：{s}"))
@@ -642,7 +642,7 @@ fn share(args: &[String]) -> Result<Cmd, String> {
             "--note" => note = Some(it.next().ok_or("--note 后面要写备注")?.clone()),
             "--proto" => {
                 let v = it.next().ok_or(PROTO_ERROR)?;
-                if !["http", "https", "tcp", "ssh"].contains(&v.as_str()) {
+                if !["http", "https", "tcp", "ssh", "kvm"].contains(&v.as_str()) {
                     return Err(PROTO_ERROR.into());
                 }
                 proto = Some(v.clone());
@@ -950,8 +950,8 @@ mod tests {
             let args: Vec<String> = ["share", "8000", "--allow", bad].map(String::from).to_vec();
             assert_eq!(parse(&args).unwrap_err(), "--allow 后面要写设备", "{bad:?}");
         }
-        assert_eq!(p("share 8007 --proto ftp").unwrap_err(), "--proto 只能是 http、https、tcp、ssh");
-        assert_eq!(p("share 8007 --proto").unwrap_err(), "--proto 只能是 http、https、tcp、ssh");
+        assert_eq!(p("share 8007 --proto ftp").unwrap_err(), "--proto 只能是 http、https、tcp、ssh、kvm");
+        assert_eq!(p("share 8007 --proto").unwrap_err(), "--proto 只能是 http、https、tcp、ssh、kvm");
         assert_eq!(p("share --proto tcp").unwrap_err(), "要写端口");
         assert_eq!(p("unshare").unwrap_err(), "要写端口");
         // An option says how to share a port: without a port it would be dropped and the table shown.

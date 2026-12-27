@@ -38,9 +38,14 @@ pub fn target_id(name: &str) -> Option<String> {
 /// Opens a forward to `port` of the device `name` means. The pipe carries the port's bytes;
 /// the second value is the path it goes by (`lan`, `direct` or `relay`).
 pub async fn open(state: &State, name: &str, port: u16) -> Result<(Pipe, &'static str), PipeErr> {
+    open_reply(state, name, port).await.map(|(pipe, _, path)| (pipe, path))
+}
+
+/// `open`, with the device's reply (a KVM share's carries its addresses, `rapp_ports::kvm::addrs`).
+pub async fn open_reply(state: &State, name: &str, port: u16) -> Result<(Pipe, Value, &'static str), PipeErr> {
     let (pipe, reply, path, _) = ask(state, name, &Op::Forward { port }).await?;
     answer(&reply)?;
-    Ok((pipe, path))
+    Ok((pipe, reply, path))
 }
 
 /// The shares the device `name` means offers this one: the `shares` array of its reply.

@@ -665,6 +665,7 @@ impl Service {
             relay_settings: tokio::sync::watch::channel(0).0,
             forward_log: forward_log::ForwardLog::new(log.clone()),
             shares,
+            kvm: Default::default(),
             labels,
             maps,
             numbers: numbers::Numbers::new(),
@@ -733,11 +734,13 @@ impl Service {
         let state = Arc::new(state);
         // A device whose center service is known keeps its maps too: it need not be on the host list (center spec §11).
         #[cfg_attr(not(feature = "full"), allow(unused_mut))]
+        #[cfg(feature = "full")]
         let known = pipe::known_ids(&state.home).map(|mut ids| {
-            #[cfg(feature = "full")]
             ids.extend(state.sinks.remote().into_iter().map(|(id, _)| id));
             ids
         });
+        #[cfg(not(feature = "full"))]
+        let known = pipe::known_ids(&state.home);
         for m in state.maps.start(known.as_deref(), &maps::serve(&state)) {
             state.log.event(Lvl::Warn, "map_port_taken", json!({"id": m.id, "port": m.port, "local": m.local}));
         }
@@ -918,6 +921,7 @@ impl Service {
             relay_settings: tokio::sync::watch::channel(0).0,
             forward_log: forward_log::ForwardLog::new(log.clone()),
             shares,
+            kvm: Default::default(),
             labels,
             maps,
             numbers: numbers::Numbers::new(),

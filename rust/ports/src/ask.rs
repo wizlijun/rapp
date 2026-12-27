@@ -128,9 +128,21 @@ pub async fn request(way: &Way<'_>, id: &str, op: &Op) -> Result<(Pipe, Value, &
 /// Opens a forward to `port` of the device `id`. The pipe carries the port's bytes; the second
 /// value is the path it goes by.
 pub async fn open(way: &Way<'_>, id: &str, port: u16) -> Result<(Pipe, &'static str), PipeErr> {
+    open_reply(way, id, port).await.map(|(pipe, _, path)| (pipe, path))
+}
+
+/// `open`, with the device's reply (a KVM share's carries its addresses).
+pub async fn open_reply(way: &Way<'_>, id: &str, port: u16) -> Result<(Pipe, Value, &'static str), PipeErr> {
     let (pipe, reply, path, _) = request(way, id, &Op::Forward { port }).await?;
     answer(&reply)?;
-    Ok((pipe, path))
+    Ok((pipe, reply, path))
+}
+
+/// The `kvm_udp` stream of the KVM share on `port` of the device `id` (`kvm::serve_udp` at the other end).
+pub async fn open_udp(way: &Way<'_>, id: &str, port: u16) -> Result<Pipe, PipeErr> {
+    let (pipe, reply, _, _) = request(way, id, &Op::KvmUdp { port }).await?;
+    answer(&reply)?;
+    Ok(pipe)
 }
 
 /// The shares the device `id` offers this one: the `shares` array of its reply.

@@ -138,6 +138,8 @@ pub struct State {
     pub forward_log: crate::forward_log::ForwardLog,
     /// The ports this device shares (`shares.json`).
     pub shares: crate::shares::Shares,
+    /// The KVM sessions of the shares (rapp-edge design §4): one per share, and what the last one found.
+    pub kvm: rapp_ports::kvm::Device,
     /// The titles and notes the user gave this device's sessions (`labels.json`).
     pub labels: crate::labels::Labels,
     /// The local ports that carry to other devices' shares.

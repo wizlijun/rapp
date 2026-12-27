@@ -25,6 +25,8 @@ pub enum Proto {
     Https,
     Tcp,
     Ssh,
+    /// A JetKVM's web page (rapp-edge design §4): a web page whose video goes through rApp too.
+    Kvm,
 }
 
 impl Proto {
@@ -40,6 +42,7 @@ impl Proto {
             "https" => Some(Proto::Https),
             "tcp" => Some(Proto::Tcp),
             "ssh" => Some(Proto::Ssh),
+            "kvm" => Some(Proto::Kvm),
             _ => None,
         }
     }
@@ -50,12 +53,13 @@ impl Proto {
             Proto::Https => "https",
             Proto::Tcp => "tcp",
             Proto::Ssh => "ssh",
+            Proto::Kvm => "kvm",
         }
     }
 
     /// A browser can open it.
     pub fn web(self) -> bool {
-        matches!(self, Proto::Http | Proto::Https)
+        matches!(self, Proto::Http | Proto::Https | Proto::Kvm)
     }
 }
 

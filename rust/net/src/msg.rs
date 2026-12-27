@@ -362,6 +362,9 @@ pub enum Op {
     ListShares,
     /// Open a TCP forward to one of the ports this device shares with the caller.
     Forward { port: u16 },
+    /// The UDP half of a KVM share's session (rapp-edge design §4): the stream then carries datagrams in frames
+    /// (`rapp_ports::kvm`). An older device answers "unknown op", and the share is carried as plain TCP.
+    KvmUdp { port: u16 },
     /// Turn this connection into a multiplexed channel carrying many streams.
     Mux,
     /// This device's whole share table (for a device that is allowed to set it).
@@ -853,6 +856,7 @@ mod tests {
         assert_eq!(serde_json::to_value(Op::ListShares).unwrap(), json!({"op":"list_shares"}));
         assert_eq!(serde_json::to_value(Op::Forward { port: 8000 }).unwrap(), json!({"op":"forward","port":8000}));
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"forward","port":22})).unwrap(), Op::Forward { port: 22 });
+        assert_eq!(serde_json::to_value(Op::KvmUdp { port: 80 }).unwrap(), json!({"op":"kvm_udp","port":80}));
         assert!(serde_json::from_value::<Op>(json!({"op":"forward","port":70000})).is_err());
         assert!(serde_json::from_value::<Op>(json!({"op":"forward"})).is_err());
         assert_eq!(serde_json::to_value(Op::Shares).unwrap(), json!({"op":"shares"}));

@@ -19,6 +19,16 @@ pub trait Carrier: Send + Sync + 'static {
     fn log(&self) -> &Log;
     /// A forward to `port` of the device `id`; the error is the reason the log gives.
     fn open(&self, id: &str, port: u16) -> impl Future<Output = Result<Pipe, String>> + Send;
+    /// `open`, with the device's reply: a KVM share's carries its addresses (`kvm::addrs`). By default the reply
+    /// is not kept, and every share is carried as plain bytes.
+    fn open_reply(&self, id: &str, port: u16) -> impl Future<Output = Result<(Pipe, Value), String>> + Send {
+        async move { self.open(id, port).await.map(|p| (p, Value::Null)) }
+    }
+    /// The `kvm_udp` stream of a KVM share of the device `id` (`kvm::serve_udp` at the other end); the error is
+    /// the reason (`kvm::BUSY`: another browser has it).
+    fn open_udp(&self, _id: &str, _port: u16) -> impl Future<Output = Result<Pipe, String>> + Send {
+        async { Err("not supported".to_string()) }
+    }
     /// Bytes moved over a map's connection lately (at most every `TRAFFIC_TICK`).
     fn traffic(&self) {}
 }
@@ -101,16 +111,20 @@ where
     }
 }
 
-/// Splices `tcp` with a forward to the port of the map on `local`. When there is no such map
-/// any more, or the forward cannot be had, the connection is closed, and the log says why.
+/// Splices `tcp` with a forward to the port of the map on `local` (a KVM share's as `kvm::carry` says). When
+/// there is no such map any more, or the forward cannot be had, the connection is closed, and the log says why.
 async fn carry<C: Carrier>(c: &C, mut tcp: TcpStream, local: u16) {
     let _ = tcp.set_nodelay(true);
     let Some(map) = c.maps().target(local) else {
         c.log().event(Lvl::Warn, "map_refused", json!({"local": local, "reason": "gone"}));
         return;
     };
-    match c.open(&map.id, map.port).await {
-        Ok(mut far) => {
+    match c.open_reply(&map.id, map.port).await {
+        Ok((far, reply)) if crate::kvm::addrs(&reply).is_some() => {
+            let own = crate::kvm::addrs(&reply).unwrap_or_default();
+            crate::kvm::carry(c, tcp, far, &map, own).await;
+        }
+        Ok((mut far, _)) => {
             let meter = rapp_net::quic::Meter::default();
             let _ = rapp_net::quic::splice_watched(&mut tcp, &mut far, &meter, rapp_net::quic::TRAFFIC_TICK, || c.traffic()).await;
         }

@@ -64,6 +64,7 @@ fn device(fp: &Fp, name: String) -> Value {
 pub fn addr(proto: Proto, local: u16) -> String {
     match proto {
         Proto::Ssh => format!("ssh -p {local} localhost"),
+        Proto::Kvm => format!("http://localhost:{local}"),
         _ => format!("{}://localhost:{local}", proto.as_str()),
     }
 }
@@ -125,6 +126,9 @@ pub async fn shares(state: &Arc<State>, cmd: &Value) -> Value {
                 }
                 if let Some(r) = state.numbers.renumbered(s.port) {
                     v["renumbered"] = json!({"from": r.from, "with": r.with});
+                }
+                if let Some(w) = crate::forward::kvm_warn(state, &s) {
+                    v["warn"] = json!(w);
                 }
                 v
             })
@@ -212,6 +216,10 @@ pub fn told(v: &mut Value, item: &Value, proto: Proto, local: Option<u16>, wante
     }
     if let Some(kind) = item["kind"].as_str() {
         v["kind"] = json!(kind);
+    }
+    // A KVM share whose last session found the JetKVM's signaling unknown (rapp-edge design §4).
+    if let Some(warn) = item["warn"].as_str() {
+        v["warn"] = json!(warn);
     }
 }
 
@@ -362,6 +370,7 @@ mod tests {
         assert_eq!(addr(Proto::Tcp, 28000), "tcp://localhost:28000");
         assert_eq!(addr(Proto::Ssh, 28000), "ssh -p 28000 localhost");
         assert_eq!(addr(Proto::Ssh, 28001), "ssh -p 28001 localhost");
+        assert_eq!(addr(Proto::Kvm, 28002), "http://localhost:28002");
     }
 
     #[test]

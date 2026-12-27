@@ -279,6 +279,7 @@ pub(crate) fn guest_may(_state: &State, v: &Value) -> bool {
             | Op::StateSink { .. }
             | Op::ListShares
             | Op::Forward { .. }
+            | Op::KvmUdp { .. }
             | Op::Shares
             | Op::Share { .. }
             | Op::Unshare { .. }
@@ -458,6 +459,7 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         Ok(Op::ListShares) => crate::forward::serve_list(state, s, peer).await,
         Ok(op @ (Op::Shares | Op::Share { .. } | Op::Unshare { .. })) => crate::sharing::serve(state, s, op, peer).await,
         Ok(Op::Forward { port }) => crate::forward::serve_forward(state, s, port, peer).await,
+        Ok(Op::KvmUdp { port }) => crate::forward::serve_kvm_udp(state, s, port, peer).await,
         #[cfg(feature = "full")]
         Ok(op @ Op::StateSink { .. }) => crate::sink::serve(state, s, op, peer).await,
         #[cfg(feature = "full")]
