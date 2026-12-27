@@ -4517,6 +4517,39 @@ async fn an_ended_one_can_be_resumed() {
     w.stop().await;
 }
 
+/// term-clean spec §4, §6: an empty shell whose opener is gone is closed, kept in the history, and opened again with its key by
+/// an undo; the one that opened it, while it lived, was never cleaned, nor one with a program in front.
+#[tokio::test]
+async fn clean_closes_an_empty_shell_and_undo_opens_it_again() {
+    let dir = short_dir();
+    let script = launcher(dir.path(), "");
+    let w = Worker::start_env(dir, None, None, Some(&script), None, &[("RAPP_TERM_CLEAN_QUIET", "0")]).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let kid = one(&w, open_cmd(Some(&boss), Some("kid"), &cwd, &[])).await["term"].as_str().unwrap().to_string();
+    let busy = one(&w, open_cmd(Some(&boss), Some("busy"), &cwd, CAT)).await["term"].as_str().unwrap().to_string();
+    wait_st(&w, &kid, "idle").await;
+    // Its opener lives: left to it.
+    let v = one(&w, json!({"op": "clean", "here": DEV, "dry": true})).await;
+    assert!(!v["terms"].as_array().unwrap().iter().any(|t| t["id"] == kid), "{v}");
+    assert_eq!(one(&w, json!({"op": "end", "term": boss})).await["ok"], true);
+    wait_gone(&w, &boss).await;
+    let v = one(&w, json!({"op": "clean", "here": DEV})).await;
+    let closed: Vec<&str> = v["closed"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+    assert_eq!(closed, [kid.as_str()], "{v}");
+    wait_gone(&w, &kid).await;
+    assert_eq!(wait_snap(&w, &kid, |s| s.end.is_some()).await.end.unwrap().how, "ended");
+    assert!(find(&w, &busy).await["ok"] == true, "a program in front stays");
+    let v = one(&w, json!({"op": "clean_undo", "here": DEV, "keys": [key_in(&kid)]})).await;
+    assert_eq!(v["reopened"][0]["id"], kid.as_str(), "{v}");
+    wait_st(&w, &kid, "idle").await;
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
 /// §11 第 2 段第 5 条.
 #[tokio::test]
 async fn park_while_working_is_busy_and_the_terminal_stays() {

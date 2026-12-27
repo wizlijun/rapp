@@ -16,6 +16,15 @@ use std::path::{Path, PathBuf};
 /// opened, or just used, stays.
 pub(crate) const QUIET: u64 = 180;
 
+/// [`QUIET`]; a test build takes another from `RAPP_TERM_CLEAN_QUIET` (the tests that open real windows), a release never.
+fn quiet() -> u64 {
+    #[cfg(debug_assertions)]
+    if let Some(n) = std::env::var("RAPP_TERM_CLEAN_QUIET").ok().and_then(|v| v.parse().ok()) {
+        return n;
+    }
+    QUIET
+}
+
 /// Why a terminal counts as empty.
 pub(crate) mod why {
     /// Only a shell; nothing ever ran in it.
@@ -47,6 +56,8 @@ pub(crate) struct Ctx<'a> {
     pub carded: &'a dyn Fn(&str) -> bool,
     /// The Unix second.
     pub now: u64,
+    /// How long one must have been still ([`QUIET`]).
+    pub quiet: u64,
 }
 
 impl Ctx<'_> {
@@ -83,7 +94,7 @@ fn why_empty(s: &Status, live: &[Status], cx: &Ctx) -> Option<&'static str> {
         return None;
     }
     let input = s.input.max(s.typed.unwrap_or(0));
-    if cx.now.saturating_sub(s.activity.max(input)) < QUIET {
+    if cx.now.saturating_sub(s.activity.max(input)) < cx.quiet {
         return None;
     }
     if let Some(by) = s.by() {
@@ -297,6 +308,7 @@ impl Worker {
             adopted: &adopted,
             carded: &carded,
             now: super::unix_now(),
+            quiet: quiet(),
         };
         let starting = super::starting(&mut super::lock(&self.restoring), std::time::Instant::now());
         (empty_live(live, &cx), empty_saved(&saved, &|k| starting.contains_key(k), &cx))
@@ -526,7 +538,7 @@ mod tests {
     }
 
     fn cx<'a>(kept: &'a dyn Fn(&str) -> bool, adopted: &'a dyn Fn(&str) -> bool, carded: &'a dyn Fn(&str) -> bool) -> Ctx<'a> {
-        Ctx { here: Some(HERE), host: None, host_name: None, caller: None, kept, adopted, carded, now: NOW }
+        Ctx { here: Some(HERE), host: None, host_name: None, caller: None, kept, adopted, carded, now: NOW, quiet: QUIET }
     }
 
     fn keys(f: &[Found]) -> Vec<&str> {
