@@ -2869,4 +2869,51 @@ class UiML10nZh extends UiML10n {
 
   @override
   String get docsSettingsWriteNote => '批注和修改会写进这台电脑上的文件，写之前总会先留一版。';
+
+  @override
+  String get cleanButton => '清理';
+
+  @override
+  String get cleanMenu => '清理空终端';
+
+  @override
+  String get cleanNone => '没有空终端';
+
+  @override
+  String cleanAsk(int n) {
+    return '关掉 $n 个空终端？';
+  }
+
+  @override
+  String get cleanOk => '关掉';
+
+  @override
+  String cleanDone(int n) {
+    return '关掉了 $n 个空终端';
+  }
+
+  @override
+  String cleanSkipped(int n) {
+    return '$n 个刚有动静，留着';
+  }
+
+  @override
+  String get cleanUndo => '撤销';
+
+  @override
+  String cleanUndone(int n) {
+    return '找回了 $n 个';
+  }
+
+  @override
+  String get cleanWhyIdle => '只开着 shell，没跑过程序';
+
+  @override
+  String get cleanWhyDone => '程序已经退出，只剩 shell';
+
+  @override
+  String get cleanWhySaved => '断开过，在恢复框里';
+
+  @override
+  String get cleanOld => '这台设备的 rApp 版本旧，不能清理';
 }

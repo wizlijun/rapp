@@ -780,5 +780,18 @@
   "overviewDocuments": "ドキュメント",
   "docsSettingsTitle": "{device} のライブドキュメント",
   "docsSettingsWrite": "自分のデバイスからの編集を許可",
-  "docsSettingsWriteNote": "注釈と変更はこのコンピューターのファイルに書き込まれます。書き込む前に、必ず古いバージョンを残します。"
+  "docsSettingsWriteNote": "注釈と変更はこのコンピューターのファイルに書き込まれます。書き込む前に、必ず古いバージョンを残します。",
+  "cleanButton": "片付ける",
+  "cleanMenu": "空のターミナルを片付ける",
+  "cleanNone": "空のターミナルはありません",
+  "cleanAsk": "空のターミナルを {n} 個閉じますか？",
+  "cleanOk": "閉じる",
+  "cleanDone": "空のターミナルを {n} 個閉じました",
+  "cleanSkipped": "{n} 個は動きがあったので残しました",
+  "cleanUndo": "元に戻す",
+  "cleanUndone": "{n} 個を戻しました",
+  "cleanWhyIdle": "シェルだけで、プログラムは一度も動いていません",
+  "cleanWhyDone": "プログラムは終了し、シェルだけが残っています",
+  "cleanWhySaved": "接続が切れ、復元リストで待っています",
+  "cleanOld": "このデバイスの rApp は古いため、片付けられません"
 }

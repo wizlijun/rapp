@@ -4776,6 +4776,84 @@ abstract class UiML10n {
   /// In en, this message translates to:
   /// **'Notes and edits are written into the files on this computer. The old version is always kept first.'**
   String get docsSettingsWriteNote;
+
+  /// The 本机 group header button that closes empty terminals (term-clean spec §7.1).
+  ///
+  /// In en, this message translates to:
+  /// **'Clean up'**
+  String get cleanButton;
+
+  /// The device column menu item and phone device action (term-clean spec §7.1).
+  ///
+  /// In en, this message translates to:
+  /// **'Clean up empty terminals'**
+  String get cleanMenu;
+
+  /// Said when the device has nothing to clean.
+  ///
+  /// In en, this message translates to:
+  /// **'No empty terminals'**
+  String get cleanNone;
+
+  /// The title of the list of empty terminals to close.
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{Close 1 empty terminal?} other{Close {n} empty terminals?}}'**
+  String cleanAsk(int n);
+
+  /// The button that closes the listed terminals.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get cleanOk;
+
+  /// Said after closing, with Undo.
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{Closed 1 empty terminal} other{Closed {n} empty terminals}}'**
+  String cleanDone(int n);
+
+  /// Added when some were no longer empty when closing.
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 became busy and was left open} other{{n} became busy and were left open}}'**
+  String cleanSkipped(int n);
+
+  /// The bar button that brings the closed terminals back.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get cleanUndo;
+
+  /// Said after Undo.
+  ///
+  /// In en, this message translates to:
+  /// **'Brought back {n}'**
+  String cleanUndone(int n);
+
+  /// Why a live terminal counts as empty: a shell where no program ran.
+  ///
+  /// In en, this message translates to:
+  /// **'Only a shell, nothing ever ran'**
+  String get cleanWhyIdle;
+
+  /// Why a live terminal counts as empty: its program ended.
+  ///
+  /// In en, this message translates to:
+  /// **'The program has exited; only the shell is left'**
+  String get cleanWhyDone;
+
+  /// Why a saved terminal counts as empty: it is in the restore list.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnected, waiting in the restore list'**
+  String get cleanWhySaved;
+
+  /// Said when the device answers unknown op.
+  ///
+  /// In en, this message translates to:
+  /// **'This device\'s rApp is too old to clean up'**
+  String get cleanOld;
 }
 
 class _UiML10nDelegate extends LocalizationsDelegate<UiML10n> {

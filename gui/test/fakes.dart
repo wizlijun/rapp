@@ -423,3 +423,63 @@ class FakeStateOut extends StateOut {
   @override
   void detach() => detaches++;
 }
+
+/// A device's empty text terminals as `clean_terms` and `clean_undo` answer them (term-clean spec §7.2), from the hub
+/// or, as `term_clean_app` and `term_clean_undo_app`, from this machine's service. A look finds [terms] (live, by id)
+/// and [saved] (by key); a close closes those asked for, leaving the ones in [busy] (ids or keys), which have work by
+/// then; an undo brings back what was closed and taken. [error]: what every clean is refused with (`unknown op`: an
+/// old device). Every clean and undo asked is in [asked].
+class FakeClean {
+  List<Map<String, Object?>> terms = [];
+  List<Map<String, Object?>> saved = [];
+  Set<String> busy = {};
+  String? error;
+  final asked = <Map<String, dynamic>>[];
+
+  static const _cleans = {'clean_terms', 'term_clean_app'}, _undos = {'clean_undo', 'term_clean_undo_app'};
+
+  /// The closes asked for (not the looks).
+  List<Map<String, dynamic>> get closes => [for (final m in asked) if (_cleans.contains(m['cmd']) && m['dry'] != true) m];
+
+  /// The undos asked for.
+  List<Map<String, dynamic>> get undos => [for (final m in asked) if (_undos.contains(m['cmd'])) m];
+
+  /// The answer to [m] (`{'error': …}` when refused), recorded; null when [m] is no clean or undo.
+  Map<String, dynamic>? reply(Map<String, dynamic> m) {
+    final cmd = m['cmd'];
+    if (!_cleans.contains(cmd) && !_undos.contains(cmd)) return null;
+    asked.add(m);
+    if (error != null) return {'error': error};
+    if (_undos.contains(cmd)) {
+      final keys = {...(m['keys'] as List? ?? const [])};
+      return {
+        'reopened': [for (final f in terms) if (keys.contains(f['key'])) {'key': f['key'], 'id': f['id']}],
+        'restored': [for (final f in saved) if (keys.contains(f['key'])) {'key': f['key']}],
+        'failed': [],
+      };
+    }
+    if (m['dry'] == true) return {'dry': true, 'terms': terms, 'saved': saved};
+    final ids = {...(m['terms'] as List? ?? const [])}, keys = {...(m['keys'] as List? ?? const [])};
+    final live = [for (final f in terms) if (ids.contains(f['id'])) f];
+    final gone = [for (final f in saved) if (keys.contains(f['key'])) f];
+    bool isBusy(Map<String, Object?> f) => busy.contains(f['id']) || busy.contains(f['key']);
+    return {
+      'dry': false,
+      'closed': [for (final f in live) if (!isBusy(f)) f],
+      'forgot': [for (final f in gone) if (!isBusy(f)) f],
+      'skipped': [for (final f in [...live, ...gone]) if (isBusy(f)) {...f, 'why': 'busy'}],
+    };
+  }
+
+  /// Answers [m] on [t] as the hub would when it is a clean or an undo; false for anything else.
+  bool answer(FakeTransport t, Map<String, dynamic> m) {
+    if (m['cmd'] != 'clean_terms' && m['cmd'] != 'clean_undo') return false;
+    final r = reply(m)!;
+    if (r['error'] != null) {
+      t.emit({'event': 'error', 'req': m['req'], 'error': r['error']});
+    } else {
+      t.emit({...r, 'event': m['cmd'] == 'clean_undo' ? 'terms_unclean' : 'terms_clean', 'req': m['req'], 'id': m['id']});
+    }
+    return true;
+  }
+}

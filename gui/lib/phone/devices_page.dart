@@ -14,6 +14,8 @@ import '../ui/no_lock_toggle.dart';
 import '../ui/os_mark.dart';
 import '../ui/password_prompt.dart' show enterDevicePassword;
 import '../ui/term_restore_dialog.dart' show showTermRestore;
+import '../ui/term_clean.dart' show cleanTermsOf;
+import '../ui/controls.dart' show RappButton;
 import '../ui/overview_model.dart';
 import '../ui/pinned_cards.dart';
 import '../ui/session_block.dart';
@@ -139,6 +141,14 @@ class _DeviceListState extends State<DeviceList> {
                   // The relay keeps it away (service-down spec §3.5): said in words, not only by the lamp.
                   if (c.relayCut)
                     Text(relayCutWord, key: Key('phone-relay-cut-${c.id}'), style: style?.copyWith(color: t.muted)),
+                  // 清理 (term-clean spec §7.1): only where the device can.
+                  if (!c.offline && state.canClean(c.id!))
+                    RappButton.quiet(
+                      key: Key('phone-device-clean-${c.id}'),
+                      label: context.uiMWords.cleanButton,
+                      semanticLabel: context.uiMWords.cleanMenu,
+                      onPressed: () => cleanTermsOf(context, state, c.id!),
+                    ),
                 ]),
               ),
               // Folded on 全景 (the pad form; the phone form has no fold): left alone here too, and opened from here.

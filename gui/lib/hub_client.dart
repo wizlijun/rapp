@@ -590,12 +590,17 @@ class TermHost {
       this.saved = const [],
       this.records,
       this.stopped = const [],
-      this.adopt = false});
+      this.adopt = false,
+      this.clean = false});
   final String? host;
 
   /// The local host row only: the device takes `adopt_term` (adopt-term spec §2.2.4), so its terminals may be handed to its
   /// Host from here. An old device: false, and the app offers nothing of it but 「这台要先升级」.
   final bool adopt;
+
+  /// The local host row only: the device takes `clean_terms` and `clean_undo` (term-clean spec §7.1), so 「清理」 is
+  /// offered for it. An old device: false, and nothing of it shows.
+  final bool clean;
 
   /// The local host row only: kept terminals the device no longer opens again by itself, taken away too often
   /// (kept-restart spec §5). An old device sends none.
@@ -671,6 +676,73 @@ class TermSaved {
   final bool boot;
 }
 
+/// A text terminal a clean found or did something to (term-clean spec §7.2): its [key], its [id] (`term:pty:<key>`;
+/// empty for a saved one that has none), its [name], and [why]: `idle`, `done` or `saved` when found, `changed` or
+/// `busy` when it was left alone.
+class CleanFound {
+  const CleanFound(this.key, this.id, this.name, this.why);
+  final String key, id, name, why;
+
+  /// Null unless [v] is a map with a string `key`.
+  static CleanFound? parse(Object? v) {
+    if (v is! Map || v['key'] is! String) return null;
+    return CleanFound(v['key'] as String, _str(v['id']) ?? '', _str(v['name']) ?? '', _str(v['why']) ?? '');
+  }
+
+  static List<CleanFound> list(Object? v) => [for (final x in v is List ? v : const []) ?CleanFound.parse(x)];
+}
+
+/// What `clean_terms` answered. Asked only to look ([HubClient.cleanTerms] with `dry`): the live [terms] that are empty
+/// and the [saved] ones in the restore list. Asked to close: what it [closed], what it took out of the restore list
+/// ([forgot]) and what it left because it was no longer empty ([skipped]).
+class CleanResult {
+  const CleanResult(
+      {this.terms = const [], this.saved = const [], this.closed = const [], this.forgot = const [], this.skipped = const []});
+  final List<CleanFound> terms, saved, closed, forgot, skipped;
+
+  /// Nothing found.
+  bool get none => terms.isEmpty && saved.isEmpty;
+
+  /// The answer [m] of the hub (`terms_clean`) or of this machine's service (`term_clean_app`): the same lists.
+  factory CleanResult.fromJson(Map<String, dynamic> m) => CleanResult(
+        terms: CleanFound.list(m['terms']),
+        saved: CleanFound.list(m['saved']),
+        closed: CleanFound.list(m['closed']),
+        forgot: CleanFound.list(m['forgot']),
+        skipped: CleanFound.list(m['skipped']),
+      );
+
+  /// The keys of all it did, the way to undo it ([HubClient.cleanUndo]).
+  List<String> get doneKeys => [for (final f in [...closed, ...forgot]) f.key];
+}
+
+/// What `clean_undo` answered: the keys of the terminals opened again ([reopened]), those put back in the restore list
+/// ([restored]), and those it could not bring back, each with the device's words ([failed]).
+class CleanUndone {
+  const CleanUndone({this.reopened = const [], this.restored = const [], this.failed = const []});
+  final List<String> reopened, restored;
+  final List<({String key, String error})> failed;
+
+  /// The answer [m] of the hub (`terms_unclean`) or of this machine's service (`term_clean_undo_app`).
+  factory CleanUndone.fromJson(Map<String, dynamic> m) {
+    List<String> keysOf(Object? v) => [
+          for (final x in (v is List ? v : const []).whereType<Map>())
+            if (x['key'] is String) x['key'] as String,
+        ];
+    return CleanUndone(
+      reopened: keysOf(m['reopened']),
+      restored: keysOf(m['restored']),
+      failed: [
+        for (final x in (m['failed'] is List ? m['failed'] as List : const []).whereType<Map>())
+          if (x['key'] is String) (key: x['key'] as String, error: _str(x['error']) ?? ''),
+      ],
+    );
+  }
+
+  /// How many came back.
+  int get back => reopened.length + restored.length;
+}
+
 /// A kept terminal its device stopped opening again ([TermHost.stopped]): its id, name, when that stopped (Unix seconds)
 /// and how many times it had been opened again. No directory or command.
 class TermStopped {
@@ -712,7 +784,8 @@ class TermList {
                   saved: h.saved,
                   records: h.records,
                   stopped: h.stopped,
-                  adopt: h.adopt)
+                  adopt: h.adopt,
+                  clean: h.clean)
               : h,
       ]);
 }
@@ -765,7 +838,8 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
                 for (final x in (h['stopped'] as List? ?? const []).whereType<Map>())
                   if (x['id'] is String && x['name'] is String) TermStopped(x['id'], x['name'], at: _int(x['at']), n: _int(x['n'])),
               ],
-              adopt: h['adopt'] == true),
+              adopt: h['adopt'] == true,
+              clean: h['clean'] == true),
     ],
   );
 }
@@ -1613,6 +1687,33 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     try {
       await terms(id);
     } catch (_) {}
+  }
+
+  /// `clean_terms` on device [id] (term-clean spec §7.2). With [dry] it only looks and answers what it would close
+  /// ([CleanResult.terms], [CleanResult.saved]). Without, it closes exactly the live ones [terms] (their ids) and takes
+  /// exactly [keys] out of the restore list, those that are still empty; empty lists close nothing. The refusal is thrown
+  /// with its words (an old device: `unknown op`). Refreshes the device's list after a close.
+  Future<CleanResult> cleanTerms(String id, {bool dry = false, List<String> terms = const [], List<String> keys = const []}) async {
+    final m = await _request(
+        {'cmd': 'clean_terms', 'id': id, if (dry) 'dry': true else ...{'terms': terms, 'keys': keys}}, 'terms_clean');
+    if (!dry) {
+      try {
+        await this.terms(id);
+      } catch (_) {}
+    }
+    return CleanResult.fromJson(m);
+  }
+
+  /// `clean_undo` on device [id]: what a clean did to [keys] (those it closed and took away), undone. The refusal is
+  /// thrown with its words. Refreshes the device's list afterwards.
+  Future<CleanUndone> cleanUndo(String id, List<String> keys) async {
+    try {
+      return CleanUndone.fromJson(await _request({'cmd': 'clean_undo', 'id': id, 'keys': keys}, 'terms_unclean'));
+    } finally {
+      try {
+        await terms(id);
+      } catch (_) {}
+    }
   }
 
   /// Parks text terminal [term] of device [id] (收起): its program ends, its record stays to resume. [force]: also when

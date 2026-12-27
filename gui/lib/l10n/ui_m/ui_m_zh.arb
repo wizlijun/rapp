@@ -779,5 +779,18 @@
   "overviewDocuments": "文档",
   "docsSettingsTitle": "{device} 的实时文档",
   "docsSettingsWrite": "允许在我的设备上批注和修改",
-  "docsSettingsWriteNote": "批注和修改会写进这台电脑上的文件，写之前总会先留一版。"
+  "docsSettingsWriteNote": "批注和修改会写进这台电脑上的文件，写之前总会先留一版。",
+  "cleanButton": "清理",
+  "cleanMenu": "清理空终端",
+  "cleanNone": "没有空终端",
+  "cleanAsk": "关掉 {n} 个空终端？",
+  "cleanOk": "关掉",
+  "cleanDone": "关掉了 {n} 个空终端",
+  "cleanSkipped": "{n} 个刚有动静，留着",
+  "cleanUndo": "撤销",
+  "cleanUndone": "找回了 {n} 个",
+  "cleanWhyIdle": "只开着 shell，没跑过程序",
+  "cleanWhyDone": "程序已经退出，只剩 shell",
+  "cleanWhySaved": "断开过，在恢复框里",
+  "cleanOld": "这台设备的 rApp 版本旧，不能清理"
 }

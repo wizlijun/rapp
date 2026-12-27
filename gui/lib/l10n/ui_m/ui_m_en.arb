@@ -3438,5 +3438,77 @@
     }
   },
   "docsSettingsWrite": "Allow editing from my devices",
-  "docsSettingsWriteNote": "Notes and edits are written into the files on this computer. The old version is always kept first."
+  "docsSettingsWriteNote": "Notes and edits are written into the files on this computer. The old version is always kept first.",
+  "cleanButton": "Clean up",
+  "@cleanButton": {
+    "description": "The 本机 group header button that closes empty terminals (term-clean spec §7.1)."
+  },
+  "cleanMenu": "Clean up empty terminals",
+  "@cleanMenu": {
+    "description": "The device column menu item and phone device action (term-clean spec §7.1)."
+  },
+  "cleanNone": "No empty terminals",
+  "@cleanNone": {
+    "description": "Said when the device has nothing to clean."
+  },
+  "cleanAsk": "{n, plural, =1{Close 1 empty terminal?} other{Close {n} empty terminals?}}",
+  "@cleanAsk": {
+    "description": "The title of the list of empty terminals to close.",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "cleanOk": "Close",
+  "@cleanOk": {
+    "description": "The button that closes the listed terminals."
+  },
+  "cleanDone": "{n, plural, =1{Closed 1 empty terminal} other{Closed {n} empty terminals}}",
+  "@cleanDone": {
+    "description": "Said after closing, with Undo.",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "cleanSkipped": "{n, plural, =1{1 became busy and was left open} other{{n} became busy and were left open}}",
+  "@cleanSkipped": {
+    "description": "Added when some were no longer empty when closing.",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "cleanUndo": "Undo",
+  "@cleanUndo": {
+    "description": "The bar button that brings the closed terminals back."
+  },
+  "cleanUndone": "Brought back {n}",
+  "@cleanUndone": {
+    "description": "Said after Undo.",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "cleanWhyIdle": "Only a shell, nothing ever ran",
+  "@cleanWhyIdle": {
+    "description": "Why a live terminal counts as empty: a shell where no program ran."
+  },
+  "cleanWhyDone": "The program has exited; only the shell is left",
+  "@cleanWhyDone": {
+    "description": "Why a live terminal counts as empty: its program ended."
+  },
+  "cleanWhySaved": "Disconnected, waiting in the restore list",
+  "@cleanWhySaved": {
+    "description": "Why a saved terminal counts as empty: it is in the restore list."
+  },
+  "cleanOld": "This device's rApp is too old to clean up",
+  "@cleanOld": {
+    "description": "Said when the device answers unknown op."
+  }
 }
