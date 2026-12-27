@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.286",
+    "name": "rApp 0.15.286",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-27T07:14:17Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.286",
+    "body": "Compressed terminal history archiving with 2 GB cap and full resume support.\n\n- Terminal history beyond 5,000 records is now compressed into gzip archives instead of being discarded, pruning the oldest archives automatically once the 2 GB limit is reached.\n- Archived terminal records remain searchable, readable, and resumable across desktop, mobile, and CLI (`rapp term hist` / `show`).\n- `rapp term hist` displays a notice when the archive nears its storage limit, and `rapp term show` labels archived records clearly.\n- Compatible with 0.15.35 and later.\n\n终端历史记录支持压缩归档（2 GB 上限）并可直接从归档接回。\n\n- 终端记录超过 5,000 份后自动压缩为 gz 归档保存而不再直接丢弃，达到 2 GB 上限时按时间顺序自动清理最老的归档。\n- 归档中的终端记录在电脑、手机与命令行（`rapp term hist` / `show`）中仍可按名字查找、查看时间线以及直接接回。\n- 归档接近容量上限时 `rapp term hist` 会给出提醒，`rapp term show` 也会标明该记录来自归档。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Compressed terminal history archiving with 2 GB cap and full resume support.\n\n- Terminal history beyond 5,000 records is now compressed into gzip archives instead of being discarded, pruning the oldest archives automatically once the 2 GB limit is reached.\n- Archived terminal records remain searchable, readable, and resumable across desktop, mobile, and CLI (`rapp term hist` / `show`).\n- `rapp term hist` displays a notice when the archive nears its storage limit, and `rapp term show` labels archived records clearly.\n- Compatible with 0.15.35 and later.",
+      "zh": "终端历史记录支持压缩归档（2 GB 上限）并可直接从归档接回。\n\n- 终端记录超过 5,000 份后自动压缩为 gz 归档保存而不再直接丢弃，达到 2 GB 上限时按时间顺序自动清理最老的归档。\n- 归档中的终端记录在电脑、手机与命令行（`rapp term hist` / `show`）中仍可按名字查找、查看时间线以及直接接回。\n- 归档接近容量上限时 `rapp term hist` 会给出提醒，`rapp term show` 也会标明该记录来自归档。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1955,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.286/latest.json"
+      },
+      {
+        "name": "rapp-0.15.286-android-arm64.apk",
+        "size": 90418881,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.286/rapp-0.15.286-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.286-macos-arm64.pkg",
+        "size": 56882002,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.286/rapp-0.15.286-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.286-macos-arm64.zip",
+        "size": 56934471,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.286/rapp-0.15.286-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.286-macos-x86_64.pkg",
+        "size": 52756657,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.286/rapp-0.15.286-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.286-macos-x86_64.zip",
+        "size": 52810240,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.286/rapp-0.15.286-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.285",
     "name": "rApp 0.15.285",
     "draft": false,
