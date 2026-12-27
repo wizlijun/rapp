@@ -12,7 +12,7 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, Lines};
 
-pub const VERBS: [&str; 12] = ["ls", "open", "send", "read", "wait", "end", "park", "resume", "keep", "hist", "show", "risk"];
+pub const VERBS: [&str; 13] = ["ls", "open", "send", "read", "wait", "end", "park", "resume", "keep", "hist", "show", "risk", "clean"];
 /// The most bytes one `send` takes: `pty::reply::MAX_TEXT` of rapp-term.
 pub(crate) const MAX_TEXT: usize = 3000;
 /// The most rows of history one `read` takes: `wire::MAX_HISTORY` of rapp-term.
@@ -78,6 +78,10 @@ pub enum What {
     Risk { at: Session, off: bool, hold: Option<u64> },
     Hist { device: Option<String> },
     Show { at: Session },
+    /// Close the empty terminals of `device` (term-clean spec §6); with `dry` only list them.
+    Clean { device: Option<String>, dry: bool },
+    /// What a clean did to `keys`, undone.
+    CleanUndo { keys: Vec<String> },
 }
 
 /// Whether `args` (from `term` on) are one of these commands, and then whether `--json` is among its options.
@@ -130,6 +134,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     let mut gate = Gate::default();
     let (mut no_pin, mut force, mut run) = (false, false, false);
     let (mut keep, mut off) = (false, false);
+    let (mut dry, mut undo) = (false, false);
     let mut sandbox = false;
     let mut used = None;
     let mut it = args.iter();
@@ -145,6 +150,8 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
             ("keep" | "risk", "--off") => off = true,
             ("risk", "--on") => device = Some(value(&mut it, "--on 后面要写设备")?),
             ("park", "--force") => force = true,
+            ("clean", "--dry-run") => dry = true,
+            ("clean", "--undo") => undo = true,
             ("end", "--used") => {
                 const HOW: &str = "--used 后面写用到的经验序号，用逗号分开，比如 --used 3,4；一条也没用到写 --used none";
                 used = Some(rapp_patrol::lessons::parse_used(&value(&mut it, HOW)?)?);
@@ -242,6 +249,26 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
             let enter = enter && !(gate.allow_once || gate.deny || (bare && text.is_empty()));
             What::Send { at: session::parse(&at)?, text, enter, keys, answer, gate }
         }
+        "clean" => {
+            words.extend(tail.unwrap_or_default().iter().cloned());
+            if undo {
+                if dry {
+                    return Err("--undo 和 --dry-run 不能一起写".into());
+                }
+                if words.is_empty() || words.iter().any(String::is_empty) {
+                    return Err("--undo 后面要写编号（rapp term clean 打印的第 1 列）".into());
+                }
+                return Ok((What::CleanUndo { keys: words }, json));
+            }
+            if let Some(extra) = words.get(1) {
+                return Err(format!("多写了：{}", plain(extra)));
+            }
+            let device = words.pop();
+            if device.as_deref() == Some("") {
+                return Err("设备不能是空的".into());
+            }
+            What::Clean { device, dry }
+        }
         _ => {
             words.extend(tail.unwrap_or_default().iter().cloned());
             if let Some(extra) = words.get(1) {
@@ -292,7 +319,8 @@ pub(crate) fn exit(code: &str) -> i32 {
         "not found" | "ambiguous" | "gone" => 1,
         USAGE | "too long" | "unknown key" | "not a key" | "empty" | "invalid name" | "invalid command" | "no such directory" | "no used" | "bad used" => 2,
         "asking" => 4,
-        "not own" | "no caller" => 5,
+        "not own" | "no caller" | "only host" | "far clean" => 5,
+        "not cleaned" => 1,
         "denied" | "only person" | "risk card" | "crew" => 6,
         "cannot adopt" => 2,
         "no host" => 1,
@@ -411,6 +439,9 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         "empty" => "没有东西可送；写文字或 --keys，或者去掉 --no-enter",
         "no caller" => "不知道是哪个终端在运行这条命令；收起、接回、结束、答复和标常驻，要在开它的那个 rApp 终端里运行",
         "not own" => "这个终端不是当前终端开的；收起、接回、结束、答复和标常驻，要在开它的那个终端里运行",
+        "only host" => "只有 Host 和东家能清理终端；小弟只能 --dry-run 看",
+        "far clean" => "别的设备只能 --dry-run 看；要关就在 rApp 里按「清理」，或者让那台的 Host 清",
+        "not cleaned" => "这个编号不是清理关掉的；只有 rapp term clean 关掉、拿掉的才能 --undo",
         "too many" => "当前终端开的、在干活的终端太多：同时在干活的不超过 8 个，常驻的不算（常驻最多 4 个）；先用 rapp term end 结束不用的",
         "keep full" if verb == "keep" => "常驻最多 4 个，没有标；先用 rapp term keep <编号> --off 取消一个，或者 rapp term end 结束不用的常驻终端",
         "keep full" => "常驻最多 4 个，没有开终端；先用 rapp term keep <编号> --off 取消一个，或者 rapp term end 结束不用的常驻终端",
@@ -759,6 +790,39 @@ fn table(r: &Value) -> String {
         format!("{}\t{by}\t{marks}\n", cells.join("\t"))
     };
     r["terms"].as_array().into_iter().flatten().map(line).collect()
+}
+
+/// Why a terminal counts as empty, for a person (term-clean spec §4).
+fn why_empty(why: &Value) -> &'static str {
+    match why.as_str() {
+        Some("idle") => "只开着 shell，没跑过程序",
+        Some("done") => "程序已经退出，只剩 shell",
+        Some("saved") => "断开过，在恢复框里",
+        Some("changed") => "刚有动静，留着",
+        Some("busy") => "没有回应，留着",
+        _ => "-",
+    }
+}
+
+/// The lines of `clean`: key, name, why it is empty, how to have it back; those of `dry` are what it would close. None: so.
+fn cleaned_table(r: &Value, dry: bool) -> String {
+    let (live, saved) = if dry { ("terms", "saved") } else { ("closed", "forgot") };
+    let rows: Vec<&Value> = [live, saved].iter().flat_map(|k| r[*k].as_array().into_iter().flatten()).collect();
+    if rows.is_empty() {
+        return "没有空终端\n".into();
+    }
+    let line = |t: &&Value| {
+        let key = cell(&t["key"]);
+        format!("{key}\t{}\t{}\trapp term clean --undo {key}\n", shown(&t["name"]), why_empty(&t["why"]))
+    };
+    rows.iter().map(line).collect()
+}
+
+/// What `clean --undo` prints: each one had back, and how.
+fn undone_table(r: &Value) -> String {
+    let back = r["reopened"].as_array().into_iter().flatten().map(|t| format!("已接回\t{}\t{}\n", cell(&t["key"]), cell(&t["id"])));
+    let put = r["restored"].as_array().into_iter().flatten().map(|t| format!("已放回恢复框\t{}\n", cell(&t["key"])));
+    back.chain(put).collect()
 }
 
 /// The Unix second `v` here; `-` for none.
@@ -1225,6 +1289,41 @@ pub async fn run(what: What, json: bool) {
             let r = whole_record(json, at).await;
             done(json, &r, &if json { String::new() } else { record(&r) })
         }
+        What::Clean { device, dry } => {
+            let mut cmd = json!({"cmd": "term_clean", "device": device, "caller": caller});
+            if dry {
+                cmd["dry"] = json!(true);
+            }
+            let r = must(json, "clean", cmd, CALL).await;
+            if !json {
+                for s in r["skipped"].as_array().into_iter().flatten() {
+                    eprintln!("{}", named(&r, &format!("没关 {}（{}）：{}", cell(&s["key"]), shown(&s["name"]), why_empty(&s["why"]))));
+                }
+                if dry {
+                    eprintln!("只列出，没有关");
+                }
+            }
+            done(json, &r, &cleaned_table(&r, dry))
+        }
+        What::CleanUndo { keys } => {
+            // Each one opened again opens a window, as a resume does.
+            let wait = OPEN_CALL.max(Duration::from_secs(45 * keys.len() as u64 + 30));
+            let r = must(json, "clean_undo", json!({"cmd": "term_clean_undo", "caller": caller, "keys": keys}), wait).await;
+            let failed: Vec<&Value> = r["failed"].as_array().into_iter().flatten().collect();
+            let text = undone_table(&r);
+            if text.is_empty() {
+                if let Some(f) = failed.first() {
+                    refuse(json, "clean_undo", &json!({"error": f["error"], "term": f["key"], "device": r["device"]}));
+                }
+            }
+            if !json {
+                for f in &failed {
+                    let (_, line) = failure("clean_undo", &json!({"error": f["error"], "term": f["key"]}));
+                    eprintln!("没找回 {}：{line}", cell(&f["key"]));
+                }
+            }
+            done(json, &r, &text)
+        }
     }
 }
 
@@ -1475,7 +1574,8 @@ mod tests {
             (1, &["not found", "ambiguous", "gone"][..]),
             (2, &["usage", "too long", "unknown key", "not a key", "empty", "invalid name", "invalid command", "no such directory", "no used", "bad used"]),
             (4, &["asking"]),
-            (5, &["not own", "no caller"]),
+            (5, &["not own", "no caller", "only host", "far clean"]),
+            (1, &["not cleaned"]),
             (6, &["crew", "denied", "only person", "risk card"]),
             (7, &["waiting"]),
             (2, &["cannot adopt"]),
@@ -1680,6 +1780,35 @@ mod tests {
     fn the_invisible_characters_are_rapp_terms() {
         let body = |src: &'static str| src.split_once("fn invisible(c: char) -> bool {").unwrap().1.split_once("\n}").unwrap().0;
         assert_eq!(body(include_str!("term.rs")), body(include_str!("../../term/src/pty/ps.rs")));
+    }
+
+    #[test]
+    fn clean_parses() {
+        assert_eq!(p(&["clean"]), Ok((What::Clean { device: None, dry: false }, false)));
+        assert_eq!(p(&["clean", "Mac-B", "--dry-run", "--json"]), Ok((What::Clean { device: Some("Mac-B".into()), dry: true }, true)));
+        assert_eq!(p(&["clean", "--undo", "a", "b"]), Ok((What::CleanUndo { keys: vec!["a".into(), "b".into()] }, false)));
+        assert_eq!(p(&["clean", "--undo"]).unwrap_err(), "--undo 后面要写编号（rapp term clean 打印的第 1 列）");
+        assert_eq!(p(&["clean", "--undo", "a", "--dry-run"]).unwrap_err(), "--undo 和 --dry-run 不能一起写");
+        assert_eq!(p(&["clean", "a", "b"]).unwrap_err(), "多写了：b");
+        assert_eq!(p(&["clean", "--force"]).unwrap_err(), "不认识的选项：--force");
+        assert_eq!(asked(&words(&["term", "clean", "--json"])), Some(true));
+    }
+
+    #[test]
+    fn cleaned_lines() {
+        let r = json!({"ok": true, "closed": [{"key": "1796734500T00", "id": "term:pty:1796734500T00", "name": "临时\t", "why": "idle"}],
+            "forgot": [{"key": "1796734500T01", "id": "term:pty:1796734500T01", "name": "断的", "why": "saved"}], "skipped": []});
+        assert_eq!(
+            cleaned_table(&r, false),
+            "1796734500T00\t临时\t只开着 shell，没跑过程序\trapp term clean --undo 1796734500T00\n\
+             1796734500T01\t断的\t断开过，在恢复框里\trapp term clean --undo 1796734500T01\n"
+        );
+        let dry = json!({"ok": true, "terms": [{"key": "k", "name": "n", "why": "done"}], "saved": []});
+        assert_eq!(cleaned_table(&dry, true), "k\tn\t程序已经退出，只剩 shell\trapp term clean --undo k\n");
+        assert_eq!(cleaned_table(&json!({"ok": true, "closed": [], "forgot": []}), false), "没有空终端\n");
+        assert_eq!(cleaned_table(&dry, false), "没有空终端\n");
+        let undone = json!({"ok": true, "reopened": [{"key": "a", "id": "term:pty:a"}], "restored": [{"key": "b"}], "failed": []});
+        assert_eq!(undone_table(&undone), "已接回\ta\tterm:pty:a\n已放回恢复框\tb\n");
     }
 
     #[test]
