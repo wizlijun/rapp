@@ -6742,9 +6742,10 @@ fn boot_row<'a>(v: &'a Value, id: &str) -> &'a Value {
     v["rows"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap_or_else(|| panic!("{id} not on {v}"))
 }
 
-/// The machine goes down and starts again: serve stops, every terminal of `ids` is taken away, and serve starts again as after
-/// a start of the machine just now (`RAPP_TERM_BOOT_AT`), gated with `root` when there is one.
-async fn reboot(w: Worker, logs: &Path, ids: &[&str], root: Option<&Path>) -> Worker {
+/// The machine goes down and starts again: serve stops, every terminal of `ids` is taken away, and so are the `windows` this
+/// test runs itself (its children: dropped, so that they are waited for, not left as zombies that look alive); and serve starts
+/// again as after a start of the machine just now (`RAPP_TERM_BOOT_AT`), gated with `root` when there is one.
+async fn reboot(w: Worker, logs: &Path, ids: &[&str], windows: Vec<Window>, root: Option<&Path>) -> Worker {
     let mut pids = Vec::new();
     for id in ids {
         pids.push(pid_of(&w, id).await.unwrap_or_else(|| panic!("{id} is not alive")));
@@ -6755,6 +6756,8 @@ async fn reboot(w: Worker, logs: &Path, ids: &[&str], root: Option<&Path>) -> Wo
         unsafe { libc::kill(p as i32, libc::SIGTERM) };
         gone_within(p, Duration::from_secs(5));
     }
+    // `Window`'s drop: SIGTERM, then waited for.
+    drop(windows);
     let boot = (now_secs() + 1).to_string();
     Worker::start_env(dir, None, None, Some(&logs.join("launch.sh")), root, &[("RAPP_TERM_BOOT_AT", boot.as_str())]).await
 }
@@ -6768,7 +6771,7 @@ async fn after_a_boot_crew_and_a_busy_owner_terminal_come_back() {
     if !hooked(&w).await {
         return;
     }
-    let (_h, host) = host_on(&w).await;
+    let (h, host) = host_on(&w).await;
     let (_d, cwd) = real_dir();
     let kid = opened(&one(&w, open_keep(&host, "kid", &cwd, &["workd", "x"], false)).await);
     let llm = opened(&one(&w, open_person("llm", &cwd, &["llmd", "serve"])).await);
@@ -6781,7 +6784,7 @@ async fn after_a_boot_crew_and_a_busy_owner_terminal_come_back() {
     wait_snap(&w, &sh, |s| s.cwd.is_some()).await;
     std::fs::remove_file(&work_log).unwrap();
     std::fs::remove_file(&llm_log).unwrap();
-    let w = reboot(w, &logs, &[&kid, &llm, &sh, &host], None).await;
+    let w = reboot(w, &logs, &[&kid, &llm, &sh], vec![h], None).await;
     back(&w, &kid, None, Duration::from_secs(20)).await;
     back(&w, &llm, None, Duration::from_secs(20)).await;
     assert_eq!(wait_log(&work_log, |l| !l.is_empty()).await[0], "x");
@@ -6830,7 +6833,7 @@ async fn what_was_ended_before_the_boot_stays_away() {
     for id in &ids[..2] {
         wait_snap(&w, id, |s| s.end.is_some()).await;
     }
-    let w = reboot(w, &logs, &[&ids[2]], None).await;
+    let w = reboot(w, &logs, &[&ids[2]], Vec::new(), None).await;
     back(&w, &ids[2], None, Duration::from_secs(20)).await;
     let v = boot_done(&w).await;
     assert_eq!(boot_ids(&v), [ids[2].clone()], "{v}");
@@ -6856,7 +6859,7 @@ async fn a_command_that_needs_a_person_waits_after_the_boot() {
     let seq = row_of(&w, &id).await["ps"]["seq"].clone();
     assert_eq!(w.ask(person(&id, &seq, "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
     wait_snap(&w, &id, |s| s.cmd.as_deref() == Some("tail -f f")).await;
-    let w = reboot(w, &logs, &[&id], Some(root.path())).await;
+    let w = reboot(w, &logs, &[&id], Vec::new(), Some(root.path())).await;
     back(&w, &id, None, Duration::from_secs(20)).await;
     let row = ran_is(&w, &id, "waiting").await;
     assert!(row["card"].is_object(), "{row}");
@@ -6885,7 +6888,7 @@ async fn agy_two_in_one_directory_only_the_shell() {
     // Each one writes its arguments over the last one's.
     wait_log(&agy_log, |l| !l.is_empty()).await;
     std::fs::remove_file(&agy_log).unwrap();
-    let w = reboot(w, &logs, &ids.iter().map(String::as_str).collect::<Vec<_>>(), None).await;
+    let w = reboot(w, &logs, &ids.iter().map(String::as_str).collect::<Vec<_>>(), Vec::new(), None).await;
     for id in &ids {
         back(&w, id, None, Duration::from_secs(30)).await;
     }
@@ -6922,7 +6925,7 @@ async fn a_codex_is_tagged_after_its_first_turn_and_taken_up_by_it_after_a_boot(
     let s = wait_snap(&w, &id, |s| s.convo.is_some()).await;
     assert_eq!(s.convo.map(|c| (c.how, c.value)), Some(("tag".into(), format!("rapp-{key}"))));
     let logs = codex.parent().unwrap().to_path_buf();
-    let w = reboot(w, &logs, &[&id], None).await;
+    let w = reboot(w, &logs, &[&id], Vec::new(), None).await;
     back(&w, &id, None, Duration::from_secs(20)).await;
     let again = wait_log(&codex, |l| !l.is_empty()).await;
     assert_eq!(again[0], format!("resume rapp-{key}"), "{again:?}");

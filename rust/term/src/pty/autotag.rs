@@ -42,6 +42,28 @@ pub fn due(m: &park::Moment, q: Quiet, tries: u8) -> bool {
         && park::tag_now(m, "k").is_some()
 }
 
+/// The program the terminal runs, as the looks saw it.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Seen {
+    pub prog: Option<String>,
+    /// Since when it is the one: the look before the first that saw it, which it started after.
+    pub since: u64,
+    /// The last look (Unix ms).
+    pub looked: u64,
+}
+
+/// `seen` after a look at `now` that saw `prog`; whether it is another program. Its start is not known, only that it came after
+/// the look before: a turn it took before the first look that saw it (a person who answered within its first second) counts.
+pub fn look(seen: &mut Seen, prog: Option<&str>, now: u64) -> bool {
+    let other = seen.prog.as_deref() != prog;
+    if other {
+        seen.prog = prog.map(String::from);
+        seen.since = seen.looked;
+    }
+    seen.looked = now;
+    other
+}
+
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -57,15 +79,17 @@ pub fn tick(shared: &Arc<Shared>) {
         park::prog_now(shared, &line)
     };
     let now = now_ms();
-    {
+    let since = {
         // Another program: it starts over.
-        let mut p = shared.tag_prog.lock().unwrap_or_else(|e| e.into_inner());
-        if p.as_ref().map(|(name, _)| name) != prog.as_ref() {
-            *p = prog.clone().map(|name| (name, now));
+        let mut seen = shared.tag_prog.lock().unwrap_or_else(|e| e.into_inner());
+        if look(&mut seen, prog.as_deref(), now) {
             shared.tag_tries.store(0, Ordering::Relaxed);
         }
+        seen.since
+    };
+    if prog.is_none() {
+        return;
     }
-    let Some(since) = shared.tag_prog.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, at)| *at) else { return };
     let q = Quiet {
         now_ms: now,
         rest_ms: shared.seq_ms.load(Ordering::Relaxed),
@@ -154,6 +178,21 @@ mod tests {
         assert!(!due(&m("codex", &none), Q, TRIES));
         assert!(!due(&m("codex", &none), Quiet { timeline: false, ..Q }, 0));
         assert!(!due(&m("codex", &none), Quiet { host: true, ..Q }, 0), "the Host's own terminal");
+    }
+
+    /// A turn the program took before the first look that saw it, as one answered within its first second, counts.
+    #[test]
+    fn a_turn_before_the_first_look_that_saw_it_counts() {
+        let mut s = Seen::default();
+        assert!(!look(&mut s, None, 1_000), "the shell, as at the start");
+        // It started at 1_200 and worked at 1_400; the next look, at 2_000, is the first to see it.
+        assert!(look(&mut s, Some("codex"), 2_000));
+        assert!(1_400 > s.since, "{s:?}");
+        assert!(!look(&mut s, Some("codex"), 3_000));
+        assert_eq!(s.since, 1_000, "the same program: as it was");
+        // Another one: from the last look that saw the one before.
+        assert!(look(&mut s, Some("agy"), 4_000));
+        assert_eq!((s.prog.as_deref(), s.since), (Some("agy"), 3_000));
     }
 
     #[test]

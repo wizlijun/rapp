@@ -144,7 +144,7 @@ pub struct Shared {
     /// How many times the program in front was tried ([`autotag::TRIES`]).
     pub tag_tries: std::sync::atomic::AtomicU8,
     /// That program, and since when (Unix ms) it is the one.
-    pub tag_prog: Mutex<Option<(String, u64)>>,
+    pub tag_prog: Mutex<autotag::Seen>,
     /// rApp's `local/` directory, where `host-now.json` says which terminal is the Host's: never tagged by [`autotag`], as the
     /// Host component types into it.
     pub local: Option<std::path::PathBuf>,

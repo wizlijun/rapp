@@ -202,6 +202,35 @@ pub fn agy_alone(b: &Batch, cwd: Option<&str>) -> bool {
 
 /// Whether the Host is to be woken with the list now (spec §7.1): each of it `settled`, or [`SETTLE`] after the first was
 /// opened again, or [`GIVE_UP`] after it was made.
+/// A row of this start's list as it is now (spec §7.1).
+#[derive(Debug, Clone, Copy)]
+pub struct Now<'a> {
+    pub alive: bool,
+    /// Alive with the holder this serve opened it with.
+    pub ours: bool,
+    /// Being opened here, or waiting to be tried again.
+    pub trying: bool,
+    pub stopped: bool,
+    pub opened: bool,
+    /// What came of what it runs, of `ours`.
+    pub ran: Option<&'a str>,
+}
+
+impl Now<'_> {
+    /// Its state word, and whether nothing more is to come of it here. Alive and not `ours` while it is being opened here is
+    /// this serve's, whose holder is not noted yet; else it is a person's, who opened it meanwhile.
+    pub fn state(&self) -> (&'static str, bool) {
+        match self {
+            Now { alive: true, ours: true, ran, .. } => ("open", ran.is_some_and(|r| r != "host")),
+            Now { alive: true, trying, .. } => ("open", !trying),
+            Now { stopped: true, .. } => ("stopped", true),
+            Now { trying: true, .. } => ("retry", false),
+            Now { opened: true, .. } => ("gone", true),
+            _ => ("pending", false),
+        }
+    }
+}
+
 pub fn done(b: &Batch, settled: impl Fn(&Row) -> bool, now: u64) -> bool {
     b.rows.iter().all(settled) || b.first.is_some_and(|f| now >= f + SETTLE) || now >= b.at + GIVE_UP
 }
@@ -401,5 +430,21 @@ mod tests {
         assert!(!done(&b, |_| false, 1100 + SETTLE - 1));
         assert!(done(&b, |_| false, 1100 + SETTLE));
         assert!(done(&Batch::default(), |_| false, 0), "an empty list");
+    }
+    /// Spec §7.1: a row is over once what it runs is known, or a person has it; not while it is being opened here, alive before
+    /// this serve noted its holder.
+    #[test]
+    fn a_row_is_not_over_while_it_is_being_opened_here() {
+        let now = |alive, ours, trying, ran| Now { alive, ours, trying, stopped: false, opened: false, ran }.state();
+        assert_eq!(now(true, false, true, None), ("open", false), "alive, its holder not noted yet");
+        assert_eq!(now(true, true, false, None), ("open", false), "what it runs not known yet");
+        assert_eq!(now(true, true, false, Some("host")), ("open", false), "waits for the Host");
+        assert_eq!(now(true, true, false, Some("convo")), ("open", true));
+        assert_eq!(now(true, false, false, None), ("open", true), "a person's");
+        assert_eq!(now(false, false, true, None), ("retry", false));
+        let gone = Now { alive: false, ours: false, trying: false, stopped: false, opened: true, ran: None };
+        assert_eq!(gone.state(), ("gone", true));
+        assert_eq!(Now { stopped: true, ..gone }.state(), ("stopped", true));
+        assert_eq!(Now { opened: false, ..gone }.state(), ("pending", false));
     }
 }

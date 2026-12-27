@@ -121,20 +121,9 @@ impl Worker {
                 let alive = live.iter().find(|s| pty_id(s) == r.id);
                 let ours = alive.is_some_and(|s| e.pid == Some(s.pid));
                 let trying = self.tries(|t| t.busy.contains(&r.id) || t.after.contains_key(&r.id));
-                let state = match alive {
-                    Some(_) => "open",
-                    None if e.stopped.is_some() => "stopped",
-                    None if trying => "retry",
-                    None if r.opened => "gone",
-                    None => "pending",
-                };
                 let (ran, how, why) = if ours { (e.ran, e.how, e.why) } else { (None, None, None) };
-                // One a person opened meanwhile is theirs: nothing more comes of it here.
-                let done = match state {
-                    "open" => !ours || ran.as_deref().is_some_and(|r| r != "host"),
-                    "stopped" | "gone" => true,
-                    _ => false,
-                };
+                let now = boot::Now { alive: alive.is_some(), ours, trying, stopped: e.stopped.is_some(), opened: r.opened, ran: ran.as_deref() };
+                let (state, done) = now.state();
                 settled.insert(r.id.clone(), done);
                 json!({"id": r.id, "name": crate::serve::plain(r.name.clone()), "kind": r.kind, "state": state, "prog": r.prog, "ran": ran, "how": how, "why": why})
             })
