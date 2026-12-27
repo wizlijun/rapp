@@ -81,6 +81,26 @@ impl Worker {
         boot::save(&self.opts.pty_dir, b);
     }
 
+    /// Those of this start's list still to be opened that cannot be any more: not to be restored (alive again, ended, cleared)
+    /// and not being opened now. They are not looked for again; the list says what became of them.
+    fn boot_drop_gone(&self, snaps: &[Snapshot]) {
+        let due = self.boot_ids().1;
+        let gone: Vec<String> = due
+            .into_iter()
+            .filter(|id| !snaps.iter().any(|s| id_of(&s.key) == *id))
+            .filter(|id| !self.tries(|t| t.busy.contains(id) || t.after.contains_key(id)))
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        let mut g = lock(&self.boot);
+        let Some(b) = g.as_mut() else { return };
+        for r in b.rows.iter_mut().filter(|r| gone.contains(&r.id)) {
+            r.opened = true;
+        }
+        boot::save(&self.opts.pty_dir, b);
+    }
+
     /// Whether `snap` is of an agy terminal on this start's list, the only one there in its directory (spec §5).
     fn agy_alone(&self, snap: &Snapshot) -> bool {
         let b = lock(&self.boot);
@@ -158,6 +178,7 @@ impl Worker {
         if first {
             self.boot_batch(&snaps);
         }
+        self.boot_drop_gone(&snaps);
         let mut kept = self.restart_set();
         kept.extend(self.boot_ids().1);
         let mut changed = false;

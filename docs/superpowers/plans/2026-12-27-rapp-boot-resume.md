@@ -46,7 +46,7 @@
   - `pub struct Batch { pub boot: u64, pub at: u64, pub rows: Vec<Row>, pub over: usize, pub host_old: Option<String>, pub first: Option<u64>, pub told: bool }`
   - `pub struct Marked { pub id: String, pub at: u64 }`
   - `pub fn cut_at(s: &Snapshot) -> u64`
-  - `pub fn pick(snaps: &[Snapshot], boot: u64, now: u64, hosts: &[Marked], restart_set: &BTreeSet<String>) -> Batch`
+  - `pub fn pick(snaps: &[Snapshot], boot: u64, now: u64, hosts: &[Marked], kept: &BTreeSet<String>, adopted: &BTreeSet<String>) -> Batch`
   - `pub fn ensure(dir: &Path, boot: u64, make: impl FnOnce() -> Batch) -> Batch`（`boot.json` 的 `boot` 一样就用它，不然 `make` 并写下）
   - `pub fn load(dir: &Path) -> Option<Batch>`、`pub fn save(dir: &Path, b: &Batch)`
   - `pub fn hosts(dir: &Path) -> Vec<Marked>`、`pub fn note_host(dir: &Path, id: &str, at: u64)`（同号挪到最后，留最近 16 个）
@@ -59,15 +59,13 @@
   - `a_window_closed_long_before_the_shutdown_stays_away`：一个 signal 在 9_990，一个在 9_990-181 → 只有前者；没 end、saved 在 5_000 的在。
   - `older_than_a_day_and_after_the_boot_stay_away`：now=boot+60，cut < now-86400 的不在；saved ≥ boot 的不在。
   - `twenty_newest_and_the_rest_counted`：25 个东家的 → 20 个，cut 最大的那些，`over == 5`。
-  - `kept_and_adopted_have_no_day_nor_twenty`：在 restart_set 里、cut 是 3 天前 → 在，kind Kept/Adopted（adopted 由调用方传进 restart_set，这里只要是 restart_set 里的都标 Kept 吗？——不：`pick` 再收一个 `adopted: &BTreeSet<String>`。见下方签名修正）。
+  - `kept_and_adopted_have_no_day_nor_twenty_nor_need_a_program`：在 kept / adopted 里、cut 是 3 天前 → 在，kind Kept / Adopted；同一批小弟、东家的因为超过一天不在。
   - `the_hosts_own_terminal_is_not_opened`：快照 id 在 hosts 里 → 不在 rows，`host_old` 是它。
   - `the_old_host_is_the_last_marked_before_boot`：hosts=[a@100, b@20_000]，boot=10_000 → host_old = a。
   - `the_same_boot_keeps_its_batch`：`ensure` 两次同 boot，第二次的 `make` 不调用。
   - `hosts_keep_the_last_sixteen`：记 20 个 → 16 个，最后一个是最新的；同号再记挪到最后。
   - `agy_alone_in_its_directory`：两个 agy 同目录 → false；一个 → true。
   - `done_when_all_settled_or_in_time`：没 first、未到 600 → false；first+180 → true；全部 settled → true。
-
-  签名修正：`pub fn pick(snaps, boot, now, hosts: &[Marked], kept: &BTreeSet<String>, adopted: &BTreeSet<String>) -> Batch`。
 
 - [ ] **Step 2: 跑测试，看它失败**：`cargo test -p rapp-term --lib serve::boot` → 编不过（没有模块）。
 - [ ] **Step 3: 写 `boot.rs`**：先按 `restorable()` 和 `saved < boot` 过滤；「关机那一刻」= 这些里 `end.how == "signal"` 的 `end.at` 最大值；没有 end 的不看 SPREAD；kept/adopted 先放进 rows；其余去掉 Host 自己的、空 shell 的（只对 Owner）、超过一天的，按 `cut` 从大到小取 20。

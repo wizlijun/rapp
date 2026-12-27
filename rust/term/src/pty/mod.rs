@@ -145,6 +145,9 @@ pub struct Shared {
     pub tag_tries: std::sync::atomic::AtomicU8,
     /// That program, and since when (Unix ms) it is the one.
     pub tag_prog: Mutex<Option<(String, u64)>>,
+    /// rApp's `local/` directory, where `host-now.json` says which terminal is the Host's: never tagged by [`autotag`], as the
+    /// Host component types into it.
+    pub local: Option<std::path::PathBuf>,
     /// The run ends as it was put away (`park`), to be taken up again: told as `parked` rather than `ended`. Set only once the
     /// `park` is done and answers, and only when no `end` came first.
     pub parked: AtomicBool,

@@ -445,6 +445,7 @@ mod tests {
             tagging: Default::default(),
             tag_tries: Default::default(),
             tag_prog: Default::default(),
+        local: None,
             parked: Default::default(),
             filled: Default::default(),
             prompted: tokio::sync::Notify::new(),

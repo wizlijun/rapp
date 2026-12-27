@@ -380,6 +380,7 @@ pub(super) mod tests {
         tagging: AtomicBool::new(false),
         tag_tries: Default::default(),
         tag_prog: Default::default(),
+        local: None,
             parked: AtomicBool::new(false),
             filled: Default::default(),
             prompted: tokio::sync::Notify::new(),

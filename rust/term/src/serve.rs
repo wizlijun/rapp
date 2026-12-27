@@ -2797,11 +2797,16 @@ mod tests {
         assert!(v["rows"].as_array().unwrap().iter().all(|r| ["retry", "pending", "open"].contains(&r["state"].as_str().unwrap())), "{v}");
         assert_eq!(w.boot_told(1), json!({"error": "not found"}), "another start");
         assert_eq!(w.boot_told(v["boot"].as_u64().unwrap()), json!({"ok": true}));
-        // Started again within the same start of the machine: the same list, told.
+        // Started again within the same start of the machine: the same list, told. One cleared meanwhile is not looked for.
+        let cleared = crate::pty::saved::Snapshot { cleared: true, ..snap(2, Some("llmd serve"), None) };
+        crate::pty::saved::write(&dir, &cleared).unwrap();
         let again = Arc::new(worker_in(d.path(), Some(boot)));
         again.restart_round().await;
         let v2 = again.boot_reply().await;
         assert_eq!((v2["told"].clone(), v2["rows"].as_array().unwrap().len()), (json!(true), 2), "{v2}");
+        let state = |id: &str| v2["rows"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap()["state"].clone();
+        assert_eq!(state("term:pty:0000000000000002"), json!("gone"), "{v2}");
+        assert_eq!(again.boot_ids().1, ["term:pty:0000000000000001".to_string()].into(), "only the crew is still looked for");
     }
 
     #[test]

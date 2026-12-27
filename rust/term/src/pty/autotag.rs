@@ -26,12 +26,15 @@ pub struct Quiet {
     pub worked: bool,
     /// Its terminal follows the conversation (the timeline is on).
     pub timeline: bool,
+    /// It is the Host's terminal: the Host component types into it, and keeps its conversation itself.
+    pub host: bool,
 }
 
 /// Whether the program of `m` is to be tagged now: as [`park::tag_now`] would, once it rested [`QUIET_MS`] after a turn of
 /// its own, nobody typed meanwhile, and it was tried fewer than [`TRIES`] times.
 pub fn due(m: &park::Moment, q: Quiet, tries: u8) -> bool {
     q.timeline
+        && !q.host
         && q.worked
         && tries < TRIES
         && q.input_ms < q.rest_ms
@@ -69,9 +72,15 @@ pub fn tick(shared: &Arc<Shared>) {
         input_ms: shared.input_ms.load(Ordering::Relaxed),
         worked: shared.working_ms.load(Ordering::Relaxed) > since,
         timeline: tap.is_on(),
+        host: false,
     };
     let tries = shared.tag_tries.load(Ordering::Relaxed);
-    if park::moment(shared, |m| due(m, q, tries)) != Some(true) || shared.tagging.swap(true, Ordering::AcqRel) {
+    if park::moment(shared, |m| due(m, q, tries)) != Some(true) {
+        return;
+    }
+    // Read only now, when all else says yes: a file, once a second for each terminal otherwise.
+    let host = shared.local.as_deref().and_then(crate::ai_start::host_now).is_some_and(|h| h == shared.meta.name());
+    if host || shared.tagging.swap(true, Ordering::AcqRel) {
         return;
     }
     shared.tag_tries.fetch_add(1, Ordering::Relaxed);
@@ -106,7 +115,7 @@ mod tests {
         }
     }
 
-    const Q: Quiet = Quiet { now_ms: 10_000, rest_ms: 7_000, input_ms: 5_000, worked: true, timeline: true };
+    const Q: Quiet = Quiet { now_ms: 10_000, rest_ms: 7_000, input_ms: 5_000, worked: true, timeline: true, host: false };
 
     #[test]
     fn a_codex_that_rested_three_seconds_after_its_first_turn_is_tagged() {
@@ -144,6 +153,7 @@ mod tests {
         let none = Now::default();
         assert!(!due(&m("codex", &none), Q, TRIES));
         assert!(!due(&m("codex", &none), Quiet { timeline: false, ..Q }, 0));
+        assert!(!due(&m("codex", &none), Quiet { host: true, ..Q }, 0), "the Host's own terminal");
     }
 
     #[test]
