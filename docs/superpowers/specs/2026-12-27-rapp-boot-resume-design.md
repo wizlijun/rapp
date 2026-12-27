@@ -75,7 +75,7 @@ serve 每次被标 Host（`mark_host`），把这个编号记进 `term/hosts.jso
 | opencode | 钉 `-s`（已有） | `opencode -s <id>` |
 | agy | 开的时候自动起名，再用 `agy conversations list` 查出它的对话号（§4.1） | `agy --conversation <id>`；查不到见 §5 |
 | dsh-tui | 开头屏幕上读到 `session-<uuid>`（已有） | `dsh-tui --resume <id>` |
-| gemini | 留着：`feat/gemini-cli` 还没合进 main（§10） | — |
+| gemini | rApp 开的（`open_cmd`）钉 `--session-id <我们的 UUID>`；东家自己敲的 `gemini` 没钉，也起不了名（它没有改名命令，`/chat save <tag>` 存的是检查点，`--resume` 不认），见 §5 | `gemini --resume <id>`；没钉的 `gemini --resume latest`，见 §5 |
 | 普通命令 | — | 在原目录照原命令再跑一次 |
 
 快照里没有命令（只有 shell，或者命令里有密码之类没记下来）：只开 shell。
@@ -86,7 +86,7 @@ serve 每次被标 Host（`mark_host`），把这个编号记进 `term/hosts.jso
 
 什么时候起：
 
-- 前台是表里会起名的工具（claude、codex、agy），而且还不知道它在哪次对话里、东家也没自己起过名；
+- 前台是表里会起名的工具（claude、codex、agy；gemini 没有改名命令，不起），而且还不知道它在哪次对话里、东家也没自己起过名；
 - 它干完第一轮活（进过 `working`）、停下来（`idle` / `done` / `error`）已经 **3 秒**，3 秒里没人打字（小弟定：对话这时才存在；codex 一句话都没说的新会话起不了名）；
 - 输入框是空的（claude 看得出来；别的看「停下以后没人打过字」），没在输密码；
 - 这个终端开着时间线（`history`）：对话号靠时间线跟着；
@@ -99,7 +99,7 @@ serve 每次被标 Host（`mark_host`），把这个编号记进 `term/hosts.jso
 只能接「这个目录最近一次」的（`fill.how == "latest"`）：
 
 - 一般照 kept-restart §4：只开 shell，命令不跑。
-- **agy 例外**：这一批里（§3 的名单加上这次开机回来的常驻、接管的）同一个目录只有这一个 agy 终端被带走，就敲 `agy --continue` 接最近一次；有两个以上，只开 shell，写进给 Host 的单子。
+- **agy、gemini 例外**：这一批里（§3 的名单加上这次开机回来的常驻、接管的）同一个目录只有这一个 agy 终端被带走，就敲 `agy --continue` 接最近一次；有两个以上，只开 shell，写进给 Host 的单子（「同目录有两个 agy」）。gemini 一样按同目录的 gemini 终端数：只有一个，敲 `gemini --resume latest`；两个以上只开 shell（「同目录有两个 gemini」）。钉了号的 gemini 也算在数里：它自己按号接，但它的对话可能正是这个目录「最近一次」。哪些工具走这条例外记在 `resume.rs` 的表里（`alone`）。
 
 ## 6. 门禁（不放宽）
 
@@ -159,10 +159,10 @@ kept-restart §8 说 Windows 没做。补上：
 - 断电、被 SIGKILL 的终端，快照是最后一次变化时写的：目录、命令以那时为准；24 小时也按那时算，闲了一天以上的会算超时。
 - 回来的终端开在新窗口里，不是原来的窗口和位置。
 - 不替 AI 说话；小弟接着做由 Host 自己送。
-- gemini 留着：`feat/gemini-cli`（03668a3c2）还没合进 main。合进来以后按 §4、§5 同样的规则补（它有 `--resume`，看它能不能钉对话号）。
+- gemini（`feat/boot-gemini` 补上，依据是 Gemini CLI 0.74.1 自己的 `--help` 和它包里的代码）：`--session-id <id>` 用我们给的号开新对话（号已存在就报错退出），`--resume <UUID>` 接回那一次；`--resume <数字>` 是它列表里的第几个，会挪，`--resume latest`（或不带值）是这个目录最近一次。这几个和 `--session-file` 不能同时给。所以只认 UUID 当对话号，数字和 `latest` 不算。对话按启动目录分开存。没在真伪终端、真模型上跑过；前台程序是 `node`，只有 shell 钩子报得出命令时才认得出是 gemini（没钩子的 shell 里只开 shell）。
 
 ## 11. 测试
 
-- 单元（不开 pty，沙箱里能跑）：§3 的挑法（四类、空 shell、有人退出、24 小时、20 个、关机那一刻前 3 分钟、Host 自己的、没 end 的）；`hosts.json` 记最近 16 个；§5 agy 同目录一个 / 两个；§4.1 什么时候起名；§7 单子的写法和长单子写文件；Windows `run` 认 `--bare`、开窗参数带 `--bare`（`cfg(windows)` 的单元测试）。
-- 集成（`rust/term/tests/serve.rs`，真 serve + 假开窗器，要开 pty，沙箱外跑）：小弟、东家有程序的回来，空 shell 不回来；有人退出的不回来；codex 起名后按名字接；agy 同目录一个接、两个只开 shell；普通命令在原目录重跑；要点头的出卡不跑；`boot` 的单子里旧号新号对得上、`boot_told` 以后不再报。
+- 单元（不开 pty，沙箱里能跑）：§3 的挑法（四类、空 shell、有人退出、24 小时、20 个、关机那一刻前 3 分钟、Host 自己的、没 end 的）；`hosts.json` 记最近 16 个；§5 agy、gemini 同目录一个 / 两个；gemini 钉号、按号接、数字和 `latest` 不算号；§4.1 什么时候起名；§7 单子的写法和长单子写文件；Windows `run` 认 `--bare`、开窗参数带 `--bare`（`cfg(windows)` 的单元测试）。
+- 集成（`rust/term/tests/serve.rs`，真 serve + 假开窗器，要开 pty，沙箱外跑）：小弟、东家有程序的回来，空 shell 不回来；有人退出的不回来；codex 起名后按名字接；agy 同目录一个接、两个只开 shell；gemini 钉了号的按号接，没钉的同目录一个接最近一次、两个只开 shell；普通命令在原目录重跑；要点头的出卡不跑；`boot` 的单子里旧号新号对得上、`boot_told` 以后不再报。
 - Host 组件：问到完了的单子，排一条叫醒、写文件、回 `boot_told`，只一次。

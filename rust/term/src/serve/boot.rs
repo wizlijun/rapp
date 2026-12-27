@@ -194,10 +194,11 @@ pub fn note_host(dir: &Path, id: &str, at: u64) {
     write(dir, "hosts.json", &serde_json::to_vec(&all).expect("always serializes"));
 }
 
-/// Whether the agy terminal in `cwd` is the only agy one of the list there: then the last conversation there is its (spec §5).
-pub fn agy_alone(b: &Batch, cwd: Option<&str>) -> bool {
-    let agy = |r: &&Row| r.prog.as_deref().is_some_and(|p| p.rsplit(['/', '\\']).next() == Some("agy"));
-    b.rows.iter().filter(agy).filter(|r| r.cwd.as_deref() == cwd).count() == 1
+/// Whether the terminal of `prog` in `cwd` is the only one of that program on the list there, `prog` being one whose last
+/// conversation where it starts is then its (spec §5: agy, gemini; [`resume::alone`](crate::pty::resume::alone)).
+pub fn alone(b: &Batch, prog: &str, cwd: Option<&str>) -> bool {
+    let same = |r: &&Row| r.prog.as_deref().and_then(crate::pty::resume::alone) == Some(prog);
+    b.rows.iter().filter(same).filter(|r| r.cwd.as_deref() == cwd).count() == 1
 }
 
 /// Whether the Host is to be woken with the list now (spec §7.1): each of it `settled`, or [`SETTLE`] after the first was
@@ -403,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn agy_alone_in_its_directory() {
+    fn alone_in_its_directory() {
         let a = |n, cwd: &str, prog: &str| Row {
             id: id_of(&key(n)),
             name: "a".into(),
@@ -413,10 +414,26 @@ mod tests {
             prog: Some(prog.into()),
             opened: false,
         };
-        let b = Batch { rows: vec![a(1, "/w", "agy"), a(2, "/w", "/usr/local/bin/agy"), a(3, "/v", "agy"), a(4, "/u", "codex")], ..Default::default() };
-        assert!(!agy_alone(&b, Some("/w")));
-        assert!(agy_alone(&b, Some("/v")));
-        assert!(!agy_alone(&b, Some("/u")), "no agy there");
+        let b = Batch {
+            rows: vec![
+                a(1, "/w", "agy"),
+                a(2, "/w", "/usr/local/bin/agy"),
+                a(3, "/v", "agy"),
+                a(4, "/u", "codex"),
+                a(5, "/v", "gemini"),
+                a(6, "/t", "gemini"),
+                a(7, "/t", "/opt/bin/gemini"),
+                a(8, "/s", "gemini.cmd"),
+            ],
+            ..Default::default()
+        };
+        assert!(!alone(&b, "agy", Some("/w")));
+        assert!(alone(&b, "agy", Some("/v")), "a gemini there is another program");
+        assert!(!alone(&b, "agy", Some("/u")), "no agy there");
+        assert!(alone(&b, "gemini", Some("/v")));
+        assert!(!alone(&b, "gemini", Some("/t")));
+        assert!(alone(&b, "gemini", Some("/s")), "npm's shim on Windows");
+        assert!(!alone(&b, "codex", Some("/u")), "codex is told by its tag, never by the last one");
     }
 
     #[test]
