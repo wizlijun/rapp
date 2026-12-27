@@ -1,8 +1,12 @@
 //! Closing the empty terminals at once (term-clean spec): which are empty (§4), who may close them (§5), what is noted so
 //! that it can be undone (§6), and the `clean` and `clean_undo` requests.
 
-use super::pty_id;
+use super::commands::code;
+use super::{pty_id, Worker};
+use crate::by::{By, Caller, Far};
 use crate::pty::local::Status;
+use rapp_net::audit;
+use serde_json::{json, Value};
 use crate::pty::saved::Snapshot;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -180,10 +184,276 @@ impl Book {
     }
 }
 
+
+/// What a `clean` asks ([`Worker::clean`]). `caller`, `caller_pid`, `far` and `here` as for the other `rapp term` commands;
+/// `person`: the service made sure a person in the app asks, at `by_device`. `terms`, `keys`: only these live terminals and
+/// these in the restore list, of those that are empty when it is done; none given is all of them, but for a person, who
+/// always says which.
+#[derive(Deserialize, Debug, Default)]
+pub(super) struct CleanReq {
+    #[serde(default)]
+    pub here: Option<String>,
+    #[serde(default)]
+    pub caller: Option<Caller>,
+    #[serde(default)]
+    pub caller_pid: Option<u32>,
+    #[serde(default)]
+    pub far: Option<Far>,
+    #[serde(default)]
+    pub dry: bool,
+    #[serde(default)]
+    pub person: bool,
+    #[serde(default)]
+    pub by_device: Option<String>,
+    #[serde(default)]
+    pub terms: Option<Vec<String>>,
+    #[serde(default)]
+    pub keys: Option<Vec<String>>,
+}
+
+/// What a `clean_undo` asks ([`Worker::clean_undo`]): the keys a clean closed or took out of the restore list, the windows of
+/// those it opens again in `app` when that is one this machine has.
+#[derive(Deserialize, Debug, Default)]
+pub(super) struct UndoReq {
+    #[serde(default)]
+    pub here: Option<String>,
+    #[serde(default)]
+    pub caller: Option<Caller>,
+    #[serde(default)]
+    pub caller_pid: Option<u32>,
+    #[serde(default)]
+    pub far: Option<Far>,
+    #[serde(default)]
+    pub person: bool,
+    #[serde(default)]
+    pub by_device: Option<String>,
+    #[serde(default)]
+    pub keys: Vec<String>,
+    #[serde(default)]
+    pub app: Option<String>,
+}
+
+/// Why a terminal picked was left open after all.
+const CHANGED: &str = "changed";
+
+/// Who asks for a clean, once they may: a person (none), else the terminal the command was run in; whether that is the Host's.
+struct Cleaner {
+    by: Option<By>,
+    host: bool,
+}
+
+impl Worker {
+    /// Who may clean (spec §5): the error is the answer.
+    fn may_clean(&self, here: &str, caller: Option<&Caller>, far: Option<&Far>, person: bool, dry: bool, live: &[Status], busy: bool) -> Result<Cleaner, Value> {
+        let anyone = Cleaner { by: None, host: false };
+        if person {
+            return Ok(anyone);
+        }
+        if far.is_some() {
+            return if dry { Ok(anyone) } else { Err(json!({ "error": code::FAR_CLEAN })) };
+        }
+        // A process in no terminal of rApp's is a person's, as for a hand-over (adopt-term spec §2.3).
+        let Some(c) = caller.filter(|c| c.dev == here) else { return Ok(anyone) };
+        let Some(me) = live.iter().find(|s| pty_id(s) == c.term) else {
+            return if busy { Err(json!({ "error": code::BUSY })) } else { Ok(anyone) };
+        };
+        let by = Some(By { dev: c.dev.clone(), term: c.term.clone(), name: me.name.clone() });
+        let host = super::lock(&self.host).as_deref() == Some(c.term.as_str());
+        match host || me.by().is_none() || dry {
+            true => Ok(Cleaner { by, host }),
+            false => Err(json!({ "error": code::ONLY_HOST })),
+        }
+    }
+
+    /// The empty terminals now: live ones and those in the restore list; `caller` is never one of them.
+    async fn empty_now(&self, here: &str, caller: Option<&str>, live: &[Status]) -> (Vec<Found>, Vec<Found>) {
+        let saved = self.restorable(live).await;
+        let host = super::lock(&self.host).clone();
+        let host_name = host.as_deref().and_then(|h| live.iter().find(|s| pty_id(s) == h)).map(|s| s.name.clone());
+        let kept = |id: &str| self.is_kept(id);
+        let adopted = |id: &str| self.is_adopted(id);
+        let carded = |id: &str| self.opts.gates && self.gate.waiting(id).is_some();
+        let here = Some(here).filter(|h| !h.is_empty()).map(str::to_string).or_else(|| super::lock(&self.here).clone());
+        let cx = Ctx {
+            here: here.as_deref(),
+            host: host.as_deref(),
+            host_name: host_name.as_deref(),
+            caller,
+            kept: &kept,
+            adopted: &adopted,
+            carded: &carded,
+            now: super::unix_now(),
+        };
+        let starting = super::starting(&mut super::lock(&self.restoring), std::time::Instant::now());
+        (empty_live(live, &cx), empty_saved(&saved, &|k| starting.contains_key(k), &cx))
+    }
+
+    /// `clean` (term-clean spec): the empty terminals, or with `dry` only which they are. Each is looked at as it is closed.
+    pub(super) async fn clean(&self, r: CleanReq) -> Value {
+        let here = r.here.clone().unwrap_or_default();
+        self.heard_here(&here);
+        let c = match self.by_process(&here, r.caller.clone(), r.far.as_ref(), r.caller_pid).await {
+            Ok(c) => c,
+            Err(v) => return v,
+        };
+        let (live, busy) = self.sure_statuses().await;
+        let who = match self.may_clean(&here, c.caller.as_ref(), r.far.as_ref(), r.person, r.dry, &live, busy) {
+            Ok(w) => w,
+            Err(v) => return c.told(v),
+        };
+        let caller = c.caller.as_ref().map(|c| c.term.as_str());
+        let (terms, saved) = self.empty_now(&here, caller, &live).await;
+        if r.dry {
+            return c.told(json!({ "ok": true, "terms": terms, "saved": saved }));
+        }
+        // A person always says which: none is none.
+        let (pick_terms, pick_keys) = match r.person {
+            true => (Some(r.terms.unwrap_or_default()), Some(r.keys.unwrap_or_default())),
+            false => (r.terms, r.keys),
+        };
+        let picked = |p: &Option<Vec<String>>, f: &Found| p.as_ref().is_none_or(|p| p.contains(&f.id) || p.contains(&f.key));
+        let mut skipped: Vec<Found> = Vec::new();
+        for p in pick_terms.iter().flatten().filter(|p| !terms.iter().any(|f| &f.id == *p || &f.key == *p)) {
+            let st = live.iter().find(|s| pty_id(s) == *p || s.key.as_deref() == Some(p.as_str()));
+            let (key, name) = st.map_or_else(|| (String::new(), String::new()), |s| (s.key.clone().unwrap_or_default(), s.name.clone()));
+            skipped.push(Found { key, id: p.clone(), name, why: CHANGED });
+        }
+        let now = super::unix_now();
+        let mut book = Book::load(&self.opts.pty_dir);
+        let mut closed = Vec::new();
+        for f in terms.into_iter().filter(|f| picked(&pick_terms, f)) {
+            let Some(st) = live.iter().find(|s| pty_id(s) == f.id) else { continue };
+            match self.end_run(st, who.by.as_ref()).await {
+                Ok(()) => {
+                    book.note(&f.key, How::Closed, now);
+                    closed.push(f);
+                }
+                Err(_) => skipped.push(Found { why: code::BUSY, ..f }),
+            }
+        }
+        let go: Vec<Found> = saved.into_iter().filter(|f| picked(&pick_keys, f)).collect();
+        let mut forgot = Vec::new();
+        if !go.is_empty() {
+            let keys: Vec<String> = go.iter().map(|f| f.key.clone()).collect();
+            let _ = self.change_records(false, move |i, dir, live, boot| i.clear(dir, live, boot, now, &keys)).await;
+            for f in go {
+                match crate::pty::saved::read(&self.opts.pty_dir, &f.key) {
+                    Some(s) if s.cleared => {
+                        book.note(&f.key, How::Forgot, now);
+                        forgot.push(f);
+                    }
+                    _ => skipped.push(Found { why: CHANGED, ..f }),
+                }
+            }
+        }
+        if !closed.is_empty() || !forgot.is_empty() {
+            if let Err(e) = book.save(&self.opts.pty_dir) {
+                eprintln!("{{\"ev\":\"clean_book_failed\",\"err\":\"{}\"}}", e.kind());
+            }
+            self.audit_clean(&who, &c, r.by_device, audit::via::CLEAN, audit::decision::CLOSED, &closed, &forgot);
+            if !closed.is_empty() {
+                self.sweep_later();
+            }
+            self.rescan.send_modify(|g| *g += 1);
+        }
+        c.told(json!({ "ok": true, "closed": closed, "forgot": forgot, "skipped": skipped }))
+    }
+
+    /// `clean_undo` (term-clean spec §6): what a clean did to `keys`, undone. One it closed is opened again with its key, in its
+    /// directory, nothing pre-typed; one it took out of the restore list is put back. Any other key is `not cleaned`.
+    pub(super) async fn clean_undo(&self, r: UndoReq) -> Value {
+        let here = r.here.clone().unwrap_or_default();
+        self.heard_here(&here);
+        let c = match self.by_process(&here, r.caller.clone(), r.far.as_ref(), r.caller_pid).await {
+            Ok(c) => c,
+            Err(v) => return v,
+        };
+        let (live, busy) = self.sure_statuses().await;
+        let who = match self.may_clean(&here, c.caller.as_ref(), r.far.as_ref(), r.person, false, &live, busy) {
+            Ok(w) => w,
+            Err(v) => return c.told(v),
+        };
+        let mut book = Book::load(&self.opts.pty_dir);
+        let (mut reopened, mut restored, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut back, mut put) = (Vec::new(), Vec::new());
+        let mut seen = std::collections::BTreeSet::new();
+        for key in r.keys.iter().filter(|k| seen.insert(k.as_str())) {
+            match book.get(key) {
+                Some(How::Closed) => back.push(key.clone()),
+                Some(How::Forgot) => put.push(key.clone()),
+                None => failed.push(json!({ "key": key, "error": code::NOT_CLEANED })),
+            }
+        }
+        let named = |key: &str| crate::pty::saved::read(&self.opts.pty_dir, key).map(|s| s.name).unwrap_or_default();
+        let (mut opened, mut returned) = (Vec::new(), Vec::new());
+        for key in back {
+            let snap = match crate::pty::saved::load(&self.opts.pty_dir, &key) {
+                crate::pty::saved::Loaded::Snap(s) => *s,
+                _ => {
+                    failed.push(json!({ "key": key, "error": code::NOT_FOUND }));
+                    continue;
+                }
+            };
+            let name = snap.name.clone();
+            let v = self.resume_key(&key, snap, None, false, r.app.as_deref(), None, true).await;
+            match v["ok"] == true {
+                true => {
+                    book.forget(&key);
+                    reopened.push(json!({ "key": key, "id": v["term"] }));
+                    opened.push(Found { id: super::commands::id_of(&key), key, name, why: "" });
+                }
+                false => failed.push(json!({ "key": key, "error": v["error"] })),
+            }
+        }
+        if !put.is_empty() {
+            let keys = put.clone();
+            let done = self.change_records(false, move |i, dir, live, boot| i.unclear(dir, live, boot, &keys)).await.unwrap_or_default();
+            for key in put {
+                match done.contains(&key) {
+                    true => {
+                        book.forget(&key);
+                        restored.push(json!({ "key": key }));
+                        returned.push(Found { id: super::commands::id_of(&key), name: named(&key), key, why: "" });
+                    }
+                    false => failed.push(json!({ "key": key, "error": code::GONE })),
+                }
+            }
+        }
+        if !opened.is_empty() || !returned.is_empty() {
+            let _ = book.save(&self.opts.pty_dir);
+            self.audit_clean(&who, &c, r.by_device, audit::via::CLEAN_UNDO, audit::decision::REOPENED, &opened, &returned);
+            self.rescan.send_modify(|g| *g += 1);
+        }
+        c.told(json!({ "ok": true, "reopened": reopened, "restored": restored, "failed": failed }))
+    }
+
+    /// The audit line of a clean, or of one undone (spec §9).
+    #[allow(clippy::too_many_arguments)]
+    fn audit_clean(&self, who: &Cleaner, c: &super::commands::ByProcess, device: Option<String>, via: &str, decision: &str, live: &[Found], saved: &[Found]) {
+        let term = |f: &Found| audit::Term { id: f.id.clone(), name: f.name.clone(), cwd: None };
+        let caller = who.by.as_ref().map(|b| audit::Term { id: b.term.clone(), name: b.name.clone(), cwd: None });
+        let person = who.by.is_none() && (device.is_some() || c.caller.is_none());
+        let line = audit::Line {
+            ts: audit::now_ms(),
+            via: via.into(),
+            who: if person { audit::who::PERSON } else { audit::who::TERM }.into(),
+            device: device.filter(|_| person),
+            caller,
+            targets: live.iter().chain(saved).map(term).collect(),
+            text: Some(format!("关掉 {} 个、拿掉 {} 个", live.len(), saved.len())),
+            decision: decision.into(),
+            host: who.host.then_some(true),
+            ..Default::default()
+        };
+        self.gate.audit(&line);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+
+    use std::path::Path;
 
     #[test]
     fn the_book_keeps_30_days_and_500() {
@@ -363,5 +633,238 @@ mod tests {
         let starting = |k: &str| k == "1796734500T04";
         let got = empty_saved(&saved, &starting, &cx(&kept, &adopted, &no));
         assert_eq!(got, [Found { key: "1796734500T01".into(), id: id("1796734500T01"), name: "n-1796734500T01".into(), why: why::SAVED }]);
+    }
+
+    /// A holder at `pid`'s endpoint whose status is `status` (it may change); what it is asked, its status left out, comes out of
+    /// the channel.
+    #[cfg(unix)]
+    fn fake_at(w: &Worker, pid: u32, more: Value) -> (std::sync::Arc<std::sync::Mutex<Value>>, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        use crate::pty::local;
+        let dir = &w.opts.pty_dir;
+        local::ensure_dirs(dir).unwrap();
+        let token = local::token(dir).unwrap();
+        let l = tokio::net::UnixListener::bind(local::endpoint_path(dir, pid).unwrap()).unwrap();
+        let mut status = json!({"v": 2, "name": "n", "command": "zsh -l", "cols": 80, "rows": 24, "activity": 5, "viewers": 0,
+            "pid": pid, "key": "0123456789abcdef", "reply": true, "prompt": true, "shell": true, "fg": "zsh",
+            "st": {"state": "idle", "seq": 1}, "say": true});
+        for (k, x) in more.as_object().unwrap() {
+            status[k] = x.clone();
+        }
+        let status = std::sync::Arc::new(std::sync::Mutex::new(status));
+        let (tx, ops) = tokio::sync::mpsc::unbounded_channel();
+        let told = status.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                let head = local::read_head(&mut tokio::io::BufReader::new(&mut s), &token).await.unwrap();
+                let answer = match head.op.as_str() {
+                    "status" => told.lock().unwrap().to_string(),
+                    _ => json!({ "ok": true }).to_string(),
+                };
+                if head.op != "status" {
+                    let _ = tx.send(head.op);
+                }
+                let _ = tokio::io::AsyncWriteExt::write_all(&mut s, format!("{answer}\n").as_bytes()).await;
+            }
+        });
+        (status, ops)
+    }
+
+    #[cfg(unix)]
+    struct Dev {
+        _d: tempfile::TempDir,
+        root: PathBuf,
+        w: Worker,
+    }
+
+    #[cfg(unix)]
+    fn dev() -> Dev {
+        let d = tempfile::Builder::new().prefix("rc").tempdir_in("/tmp").unwrap();
+        let mut opts = super::super::ServeOpts::new(d.path().join("term.json"));
+        opts.launch_with = Some("/usr/bin/true".into());
+        let root = d.path().join("root");
+        opts.data_root = Some(root.clone());
+        let w = Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0);
+        Dev { _d: d, root, w }
+    }
+
+    #[cfg(unix)]
+    fn ops(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Vec<String> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    #[cfg(unix)]
+    fn audit_lines(root: &Path) -> Vec<audit::Line> {
+        let Ok(files) = std::fs::read_dir(audit::dir(root)) else { return Vec::new() };
+        let mut lines: Vec<audit::Line> = files
+            .flatten()
+            .flat_map(|f| std::fs::read_to_string(f.path()).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>())
+            .map(|l| serde_json::from_str(&l).unwrap())
+            .collect();
+        lines.sort_by_key(|l| l.ts);
+        lines
+    }
+
+    const KEY: &str = "0123456789abcdef";
+    const OTHER_KEY: &str = "00000000000000aa";
+
+    fn here_req(caller: Option<&str>) -> CleanReq {
+        CleanReq { here: Some(HERE.into()), caller: caller.map(|t| Caller { dev: HERE.into(), term: t.into() }), ..Default::default() }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dry_run_lists_and_ends_nothing() {
+        let d = dev();
+        let (_st, mut rx) = fake_at(&d.w, std::process::id(), json!({}));
+        let v = d.w.clean(CleanReq { dry: true, ..here_req(None) }).await;
+        assert_eq!(v["terms"][0]["key"], KEY, "{v}");
+        assert_eq!(v["terms"][0]["why"], why::IDLE);
+        assert_eq!((v["saved"].as_array().map(Vec::len), v.get("closed")), (Some(0), None));
+        assert_eq!(ops(&mut rx), Vec::<String>::new());
+        assert_eq!(audit_lines(&d.root), []);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn clean_ends_an_empty_shell_and_notes_it() {
+        let d = dev();
+        let (_st, mut rx) = fake_at(&d.w, std::process::id(), json!({"name": "临时"}));
+        let v = d.w.clean(here_req(None)).await;
+        assert_eq!((v["ok"].clone(), v["closed"][0]["key"].clone(), v["closed"][0]["name"].clone()), (json!(true), json!(KEY), json!("临时")), "{v}");
+        assert_eq!(ops(&mut rx), ["end"]);
+        assert_eq!(Book::load(&d.w.opts.pty_dir).get(KEY), Some(How::Closed));
+        let lines = audit_lines(&d.root);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let l = &lines[0];
+        assert_eq!((l.via.as_str(), l.who.as_str(), l.decision.as_str()), (audit::via::CLEAN, audit::who::PERSON, audit::decision::CLOSED));
+        assert_eq!(l.targets, [audit::Term { id: format!("term:pty:{KEY}"), name: "临时".into(), cwd: None }]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_host_ends_the_owners_empty_shell_but_end_still_says_5() {
+        let d = dev();
+        let host = format!("term:pty:{OTHER_KEY}");
+        let (_o, mut owner) = fake_at(&d.w, std::process::id(), json!({}));
+        let (_h, _) = fake_at(&d.w, std::os::unix::process::parent_id(), json!({"key": OTHER_KEY, "name": "森·太一", "fg": "claude", "shell": false,
+            "st": {"state": "working", "seq": 3}}));
+        *super::super::lock(&d.w.host) = Some(host.clone());
+        let caller = Caller { dev: HERE.into(), term: host.clone() };
+        let refused = d.w.end_own(super::super::commands::Asker::new(HERE, Some(&caller), None), &format!("term:pty:{KEY}"), false).await;
+        assert_eq!(refused, json!({"error": code::NOT_OWN, "term": format!("term:pty:{KEY}")}));
+        let v = d.w.clean(here_req(Some(&host))).await;
+        assert_eq!(v["closed"][0]["key"], KEY, "{v}");
+        assert_eq!(ops(&mut owner), ["end"]);
+        let l = &audit_lines(&d.root)[0];
+        assert_eq!((l.who.as_str(), l.host, l.caller.as_ref().map(|c| c.name.as_str())), (audit::who::TERM, Some(true), Some("森·太一")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_crew_may_only_look() {
+        let d = dev();
+        let crew = format!("term:pty:{OTHER_KEY}");
+        let (_o, mut owner) = fake_at(&d.w, std::process::id(), json!({}));
+        let (_c, _) = fake_at(&d.w, std::os::unix::process::parent_id(), json!({"key": OTHER_KEY, "fg": "claude", "shell": false,
+            "st": {"state": "working", "seq": 3}, "by": {"dev": HERE, "term": "term:pty:gone", "name": "boss"}}));
+        let v = d.w.clean(CleanReq { dry: true, ..here_req(Some(&crew)) }).await;
+        assert_eq!(v["terms"][0]["key"], KEY, "{v}");
+        assert_eq!(d.w.clean(here_req(Some(&crew))).await, json!({"error": code::ONLY_HOST}));
+        assert_eq!(ops(&mut owner), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn another_device_may_only_look() {
+        let d = dev();
+        let (_o, mut rx) = fake_at(&d.w, std::process::id(), json!({}));
+        let far = || CleanReq {
+            here: Some(HERE.into()),
+            caller: Some(Caller { dev: "987654321".into(), term: "term:pty:far".into() }),
+            far: Some(Far { name: "far".into(), gone: None }),
+            ..Default::default()
+        };
+        assert_eq!(d.w.clean(CleanReq { dry: true, ..far() }).await["terms"][0]["key"], KEY);
+        assert_eq!(d.w.clean(far()).await, json!({"error": code::FAR_CLEAN}));
+        let undo = UndoReq { here: Some(HERE.into()), far: Some(Far { name: "far".into(), gone: None }),
+            caller: Some(Caller { dev: "987654321".into(), term: "term:pty:far".into() }), keys: vec![KEY.into()], ..Default::default() };
+        assert_eq!(d.w.clean_undo(undo).await, json!({"error": code::FAR_CLEAN}));
+        assert_eq!(ops(&mut rx), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_pick_that_changed_is_skipped() {
+        let d = dev();
+        let (st, mut rx) = fake_at(&d.w, std::process::id(), json!({}));
+        let id = format!("term:pty:{KEY}");
+        let listed = d.w.clean(CleanReq { dry: true, person: true, ..Default::default() }).await;
+        assert_eq!(listed["terms"][0]["id"], id.as_str());
+        st.lock().unwrap()["st"] = json!({"state": "working", "seq": 2});
+        let v = d.w.clean(CleanReq { person: true, terms: Some(vec![id.clone()]), keys: Some(vec![]), ..Default::default() }).await;
+        assert_eq!((v["closed"].clone(), v["skipped"][0]["id"].clone(), v["skipped"][0]["why"].clone()), (json!([]), json!(id), json!(CHANGED)), "{v}");
+        assert_eq!(ops(&mut rx), Vec::<String>::new());
+        assert_eq!(audit_lines(&d.root), []);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_person_with_no_picks_closes_nothing() {
+        let d = dev();
+        let (_st, mut rx) = fake_at(&d.w, std::process::id(), json!({}));
+        let v = d.w.clean(CleanReq { person: true, by_device: Some("234567891".into()), ..Default::default() }).await;
+        assert_eq!(v, json!({"ok": true, "closed": [], "forgot": [], "skipped": []}));
+        assert_eq!(ops(&mut rx), Vec::<String>::new());
+        // With the pick it is closed, and the line says at which device the person was.
+        let v = d.w.clean(CleanReq { person: true, by_device: Some("234567891".into()), terms: Some(vec![KEY.into()]), ..Default::default() }).await;
+        assert_eq!(v["closed"][0]["key"], KEY, "{v}");
+        assert_eq!(audit_lines(&d.root)[0].device.as_deref(), Some("234567891"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn saved_ones_are_taken_out_and_put_back() {
+        let d = dev();
+        let dir = d.w.opts.pty_dir.clone();
+        crate::pty::local::ensure_dirs(&dir).unwrap();
+        let now = super::super::unix_now();
+        let snap = |key: &str, name: &str| {
+            serde_json::from_value::<Snapshot>(json!({"v": 1, "key": key, "name": name, "shell": "/bin/zsh", "saved": now - 60, "started": now - 120})).unwrap()
+        };
+        crate::pty::saved::write(&dir, &snap(KEY, "断了的")).unwrap();
+        crate::pty::saved::write(&dir, &snap(OTHER_KEY, "常驻的")).unwrap();
+        super::super::lock(&d.w.kept).insert(format!("term:pty:{OTHER_KEY}"));
+        let listed = d.w.clean(CleanReq { dry: true, ..here_req(None) }).await;
+        assert_eq!(listed["saved"], json!([{"key": KEY, "id": format!("term:pty:{KEY}"), "name": "断了的", "why": why::SAVED}]), "{listed}");
+        let v = d.w.clean(here_req(None)).await;
+        assert_eq!(v["forgot"][0]["key"], KEY, "{v}");
+        assert!(crate::pty::saved::read(&dir, KEY).unwrap().cleared);
+        assert!(!crate::pty::saved::read(&dir, OTHER_KEY).unwrap().cleared);
+        assert_eq!(Book::load(&dir).get(KEY), Some(How::Forgot));
+        let undo = d.w.clean_undo(UndoReq { here: Some(HERE.into()), keys: vec![KEY.into()], ..Default::default() }).await;
+        assert_eq!(undo, json!({"ok": true, "reopened": [], "restored": [{"key": KEY}], "failed": []}));
+        assert!(!crate::pty::saved::read(&dir, KEY).unwrap().cleared);
+        assert_eq!(Book::load(&dir).get(KEY), None);
+        let lines = audit_lines(&d.root);
+        assert_eq!(lines.iter().map(|l| l.via.as_str()).collect::<Vec<_>>(), [audit::via::CLEAN, audit::via::CLEAN_UNDO]);
+        assert_eq!(lines[1].decision, audit::decision::REOPENED);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn undo_takes_only_what_clean_did() {
+        let d = dev();
+        let v = d.w.clean_undo(UndoReq { here: Some(HERE.into()), keys: vec![KEY.into(), KEY.into()], ..Default::default() }).await;
+        assert_eq!(v, json!({"ok": true, "reopened": [], "restored": [], "failed": [{"key": KEY, "error": code::NOT_CLEANED}]}));
+        assert_eq!(audit_lines(&d.root), []);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_list_says_clean() {
+        let d = dev();
+        let list = d.w.list().await;
+        assert!(list.hosts[0].clean);
     }
 }

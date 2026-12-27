@@ -23,6 +23,10 @@ pub mod via {
     pub const APP: &str = "app";
     /// What a kept terminal ran, run again when it was opened again after being taken away (kept-restart spec §6).
     pub const RESTART: &str = "restart";
+    /// Empty terminals closed, and cut-off ones taken out of the restore list, at once (term-clean spec §9).
+    pub const CLEAN: &str = "clean";
+    /// What a clean did, undone.
+    pub const CLEAN_UNDO: &str = "clean_undo";
 }
 
 /// Where a person answered, when that is not the app or the phone.
@@ -56,6 +60,8 @@ pub mod decision {
     pub const REGRETTED: &str = "regretted";
     /// A person said no to a proposal.
     pub const DECLINED: &str = "declined";
+    /// Terminals a clean closed were opened again, or put back in the restore list.
+    pub const REOPENED: &str = "reopened";
 }
 
 /// A terminal: its id, its name, and its directory then.
@@ -82,6 +88,9 @@ pub struct Line {
     pub caller: Option<Term>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<Term>,
+    /// The terminals, when it was done to more than one (a clean).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<Term>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kind: Vec<String>,
     /// Which of the 4 that are always asked.

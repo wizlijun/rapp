@@ -383,6 +383,10 @@ enum Req {
     Adopt(commands::AdoptReq),
     /// The terminals handed to the Host, alive or not (`rapp host status`).
     Adopted,
+    /// Close the empty terminals, and take the cut-off ones out of the restore list; with `dry` only say which (term-clean spec).
+    Clean(clean::CleanReq),
+    /// Undo what a clean did to these keys (term-clean spec §6).
+    CleanUndo(clean::UndoReq),
     /// The terminals marked 外部风险, for the service to know whether there are any.
     Risks,
     /// The terminal `term` (the Host's, sent words from a terminal marked 外部风险) is in an external round until it rests
@@ -476,6 +480,9 @@ pub struct HostRow {
     /// This host takes `adopt` (adopt-term spec §2.2.4): the apps offer to hand its terminals to its Host only then.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adopt: bool,
+    /// This host takes `clean` (term-clean spec §7.1): the apps offer 「清理」 only then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clean: bool,
 }
 
 /// A terminal that can be restored, as a list shows it: never its directory, environments or command.
@@ -1018,6 +1025,20 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
+            Req::Clean(req) => {
+                let v = match cfg {
+                    Ok(_) => self.clean(req).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::CleanUndo(req) => {
+                let v = match cfg {
+                    Ok(_) => self.clean_undo(req).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
             Req::MarkHost { term } => {
                 let changed = std::mem::replace(&mut *lock(&self.host), term.clone()) != term;
                 if changed {
@@ -1254,7 +1275,7 @@ impl Worker {
         let order = self.app_order();
         let launchers = launch::in_order(self.found_launchers().await, &order);
         let stopped = self.stopped_rows();
-        vec![HostRow { host: None, launchers, ordered: Some(!order.is_empty()), shells: self.shells(), saved, records, stopped, adopt: true }]
+        vec![HostRow { host: None, launchers, ordered: Some(!order.is_empty()), shells: self.shells(), saved, records, stopped, adopt: true, clean: true }]
     }
 
     fn shells(&self) -> Vec<Shell> {
@@ -3007,7 +3028,7 @@ mod tests {
             typed: None,
         };
         let hosts =
-            vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None, stopped: Vec::new(), adopt: false }];
+            vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None, stopped: Vec::new(), adopt: false, clean: false }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };
         let cut = fit(list.clone());
         assert!(!cut.terms.is_empty() && cut.terms.len() < 1000);
@@ -3099,6 +3120,7 @@ mod tests {
             records: None,
             stopped: Vec::new(),
             adopt: false,
+            clean: false,
         };
         let v = serde_json::to_value(&h).unwrap();
         assert!(v.get("saved").is_none() && v.get("ordered").is_none() && v.get("records").is_none(), "{v}");
