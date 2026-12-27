@@ -781,6 +781,15 @@ fn ended_table(r: &Value) -> String {
     r["hist"].as_array().into_iter().flatten().map(line).collect()
 }
 
+/// What `hist` says of the archive (term-archive spec §2.3), once it takes four fifths of what it may: past that the oldest in
+/// it are deleted.
+fn archive_note(r: &Value) -> Option<String> {
+    let (bytes, max) = (r["archive"]["bytes"].as_u64()?, r["archive"]["max"].as_u64()?);
+    let mb = |b: u64| b.div_ceil(1 << 20);
+    (max > 0 && bytes.saturating_mul(5) >= max.saturating_mul(4))
+        .then(|| format!("归档里的终端记录已占 {} MB，上限 {} MB；超了会先删最旧的", mb(bytes), mb(max)))
+}
+
 /// What `show` prints: who the terminal is, then a line for each thing that happened. Under a stop is the screen, four columns in.
 fn record(r: &Value) -> String {
     let (s, end) = (&r["snap"], &r["snap"]["end"]);
@@ -794,7 +803,8 @@ fn record(r: &Value) -> String {
         }
     };
     let [key, name, cwd, first] = [&s["key"], &s["name"], &s["cwd"], &s["first"]].map(shown);
-    let mut out = format!("编号：{key}\n名字：{name}\n目录：{cwd}\n起因：{first}\n结束：{last}\n\n");
+    let shelved = if s["archived"] == true { "（在归档里）" } else { "" };
+    let mut out = format!("编号：{key}\n名字：{name}\n目录：{cwd}\n起因：{first}\n结束：{last}{shelved}\n\n");
     let lines = r["lines"].as_array().map(Vec::as_slice).unwrap_or_default();
     if lines.is_empty() {
         out.push_str("（没有时间线）\n");
@@ -1219,6 +1229,9 @@ pub async fn run(what: What, json: bool) {
             if cfg!(windows) && !json {
                 eprintln!("Windows 上还不记终端历史，这里只有能恢复的");
             }
+            if let Some(note) = archive_note(&r).filter(|_| !json) {
+                eprintln!("{note}");
+            }
             done(json, &r, &ended_table(&r))
         }
         What::Show { at } => {
@@ -1234,6 +1247,26 @@ mod tests {
 
     fn p(args: &[&str]) -> Result<(What, bool), String> {
         parse(args[0], &args[1..].iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_archive_is_told_of_once_it_is_nearly_full() {
+        let at = |bytes: u64| archive_note(&json!({"archive": {"n": 3, "bytes": bytes, "max": 2048u64 << 20}}));
+        assert_eq!(at(1600 << 20), None);
+        assert_eq!(at(1639 << 20).as_deref(), Some("归档里的终端记录已占 1639 MB，上限 2048 MB；超了会先删最旧的"));
+        assert!(at(3000 << 20).is_some());
+        assert_eq!(archive_note(&json!({"hist": []})), None, "an older device says nothing of it");
+    }
+
+    #[test]
+    fn a_record_in_the_archive_says_so() {
+        let snap = json!({"key": "1796734500T00", "name": "n", "end": {"how": "exited", "at": 1_796_734_600u64}});
+        let plain = record(&json!({"ok": true, "live": false, "snap": snap, "lines": []}));
+        let mut shelved_snap = snap.clone();
+        shelved_snap["archived"] = json!(true);
+        let shelved = record(&json!({"ok": true, "live": false, "snap": shelved_snap, "lines": []}));
+        assert!(!plain.contains("归档") && shelved.contains("（在归档里）\n"), "{shelved}");
+        assert_eq!(shelved.replace("（在归档里）", ""), plain);
     }
 
     #[test]

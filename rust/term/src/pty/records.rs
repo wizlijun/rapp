@@ -1,8 +1,8 @@
 //! The records of the terminals that are not alive: the snapshots in `saved/` (how each ended, if it could still say), kept in
 //! memory. A list of what can be restored is asked for every two seconds, and there can be thousands of them.
 
-use super::hist;
 use super::saved::{self, Loaded, Snapshot};
+use super::{archive, hist};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -14,8 +14,10 @@ const MAX_AGE: u64 = 30 * 86_400;
 const MAX_OFFERED: usize = 50;
 /// Whether the records of ended terminals are kept.
 pub(crate) const HISTORY: bool = true;
-/// How many records stay; past that the oldest go.
+/// How many records stay where they are; past that the oldest go into the archive (term-archive spec §2.2).
 const MAX_RECORDS: usize = 5000;
+/// How many go into the archive at one look at most: the others go at the next ones.
+const MAX_PASS: usize = 50;
 /// File systems keep times in steps of up to this: a change less than this old may be followed by one with the same time.
 const TICK: Duration = Duration::from_secs(2);
 /// How often all is looked at though the directory has not changed, for a file that was changed in place.
@@ -30,8 +32,13 @@ pub struct Index {
     settled: Option<SystemTime>,
     /// When all was last looked at because of [`AGAIN`].
     looked: Option<Instant>,
-    /// The last cleanup left records it could not delete: they are tried again after [`AGAIN`], not at every look.
+    /// The last cleanup left records it could not archive: they are tried again after [`AGAIN`], not at every look.
     stuck: bool,
+    /// The snapshots in the archive as last read, by key: one is read again only when its file is another.
+    shelf: BTreeMap<String, Shelved>,
+    /// How many bytes the archive may take instead of [`archive::MAX_BYTES`].
+    #[cfg(test)]
+    max_bytes: Option<u64>,
     /// The terminals being restored, by key. No holder answers for them yet, so whoever asks says which they are: they are
     /// offered still, and not deleted.
     pub starting: HashMap<String, Start>,
@@ -81,6 +88,12 @@ pub enum Start {
     MayCome,
 }
 
+/// A file of the archive as last read.
+struct Shelved {
+    stamp: Stamp,
+    got: Loaded,
+}
+
 struct File {
     stamp: Stamp,
     /// Whether any later change gives it another stamp.
@@ -124,10 +137,33 @@ impl Index {
         (out, tally)
     }
 
-    /// All terminals that are not alive, the last to end first.
+    /// All terminals that are not alive, the last to end first; those in the archive too, [`archived`](Snapshot::archived).
     pub fn ended(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>) -> Vec<Snapshot> {
         self.tidy(term_dir, live, boot);
-        self.not_alive(term_dir, live, boot).into_iter().cloned().collect()
+        let mut out: Vec<Snapshot> = self.not_alive(term_dir, live, boot).into_iter().cloned().collect();
+        self.read_shelf(term_dir);
+        // One that has its snapshot in `saved/` as well was taken out, or not yet all put in: that snapshot counts.
+        let shelved = self.shelf.iter().filter(|(k, _)| !self.files.contains_key(*k) && !live.contains(*k));
+        out.extend(shelved.filter_map(|(_, f)| match &f.got {
+            Loaded::Snap(s) => Some((**s).clone()),
+            _ => None,
+        }));
+        out.sort_by(|a, b| (ended_at(b), &b.key).cmp(&(ended_at(a), &a.key)));
+        out
+    }
+
+    /// Brings `shelf` up to date with the archive. Left as it was when the archive cannot be looked at.
+    fn read_shelf(&mut self, term_dir: &Path) {
+        let Ok(all) = archive::list(term_dir) else { return };
+        let there: HashSet<&str> = all.iter().map(|e| e.key.as_str()).collect();
+        self.shelf.retain(|k, _| there.contains(k.as_str()));
+        for e in &all {
+            let stamp = (e.modified, e.size, e.ino);
+            let known = |f: &Shelved| f.stamp == stamp && f.got != Loaded::Unreadable;
+            if !self.shelf.get(&e.key).is_some_and(known) {
+                self.shelf.insert(e.key.clone(), Shelved { stamp, got: archive::head(term_dir, &e.key) });
+            }
+        }
     }
 
     /// Never offers the terminals `keys` again; for none all that could be restored, or the next would be offered in place of
@@ -189,16 +225,19 @@ impl Index {
         };
         match snap {
             Some(s) => self.remove(term_dir, &s).then_some(()).ok_or(why::FAILED),
-            None => match hist::remove(term_dir, key) {
-                Ok(true) => Ok(()),
-                Ok(false) => Err(why::NOT_FOUND),
-                Err(_) => Err(why::FAILED),
-            },
+            None => {
+                self.shelf.remove(key);
+                match (hist::remove(term_dir, key), archive::remove(term_dir, key)) {
+                    (Ok(line), Ok(packed)) if line || packed => Ok(()),
+                    (Ok(_), Ok(_)) => Err(why::NOT_FOUND),
+                    _ => Err(why::FAILED),
+                }
+            }
         }
     }
 
-    /// Brings `files` up to date and cleans up: the oldest past [`MAX_RECORDS`], files that are no snapshots, and timelines that
-    /// were never begun. False when `files` are only what is remembered: nothing may be deleted or changed for that.
+    /// Brings `files` up to date and cleans up: the oldest past [`MAX_RECORDS`] go into the archive, and the oldest there past
+    /// what it may take are deleted; files that are no snapshots and timelines that were never begun are deleted. False when `files` are only what is remembered: nothing may be deleted or changed for that.
     fn tidy(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>) -> bool {
         let again = self.looked.is_none_or(|t| t.elapsed() >= AGAIN);
         if !self.refresh(term_dir, again) {
@@ -218,10 +257,50 @@ impl Index {
                 saved::remove(term_dir, &key);
             }
         }
+        let mut moved = 0;
         if self.files.len() > MAX_RECORDS && (again || !self.stuck) {
-            self.stuck = !self.remove_past(term_dir, live, boot, MAX_RECORDS, |_| true);
+            let all;
+            (moved, all) = self.archive_past(term_dir, live, boot, MAX_RECORDS);
+            self.stuck = !all;
+        }
+        if moved > 0 || again {
+            let _ = archive::trim(term_dir, self.max_bytes());
         }
         true
+    }
+
+    fn max_bytes(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(max) = self.max_bytes {
+            return max;
+        }
+        archive::MAX_BYTES
+    }
+
+    /// Moves the records of terminals neither alive nor being restored into the archive, but for the `max` newest, the oldest
+    /// first and [`MAX_PASS`] at most. How many went, and whether all that were tried did.
+    fn archive_past(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, max: usize) -> (usize, bool) {
+        let dead = self.not_alive(term_dir, live, boot).into_iter().filter(|s| !self.starting.contains_key(&s.key));
+        let past: Vec<&Snapshot> = dead.skip(max).collect();
+        let go: Vec<Snapshot> = past.into_iter().rev().take(MAX_PASS).cloned().collect();
+        let moved = go.iter().filter(|s| self.archive(term_dir, s)).count();
+        (moved, moved == go.len())
+    }
+
+    /// Moves the record `s` into the archive, unless a holder has written another snapshot meanwhile; whether it did. Nothing is
+    /// deleted unless it is in the archive.
+    fn archive(&mut self, term_dir: &Path, s: &Snapshot) -> bool {
+        let mut as_it_was = false;
+        let done = saved::if_unchanged(term_dir, s, || {
+            archive::put(term_dir, s).inspect_err(|_| as_it_was = true)?;
+            // Then the snapshot, which stays when this fails: the archive then has it twice, and the snapshot counts.
+            hist::remove(term_dir, &s.key).inspect_err(|_| as_it_was = true)?;
+            std::fs::remove_file(saved::path(term_dir, &s.key))
+        });
+        if !as_it_was {
+            self.look_again_at(&s.key);
+        }
+        done
     }
 
     /// Where no history is kept only what is offered stays.
@@ -251,9 +330,7 @@ impl Index {
             _ => None,
         });
         let mut out: Vec<&Snapshot> = snaps.filter(|s| !live.contains(&s.key) && !saved::held(term_dir, s, boot)).collect();
-        // Of one that could not say when it ended, the last that is known of it.
-        let at = |s: &Snapshot| s.end.as_ref().map_or(s.saved, |e| e.at);
-        out.sort_by(|a, b| (at(b), &b.key).cmp(&(at(a), &a.key)));
+        out.sort_by(|a, b| (ended_at(b), &b.key).cmp(&(ended_at(a), &a.key)));
         out
     }
 
@@ -266,7 +343,9 @@ impl Index {
     fn remove(&mut self, term_dir: &Path, s: &Snapshot) -> bool {
         let mut as_it_was = false;
         let done = saved::if_unchanged(term_dir, s, || {
-            // First, and the snapshot stays when this fails: without it nobody would find the timeline again.
+            // First, and the snapshot stays when this fails: without it nobody would find the timeline again. An archive it may
+            // have as well is that of the same record.
+            archive::remove(term_dir, &s.key).inspect_err(|_| as_it_was = true)?;
             hist::remove(term_dir, &s.key).inspect_err(|_| as_it_was = true)?;
             std::fs::remove_file(saved::path(term_dir, &s.key))
         });
@@ -357,6 +436,11 @@ impl Index {
             got => self.files.insert(key.into(), File { stamp, settled: settled(stamp.0, now), got }),
         };
     }
+}
+
+/// When `s` ended; of one that could not say, the last that is known of it.
+fn ended_at(s: &Snapshot) -> u64 {
+    s.end.as_ref().map_or(s.saved, |e| e.at)
 }
 
 /// Of `dead` ([`Index::not_alive`]), those to offer to be restored at `now`, the last to end first.
@@ -533,7 +617,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn past_5000_the_oldest_go_with_their_timelines() {
+    fn past_5000_the_oldest_go_into_the_archive_with_their_timelines() {
         if is_root() {
             return;
         }
@@ -559,9 +643,89 @@ mod tests {
         let there = |n: u64| saved::path(d.path(), &k(n)).exists();
         assert_eq!(seen.map(|n| !there(n)), [true, true, true, false, false, false, false, false, false]);
         assert_eq!(lines.iter().map(|p| p.exists()).collect::<Vec<_>>(), seen.map(there));
+        assert_eq!(seen.map(|n| archive::has(d.path(), &k(n))), seen.map(|n| !there(n)));
+        let (snap, line) = archive::read(d.path(), &k(1)).unwrap();
+        assert_eq!((snap.started, snap.archived, line), (1, true, b"{}\n".to_vec()));
         let all = i.ended(d.path(), &[k(live)].into(), Some(1));
-        assert_eq!((all.len(), all[0].started, all[MAX_RECORDS - 1].started), (MAX_RECORDS + 2, dead, 4));
+        assert_eq!((all.len(), all[0].started, all[MAX_RECORDS - 1].started), (MAX_RECORDS + 5, dead, 4));
+        let shelved: Vec<(u64, bool)> = all[MAX_RECORDS..MAX_RECORDS + 3].iter().map(|s| (s.started, s.archived)).collect();
+        assert_eq!(shelved, [(3, true), (2, true), (1, true)]);
+        assert_eq!(all.iter().filter(|s| s.archived).count(), 3);
         assert_eq!(plates(d.path()), MAX_RECORDS + 5);
+    }
+
+    /// Nothing is deleted that is not in the archive.
+    #[test]
+    fn past_5000_none_goes_when_the_archive_cannot_be_written() {
+        let d = tempfile::tempdir().unwrap();
+        let dead = MAX_RECORDS as u64 + 3;
+        for n in 1..=dead {
+            put(d.path(), &ended("exited", n, 1000 + n));
+        }
+        let lines: Vec<_> = [1, 2, 3].iter().map(|n| timeline(d.path(), *n, "{}\n")).collect();
+        std::fs::write(archive::dir(d.path()), b"in the way").unwrap();
+        let mut i = Index::default();
+        let all = i.ended(d.path(), &HashSet::new(), None);
+        assert_eq!((all.len(), plates(d.path())), (dead as usize, dead as usize));
+        assert!(lines.iter().all(|p| p.exists()));
+        std::fs::remove_file(archive::dir(d.path())).unwrap();
+        i.looked = None;
+        assert_eq!(i.ended(d.path(), &HashSet::new(), None).len(), dead as usize);
+        assert_eq!((plates(d.path()), lines.iter().any(|p| p.exists())), (MAX_RECORDS, false));
+    }
+
+    /// So many are packed at one look at most; the others at the next ones.
+    #[test]
+    fn past_5000_they_go_50_at_a_look() {
+        let d = tempfile::tempdir().unwrap();
+        let dead = MAX_RECORDS as u64 + 120;
+        for n in 1..=dead {
+            put(d.path(), &ended("exited", n, 1000 + n));
+        }
+        let mut i = Index::default();
+        let mut left = Vec::new();
+        for _ in 0..4 {
+            i.restorable(d.path(), &HashSet::new(), None, NOW);
+            left.push(plates(d.path()));
+        }
+        assert_eq!(left, [MAX_RECORDS + 70, MAX_RECORDS + 20, MAX_RECORDS, MAX_RECORDS]);
+        // The oldest went.
+        assert!((1..=120).all(|n| archive::has(d.path(), &k(n))) && !archive::has(d.path(), &k(121)));
+        assert_eq!(i.ended(d.path(), &HashSet::new(), None).len(), dead as usize);
+    }
+
+    /// Past what the archive may take the first archived go, after a look that archived some.
+    #[test]
+    fn past_the_most_the_archive_loses_its_oldest() {
+        let d = tempfile::tempdir().unwrap();
+        let dead = MAX_RECORDS as u64 + 4;
+        for n in 1..=dead {
+            put(d.path(), &ended("exited", n, 1000 + n));
+        }
+        // Already archived, and long ago.
+        archive::put(d.path(), &ended("exited", dead + 1, 1)).unwrap();
+        set_time(&archive::path(d.path(), &k(dead + 1)), ago(86_400));
+        let one = std::fs::metadata(archive::path(d.path(), &k(dead + 1))).unwrap().len();
+        let mut i = Index { max_bytes: Some(4 * one + 20), ..Default::default() };
+        i.restorable(d.path(), &HashSet::new(), None, NOW);
+        let mut kept: Vec<String> = archive::list(d.path()).unwrap().into_iter().map(|e| e.key).collect();
+        kept.sort();
+        assert_eq!(kept, [1, 2, 3, 4].map(k));
+    }
+
+    /// One in the archive can be deleted; one that is in it and in `saved/` as well goes from both.
+    #[test]
+    fn delete_takes_it_from_the_archive() {
+        let d = tempfile::tempdir().unwrap();
+        archive::put(d.path(), &ended("exited", 1, NOW)).unwrap();
+        put(d.path(), &ended("exited", 2, NOW));
+        archive::put(d.path(), &ended("exited", 2, NOW)).unwrap();
+        let mut i = Index::default();
+        let all = i.ended(d.path(), &HashSet::new(), None);
+        assert_eq!(all.iter().map(|s| (s.started, s.archived)).collect::<Vec<_>>(), [(2, false), (1, true)]);
+        assert_eq!(i.delete(d.path(), &HashSet::new(), None, &[k(1), k(2), k(3)]), deleted(2, &[(3, why::NOT_FOUND)]));
+        assert_eq!(archive::list(d.path()).unwrap(), []);
+        assert!(i.ended(d.path(), &HashSet::new(), None).is_empty());
     }
 
     /// Without its snapshot nobody would find the timeline again. It is not tried at every look, and no other goes in its place.
@@ -583,7 +747,8 @@ mod tests {
             let all = started(&i.ended(d.path(), &HashSet::new(), None));
             (all.len(), all[MAX_RECORDS - 1], all.last().copied())
         };
-        let kept = (MAX_RECORDS + 1, 4, Some(1));
+        // 2 and 3 have no timeline: they went into the archive. 1 is there too, but its snapshot stays and counts.
+        let kept = (MAX_RECORDS + 3, 4, Some(1));
         assert_eq!((all(&mut i), all(&mut i)), (kept, kept));
         age(d.path());
         all(&mut i);
@@ -594,7 +759,8 @@ mod tests {
         // As after 10 minutes.
         i.looked = None;
         all(&mut i);
-        assert_eq!((all(&mut i).0, told.exists(), plates(d.path())), (MAX_RECORDS, false, MAX_RECORDS));
+        assert_eq!((all(&mut i).0, told.exists(), plates(d.path())), (MAX_RECORDS + 3, false, MAX_RECORDS));
+        assert!(archive::read(d.path(), &k(1)).unwrap().1 == b"{}\n");
     }
 
     /// Another terminal has the pid by now.
@@ -758,7 +924,6 @@ mod tests {
         ((1..=9).collect(), (1..=9).collect())
     }
 
-    #[cfg(unix)]
     fn deleted(n: usize, left: &[(u64, &'static str)]) -> Deleted {
         Deleted { n, left: left.iter().map(|&(n, why)| Left { key: k(n), why }).collect() }
     }

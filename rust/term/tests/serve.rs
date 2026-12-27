@@ -4488,6 +4488,37 @@ async fn park_then_resume_keeps_key_dir_and_env() {
     w.stop().await;
 }
 
+/// term-archive spec §2.4: one in the archive is taken out of it, and up again as if it had never been in it.
+#[tokio::test]
+async fn one_in_the_archive_can_be_resumed() {
+    let (w, _, _) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let dir = w.pty_dir();
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let v = one(&w, open_cmd(Some(&boss), Some("kid"), &cwd, &[])).await;
+    let kid = v["term"].as_str().unwrap().to_string();
+    let pid = pty::wait_status(&dir, "kid").await.pid;
+    assert_eq!(one(&w, park_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid}));
+    gone_within(pid, Duration::from_secs(2));
+    let parked = wait_snap(&w, &kid, |s| s.end.is_some()).await;
+    let had = starts_and_ends(&w, &kid);
+    rapp_term::pty::archive::put(&dir, &parked).unwrap();
+    rapp_term::pty::hist::remove(&dir, key_in(&kid)).unwrap();
+    std::fs::remove_file(rapp_term::pty::saved::path(&dir, key_in(&kid))).unwrap();
+    let v = one(&w, resume_cmd(Some(&boss), "kid", false)).await;
+    assert_eq!((&v["ok"], &v["term"]), (&json!(true), &json!(kid)), "{v}");
+    wait_snap(&w, &kid, |s| s.end.is_none()).await;
+    assert!(!rapp_term::pty::archive::has(&dir, key_in(&kid)));
+    let t = starts_and_ends(&w, &kid);
+    assert_eq!(t[..had.len()], had[..], "{t:?}");
+    assert_eq!(t[had.len()..], ["resume"], "{t:?}");
+    end_all(&dir).await;
+    w.stop().await;
+}
+
 /// §11 第 2 段第 4 条: whichever way it ended.
 #[tokio::test]
 async fn an_ended_one_can_be_resumed() {

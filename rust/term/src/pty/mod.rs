@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod archive;
 pub mod ask;
 #[cfg(windows)]
 pub mod conpty;

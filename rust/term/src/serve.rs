@@ -3405,6 +3405,58 @@ mod tests {
         assert!(w.record_for_peer(&key_of(1), 0, None).await.get("tail").is_none());
     }
 
+    /// Puts the record of `n` into the archive, as one past the newest 5000 goes.
+    fn shelve(dir: &std::path::Path, n: u64) {
+        let s = crate::pty::saved::read(dir, &key_of(n)).unwrap();
+        crate::pty::archive::put(dir, &s).unwrap();
+        let _ = crate::pty::hist::remove(dir, &key_of(n));
+        std::fs::remove_file(crate::pty::saved::path(dir, &key_of(n))).unwrap();
+    }
+
+    /// One in the archive is listed, shown, found by its name and paged as before (term-archive spec §2.4).
+    #[tokio::test]
+    async fn a_record_in_the_archive_is_found_as_before() {
+        let d = tempfile::tempdir().unwrap();
+        let w = worker_in(d.path(), None);
+        let dir = w.opts.pty_dir.clone();
+        let now = unix_now();
+        three_parked_two_ended(&dir, now);
+        put_snap(&dir, &crate::pty::saved::Snapshot { name: "old one".into(), ..ended_snap(9, "exited", now - 5000) });
+        let lines: Vec<String> = (0..10).map(|n| format!("{}\n", json!({"t": "in", "at": n, "src": "text", "text": "abcdefgh"}))).collect();
+        std::fs::create_dir_all(dir.join("hist")).unwrap();
+        std::fs::write(crate::pty::hist::path(&dir, &key_of(9)), lines.concat()).unwrap();
+        let before = (w.show(&key_of(9), 0).await, w.record_for_peer(&key_of(9), 0, None).await);
+        let tail_before = w.record_for_peer(&key_of(9), 0, Some(100)).await;
+        shelve(&dir, 9);
+        // `hist`: last, marked, and the archive told.
+        let hist: Value = serde_json::from_str(&w.hist().await).unwrap();
+        let rows = hist["hist"].as_array().unwrap();
+        assert_eq!((rows.len(), &rows[5]["key"], &rows[5]["archived"]), (6, &json!(key_of(9)), &json!(true)), "{hist}");
+        assert!(rows[..5].iter().all(|r| r.get("archived").is_none()), "{hist}");
+        assert_eq!((&hist["archive"]["n"], &hist["archive"]["max"]), (&json!(1), &json!(crate::pty::archive::MAX_BYTES)));
+        assert!(hist["archive"]["bytes"].as_u64().unwrap() > 0);
+        // `show`, by its key and by its name: the same, but that it says it is in the archive.
+        let mut shown: Value = serde_json::from_str(&w.show(&key_of(9), 0).await).unwrap();
+        assert_eq!(shown["snap"]["archived"], json!(true));
+        shown["snap"].as_object_mut().unwrap().remove("archived");
+        assert_eq!(shown, serde_json::from_str::<Value>(&before.0).unwrap());
+        let by_name: Value = serde_json::from_str(&w.show("old one", 0).await).unwrap();
+        assert_eq!(by_name["term"], shown["term"]);
+        // Another device's record, its tail too, and the list.
+        let mut peer = w.record_for_peer(&key_of(9), 0, None).await;
+        assert_eq!(peer["row"]["archived"], json!(true));
+        peer["row"].as_object_mut().unwrap().remove("archived");
+        assert_eq!(peer, before.1);
+        let mut tail = w.record_for_peer(&key_of(9), 0, Some(100)).await;
+        tail["row"].as_object_mut().unwrap().remove("archived");
+        assert_eq!(tail, tail_before);
+        let rest = w.ended_rows(false, 0).await;
+        assert_eq!(row_keys(&rest), [5, 4, 9].map(key_of));
+        // A page past its end, as for a file.
+        let past: Value = serde_json::from_str(&w.show(&key_of(9), 1 << 20).await).unwrap();
+        assert_eq!((&past["ok"], &past["lines"]), (&json!(true), &json!([])));
+    }
+
     /// Masking makes a page longer than it was in the file: what does not fit any more comes on the next one.
     #[tokio::test]
     async fn a_record_page_for_another_device_fits_its_line() {

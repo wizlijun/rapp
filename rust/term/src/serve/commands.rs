@@ -8,7 +8,7 @@ use super::{preferred_hooked_shell, pty_id, NewTerm, Worker, ASKER_GONE, NO_LAUN
 use crate::by::{self, By, Caller, Far};
 use crate::id::{is_term, TermId};
 use crate::key;
-use crate::pty::hist;
+use crate::pty::{archive, hist};
 use crate::pty::launch;
 use crate::pty::local::{self, Probe, Status};
 use crate::pty::mask;
@@ -331,6 +331,7 @@ fn peer_row(s: &Snapshot, live: bool) -> Value {
         ("how", (!live).then(|| json!(end.map_or("signal", |e| e.how.as_str())))),
         ("at", (!live).then(|| json!(end.map_or(s.saved, |e| e.at)))),
         ("state", end.and_then(|e| e.state.as_ref()).map(|st| json!(st))),
+        ("archived", s.archived.then_some(json!(true))),
     ] {
         if let Some(x) = x.filter(|x| x != "") {
             v[k] = x;
@@ -401,7 +402,12 @@ struct Record {
 /// Reads the record of `key`, whose holder is called `called` when it gave a status, with the page of its timeline of at most
 /// `max` bytes that begins at the byte `from`. Waits for the disk: not on the thread that carries what is typed and shown.
 fn read_record(dir: &std::path::Path, key: &str, boot: Option<u64>, called: Option<String>, from: u64, max: u64) -> Result<Record, &'static str> {
-    let (lines, next) = match hist::page_with_starts(dir, key, from, max) {
+    let page = hist::page_with_starts(dir, key, from, max);
+    let gone = matches!(&page, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    if gone && saved::load(dir, key) == Loaded::Missing && archive::has(dir, key) {
+        return read_archived(dir, key, called, from, max);
+    }
+    let (lines, next) = match page {
         Ok(page) => page,
         // One from before there were timelines, or on Windows, which keeps none.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && from == 0 => Default::default(),
@@ -425,11 +431,50 @@ fn read_record(dir: &std::path::Path, key: &str, boot: Option<u64>, called: Opti
     Ok(Record { live, snap, lines, next })
 }
 
+/// [`read_record`] of one in the archive: its timeline is unpacked whole and paged as its file was. Slower, and that is all.
+fn read_archived(dir: &std::path::Path, key: &str, called: Option<String>, from: u64, max: u64) -> Result<Record, &'static str> {
+    let (mut snap, timeline) = archive::read(dir, key).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => code::NOT_FOUND,
+        _ => code::UNREADABLE,
+    })?;
+    let (lines, next) = hist::page_in(&timeline, from, max);
+    // Taken out of the archive and up again meanwhile.
+    let live = called.is_some();
+    if let Some(name) = called {
+        snap.name = name;
+    }
+    Ok(Record { live, snap, lines, next })
+}
+
+/// The snapshot of the terminal `key`, which is not alive, where it is or in the archive.
+fn load_ended(dir: &std::path::Path, key: &str) -> Loaded {
+    match saved::load(dir, key) {
+        Loaded::Missing => archive::head(dir, key),
+        got => got,
+    }
+}
+
+/// Where a page that holds about the last `tail` bytes of the timeline of `key` begins ([`hist::tail_from`]), in the archive
+/// too; 0 when it has none.
+fn tail_from(dir: &std::path::Path, key: &str, tail: u64) -> Result<u64, &'static str> {
+    match hist::tail_from(dir, key, tail) {
+        Ok(at) => Ok(at),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && archive::has(dir, key) => match archive::read(dir, key) {
+            Ok((_, timeline)) => Ok((timeline.len() as u64).saturating_sub(tail)),
+            Err(_) => Err(code::UNREADABLE),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(_) => Err(code::UNREADABLE),
+    }
+}
+
 /// A terminal that is not alive, as `hist` tells it. What a program or a person put there may hold control or bidi characters:
 /// they are left out.
 fn ended_row(s: Snapshot) -> Value {
+    let archived = s.archived;
     let mut v = json!({ "key": s.key, "name": super::plain(s.name), "started": s.started, "saved": s.saved });
     for (k, x) in [
+        ("archived", archived.then_some(json!(true))),
         ("prog", s.prog.map(|p| json!(super::plain(p)))),
         ("first", s.first.map(|f| json!(super::plain(f)))),
         ("by", s.by.map(|b| json!(b))),
@@ -862,12 +907,18 @@ impl Worker {
     /// can be thousands: the line is made where they are read, not on the one thread that carries what is typed and shown.
     pub(super) async fn hist(&self) -> String {
         let live = self.pty_statuses().await;
-        let line = |all: Vec<Snapshot>| {
+        let line = |all: Vec<Snapshot>, dir: &std::path::Path| {
             let mut v = json!({ "ok": true });
             v["hist"] = all.into_iter().map(ended_row).collect();
+            // Only once there is an archive: an answer without one is as it was.
+            let shelf = archive::list(dir).unwrap_or_default();
+            if !shelf.is_empty() {
+                let (n, bytes) = archive::tally(&shelf);
+                v["archive"] = json!({ "n": n, "bytes": bytes, "max": archive::MAX_BYTES });
+            }
             v.to_string()
         };
-        let line = self.with_records(&live, move |r, dir, live, boot| line(r.ended(dir, live, boot))).await;
+        let line = self.with_records(&live, move |r, dir, live, boot| line(r.ended(dir, live, boot), dir)).await;
         line.unwrap_or_else(|_| json!({ "error": code::UNREADABLE }).to_string())
     }
 
@@ -924,7 +975,11 @@ impl Worker {
         let called = st.map(|s| s.name.clone());
         let read = move || {
             let Record { live, snap, lines, next } = read_record(&dir, &key, boot, called, from, hist::PAGE)?;
+            let archived = snap.archived;
             let mut v = json!({ "ok": true, "term": id_of(&key), "live": live, "snap": snap, "next": next });
+            if archived {
+                v["snap"]["archived"] = json!(true);
+            }
             v["lines"] = lines.into_iter().map(|(_, l)| l).collect();
             Ok(v.to_string())
         };
@@ -975,11 +1030,7 @@ impl Worker {
         let risk = self.is_risk(&id);
         let read = move || {
             let from = match tail {
-                Some(n) => match hist::tail_from(&dir, &key, n.min(RECORD_PAGE)) {
-                    Ok(at) => at,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
-                    Err(_) => return Err(code::UNREADABLE),
-                },
+                Some(n) => tail_from(&dir, &key, n.min(RECORD_PAGE))?,
                 None => from,
             };
             let Record { live, snap, lines, next } = read_record(&dir, &key, boot, called, from, RECORD_PAGE)?;
@@ -1434,7 +1485,7 @@ impl Worker {
             Err(e) => return e,
         };
         let id = id_of(&key);
-        let snap = match saved::load(&self.opts.pty_dir, &key) {
+        let snap = match load_ended(&self.opts.pty_dir, &key) {
             Loaded::Snap(s) => *s,
             Loaded::Unreadable => return refused_id(code::UNREADABLE, &id),
             Loaded::Missing | Loaded::Bad => return json!({ "error": code::NOT_FOUND }),
@@ -1463,7 +1514,7 @@ impl Worker {
             Ok(key) => key,
             Err(e) => return e,
         };
-        let snap = match saved::load(&self.opts.pty_dir, &key) {
+        let snap = match load_ended(&self.opts.pty_dir, &key) {
             Loaded::Snap(s) => *s,
             Loaded::Unreadable => return refused_id(code::UNREADABLE, &id_of(&key)),
             Loaded::Missing | Loaded::Bad => return json!({ "error": code::NOT_FOUND }),
@@ -1512,6 +1563,15 @@ impl Worker {
         };
         // As for a restore: who clears or deletes it meanwhile sees this.
         super::lock(&self.restoring).insert(key.to_string(), None);
+        // Out of the archive only now: until it is restoring, the next look would put it back in.
+        if snap.archived {
+            let (dir, k) = (self.opts.pty_dir.clone(), key.to_string());
+            let out = tokio::task::spawn_blocking(move || archive::take(&dir, &k)).await;
+            if !matches!(out, Ok(Ok(_))) {
+                super::lock(&self.restoring).remove(key);
+                return refused_id(code::UNREADABLE, &id);
+            }
+        }
         let new = NewTerm { by, background: true, enter: run, ..NewTerm::default() };
         let started = self.start_named(&app, &shell, cwd.as_deref(), Some(key), tty.as_deref(), new).await;
         if let Ok(st) = &started {
@@ -1544,7 +1604,7 @@ impl Worker {
             match self.by_id(&key).await {
                 Ok(st) => return Err(refused(code::LIVE, &st)),
                 Err(true) => return Err(json!({ "error": code::BUSY })),
-                Err(false) if saved::path(&self.opts.pty_dir, &key).exists() => return Ok(key),
+                Err(false) if saved::path(&self.opts.pty_dir, &key).exists() || archive::has(&self.opts.pty_dir, &key) => return Ok(key),
                 // A name can be written like a key.
                 Err(false) if !is_term(term) => {}
                 Err(false) => return Err(json!({ "error": code::NOT_FOUND })),

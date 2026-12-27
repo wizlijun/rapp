@@ -1287,6 +1287,7 @@ fn snapshot_with(
         end: None,
         first: shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         cleared: false,
+        archived: false,
     }
 }
 
