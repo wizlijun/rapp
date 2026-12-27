@@ -6925,6 +6925,8 @@ async fn a_codex_is_tagged_after_its_first_turn_and_taken_up_by_it_after_a_boot(
     let s = wait_snap(&w, &id, |s| s.convo.is_some()).await;
     assert_eq!(s.convo.map(|c| (c.how, c.value)), Some(("tag".into(), format!("rapp-{key}"))));
     let logs = codex.parent().unwrap().to_path_buf();
+    // What it writes when it starts again, not what it wrote before.
+    std::fs::remove_file(&codex).unwrap();
     let w = reboot(w, &logs, &[&id], Vec::new(), None).await;
     back(&w, &id, None, Duration::from_secs(20)).await;
     let again = wait_log(&codex, |l| !l.is_empty()).await;
