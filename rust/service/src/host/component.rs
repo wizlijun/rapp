@@ -1101,10 +1101,16 @@ impl Host {
             used: g.used,
         };
         let host = row.map(|r| maze::run::HostTerm { id: r.id.clone(), working_since: working.map(|p| p.since), claude: self.claude_host() });
+        m.look = g.look;
         for out in m.tick(&i, host.as_ref()) {
             match out {
                 maze::run::Out::Line { key, log, .. } => {
-                    self.state.log.event(Lvl::Info, if key == "maze" { "maze_start" } else { "maze_up" }, log);
+                    let what = match key {
+                        "maze" => "maze_start",
+                        "look" => "maze_look",
+                        _ => "maze_up",
+                    };
+                    self.state.log.event(Lvl::Info, what, log);
                 }
                 maze::run::Out::Esc(term) => {
                     let say = json!({"op": "say", "here": "", "term": term, "text": "", "enter": false, "keys": ["Esc"]});

@@ -60,6 +60,10 @@ pub struct MazeFile {
     /// Lines to the Host not sent yet (somebody types, say), oldest first: kept over a restart (review 4).
     #[serde(default)]
     pub unsent: Vec<String>,
+    /// The night (the date it ends, as `woke_on`) the Host was last sent to look at its clothes (self-appearance spec §10.3):
+    /// once a night, also when the owner glances and a second dream begins.
+    #[serde(default)]
+    pub look_on: Option<String>,
 }
 
 impl MazeFile {
@@ -87,6 +91,7 @@ impl Default for MazeFile {
             days: BTreeMap::new(),
             adapted_on: None,
             unsent: vec![],
+            look_on: None,
         }
     }
 }
@@ -118,13 +123,16 @@ pub struct Maze {
     minute: Option<u64>,
     /// `rapp-host.json` could not be read at the last look (merge 12-20, Host 2): told once, not every minute.
     rules_unread: bool,
+    /// Both switches of the night's dressing up are on (`Gathered::look`), set before each tick: a dream that begins sends
+    /// the Host to look at its clothes once a night (self-appearance spec §10.3).
+    pub look: bool,
 }
 
 impl Maze {
     /// The maze of the Host in `dir`; a file that is not there or not readable is a fresh start, standing by.
     pub fn load(dir: &Path) -> Maze {
         let file = std::fs::read(Maze::path_of(dir)).ok().and_then(|b| serde_json::from_slice::<MazeFile>(&b).ok()).unwrap_or_default();
-        Maze { file, minute: None, rules_unread: false }
+        Maze { file, minute: None, rules_unread: false, look: false }
     }
 
     /// Notes whether `rapp-host.json` was read this minute; `Some(ok)` when that changed (and is to be logged).
@@ -227,6 +235,13 @@ impl Maze {
                 let text = start_line(kind, minutes, tokens, roles);
                 self.file.unsent.push(text.clone());
                 out.push(Out::Line { key: "maze", text, log });
+                let night = super::decide::night_end(i.local, i.rules).date().format("%Y-%m-%d").to_string();
+                if kind == super::decide::Kind::Dream && self.look && self.file.look_on.as_deref() != Some(night.as_str()) {
+                    let text = super::decide::look_line();
+                    self.file.unsent.push(text.clone());
+                    out.push(Out::Line { key: "look", text, log: json!({"night": night}) });
+                    self.file.look_on = Some(night);
+                }
             }
             Step::Up { reason, notes } => {
                 if let Phase::In { since, .. } = was {
@@ -412,6 +427,9 @@ pub struct Gathered {
     /// What the maze used of this share.
     pub used: u64,
     pub center: bool,
+    /// Both switches of the night's dressing up on: everybody's (`host-look` of the center service) and this Host's
+    /// (`.rapp-host/look.json`). Off when either cannot be read.
+    pub look: bool,
 }
 
 /// Gathers what the maze decides on at `now`; `spans` are this share's stretches in the maze, `program` the Host's.
@@ -425,7 +443,8 @@ pub(crate) async fn gather(state: &Arc<State>, dir: &Path, rules: &MazeRules, sp
             false => vec![],
         }
     };
-    let (context, seen, looks) = tokio::join!(doc(state, "context"), doc(state, super::seen::DOC), told);
+    let (context, seen, looks, look) = tokio::join!(doc(state, "context"), doc(state, super::seen::DOC), told, doc(state, crate::host::look::DOC));
+    let look = look.is_ok_and(|(_, v)| crate::host::look::parse_global(&v).night) && crate::host::look::host_on(dir);
     let (roles, center) = match (&device, context) {
         (Some(dev), Ok((_, ctx))) => {
             let mine = rapp_ctx::pm::pms_from(&ctx).values().any(|d| d == dev);
@@ -457,7 +476,7 @@ pub(crate) async fn gather(state: &Arc<State>, dir: &Path, rules: &MazeRules, sp
         None => (None, share_budget(None, local, rules.share), 0),
     };
     let awake = Awake { headroom, sub_left, quota_left: used < budget.maze, busy_terms, no_budget: budget.daily == 0 };
-    Gathered { roles, awake, owner_last, owner_read, budget, used, center }
+    Gathered { roles, awake, owner_last, owner_read, budget, used, center, look }
 }
 
 /// `host_get`'s `maze` (plan Task 9): the phase, why it stays awake (null: it may go in), the three checks, the budget,
@@ -611,6 +630,58 @@ mod tests {
         assert_eq!(m.tick(&at(&w, "2026-12-21 00:11", Some("2026-12-20 23:40")), None), []);
     }
 
+    /// Self-appearance spec §10.3: on, a dream sends the line to look at the clothes after the maze's, once a night.
+    #[test]
+    fn look_goes_once_a_night_in_a_dream() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = Maze::load(d.path());
+        m.look = true;
+        let w = world();
+        let out = m.tick(&at(&w, "2026-12-21 00:10", Some("2026-12-20 23:40")), None);
+        let lines: Vec<&str> = out.iter().filter_map(|o| match o { Out::Line { key, .. } => Some(*key), _ => None }).collect();
+        assert_eq!(lines, ["maze", "look"]);
+        assert_eq!(m.file.unsent.last().map(String::as_str), Some(super::super::decide::look_line().as_str()));
+        assert_eq!(m.file.look_on.as_deref(), Some("2026-12-21"));
+        // The owner glances, a second dream begins the same night: only the maze's line.
+        m.file.state = MazeState::default();
+        let out = m.tick(&at(&w, "2026-12-21 02:10", Some("2026-12-21 01:30")), None);
+        let lines: Vec<&str> = out.iter().filter_map(|o| match o { Out::Line { key, .. } => Some(*key), _ => None }).collect();
+        assert_eq!(lines, ["maze"]);
+        // The next night: again.
+        m.file.state = MazeState::default();
+        let out = m.tick(&at(&w, "2026-12-22 00:10", Some("2026-12-21 23:30")), None);
+        assert!(out.iter().any(|o| matches!(o, Out::Line { key: "look", .. })), "{out:?}");
+    }
+
+    #[test]
+    fn look_off_sends_nothing_more() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = Maze::load(d.path());
+        let w = world();
+        let out = m.tick(&at(&w, "2026-12-21 00:10", Some("2026-12-20 23:40")), None);
+        assert!(!out.iter().any(|o| matches!(o, Out::Line { key: "look", .. })), "{out:?}");
+        assert_eq!(m.file.look_on, None);
+    }
+
+    #[test]
+    fn look_not_in_a_nap() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = Maze::load(d.path());
+        m.look = true;
+        let w = world();
+        // In the day, the Host idle for 20 minutes: a nap.
+        m.file.state = MazeState { idle_since: Some(ts("2026-12-21 13:40")), woke_on: Some(dt("2026-12-21 13:40").date()), ..MazeState::default() };
+        let out = m.tick(&at(&w, "2026-12-21 14:00", Some("2026-12-21 13:30")), None);
+        assert!(out.iter().any(|o| matches!(o, Out::Line { key: "maze", text, .. } if text.starts_with("迷宫：小睡"))), "a nap began: {out:?}");
+        assert!(!out.iter().any(|o| matches!(o, Out::Line { key: "look", .. })), "{out:?}");
+    }
+
+    #[test]
+    fn old_maze_json_reads() {
+        let f: MazeFile = serde_json::from_str(r#"{"v":1}"#).unwrap();
+        assert_eq!(f.look_on, None);
+    }
+
     #[test]
     fn up_pushes_the_up_line_then_esc_after_two_minutes() {
         let d = tempfile::tempdir().unwrap();
@@ -755,6 +826,7 @@ mod tests {
             budget: Budget { week: 7 * 24_800_000, daily: 24_800_000, share: 30, maze: 7_440_000 },
             used: 1_200_000,
             center: true,
+            look: false,
         };
         let v = view(&file, &g, NaiveDate::from_ymd_opt(2026, 12, 21).unwrap());
         assert_eq!(
