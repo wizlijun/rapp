@@ -61,6 +61,9 @@ pub enum What {
     State(Option<State>),
     /// The program showed which conversation it is in.
     Convo(saved::Convo),
+    /// A name rApp gave the conversation did not take (boot-resume spec §4.1): neither it nor the conversation is known, and one
+    /// may be given again.
+    Untag,
 }
 
 /// What a stop needs of a [`Ps`].
@@ -197,6 +200,13 @@ impl Tap {
     pub fn convo(&self, c: saved::Convo) {
         if self.is_on() {
             self.put(What::Convo(c));
+        }
+    }
+
+    /// The name rApp just sent the program for its conversation did not take ([`What::Untag`]).
+    pub fn untag(&self) {
+        if self.is_on() {
+            self.put(What::Untag);
         }
     }
 
@@ -390,7 +400,7 @@ impl Recorder {
                 }
             }
             What::State(s) => self.state(at, s, now, &mut acts),
-            What::Convo(_) => {}
+            What::Convo(_) | What::Untag => {}
         }
         self.write_held(now, &mut acts);
         acts.append(&mut self.tell());
@@ -407,6 +417,7 @@ impl Recorder {
             What::Cmd { line, .. } => self.convo.cmd(line),
             What::Keys => self.convo.keys(self.was.as_ref().map(|w| w.state.as_str())),
             What::Convo(c) => self.convo.seen(c.clone()),
+            What::Untag => self.convo.untag(),
             _ => {}
         }
         // Lost notes are newer than all that were in the queue: none of those may give back what they may have voided.

@@ -1,6 +1,7 @@
 pub mod ai;
 pub mod archive;
 pub mod ask;
+pub mod autotag;
 #[cfg(windows)]
 pub mod conpty;
 pub mod consent;
@@ -139,6 +140,15 @@ pub struct Shared {
     pub end_by: std::sync::OnceLock<Option<crate::by::By>>,
     /// A `park` is under way (it may tag the conversation and wait for that): a second one is refused.
     pub parking: AtomicBool,
+    /// The conversation is being given a tag on its own ([`autotag`]): one at a time.
+    pub tagging: AtomicBool,
+    /// How many times the program in front was tried ([`autotag::TRIES`]).
+    pub tag_tries: std::sync::atomic::AtomicU8,
+    /// That program, and since when (Unix ms) it is the one.
+    pub tag_prog: Mutex<autotag::Seen>,
+    /// rApp's `local/` directory, where `host-now.json` says which terminal is the Host's: never tagged by [`autotag`], as the
+    /// Host component types into it.
+    pub local: Option<std::path::PathBuf>,
     /// The run ends as it was put away (`park`), to be taken up again: told as `parked` rather than `ended`. Set only once the
     /// `park` is done and answers, and only when no `end` came first.
     pub parked: AtomicBool,

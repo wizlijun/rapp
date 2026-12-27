@@ -13,7 +13,6 @@ use rapp_net::trust::Trust;
 use std::path::Path;
 
 /// Who asks on the card of a kept terminal opened again, and what it adds (kept-restart spec §6): in `gate`, beside their codes.
-#[cfg(unix)]
 use crate::serve::gate::{RESTARTER, RESTART_NOTE, RESTART_NOTE_ADOPTED};
 
 /// What a terminal is like for a send (§4.4's table).
@@ -1087,7 +1086,6 @@ impl Worker {
     /// have let it run: let through by `trust.json` as the Host's (`host`: the Host marked it to stay) or not, true, and audited
     /// `via: restart`; else a card waits on `st` for a person, at its first prompt, and false. That card is answered as any; nothing
     /// ends the terminal when it comes to nothing, as it would one an `open` opened. True with the gates off.
-    #[cfg(unix)]
     pub(super) async fn restart_gated(&self, st: &Status, line: &str, cwd: &Path, host: bool) -> Result<bool, String> {
         if !self.opts.gates {
             return Ok(true);

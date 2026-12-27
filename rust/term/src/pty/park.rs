@@ -81,17 +81,7 @@ pub async fn park(shared: &Arc<Shared>, by: Option<crate::by::By>, force: bool) 
     if let Some(tap) = shared.tap.get() {
         tap.sync(SYNC_WAIT).await;
     }
-    let mut rev = shared.rev.subscribe();
-    rev.mark_unchanged();
-    let end = tokio::time::Instant::now() + SETTLE_MAX;
-    if let Some(sent) = send_tag(shared) {
-        let took = press_enter(shared, sent.at).await && settle(shared, rev, &sent, end).await;
-        // What the timeline's thread made of the tag is in before it is put right.
-        if let Some(tap) = shared.tap.get() {
-            tap.sync(SYNC_WAIT).await;
-        }
-        // One the program did not show it took is not trusted: it would not find a conversation by it.
-        let known = if took { handle(shared, sent.convo, began + PARK_MAX).await } else { None };
+    if let Some(known) = tag(shared, began + PARK_MAX).await {
         shared.convo.lock().unwrap_or_else(|e| e.into_inner()).known = known;
         shared.touch();
     }
@@ -109,6 +99,43 @@ pub async fn park(shared: &Arc<Shared>, by: Option<crate::by::By>, force: bool) 
     }
     shared.parked.store(true, Ordering::Release);
     json!({ "ok": true })
+}
+
+/// Gives the conversation its tag when [`tag_now`] says so, as a park and the start of a program do (boot-resume spec §4.1): none
+/// when nothing was sent; else the handle it is to be taken up by, none when the program did not show it took (one not shown
+/// is not trusted: it would not find a conversation by it). An id looked up in the program's list not past `until`.
+pub(super) async fn tag(shared: &Arc<Shared>, until: tokio::time::Instant) -> Option<Option<saved::Convo>> {
+    let mut rev = shared.rev.subscribe();
+    rev.mark_unchanged();
+    let end = tokio::time::Instant::now() + SETTLE_MAX;
+    let sent = send_tag(shared)?;
+    let took = press_enter(shared, sent.at).await && settle(shared, rev, &sent, end).await;
+    // What the timeline's thread made of the tag is in before it is put right.
+    if let Some(tap) = shared.tap.get() {
+        tap.sync(SYNC_WAIT).await;
+    }
+    Some(if took { handle(shared, sent.convo, until).await } else { None })
+}
+
+/// [`Moment`] of the terminal now, given to `f`; none while a command pre-typed to be taken up again does not run yet.
+pub(super) fn moment<T>(shared: &Shared, f: impl FnOnce(&Moment) -> T) -> Option<T> {
+    let now = shared.convo.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+    let line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
+    let st = shared.st_told(&ps, &line);
+    let prog = line.pending.is_none().then(|| prog_now(shared, &line)).flatten()?;
+    drop((ps, line));
+    let box_empty = (prog == "claude").then(|| claude_box_empty(shared)).flatten();
+    let m = Moment {
+        prog: Some(&prog),
+        state: st.as_ref().map(|s| s.state.as_str()),
+        typed_since_stop: reply::typed_since(shared),
+        typed_since_working: typed_since_working(shared),
+        box_empty,
+        hides: shared.hides_input(),
+        now: &now,
+    };
+    Some(f(&m))
 }
 
 /// A tag that was typed, its Enter still to come.
@@ -226,7 +253,7 @@ fn typed_since_working(shared: &Shared) -> bool {
 }
 
 /// Which program the command is for, as the snapshot has it ([`holder::runs_now`]), for who has `shell` locked (`line`).
-fn prog_now(shared: &Shared, line: &super::shell::ShellState) -> Option<String> {
+pub(super) fn prog_now(shared: &Shared, line: &super::shell::ShellState) -> Option<String> {
     holder::runs_now(line, &shared.fg.lock().unwrap_or_else(|e| e.into_inner()))
 }
 

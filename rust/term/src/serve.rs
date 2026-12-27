@@ -9,6 +9,7 @@
 pub mod commands;
 pub mod gate;
 pub mod adopt;
+pub mod boot;
 pub mod approve;
 pub mod kept;
 pub mod risk;
@@ -88,9 +89,38 @@ struct NewTerm<'a> {
     never_late: bool,
     #[cfg_attr(windows, allow(dead_code))]
     enter: bool,
-    /// A restored one pre-types nothing (`run --bare`): a kept terminal opened again (kept-restart spec §4). Not on Windows.
-    #[cfg_attr(windows, allow(dead_code))]
+    /// A restored one pre-types nothing (`run --bare`): a terminal opened again (kept-restart spec §4, boot-resume spec §9).
     bare: bool,
+}
+
+/// What `rapp-term run` is started with on Windows, where no `.command` file is (boot-resume spec §9): `--bare` only with
+/// `--restore`, and never beside `--enter`, as `run` takes it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn win_run_args(dir: &std::path::Path, ticket: &str, shell: &str, cwd: Option<&std::path::Path>, restore: Option<&str>, new: &NewTerm<'_>) -> Vec<String> {
+    let mut a: Vec<String> = vec!["run".into(), "--dir".into(), dir.to_string_lossy().into_owned(), "--ticket".into(), ticket.into()];
+    if let Some(n) = new.name {
+        a.extend(["--name".into(), n.into()]);
+    }
+    if let Some(b) = new.by.and_then(|b| serde_json::to_string(b).ok()) {
+        a.extend(["--by".into(), b]);
+    }
+    if let Some(k) = restore {
+        a.extend(["--restore".into(), k.into()]);
+        if new.bare {
+            a.push("--bare".into());
+        } else if new.enter {
+            a.push("--enter".into());
+        }
+    }
+    if let Some(c) = cwd {
+        a.extend(["--cwd".into(), c.to_string_lossy().into_owned()]);
+    }
+    a.extend(["--".into(), shell.into()]);
+    let base = shell.rsplit(['/', '\\']).next().unwrap_or(shell);
+    if base.eq_ignore_ascii_case("bash.exe") || base.eq_ignore_ascii_case("sh.exe") {
+        a.push("-l".into());
+    }
+    a
 }
 
 /// Picks a shell that carries rApp's prompt hook (`pwsh` / `powershell` / Git `bash` on Windows; default elsewhere).
@@ -152,6 +182,8 @@ pub struct ServeOpts {
     /// How long a terminal handed to the Host and opened again waits for the Host to be marked before what it ran goes to a
     /// person (adopt-term spec §2.4): 5 minutes; `RAPP_TERM_HOST_WAIT_MS` for tests.
     pub host_wait: Duration,
+    /// The boot time to go by instead of the machine's own (boot-resume spec §10): `RAPP_TERM_BOOT_AT`, for tests only.
+    pub boot_at: Option<u64>,
 }
 
 impl ServeOpts {
@@ -176,6 +208,7 @@ impl ServeOpts {
             prompt_wait: Duration::from_secs(20),
             data_root,
             gates: true,
+            boot_at: std::env::var("RAPP_TERM_BOOT_AT").ok().and_then(|s| s.parse().ok()),
             host_wait: std::env::var("RAPP_TERM_HOST_WAIT_MS").ok().and_then(|m| m.parse().ok()).map_or(Duration::from_secs(300), Duration::from_millis),
         }
     }
@@ -250,6 +283,11 @@ enum Req {
         #[serde(default)]
         term: Option<String>,
     },
+    /// The list of the terminals brought back since the machine started, and what came of each (boot-resume spec §7.2). For this
+    /// machine's own service, like `Saved`.
+    Boot,
+    /// The Host was woken with the list of the machine started at `boot`: it is not told again.
+    BootTold { boot: u64 },
     // The rest is what the `rapp term` commands ask ([`commands`]), for this machine's own service. `here` is this
     // device's id, `caller` the terminal the command was run in, `far` what its device says of it when that is another one,
     // `term` an id or a name.
@@ -530,7 +568,6 @@ pub struct Worker {
     /// What came of opening them again (kept-restart spec).
     restart: Arc<kept::Book>,
     /// Those being opened again, and those to try again later.
-    #[cfg(unix)]
     tries: Mutex<commands::RestartTries>,
     /// The terminals marked 外部风险 ([`risk`]).
     risk: risk::Risks,
@@ -544,6 +581,8 @@ pub struct Worker {
     here: Mutex<Option<String>>,
     /// The gates' cards and notes (exec-permission spec §4.4–§4.8).
     pub(crate) gate: Arc<gate::Gate>,
+    /// The list of this start of the machine ([`boot`]), once the first look made or read it.
+    boot: Mutex<Option<boot::Batch>>,
     /// The questions the rules of `approve.json` answered (approve-tier spec §3.7).
     approved: approve::Answered,
 }
@@ -686,8 +725,8 @@ pub async fn serve(
             }
         })
     };
-    // Kept terminals that were taken away come back (kept-restart spec §2). Not on Windows (§8).
-    #[cfg(unix)]
+    // Kept terminals that were taken away come back (kept-restart spec §2), and those the machine took away when it went down
+    // (boot-resume spec); on Windows too (§9).
     let restarter = {
         let w = w.clone();
         tokio::spawn(async move {
@@ -715,7 +754,6 @@ pub async fn serve(
     }
     conns.shutdown().await;
     sweeper.abort();
-    #[cfg(unix)]
     restarter.abort();
 }
 
@@ -753,7 +791,6 @@ impl Worker {
             host: Default::default(),
             kept,
             restart,
-            #[cfg(unix)]
             tries: Default::default(),
             risk: risks,
             adopted: Arc::new(Mutex::new(adopted)),
@@ -761,6 +798,7 @@ impl Worker {
             rounds: Default::default(),
             here: Default::default(),
             gate: Arc::new(gate::Gate::new(opts_root)),
+            boot: Default::default(),
             approved: Default::default(),
         };
         // Tabs whose holder ended while no worker ran.
@@ -1034,6 +1072,10 @@ impl Worker {
                 reply(&mut w, &v).await
             }
             Req::MarkHost { term } => {
+                // Known after a restart too: which terminals were the Host's, and which its crew (boot-resume spec §3.3).
+                if let Some(t) = &term {
+                    boot::note_host(&self.opts.pty_dir, t, unix_now());
+                }
                 let changed = std::mem::replace(&mut *lock(&self.host), term.clone()) != term;
                 if changed {
                     // Every watch hears it now, not at its next `poll`.
@@ -1054,6 +1096,20 @@ impl Worker {
                         Ok(id) => json!({ "id": id }),
                         Err(e) => json!({ "error": e }),
                     },
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Boot => {
+                let v = match cfg {
+                    Ok(_) => self.boot_reply().await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::BootTold { boot } => {
+                let v = match cfg {
+                    Ok(_) => self.boot_told(boot),
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -1280,7 +1336,7 @@ impl Worker {
     }
 
     fn boot_time(&self) -> Option<u64> {
-        self.opts.boot_with.map_or_else(saved::boot_time, |f| f())
+        self.opts.boot_at.or_else(|| self.opts.boot_with.map_or_else(saved::boot_time, |f| f()))
     }
 
     /// What `f` makes of the records, given the `term` directory, the boot time and the keys of the terminals alive now: those of
@@ -1940,38 +1996,7 @@ impl Worker {
         let token = local::token(dir).map_err(|_| FAILED)?;
         let bin = std::env::current_exe().map_err(|_| FAILED)?;
         let ticket = ticket();
-        let mut run_args: Vec<String> = vec![
-            "run".into(),
-            "--dir".into(),
-            dir.to_string_lossy().into_owned(),
-            "--ticket".into(),
-            ticket.clone(),
-        ];
-        if let Some(n) = new.name {
-            run_args.push("--name".into());
-            run_args.push(n.into());
-        }
-        if let Some(b) = new.by.and_then(|b| serde_json::to_string(b).ok()) {
-            run_args.push("--by".into());
-            run_args.push(b);
-        }
-        if let Some(k) = restore {
-            run_args.push("--restore".into());
-            run_args.push(k.into());
-            if new.enter {
-                run_args.push("--enter".into());
-            }
-        }
-        if let Some(c) = cwd {
-            run_args.push("--cwd".into());
-            run_args.push(c.to_string_lossy().into_owned());
-        }
-        run_args.push("--".into());
-        run_args.push(shell.into());
-        let base = shell.rsplit(['/', '\\']).next().unwrap_or(shell);
-        if base.eq_ignore_ascii_case("bash.exe") || base.eq_ignore_ascii_case("sh.exe") {
-            run_args.push("-l".into());
-        }
+        let run_args = win_run_args(dir, &ticket, shell, cwd, restore, &new);
         let title = new.name.unwrap_or_else(|| crate::id::default_name(shell)).to_string();
         let bg = new.background;
         let (app_s, bin_c, args_c, cwd_c, title_c, with) = (
@@ -2726,6 +2751,83 @@ mod tests {
         assert_eq!(read_line(&mut r).await, Some(None));
         assert_eq!(read_line(&mut r).await, Some(Some(b"x".to_vec())));
         assert_eq!(read_line(&mut r).await, None);
+    }
+
+    /// Boot-resume spec §9: a terminal opened again on Windows is started bare; `--bare` only with `--restore`, never with `--enter`.
+    #[test]
+    fn win_run_args_carry_bare_only_with_restore() {
+        let d = std::path::Path::new("D:\\t");
+        let shell = "C:\\Program Files\\Git\\bin\\bash.exe";
+        let bare = NewTerm { bare: true, enter: true, ..NewTerm::default() };
+        let a = win_run_args(d, "tk", shell, None, Some("0123456789abcdef"), &bare);
+        assert_eq!(a, ["run", "--dir", "D:\\t", "--ticket", "tk", "--restore", "0123456789abcdef", "--bare", "--", shell, "-l"]);
+        let enter = NewTerm { enter: true, name: Some("w"), ..NewTerm::default() };
+        let a = win_run_args(d, "tk", "pwsh.exe", Some(std::path::Path::new("C:\\w")), Some("0123456789abcdef"), &enter);
+        assert_eq!(a, ["run", "--dir", "D:\\t", "--ticket", "tk", "--name", "w", "--restore", "0123456789abcdef", "--enter", "--cwd", "C:\\w", "--", "pwsh.exe"]);
+        let a = win_run_args(d, "tk", "pwsh.exe", None, None, &bare);
+        assert!(!a.iter().any(|w| w == "--bare" || w == "--enter"), "{a:?}");
+    }
+
+    /// The same on Windows itself, as `start_named` builds it there.
+    #[cfg(windows)]
+    #[test]
+    fn a_window_opened_again_on_windows_is_bare() {
+        let new = NewTerm { bare: true, background: true, ..NewTerm::default() };
+        let a = win_run_args(std::path::Path::new("C:\\d"), "t", "pwsh.exe", None, Some("0123456789abcdef"), &new);
+        assert!(a.windows(2).any(|w| w == ["0123456789abcdef", "--bare"]), "{a:?}");
+    }
+
+    #[test]
+    fn boot_requests_parse() {
+        assert!(matches!(serde_json::from_str(r#"{"op":"boot"}"#).unwrap(), Req::Boot));
+        assert!(matches!(serde_json::from_str(r#"{"op":"boot_told","boot":5}"#).unwrap(), Req::BootTold { boot: 5 }));
+        assert!(serde_json::from_str::<Req>(r#"{"op":"boot_told"}"#).is_err());
+    }
+
+    /// Boot-resume spec §3, §7.2: the first look after the machine started makes its list once, out of the snapshots and the
+    /// Host terminals marked before; `boot` tells what came of each, `boot_told` is kept; a serve started again reads the list.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_boot_makes_its_list_once_and_tells_what_came_of_it() {
+        let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();
+        let boot = || Some(unix_now() - 100);
+        let w = Arc::new(worker_in(d.path(), Some(boot)));
+        let dir = w.opts.pty_dir.clone();
+        crate::pty::local::ensure_dirs(&dir).unwrap();
+        let down = unix_now() - 110;
+        let host = "term:pty:00000000000000f0";
+        boot::note_host(&dir, host, down - 1000);
+        let snap = |n: u64, cmd: Option<&str>, by: Option<&str>| crate::pty::saved::Snapshot {
+            cmd: cmd.map(String::from),
+            prog: cmd.map(|c| c.split(' ').next().unwrap().to_string()),
+            by: by.map(|t| crate::by::By { dev: "d".into(), term: t.into(), name: "boss".into() }),
+            end: Some(crate::pty::saved::End { how: "signal".into(), at: down, ..Default::default() }),
+            ..snapshot(&format!("{n:016x}"), Some("/"), down)
+        };
+        for s in [snap(1, Some("workd x"), Some(host)), snap(2, Some("llmd serve"), None), snap(3, None, None), snap(0xf0, Some("claude"), None)] {
+            crate::pty::saved::write(&dir, &s).unwrap();
+        }
+        assert_eq!(w.boot_reply().await, json!({"ok": true, "made": false}), "before the first look");
+        w.restart_round().await;
+        let v = w.boot_reply().await;
+        let mut rows: Vec<(String, String)> =
+            v["rows"].as_array().unwrap().iter().map(|r| (r["id"].as_str().unwrap().to_string(), r["kind"].as_str().unwrap().to_string())).collect();
+        rows.sort();
+        assert_eq!(rows, [("term:pty:0000000000000001".to_string(), "crew".to_string()), ("term:pty:0000000000000002".into(), "owner".into())], "{v}");
+        assert_eq!((&v["host"]["old"], &v["host"]["new"], &v["done"], &v["told"]), (&json!(host), &Value::Null, &json!(false), &json!(false)), "{v}");
+        assert!(v["rows"].as_array().unwrap().iter().all(|r| ["retry", "pending", "open"].contains(&r["state"].as_str().unwrap())), "{v}");
+        assert_eq!(w.boot_told(1), json!({"error": "not found"}), "another start");
+        assert_eq!(w.boot_told(v["boot"].as_u64().unwrap()), json!({"ok": true}));
+        // Started again within the same start of the machine: the same list, told. One cleared meanwhile is not looked for.
+        let cleared = crate::pty::saved::Snapshot { cleared: true, ..snap(2, Some("llmd serve"), None) };
+        crate::pty::saved::write(&dir, &cleared).unwrap();
+        let again = Arc::new(worker_in(d.path(), Some(boot)));
+        again.restart_round().await;
+        let v2 = again.boot_reply().await;
+        assert_eq!((v2["told"].clone(), v2["rows"].as_array().unwrap().len()), (json!(true), 2), "{v2}");
+        let state = |id: &str| v2["rows"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap()["state"].clone();
+        assert_eq!(state("term:pty:0000000000000002"), json!("gone"), "{v2}");
+        assert_eq!(again.boot_ids().1, ["term:pty:0000000000000001".to_string()].into(), "only the crew is still looked for");
     }
 
     #[test]

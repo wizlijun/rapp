@@ -3,6 +3,7 @@
 //! sending are the caller's: `rapp host` goes through the local IPC, the Host component asks in-process.
 
 pub mod attend;
+pub mod boot;
 pub mod config;
 pub mod cron;
 pub mod decide;

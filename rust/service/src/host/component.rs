@@ -80,6 +80,8 @@ const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5
 
 /// How long the patrol's work on the Host's files may take: a disk that hangs keeps no look waiting longer.
 const FILES_WAIT: Duration = Duration::from_secs(10);
+/// How often rapp-term is asked whether the terminals the machine took away came back, till the Host was woken with them.
+const BOOT_EVERY: Duration = Duration::from_secs(15);
 /// The most a round's directory part (`who_round`) may take: past it, it is given up for this round.
 const WHO_WAIT: Duration = Duration::from_secs(25);
 /// Shown while the patrol is on and the Host's directory has no rules.
@@ -319,6 +321,8 @@ impl Component<State> for HostComponent {
                 refused_at_work: None,
                 skills_note: None,
                 wake_noted: false,
+                boot_done: false,
+                boot_next: None,
             };
             let (gen, mut orders) = host.state.host_ctl.open();
             // What an earlier run was still to tell the Host (new settings start a new run).
@@ -480,6 +484,10 @@ struct Host {
     skills_note: Option<String>,
     /// The wake waiting to go carries [`Self::skills_note`].
     wake_noted: bool,
+    /// The Host was woken with the list of the terminals brought back after this start of the machine, or there was none
+    /// (boot-resume spec §7.2); and when rapp-term is asked about it again till then.
+    boot_done: bool,
+    boot_next: Option<Instant>,
 }
 
 /// The component item's `detail`: `{cron_pending?, models?}`, Null when it has neither.
@@ -863,6 +871,7 @@ impl Host {
         if self.cfg.patrol && dir_ok {
             unless_stopped(ctx, self.patrol()).await?;
             unless_stopped(ctx, self.after_upgrade()).await?;
+            unless_stopped(ctx, self.boot_wake()).await?;
             self.maze_tick(ctx, &terms).await?;
         } else if dir_ok {
             self.maze_off();
@@ -2088,6 +2097,44 @@ impl Host {
             self.set_wake(queued);
         }
         (self.next_round, self.patrol_why) = (Some(now.epoch + wait), Some(patrol_failed()));
+    }
+
+    /// Once the terminals the machine took away came back (boot-resume spec §7.2): the list goes into the Host's directory and
+    /// its reason into the queue to wake the Host, once for each start of the machine; rapp-term is told so. Asked at most
+    /// every `BOOT_EVERY` till then.
+    async fn boot_wake(&mut self) {
+        if self.boot_done || self.boot_next.is_some_and(|t| Instant::now() < t) {
+            return;
+        }
+        self.boot_next = Some(Instant::now() + BOOT_EVERY);
+        let Ok(v) = self.ask(json!({"op": "boot"}), term::ASK_WAIT).await else { return };
+        // Not looked yet, or not over: asked again later. Told by an earlier run: nothing more.
+        if v["told"] == true {
+            self.boot_done = true;
+            return;
+        }
+        if v["made"] != true || v["done"] != true {
+            return;
+        }
+        let dir = self.cfg.dir.clone();
+        let body = v.clone();
+        let queued = off_thread(move || rapp_patrol::boot::queue(&dir, &body).map(|q| (q, round::wakes(&dir)))).await;
+        match queued {
+            Some(Ok((q, wakes))) => {
+                self.state.log.event(Lvl::Info, "host_boot_wake", json!({"woke": q, "rows": v["rows"].as_array().map_or(0, Vec::len)}));
+                if q {
+                    self.set_wake(wakes);
+                }
+            }
+            // Why never goes to the log: it names the directory.
+            _ => {
+                self.state.log.event(Lvl::Warn, "host_boot_wake", json!({"ok": false}));
+                return;
+            }
+        }
+        let told = self.ask(json!({"op": "boot_told", "boot": v["boot"]}), term::ASK_WAIT).await;
+        self.ended("host_boot_told", &told.map(drop));
+        self.boot_done = true;
     }
 
     /// What is queued to wake the Host.

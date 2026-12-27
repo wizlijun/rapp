@@ -84,7 +84,7 @@ serve 起来以后，每 2 秒看一次（第一次在起来后 2 秒）。一�
 
 ## 8. 做不到 / 没做的
 
-- **Windows 没做**：Windows 开终端不走 `.command`，`--bare` 只加在 macOS / Linux 的 `run` 里；Windows 上常驻终端还是只是标记。要做得改 `cfg(windows)` 的开窗代码并过 Windows 门禁。
+- **Windows**：见 `2026-12-27-rapp-boot-resume-design.md` §9（Windows 的 `run` 也认 `--bare`，开窗带上它，重开循环在 Windows 上也编进去；要过 Windows 门禁）。
 - 开机后要等服务和 serve 起来、而且图形会话在才开得了窗口；服务完全没起（没登录）就不会重开。
 - 重开的终端放在新窗口里，不是原来那个窗口/标签的位置。
 - 拿不准的 agent 对话不硬接（§4）。

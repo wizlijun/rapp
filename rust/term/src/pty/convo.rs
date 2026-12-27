@@ -72,6 +72,11 @@ impl Track {
         }
     }
 
+    /// A name rApp sent did not take: nothing is known, and rApp may name it again.
+    pub fn untag(&mut self) {
+        (self.id, self.tag, self.no_tag) = (None, None, false);
+    }
+
     /// What it was told may not be all there was.
     pub fn blind(&mut self) {
         (self.id, self.tag) = (None, None);
