@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.284",
+    "name": "rApp 0.15.284",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-27T02:02:15Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.284",
+    "body": "Stay awake while terminals are working, automatic hub recovery, and draft capture while disconnected.\n\n- Added \"Stay awake while a terminal is working\" (on by default, toggleable in Settings > This device): prevents idle sleep while a terminal is running or waiting for you across macOS, Linux, and Windows.\n- If the local hub process exits unexpectedly, rApp automatically restarts it with backoff and seamlessly reconnects open sessions from their last screen.\n- Typing into a disconnected terminal now captures your input into the input box so you can send it as soon as the connection returns.\n- Compatible with 0.15.35 and later.\n\n新增「有活在跑时不睡」、hub 异常退出自动重启与断线打字暂存进输入框。\n\n- 本机设置新增「有活在跑时不睡」开关（默认开启，支持 macOS、Linux、Windows）：终端在干活或在等你时防止电脑自动空闲睡眠，合盖或低电量仍照常睡眠。\n- 本机 hub 异常退出后会自动按退避间隔重启，此前打开的会话定格在最后一帧并在恢复后自动接回。\n- 终端断线期间敲下的文字会自动收进底部输入框，连上后可直接发送不丢字。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Stay awake while terminals are working, automatic hub recovery, and draft capture while disconnected.\n\n- Added \"Stay awake while a terminal is working\" (on by default, toggleable in Settings > This device): prevents idle sleep while a terminal is running or waiting for you across macOS, Linux, and Windows.\n- If the local hub process exits unexpectedly, rApp automatically restarts it with backoff and seamlessly reconnects open sessions from their last screen.\n- Typing into a disconnected terminal now captures your input into the input box so you can send it as soon as the connection returns.\n- Compatible with 0.15.35 and later.",
+      "zh": "新增「有活在跑时不睡」、hub 异常退出自动重启与断线打字暂存进输入框。\n\n- 本机设置新增「有活在跑时不睡」开关（默认开启，支持 macOS、Linux、Windows）：终端在干活或在等你时防止电脑自动空闲睡眠，合盖或低电量仍照常睡眠。\n- 本机 hub 异常退出后会自动按退避间隔重启，此前打开的会话定格在最后一帧并在恢复后自动接回。\n- 终端断线期间敲下的文字会自动收进底部输入框，连上后可直接发送不丢字。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2071,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.284/latest.json"
+      },
+      {
+        "name": "rapp-0.15.284-android-arm64.apk",
+        "size": 90435265,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.284/rapp-0.15.284-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.284-macos-arm64.pkg",
+        "size": 56693773,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.284/rapp-0.15.284-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.284-macos-arm64.zip",
+        "size": 56748655,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.284/rapp-0.15.284-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.284-macos-x86_64.pkg",
+        "size": 52543269,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.284/rapp-0.15.284-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.284-macos-x86_64.zip",
+        "size": 52600803,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.284/rapp-0.15.284-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.283",
     "name": "rApp 0.15.283",
     "draft": false,
