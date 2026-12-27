@@ -302,6 +302,68 @@ class WebPreviewTests: XCTestCase {
     XCTAssertNil(webWeb, "web page")
     XCTAssertNil(readerWeb, "reader")
   }
+
+  /// Media plays as a page asks, in every web view of the app: on its own and in the page (JetKVM's screen is a
+  /// `<video autoplay muted playsinline>`; refused, it says "Autoplay permissions required" and covers itself).
+  @MainActor func testEveryWebViewPlaysMediaOnItsOwnInThePage() throws {
+    let file = dir.appendingPathComponent("a.html")
+    let copy = CopyPane(file)
+    let web = WebPane(URL(string: "https://e.test/")!)
+    web.web.stopLoading()  // no lookup of e.test
+    let reader = ReaderPane(file, doc: "{}", theme: "{}", pages: AppPages(root: nil))
+    let canvas = CanvasWeb(id: "t", root: CanvasPlugin.bundled, tapped: { false }, holding: { false }, tookHold: {}) { _ in }
+    let views: [(String, WKWebView)] = [("copy", copy.web), ("web", web.web), ("reader", reader.web), ("canvas", canvas.web)]
+    for (name, view) in views {
+      XCTAssertEqual(view.configuration.mediaTypesRequiringUserActionForPlayback, [], name)
+      XCTAssertTrue(view.configuration.allowsInlineMediaPlayback, name)
+    }
+  }
+
+  /// A page that starts a muted video and a sound itself, with no tap, has them play, the video in the page; a web view as
+  /// WebKit makes it by default refuses the video (what JetKVM met).
+  @MainActor func testAPageStartsAMutedVideoAndASoundWithoutATap() async throws {
+    try Data(Self.autoplay.utf8).write(to: dir.appendingPathComponent("v.html"))
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+    let pane = CopyPane(dir.appendingPathComponent("v.html"))
+    let plain = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    plain.loadHTMLString(Self.autoplay, baseURL: nil)
+    for view in [pane.web, plain] {
+      view.frame = window.bounds
+      window.addSubview(view)
+    }
+    defer { for view in [pane.web, plain] { view.removeFromSuperview() } }
+    func played(_ view: WKWebView) async throws -> [String] {
+      for _ in 0..<200 {
+        let got = try? await view.callAsyncJavaScript(
+          "return window.played ? await window.played : null", arguments: [:], contentWorld: .page)
+        if let got = got as? [String] { return got }
+        try await Task.sleep(nanoseconds: 50_000_000)
+      }
+      XCTFail("the page never tried")
+      return []
+    }
+    let ours = try await played(pane.web)
+    XCTAssertEqual(ours, ["played", "inline", "played"], "video, where, sound")
+    let theirs = try await played(plain)
+    XCTAssertEqual(theirs.first, "NotAllowedError", "WebKit's default asks for a tap: \(theirs)")
+  }
+
+  /// A page that, as it loads, plays a muted `<video autoplay playsinline>` and an `<audio>` of a second of silence made
+  /// in the page (no file, no network): `window.played` is [the video's play(), whether it is in the page, the sound's].
+  private static let autoplay = """
+    <!doctype html><video id=v autoplay muted playsinline></video><audio id=a></audio><script>
+    const n = 8000, b = new ArrayBuffer(44 + n * 2), d = new DataView(b)
+    const s = (o, t) => [...t].forEach((c, i) => d.setUint8(o + i, c.charCodeAt(0)))
+    s(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); s(8, 'WAVE'); s(12, 'fmt '); d.setUint32(16, 16, true)
+    d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, 8000, true); d.setUint32(28, 16000, true)
+    d.setUint16(32, 2, true); d.setUint16(34, 16, true); s(36, 'data'); d.setUint32(40, n * 2, true)
+    const src = URL.createObjectURL(new Blob([b], {type: 'audio/wav'}))
+    const v = document.getElementById('v'), a = document.getElementById('a')
+    v.src = src; a.src = src
+    const play = e => e.play().then(() => 'played', x => x.name)
+    window.played = play(v).then(async video => [video, v.webkitDisplayingFullscreen ? 'full screen' : 'inline', await play(a)])
+    </script>
+    """
 }
 
 class AttachPickerTests: XCTestCase {

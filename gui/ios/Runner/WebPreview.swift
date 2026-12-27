@@ -121,6 +121,7 @@ final class CopyPane: NSObject, FlutterPlatformView {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(PageFiles(dir), forURLScheme: PageFiles.scheme)
+    WebMedia.plays(config)
     web = WKWebView(frame: .zero, configuration: config)
     tapped = { [taps] in taps.justNow || UIAccessibility.isVoiceOverRunning }
     super.init()
@@ -180,6 +181,7 @@ final class WebPane: NSObject, FlutterPlatformView {
   init(_ url: URL) {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .default()
+    WebMedia.plays(config)
     web = WKWebView(frame: .zero, configuration: config)
     super.init()
     state = PageState(web) { [weak self] in self?.told($0, $1) }
@@ -578,6 +580,7 @@ final class ReaderPane: NSObject, FlutterPlatformView {
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(PageFiles(dir, imagesOnly: true), forURLScheme: PageFiles.scheme)
     config.setURLSchemeHandler(pages ?? AppPages(), forURLScheme: AppPages.scheme)
+    WebMedia.plays(config)
     web = ReaderWeb(frame: .zero, configuration: config)
     tapped = { [taps] in taps.justNow || UIAccessibility.isVoiceOverRunning }
     super.init()

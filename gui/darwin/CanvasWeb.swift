@@ -4,8 +4,8 @@ import WebKit
 // The canvas page's shell that the iOS and macOS Runners share (project canvas spec §10, plan C C4): where its navigations
 // may go ([CanvasDecide]), its own files ([CanvasPages]), the web view that shows it ([CanvasWeb]) and how often it comes
 // back after its process ended ([CanvasRebuild]); with them the rule that keeps the app's own pages off the network
-// ([WebOffline]), which iOS's reader takes too. Only Foundation and WebKit: each Runner adds its own view and channel
-// around it.
+// ([WebOffline]), which iOS's reader takes too, and how media plays in every web view of the app ([WebMedia]). Only
+// Foundation and WebKit: each Runner adds its own view and channel around it.
 
 /// What becomes of a navigation of the canvas page.
 enum CanvasNav: Equatable {
@@ -138,6 +138,18 @@ final class CanvasPages: NSObject, WKURLSchemeHandler {
   func webView(_ web: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
+/// Media plays as the page asks, in every web view of the app: on its own, without a tap first (JetKVM's screen is a
+/// `<video autoplay muted playsinline>` and says "Autoplay permissions required" when it may not), and on iOS in the page
+/// rather than full screen. Given [config] before the web view is made: WebKit reads these only then.
+enum WebMedia {
+  static func plays(_ config: WKWebViewConfiguration) {
+    config.mediaTypesRequiringUserActionForPlayback = []
+    #if os(iOS)
+      config.allowsInlineMediaPlayback = true
+    #endif
+  }
+}
+
 /// The rule that blocks every load from the network, whatever the page says: blocked before WebKit asks anybody. Made
 /// once and kept; every page of the app that must not reach the network takes this one list.
 enum WebOffline {
@@ -215,6 +227,7 @@ final class CanvasWeb: NSObject, WKNavigationDelegate {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(CanvasPages(root: root), forURLScheme: CanvasPages.scheme)
+    WebMedia.plays(config)
     web = WKWebView(frame: .zero, configuration: config)
     super.init()
     web.navigationDelegate = self

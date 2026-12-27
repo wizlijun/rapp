@@ -495,6 +495,10 @@ void handle_create(CanvasWebShell *shell, const std::string &id) {
   webkit_settings_set_enable_back_forward_navigation_gestures(settings, FALSE);
   webkit_settings_set_allow_file_access_from_file_urls(settings, FALSE);
   webkit_settings_set_allow_universal_access_from_file_urls(settings, FALSE);
+  // Media plays as the page asks: on its own and in the page (WebKitGTK's
+  // defaults too; said here so that they stay).
+  webkit_settings_set_media_playback_requires_user_gesture(settings, FALSE);
+  webkit_settings_set_media_playback_allows_inline(settings, TRUE);
 
   WebKitWebView *web = WEBKIT_WEB_VIEW(g_object_new(
       WEBKIT_TYPE_WEB_VIEW, "web-context", ctx, "settings", settings, nullptr));

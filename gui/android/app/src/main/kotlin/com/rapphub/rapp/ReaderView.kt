@@ -88,6 +88,8 @@ internal class ReaderPane(
             loadWithOverviewMode = false
             builtInZoomControls = true
             displayZoomControls = false
+            // Media plays as the page asks, without a tap first (JetKVM's screen is a muted autoplay video).
+            mediaPlaybackRequiresUserGesture = false
         }
         // Flutter's page shows through until the document is in: no white flash on a dark app.
         web.setBackgroundColor(Color.TRANSPARENT)
