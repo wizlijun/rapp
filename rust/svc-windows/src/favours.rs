@@ -152,8 +152,17 @@ pub enum HelperFor {
     PreloginHost,
 }
 
-/// Live helpers allowed per `HelperFor` kind (same cap as prelogin hosts in `check_spawn_host`).
-pub const MAX_HELPERS_PER_KIND: usize = 4;
+/// Live helpers allowed for each `HelperFor` kind.
+///
+/// Prelogin hosts: 4, the same cap as `check_spawn_host`, so every prelogin host can have one.
+/// Owner: one `rapp-host` per open desktop or app session, and nothing else limits how many
+/// sessions are open, so this is only a guard against runaway processes, not a limit people hit.
+pub const fn max_helpers(kind: HelperFor) -> usize {
+    match kind {
+        HelperFor::Owner => 16,
+        HelperFor::PreloginHost => 4,
+    }
+}
 
 /// Pure decision for `Request::Helper` (spec §7.6): who may have `rapp-svc` start
 /// `rapp-host secure-helper` for it.
@@ -226,12 +235,12 @@ impl<J> HelperBook<J> {
 
     /// Makes room for `requester`'s new helper: takes out its own previous helper (the caller
     /// closes it) and leaves everyone else's alone. Refuses with `"too many helpers"` when
-    /// `kind` already has `MAX_HELPERS_PER_KIND` helpers of other requesters.
+    /// `kind` already has `max_helpers(kind)` helpers of other requesters.
     pub fn make_room(&mut self, requester: u32, kind: HelperFor) -> Result<Option<J>, &'static str> {
         if let Some(i) = self.entries.iter().position(|e| e.0 == requester) {
             return Ok(Some(self.entries.remove(i).2));
         }
-        if self.entries.iter().filter(|e| e.1 == kind).count() >= MAX_HELPERS_PER_KIND {
+        if self.entries.iter().filter(|e| e.1 == kind).count() >= max_helpers(kind) {
             return Err("too many helpers");
         }
         Ok(None)

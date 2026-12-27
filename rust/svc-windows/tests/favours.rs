@@ -3,7 +3,7 @@
 
 use rapp_svc_windows::favours::{
     check_helper, check_reattach, check_sas, check_spawn_host, helper_pipe_ok, HelperBook,
-    HelperFor, PeerFacts, SpawnedHostFact, MAX_HELPERS_PER_KIND,
+    HelperFor, PeerFacts, SpawnedHostFact, max_helpers,
 };
 use rapp_svc_windows::sessions::SessionFact;
 
@@ -301,25 +301,28 @@ fn helper_book_same_requester_only_replaces_its_own() {
 }
 
 #[test]
-fn helper_book_caps_each_kind_at_four() {
-    assert_eq!(MAX_HELPERS_PER_KIND, 4);
+fn helper_book_caps_each_kind() {
+    // Prelogin hosts: same cap as spawn-host (4). Owner: a runaway guard only (16).
+    assert_eq!(max_helpers(HelperFor::PreloginHost), 4);
+    assert_eq!(max_helpers(HelperFor::Owner), 16);
     for (kind, other) in [
         (HelperFor::Owner, HelperFor::PreloginHost),
         (HelperFor::PreloginHost, HelperFor::Owner),
     ] {
+        let cap = max_helpers(kind) as u32;
         let mut book: HelperBook<u32> = HelperBook::new();
-        for pid in 1..=4 {
+        for pid in 1..=cap {
             assert_eq!(book.make_room(pid, kind), Ok(None));
             book.insert(pid, kind, pid);
         }
-        // Fifth requester of this kind refused; nobody is kicked.
-        assert_eq!(book.make_room(5, kind), Err("too many helpers"));
-        assert_eq!(book.len(), 4);
+        // One more requester of this kind refused; nobody is kicked.
+        assert_eq!(book.make_room(cap + 1, kind), Err("too many helpers"));
+        assert_eq!(book.len(), cap as usize);
         // A requester already in the book may still renew its own.
         assert_eq!(book.make_room(3, kind), Ok(Some(3)));
         book.insert(3, kind, 33);
         // The other kind has its own room.
-        assert_eq!(book.make_room(100, other), Ok(None));
+        assert_eq!(book.make_room(1000, other), Ok(None));
     }
 }
 
