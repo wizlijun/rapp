@@ -430,7 +430,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     // The `rapp term` commands; `term_open` is the app's. The process at the other end tells the terminal one was
                     // run in when its `RAPP_TERM` is no more.
                     "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" | "term_park" | "term_resume"
-                    | "term_keep" | "term_hist" | "term_show" | "term_risk" => {
+                    | "term_keep" | "term_hist" | "term_show" | "term_risk" | "term_clean" | "term_clean_undo" => {
                         // Answers and taking a mark off go by the process, never by what it says (spec §4.3).
                         let (cmd, peer_pid) = crate::origin::by_process(state, &mut origin, &cmd, peer_pid).await;
                         let mut gone = false;
@@ -471,6 +471,20 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         }
                         crate::term::local(state, &req, Duration::from_secs(30)).await
                     }
+                    // The app's 「清理」 of this computer's terminals (term-clean spec §7): a person here. Never a command run in a
+                    // terminal of rApp's, which would be a crew passing for the app (§5).
+                    "term_clean_app" | "term_clean_undo_app" => match origin.term(state).await {
+                        Some(_) => err("only person"),
+                        None => {
+                            let here = state.cfg.lock().unwrap_or_else(|e| e.into_inner()).id.clone();
+                            let req = app_clean(&cmd, here);
+                            let wait = match req["op"] == "clean_undo" {
+                                true => crate::term::restore_wait(&strings(&cmd["keys"])).max(Duration::from_secs(45)),
+                                false => Duration::from_secs(30),
+                            };
+                            crate::term::local(state, &req, wait).await
+                        }
+                    },
                     // A new terminal that came after its 新建 was given up in the app (SF-261213-33): ended, as `end_term` ends one.
                     "term_close" => {
                         let req = json!({"op": "end", "term": cmd["term"].as_str().unwrap_or("")});
@@ -1291,8 +1305,34 @@ fn emit_reply(outbox: &crate::outbox::Outbox, cmd: &Value) -> Value {
     ok(json!({"sink": outbox.emit(body)}))
 }
 
+/// The strings of the array `v`; none for anything else.
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// What serve is asked for the app's `term_clean_app` (`dry`, `terms`, `keys`) or `term_clean_undo_app` (`keys`): a person's,
+/// who always says which.
+fn app_clean(cmd: &Value, here: Option<String>) -> Value {
+    match cmd["cmd"] == "term_clean_undo_app" {
+        true => json!({"op": "clean_undo", "here": here, "person": true, "keys": strings(&cmd["keys"])}),
+        false => json!({"op": "clean", "here": here, "person": true, "dry": cmd["dry"] == true, "terms": strings(&cmd["terms"]),
+            "keys": strings(&cmd["keys"])}),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_apps_clean_is_a_persons_with_its_picks() {
+        let here = Some("123456789".to_string());
+        let c = super::app_clean(&serde_json::json!({"cmd": "term_clean_app", "dry": true}), here.clone());
+        assert_eq!(c, serde_json::json!({"op": "clean", "here": "123456789", "person": true, "dry": true, "terms": [], "keys": []}));
+        let c = super::app_clean(&serde_json::json!({"cmd": "term_clean_app", "terms": ["term:pty:a", 3], "keys": "x"}), None);
+        assert_eq!((c["dry"].clone(), c["terms"].clone(), c["keys"].clone()), (serde_json::json!(false), serde_json::json!(["term:pty:a"]), serde_json::json!([])));
+        let u = super::app_clean(&serde_json::json!({"cmd": "term_clean_undo_app", "keys": ["k"]}), here);
+        assert_eq!(u, serde_json::json!({"op": "clean_undo", "here": "123456789", "person": true, "keys": ["k"]}));
+    }
+
     use super::*;
     use crate::outbox::Outbox;
 

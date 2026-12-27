@@ -3073,4 +3073,69 @@ class UiML10nEn extends UiML10n {
 
   @override
   String get docsSettingsWriteNote => 'Notes and edits are written into the files on this computer. The old version is always kept first.';
+
+  @override
+  String get cleanButton => 'Clean up';
+
+  @override
+  String get cleanMenu => 'Clean up empty terminals';
+
+  @override
+  String get cleanNone => 'No empty terminals';
+
+  @override
+  String cleanAsk(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'Close $n empty terminals?',
+      one: 'Close 1 empty terminal?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get cleanOk => 'Close';
+
+  @override
+  String cleanDone(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'Closed $n empty terminals',
+      one: 'Closed 1 empty terminal',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String cleanSkipped(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n became busy and were left open',
+      one: '1 became busy and was left open',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get cleanUndo => 'Undo';
+
+  @override
+  String cleanUndone(int n) {
+    return 'Brought back $n';
+  }
+
+  @override
+  String get cleanWhyIdle => 'Only a shell, nothing ever ran';
+
+  @override
+  String get cleanWhyDone => 'The program has exited; only the shell is left';
+
+  @override
+  String get cleanWhySaved => 'Disconnected, waiting in the restore list';
+
+  @override
+  String get cleanOld => 'This device\'s rApp is too old to clean up';
 }

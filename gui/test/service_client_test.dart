@@ -195,6 +195,8 @@ class FakeService {
           s.write('${jsonEncode(replies[m['cmd']])}\n');
         case 'set_component':
           s.write('${jsonEncode(replies['set_component'] ?? {'ok': true, 'component': {'id': m['id'], 'on': m['on']}})}\n');
+        case 'term_clean_app' || 'term_clean_undo_app':
+          s.write('${jsonEncode(replies[m['cmd']] ?? {'ok': true})}\n');
         case 'term_open' || 'term_front' || 'term_reset' || 'set_term_apps':
           s.write('${jsonEncode(replies[m['cmd']] ?? {'ok': true, if (m['cmd'] == 'term_open') 'id': 'term:pty:n'})}\n');
         case 'term':
@@ -1028,6 +1030,48 @@ void main() {
           m.termFront('term:pty:a'), throwsA(isA<ServiceException>().having((e) => e.message, 'message', 'not-found')));
       await m.termReset('term:pty:a');
       expect(svc.received.where((r) => r['cmd'] == 'term_reset').single, {'cmd': 'term_reset', 'term': 'term:pty:a'});
+      await svc.stop();
+      m.dispose();
+    });
+
+    test('termClean and termCleanUndo send the right json, and read the answers', () async {
+      final svc = FakeService('tok-cl');
+      await svc.start();
+      final m = ServiceMonitor(readToken: () async => 'tok-cl', port: svc.port, retry: const Duration(milliseconds: 50));
+      m.start();
+      await until(() => m.status != null);
+      svc.replies['term_clean_app'] = {
+        'ok': true,
+        'terms': [{'key': 'a', 'id': 'term:pty:a', 'name': 'zsh', 'why': 'idle'}],
+        'saved': [{'key': 'c', 'name': 'old', 'why': 'saved'}],
+      };
+      final found = await m.termClean(dry: true);
+      expect((found.terms.single.id, found.saved.single.key, found.saved.single.why), ('term:pty:a', 'c', 'saved'));
+      svc.replies['term_clean_app'] = {
+        'ok': true,
+        'closed': [{'key': 'a', 'id': 'term:pty:a', 'name': 'zsh', 'why': 'idle'}],
+        'forgot': [],
+        'skipped': [{'key': 'c', 'name': 'old', 'why': 'changed'}],
+      };
+      final done = await m.termClean(terms: ['term:pty:a'], keys: ['c']);
+      expect(done.doneKeys, ['a']);
+      expect(done.skipped.single.why, 'changed');
+      expect(svc.received.where((r) => r['cmd'] == 'term_clean_app').toList(), [
+        {'cmd': 'term_clean_app', 'dry': true},
+        {'cmd': 'term_clean_app', 'terms': ['term:pty:a'], 'keys': ['c']},
+      ]);
+      svc.replies['term_clean_undo_app'] = {
+        'ok': true,
+        'reopened': [{'key': 'a', 'id': 'term:pty:a'}],
+        'restored': [],
+        'failed': [{'key': 'b', 'error': 'gone'}],
+      };
+      final back = await m.termCleanUndo(['a', 'b']);
+      expect(back.reopened, ['a']);
+      expect((back.back, back.failed.single.error), (1, 'gone'));
+      expect(svc.received.where((r) => r['cmd'] == 'term_clean_undo_app').single, {'cmd': 'term_clean_undo_app', 'keys': ['a', 'b']});
+      svc.replies['term_clean_app'] = {'ok': false, 'error': 'unknown cmd'};
+      await expectLater(m.termClean(dry: true), throwsA(isA<ServiceException>()));
       await svc.stop();
       m.dispose();
     });

@@ -8288,6 +8288,15 @@ class MainState extends ChangeNotifier {
   /// Whether [device] takes 交给 Host (its own row says `adopt`, adopt-term spec §2.2.4); an old one does not.
   bool termAdoptSupported(String device) => _termListOf(device)?.own?.adopt == true;
 
+  /// Whether 「清理」 is offered for [device] (term-clean spec §7.1): its own row says `clean` (this machine's list from
+  /// its service, which does the clean; another's from the hub, which carries it and has to know the device). An old
+  /// device does not.
+  bool canClean(String device) =>
+      _termListOf(device)?.own?.clean == true && (cleansHere(device) || (hub?.hosts.any((h) => h.id == device) ?? false));
+
+  /// Whether a 清理 of [device] goes to this machine's own service: it is this machine.
+  bool cleansHere(String device) => monitor != null && device == monitor?.status?.id;
+
   /// What the first hand-over says too (adopt-term spec §2.4).
   static String get adoptCloseWords => uiMNow.msAdoptClose;
 

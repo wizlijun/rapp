@@ -17,13 +17,15 @@ const sayButtonFor = Duration(seconds: 10);
 
 /// Shows [words] at the foot of [messenger]'s page; nothing when there is no [messenger]. [action] puts a button
 /// (and a ×) on it; [keep] keeps it up until its × is pressed, for words the person has to read through or copy.
-/// [duration] is for a words-only line; [replace] takes the line on show off at once instead of after it.
+/// [duration] is for a words-only line, [buttonFor] for one with a button ([sayButtonFor] when null); [replace] takes
+/// the line on show off at once instead of after it.
 ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? sayBar(
   ScaffoldMessengerState? messenger,
   String words, {
   SnackBarAction? action,
   bool keep = false,
   Duration duration = sayPlainFor,
+  Duration? buttonFor,
   bool replace = false,
 }) {
   if (messenger == null) return null;
@@ -31,7 +33,7 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? sayBar(
   final closable = action != null || keep;
   return messenger.showSnackBar(closable
       ? SnackBar(
-          content: SayBarBody(words: words, action: action, keep: keep),
+          content: SayBarBody(words: words, action: action, keep: keep, upFor: buttonFor ?? sayButtonFor),
           padding: EdgeInsets.zero,
           // The body keeps its own clock (held while in use); the messenger's would run on regardless.
           persist: true,
@@ -41,10 +43,13 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? sayBar(
 
 /// The inside of a line with a button or [keep]: the words, the button, a ×, and the clock that takes it down.
 class SayBarBody extends StatefulWidget {
-  const SayBarBody({super.key, required this.words, this.action, this.keep = false});
+  const SayBarBody({super.key, required this.words, this.action, this.keep = false, this.upFor = sayButtonFor});
   final String words;
   final SnackBarAction? action;
   final bool keep;
+
+  /// How long it stays when nobody touches it.
+  final Duration upFor;
 
   @override
   State<SayBarBody> createState() => _SayBarBodyState();
@@ -72,7 +77,7 @@ class _SayBarBodyState extends State<SayBarBody> {
     _clock?.cancel();
     _clock = null;
     if (widget.keep || _hover || _focus || _pressed > 0) return;
-    _clock = Timer(sayButtonFor, _timeUp);
+    _clock = Timer(widget.upFor, _timeUp);
   }
 
   void _timeUp() {

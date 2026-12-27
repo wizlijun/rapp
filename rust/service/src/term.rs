@@ -233,6 +233,23 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
                 answer(ask_for(state, &json!({"op": "restore", "keys": keys, "app": app}), wait).await)
             }
             Op::ForgetTerms { keys } => answer(ask(state, &json!({"op": "forget", "keys": keys})).await),
+            // A person in the app of a paired device, who always says which (term-clean spec §5, §7); a guest cannot.
+            Op::CleanTerms { dry, terms, keys } => match crate::peer::still_guest(state, peer) {
+                true => json!({"ok": false, "error": "only person"}),
+                false => {
+                    let by = peer.id.clone().or_else(|| peer.name.clone());
+                    let here = state.cfg.lock().unwrap_or_else(|e| e.into_inner()).id.clone();
+                    answer(ask(state, &person_clean(here, dry, terms, keys, by)).await)
+                }
+            },
+            Op::CleanUndo { keys, app } => match crate::peer::still_guest(state, peer) {
+                true => json!({"ok": false, "error": "only person"}),
+                false => {
+                    let by = peer.id.clone().or_else(|| peer.name.clone());
+                    let wait = restore_wait(&keys);
+                    answer(ask_for(state, &json!({"op": "clean_undo", "person": true, "by_device": by, "keys": keys, "app": app}), wait).await)
+                }
+            },
             Op::EndTerm { term } => answer(ask(state, &json!({"op": "end", "term": term})).await),
             // Marked for anyone. Taken off at once for a person in the app of a paired device; for anyone else (a guest cannot
             // show what it is) a card there waits for a person, and the answer now is `waiting` (external-risk card spec §3.2).
@@ -286,6 +303,11 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
     finish(s, &r).await
 }
 
+/// What serve is asked for a person's `clean_terms`, done at `by` (the device they are at): always with what they picked.
+fn person_clean(here: Option<String>, dry: bool, terms: Vec<String>, keys: Vec<String>, by: Option<String>) -> Value {
+    json!({"op": "clean", "here": here, "person": true, "by_device": by, "dry": dry, "terms": terms, "keys": keys})
+}
+
 /// A terminal opened in place of `from` (one that is gone) takes over its label, in one step; nothing to do when the
 /// open failed or there is no `from`.
 fn carry_label(state: &State, from: Option<&str>, opened: &Value) {
@@ -309,6 +331,8 @@ fn log_fields(op: &Op) -> Value {
         // Only how many: a key names a saved terminal.
         Op::RestoreTerms { keys, .. } => json!({"op": "restore_terms", "keys": keys.len()}),
         Op::ForgetTerms { keys } => json!({"op": "forget_terms", "keys": keys.len()}),
+        Op::CleanTerms { dry, terms, keys } => json!({"op": "clean_terms", "dry": dry, "terms": terms.len(), "keys": keys.len()}),
+        Op::CleanUndo { keys, .. } => json!({"op": "clean_undo", "keys": keys.len()}),
         Op::EndTerm { .. } => json!({"op": "end_term"}),
         Op::RiskTerm { off, via, .. } => json!({"op": "risk_term", "off": off, "app": via.as_deref() == Some("app")}),
         Op::AdoptTerm { off, via, .. } => json!({"op": "adopt_term", "off": off, "app": via.as_deref() == Some("app")}),
@@ -889,6 +913,17 @@ mod tests {
         let f = log_fields(&op);
         assert_eq!(f, json!({"op":"forget_terms","keys":2}));
         assert!(!f.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn a_person_cleans_with_picks() {
+        let req = person_clean(Some("123456789".into()), false, vec![], vec![], Some("234567891".into()));
+        assert_eq!(req, json!({"op": "clean", "here": "123456789", "person": true, "by_device": "234567891", "dry": false, "terms": [], "keys": []}));
+        let req = person_clean(None, true, vec!["term:pty:a".into()], vec!["b".into()], None);
+        assert_eq!((req["dry"].clone(), req["terms"].clone(), req["keys"].clone()), (json!(true), json!(["term:pty:a"]), json!(["b"])));
+        let f = log_fields(&Op::CleanTerms { dry: false, terms: vec!["term:pty:secret".into()], keys: vec!["k-secret".into()] });
+        assert_eq!(f, json!({"op": "clean_terms", "dry": false, "terms": 1, "keys": 1}));
+        assert_eq!(log_fields(&Op::CleanUndo { keys: vec!["k-secret".into()], app: None }), json!({"op": "clean_undo", "keys": 1}));
     }
 
     #[test]

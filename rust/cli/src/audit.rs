@@ -35,6 +35,8 @@ fn via_word(v: &str) -> &str {
         "host_start" => "启动 Host",
         "app" => "操作 app",
         "host_send" => "给 Host 送话",
+        "clean" => "清理终端",
+        "clean_undo" => "撤销清理",
         o => o,
     }
 }
@@ -50,6 +52,7 @@ fn decision_word(d: &str) -> &str {
         "answered" => "人答了",
         "opened" => "放开",
         "closed" => "收回",
+        "reopened" => "找回",
         "sent" => "送到了",
         // Why a line did not go to a Host (`host_send`).
         "no host" => "没有 Host",
@@ -119,7 +122,13 @@ pub fn table(lines: &[Line], names: &std::collections::HashMap<String, String>) 
             Some(n) => format!("永远要问：{n}"),
             None => l.kind.join("，"),
         };
-        let cells = [at, who, via_word(&l.via).into(), term(&l.target).unwrap_or_default(), kind, decision_word(&l.decision).into(), l.text.clone().unwrap_or_default()];
+        // A clean names every terminal it did something to (term-clean spec §9).
+        let target = match l.targets.is_empty() {
+            true => term(&l.target).unwrap_or_default(),
+            false => l.targets.iter().map(|t| if t.name.is_empty() { t.id.clone() } else { t.name.clone() }).collect::<Vec<_>>().join("、"),
+        };
+        let decision = if l.via == audit::via::CLEAN { "关掉" } else { decision_word(&l.decision) };
+        let cells = [at, who, via_word(&l.via).into(), target, kind, decision.into(), l.text.clone().unwrap_or_default()];
         out.push_str(&cells.iter().map(|c| plain(c)).collect::<Vec<_>>().join("\t"));
         out.push('\n');
     }
@@ -171,6 +180,25 @@ mod tests {
         let t = table(&[l], &Default::default());
         let cells: Vec<&str> = t.trim_end().split('\t').collect();
         assert_eq!(&cells[1..], ["host", "送命令", "zsh", "永远要问：delete", "拒绝", "rm -rf /[2J"]);
+    }
+
+    #[test]
+    fn a_clean_line_names_each_terminal() {
+        let t = |id: &str, name: &str| audit::Term { id: id.into(), name: name.into(), cwd: None };
+        let l = Line {
+            ts: 0,
+            via: audit::via::CLEAN.into(),
+            who: "term".into(),
+            caller: Some(t("term:pty:h", "森·太一")),
+            targets: vec![t("term:pty:a", "临时"), t("term:pty:b", "")],
+            text: Some("关掉 1 个、拿掉 1 个".into()),
+            decision: audit::decision::CLOSED.into(),
+            host: Some(true),
+            ..Default::default()
+        };
+        let cells: Vec<String> = table(&[l], &Default::default()).trim_end().split('\t').map(String::from).collect();
+        assert_eq!(&cells[1..], ["森·太一", "清理终端", "临时、term:pty:b", "", "关掉", "关掉 1 个、拿掉 1 个"]);
+        assert_eq!((via_word("clean_undo"), decision_word("reopened")), ("撤销清理", "找回"));
     }
 
     #[test]

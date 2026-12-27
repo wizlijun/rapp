@@ -25,6 +25,10 @@ pub mod via {
     pub const RESTART: &str = "restart";
     /// A rule of `approve.json` taken away (approve-tier spec §3.8).
     pub const APPROVE: &str = "approve";
+    /// Empty terminals closed, and cut-off ones taken out of the restore list, at once (term-clean spec §9).
+    pub const CLEAN: &str = "clean";
+    /// What a clean did, undone.
+    pub const CLEAN_UNDO: &str = "clean_undo";
 }
 
 /// Where a person answered, when that is not the app or the phone.
@@ -66,6 +70,8 @@ pub mod decision {
     pub const ALLOWED_PROJECT: &str = "allowed_project";
     /// A rule of `approve.json` allowed a question (§3.7): `by` has the rules.
     pub const ALLOWED_BY_RULE: &str = "allowed_by_rule";
+    /// Terminals a clean closed were opened again, or put back in the restore list.
+    pub const REOPENED: &str = "reopened";
 }
 
 /// A terminal: its id, its name, and its directory then.
@@ -92,6 +98,9 @@ pub struct Line {
     pub caller: Option<Term>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<Term>,
+    /// The terminals, when it was done to more than one (a clean).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<Term>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kind: Vec<String>,
     /// Which of the 4 that are always asked.

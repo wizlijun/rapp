@@ -352,7 +352,7 @@ async fn watch_sends_a_list_now_then_only_changes() {
     let mut c = w.connect(&json!({"op": "watch"}), TOKEN).await;
     let first = c.next().await;
     assert!(row_named(&first, "w2"), "{first}");
-    assert_eq!(plain(&first["hosts"][0]), json!({"adopt": true, "host": null, "ordered": false, "records": {"ended": 0, "parked": 0}}), "{first}");
+    assert_eq!(plain(&first["hosts"][0]), json!({"adopt": true, "clean": true, "host": null, "ordered": false, "records": {"ended": 0, "parked": 0}}), "{first}");
     // Nothing changes from here, so nothing is sent.
     let more = timeout(Duration::from_secs(3), c.lines.next_line()).await;
     assert!(more.is_err(), "a line with no change: {more:?}");
@@ -400,7 +400,7 @@ async fn a_pty_session_is_listed() {
     let v = w.ask(json!({"op": "list"})).await;
     assert_eq!(terms_of(&v), [id.as_str()], "{v:?}");
     assert_eq!(v[0]["hosts"].as_array().unwrap().len(), 1);
-    assert_eq!(plain(&v[0]["hosts"][0]), json!({"adopt": true, "host": null, "ordered": false, "records": {"ended": 0, "parked": 0}}));
+    assert_eq!(plain(&v[0]["hosts"][0]), json!({"adopt": true, "clean": true, "host": null, "ordered": false, "records": {"ended": 0, "parked": 0}}));
     let t = row(&v[0], &id).unwrap();
     assert_eq!((t["panes"].as_u64(), t["attached"].as_u64(), t["dead"].as_bool()), (Some(1), Some(0), Some(false)));
     assert_eq!((&t["host"], &t["name"], &t["command"]), (&json!(null), &json!("t"), &json!("/bin/cat")));
@@ -4545,6 +4545,39 @@ async fn an_ended_one_can_be_resumed() {
         assert_eq!((&v["ok"], &v["term"]), (&json!(true), &json!(id)), "{how}: {v}");
     }
     end_all(&dir).await;
+    w.stop().await;
+}
+
+/// term-clean spec §4, §6: an empty shell whose opener is gone is closed, kept in the history, and opened again with its key by
+/// an undo; the one that opened it, while it lived, was never cleaned, nor one with a program in front.
+#[tokio::test]
+async fn clean_closes_an_empty_shell_and_undo_opens_it_again() {
+    let dir = short_dir();
+    let script = launcher(dir.path(), "");
+    let w = Worker::start_env(dir, None, None, Some(&script), None, &[("RAPP_TERM_CLEAN_QUIET", "0")]).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let kid = one(&w, open_cmd(Some(&boss), Some("kid"), &cwd, &[])).await["term"].as_str().unwrap().to_string();
+    let busy = one(&w, open_cmd(Some(&boss), Some("busy"), &cwd, CAT)).await["term"].as_str().unwrap().to_string();
+    wait_st(&w, &kid, "idle").await;
+    // Its opener lives: left to it.
+    let v = one(&w, json!({"op": "clean", "here": DEV, "dry": true})).await;
+    assert!(!v["terms"].as_array().unwrap().iter().any(|t| t["id"] == kid), "{v}");
+    assert_eq!(one(&w, json!({"op": "end", "term": boss})).await["ok"], true);
+    wait_gone(&w, &boss).await;
+    let v = one(&w, json!({"op": "clean", "here": DEV})).await;
+    let closed: Vec<&str> = v["closed"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+    assert_eq!(closed, [kid.as_str()], "{v}");
+    wait_gone(&w, &kid).await;
+    assert_eq!(wait_snap(&w, &kid, |s| s.end.is_some()).await.end.unwrap().how, "ended");
+    assert!(find(&w, &busy).await["ok"] == true, "a program in front stays");
+    let v = one(&w, json!({"op": "clean_undo", "here": DEV, "keys": [key_in(&kid)]})).await;
+    assert_eq!(v["reopened"][0]["id"], kid.as_str(), "{v}");
+    wait_st(&w, &kid, "idle").await;
+    end_all(&w.pty_dir()).await;
     w.stop().await;
 }
 

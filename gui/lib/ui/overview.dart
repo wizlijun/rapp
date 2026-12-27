@@ -66,6 +66,7 @@ import 'card_quit.dart' show quitLocalAction;
 import 'risk_mark.dart' show riskAction;
 import 'term_apps.dart' show TermAppsPage, showsTermApps;
 import 'term_restore_dialog.dart' show showTermRestore;
+import 'term_clean.dart' show cleanTermsOf;
 import 'adopt_drag.dart';
 import 'adopt_menu.dart' show adoptAction;
 import 'term_tree.dart' show openedByHost, termIndent;
@@ -1746,6 +1747,7 @@ class _Column extends StatelessWidget {
                 parentLives: state.parentLives,
                 deviceName: state.loadDeviceName,
                 onNew: state.newLocalTermBusy ? null : state.newLocalTerm,
+                onClean: localId != null && state.canClean(localId) ? () => cleanTermsOf(context, state, localId) : null,
                 strain: localStrain!,
                 now: state.now(),
                 onFront: localWiring!.onFront,
@@ -1886,6 +1888,12 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
         key: Key('column-menu-documents-$k'),
         label: w.overviewDocuments,
         onPick: (c, _) => openDocumentsPage(c, state, id),
+      ),
+    if (id != null && !leftAlone && state.canClean(id))
+      CardMenuAction(
+        key: const Key('column-menu-clean'),
+        label: w.cleanMenu,
+        onPick: (c, _) => cleanTermsOf(c, state, id),
       ),
     if (termApps)
       CardMenuAction(

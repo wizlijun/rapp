@@ -84,6 +84,12 @@ const LATE_SIGNAL_WAIT: Duration = Duration::from_millis(150);
 /// The shells a snapshot names as its shell when one is the command.
 const SHELLS: [&str; 11] = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "cmd", "powershell", "pwsh"];
 
+/// Whether `prog`, a program's name, is one of the shells a terminal runs (`.exe` and case aside).
+pub(crate) fn is_shell(prog: &str) -> bool {
+    let p = prog.to_ascii_lowercase();
+    SHELLS.contains(&p.strip_suffix(".exe").unwrap_or(&p))
+}
+
 fn default_shell() -> String {
     #[cfg(unix)]
     {

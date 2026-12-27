@@ -2869,4 +2869,51 @@ class UiML10nJa extends UiML10n {
 
   @override
   String get docsSettingsWriteNote => '注釈と変更はこのコンピューターのファイルに書き込まれます。書き込む前に、必ず古いバージョンを残します。';
+
+  @override
+  String get cleanButton => '片付ける';
+
+  @override
+  String get cleanMenu => '空のターミナルを片付ける';
+
+  @override
+  String get cleanNone => '空のターミナルはありません';
+
+  @override
+  String cleanAsk(int n) {
+    return '空のターミナルを $n 個閉じますか？';
+  }
+
+  @override
+  String get cleanOk => '閉じる';
+
+  @override
+  String cleanDone(int n) {
+    return '空のターミナルを $n 個閉じました';
+  }
+
+  @override
+  String cleanSkipped(int n) {
+    return '$n 個は動きがあったので残しました';
+  }
+
+  @override
+  String get cleanUndo => '元に戻す';
+
+  @override
+  String cleanUndone(int n) {
+    return '$n 個を戻しました';
+  }
+
+  @override
+  String get cleanWhyIdle => 'シェルだけで、プログラムは一度も動いていません';
+
+  @override
+  String get cleanWhyDone => 'プログラムは終了し、シェルだけが残っています';
+
+  @override
+  String get cleanWhySaved => '接続が切れ、復元リストで待っています';
+
+  @override
+  String get cleanOld => 'このデバイスの rApp は古いため、片付けられません';
 }

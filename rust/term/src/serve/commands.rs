@@ -71,6 +71,12 @@ pub mod code {
     pub const LIVE: &str = "live";
     /// The Host sent a 小弟 off on an AI CLI without naming its model (model tier spec §3).
     pub const NO_MODEL: &str = "no model";
+    /// A clean asked by a terminal that another one opened (a crew): it may only look (term-clean spec §5).
+    pub const ONLY_HOST: &str = "only host";
+    /// A clean asked for from another device: it may only look (term-clean spec §5).
+    pub const FAR_CLEAN: &str = "far clean";
+    /// An undo of a terminal that no clean closed or took out of the restore list (term-clean spec §6).
+    pub const NOT_CLEANED: &str = "not cleaned";
 }
 
 /// The most terminals one caller has open at a time, not counting those opened to stay ([`MAX_KEPT`]).
@@ -313,7 +319,7 @@ fn by_of(caller: &Caller, name: &str) -> By {
 }
 
 /// The terminal with the key `key`.
-fn id_of(key: &str) -> String {
+pub(super) fn id_of(key: &str) -> String {
     TermId { backend: PTY.into(), host: None, name: key.into() }.to_string()
 }
 
@@ -1494,7 +1500,7 @@ impl Worker {
         // An AI agent the Host takes up again is typed, not run: a person's Enter starts it (SF-261213-31 ③).
         let cwd = std::path::PathBuf::from(snap.cwd.clone().unwrap_or_default());
         let held = run && self.host_starts_agent(who, snap.prog.as_deref(), snap.cmd.as_deref(), &cwd).await;
-        let mut v = self.resume_key(&key, snap, Some(&by), run && !held, None, who).await;
+        let mut v = self.resume_key(&key, snap, Some(&by), run && !held, None, who, false).await;
         if held && v["ok"] == true {
             v["held"] = json!("agent");
         }
@@ -1516,13 +1522,23 @@ impl Worker {
             Loaded::Unreadable => return refused_id(code::UNREADABLE, &id_of(&key)),
             Loaded::Missing | Loaded::Bad => return json!({ "error": code::NOT_FOUND }),
         };
-        self.resume_key(&key, snap, None, false, app, None).await
+        self.resume_key(&key, snap, None, false, app, None, false).await
     }
 
     /// Take the terminal `key`, whose snapshot is `snap`, up again ([`Worker::resume_cmd`]) as `by` asked, a person when none. Its
     /// window is one of `app` when that is one this machine has; else beside the one of `who`, whose terminals it then counts
-    /// among. The answer.
-    async fn resume_key(&self, key: &str, snap: Snapshot, by: Option<&By>, run: bool, app: Option<&str>, who: Option<Asker<'_>>) -> Value {
+    /// among. With `bare` nothing is pre-typed (a clean undone, term-clean spec §6; not on Windows). The answer.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn resume_key(
+        &self,
+        key: &str,
+        snap: Snapshot,
+        by: Option<&By>,
+        run: bool,
+        app: Option<&str>,
+        who: Option<Asker<'_>>,
+        bare: bool,
+    ) -> Value {
         let id = id_of(key);
         // Its shell when it is still installed, else the default one; its directory when it still is one.
         let shells = self.shells();
@@ -1569,7 +1585,7 @@ impl Worker {
                 return refused_id(code::UNREADABLE, &id);
             }
         }
-        let new = NewTerm { by, background: true, enter: run, ..NewTerm::default() };
+        let new = NewTerm { by, background: true, enter: run, bare, ..NewTerm::default() };
         let started = self.start_named(&app, &shell, cwd.as_deref(), Some(key), tty.as_deref(), new).await;
         if let Ok(st) = &started {
             super::lock(&self.seen).insert(st.key.clone().unwrap_or_else(|| st.name.clone()), st.pid);

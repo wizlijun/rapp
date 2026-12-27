@@ -28,6 +28,7 @@ class LocalTerms extends StatelessWidget {
     required this.rows,
     this.folded = const [],
     required this.onNew,
+    this.onClean,
     required this.onFront,
     this.strain = Strain.push,
     this.now,
@@ -109,6 +110,9 @@ class LocalTerms extends StatelessWidget {
   /// Null while a 新建 waits: the button is disabled.
   final VoidCallback? onNew;
 
+  /// 「清理」 beside 新建 (term-clean spec §7.1); null where this machine cannot clean: no button.
+  final VoidCallback? onClean;
+
   /// Brings a row's window to the front; null where that cannot be done (e.g. Linux): the rows are not buttons.
   final void Function(String term)? onFront;
 
@@ -122,6 +126,10 @@ class LocalTerms extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 6),
         child: Row(children: [
           Expanded(child: Text(context.uiAWords.localTermsTitle, style: small?.copyWith(color: t.muted, letterSpacing: t.labelSpacing * t.textSize))),
+          if (onClean case final clean?) ...[
+            RappButton.secondary(key: const Key('local-terms-clean'), label: context.uiMWords.cleanButton, size: 32, onPressed: clean),
+            const SizedBox(width: 8),
+          ],
           RappButton.secondary(key: const Key('local-terms-new'), label: context.uiAWords.localTermsNew, size: 32, onPressed: onNew),
         ]),
       ),

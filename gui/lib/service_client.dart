@@ -7,7 +7,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'ai_usage_model.dart';
-import 'hub_client.dart' show TermList, termListFromJson;
+import 'hub_client.dart' show CleanResult, CleanUndone, TermList, termListFromJson;
 import 'l10n/service/service_args.dart';
 import 'l10n/service/service_words.dart' show serviceWordNow;
 import 'labels.dart';
@@ -937,6 +937,17 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   Future<void> termClose(String term) async {
     await _remoteRequest({'cmd': 'term_close', 'term': term});
   }
+
+  /// 「清理」 on this machine (term-clean spec §7.2), a person's: with [dry] it only looks and answers what it would
+  /// close; without, it closes exactly the live ones [terms] (their ids) and takes exactly [keys] out of the restore
+  /// list, those still empty; empty lists close nothing. An older service refuses it with `unknown cmd`.
+  Future<CleanResult> termClean({bool dry = false, List<String> terms = const [], List<String> keys = const []}) async =>
+      CleanResult.fromJson(await _remoteRequest(
+          {'cmd': 'term_clean_app', if (dry) 'dry': true else ...{'terms': terms, 'keys': keys}}));
+
+  /// What a 清理 here did to [keys] (those it closed and took away), undone.
+  Future<CleanUndone> termCleanUndo(List<String> keys) async =>
+      CleanUndone.fromJson(await _remoteRequest({'cmd': 'term_clean_undo_app', 'keys': keys}));
 
   /// Puts this machine's text terminal [term]'s window at the top left of its screen and the standard size
   /// (SF-261211-03). Errors as [termFront]'s.

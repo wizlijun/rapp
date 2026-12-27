@@ -63,6 +63,9 @@ rapp term keep <会话> [--off] [--json]       把自己开的终端标成常驻
 rapp term risk <会话> [--on 设备] [--off] [--hold 秒] [--json]   把终端标成「外部风险」（跑对外 bot 的终端）：里面的程序只能用 rapp host send 给 Host 送话，话尾自动带外部风险标；--off 取消，要东家在 rApp 里点「允许取消」
 rapp term hist [--json]               列出结束了的终端，新的在前：编号、名字、怎么结束的、结束时状态、结束时间、起因
 rapp term show <会话> [--json]        看一个终端干过什么：开着的、结束了的都行
+rapp term clean [设备] [--dry-run] [--json]   关掉空终端（只剩 shell、没人连着、3 分钟没动），恢复框里断开过的拿掉；每行：编号、名字、为什么算空、找回用的命令
+rapp term clean --undo <编号>… [--json]       找回清理关掉、拿掉的终端：原编号、原目录重开 shell，拿掉的放回恢复框
+（clean 不清常驻、接管、Host 自己的、在干活或在等的、AI 在等输入的、还没收回的小弟；别的设备只能 --dry-run）
 （<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）
 （hist、show 只看本机的）
 （open 跑 claude、opencode 时给这次对话一个编号，接回时接的就是它；--no-pin 不给）
