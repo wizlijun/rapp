@@ -441,6 +441,49 @@ mod tests {
         assert_eq!(level(100, Some(l)), Some(5));
     }
 
+    /// Spec §4 「等级不改变权限」: the count and the level are read by the counting itself, the command that shows them and
+    /// its dispatch only. Nothing that allows, refuses or lets through (the IPC's owner check, trust, the app lock, external
+    /// risk, the terminals' consent, rapp-term) may read them: a file that names them outside this list fails here.
+    #[test]
+    fn no_permission_reads_the_level() {
+        const NAMES: [&str; 5] = ["tally::", "tally_serve", "host_tally", "look::global", "host-tally.json"];
+        const MAY: [&str; 6] = ["service/src/host/tally.rs", "service/src/host/tally_serve.rs", "service/src/host/look.rs", "service/src/host/mod.rs", "service/src/ipc.rs", "cli/src/host.rs"];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+        let mut todo = vec![root.clone()];
+        let mut bad = vec![];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                let name = e.file_name().to_string_lossy().into_owned();
+                if p.is_dir() {
+                    if name != "target" && !name.starts_with('.') {
+                        todo.push(p);
+                    }
+                    continue;
+                }
+                if !name.ends_with(".rs") {
+                    continue;
+                }
+                let rel = p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+                let text = std::fs::read_to_string(&p).unwrap_or_default();
+                for (n, line) in text.lines().enumerate() {
+                    if !NAMES.iter().any(|w| line.contains(w)) {
+                        continue;
+                    }
+                    // In the IPC only where a command is handed on, or said.
+                    let ok = match rel.as_str() {
+                        "service/src/ipc.rs" => line.contains("=>") || line.trim_start().starts_with("//"),
+                        r => MAY.contains(&r),
+                    };
+                    if !ok {
+                        bad.push(format!("{rel}:{}", n + 1));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "the count or the level read where it may not be: {bad:?}");
+    }
+
     /// A count of real timelines (`RAPP_TALLY_DIR`: `<n>-<key>.json` files, each the lines `rapp term show --json` gives), by
     /// hand: `cargo test -p rapp-service --lib host::tally::tests::real -- --ignored --nocapture`. Prints numbers only.
     #[test]
