@@ -39,9 +39,11 @@ start_service() {
 }
 
 echo "== $(uname -a)"
-for p in rapp-service rapp-term rapp-cli; do
+for p in rapp-service rapp-cli; do
     v=$("$here/$p" --version 2>&1) && ok "$p --version: $v" || bad "$p --version: $v"
 done
+# rapp-term takes subcommands only: its version is `rapp-term version`.
+v=$("$here/rapp-term" version 2>&1) && ok "rapp-term version: $v" || bad "rapp-term version: $v"
 v=$("$here/tmux" -V 2>&1) && ok "tmux -V: $v" || bad "tmux -V: $v"
 
 if start_service; then ok "rapp-service is up (pid $svc)"; else

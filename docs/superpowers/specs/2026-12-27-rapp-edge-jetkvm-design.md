@@ -1,6 +1,6 @@
 # rapp-edge：JetKVM 上的极简 rApp 设计
 
-2026-12-27。草稿是森·太一（rApp PM）写的，小弟照它做完了第 1 期和第 2 期，整理成这一份。**小弟定** 标的是草稿没说、实现时定下的。体积是实测，内存还没在实机上量（§3.7）。
+2026-12-27。草稿是森·太一（rApp PM）写的，小弟照它做完了第 1 期和第 2 期，整理成这一份。**小弟定** 标的是草稿没说、实现时定下的。体积和内存都是实测（§3.6）。
 
 东家原话：「开工，做完了给我装上，然后告诉小布应该怎么做、在哪里访问。」
 
@@ -62,22 +62,26 @@
 
 东家的任意 rApp 设备经中继：在 JetKVM 上开终端、跑命令，借 JetKVM 的 TCP 端口（80 网页、22 SSH）。KVM 网页能打开、能登录；视频和键鼠要第 2 期。
 
-### 3.6 体积（实测，0.15.285，edge profile）
+### 3.6 体积和内存（实测，0.15.285，edge profile）
 
-| 程序 | edge | 同样 profile 的 full | 草稿估计 |
-|---|---|---|---|
-| rapp-service | 3.3 MB | 8.6 MB | 3–6 MB |
-| rapp-term | 2.5 MB | 2.5 MB | 1–2 MB |
-| rapp-cli | 1.3 MB | 2.8 MB | 1–2 MB |
-| tmux | 0.9 MB | — | 约 1 MB |
+体积是含第 2 期的包；内存是小布 12-27 在 JetKVM 实机上跑 smoke.sh 打出的 VmRSS（开着一个终端）。
 
-整包 tar.gz 4.2 MB。
+| 程序 | 文件大小 | 同样 profile 的 full | 草稿估计 | 实机 VmRSS |
+|---|---|---|---|---|
+| rapp-service | 3,379,172 字节（3.4 MB） | 8.6 MB | 3–6 MB | 3,320 kB |
+| rapp-term | 2,450,456 字节（2.5 MB） | 2.5 MB | 1–2 MB | 约 2,400 kB，跑着两个 |
+| rapp-cli | 1,273,896 字节（1.3 MB） | 2.8 MB | 1–2 MB | 用完就退出 |
+| tmux 3.5a | 941,092 字节（0.9 MB） | — | 约 1 MB | 1,276 kB |
+
+整包 tar.gz 约 4.2 MB。常驻一共约 9.4 MB，比草稿估计的服务 10–20 MB 还少，154 MB 可用内存很宽裕。视频转发时的内存和 CPU 还没量。
 
 ### 3.7 验收和测试
 
 - `smoke.sh`（包里带）：三个程序和 tmux 能起，rapp-service 起来，password set --stdin，connect 打出连接串，relay、share 能用，开一个终端、在它的 tmux 窗口里打字、用 rapp term read 读回来，打出各进程的 VmRSS，服务停了终端还在，服务再起来能找回终端。
 - `scripts/test-edge.sh <tar.gz>`：在 Docker 里（QEMU binfmt，`busybox:1.36.1-uclibc` 的 linux/arm/v7，和 JetKVM 一样是 BusyBox + uClibc）跑 smoke.sh，再跑一遍 install.sh、S95rapp start/status/stop。
-- 沙箱里起不了 colima，这两样还没跑，要在沙箱外跑。同一份代码编成 Mac 的 edge 版跑过：设密码、出连接串、看中继、分享 22 都对。
+- 小布 12-27 在 JetKVM 实机上跑了 smoke.sh，功能全通：rapp-service、rapp-cli 0.15.285，静态 tmux 3.5a，服务起来，设密码，出连接串，查中继和分享，term open/read/ls，服务重启后终端还在、能重新找到。唯一一条 FAIL 是 smoke.sh 自己写错了：rapp-term 只认子命令，要用 `rapp-term version`，不是 `--version`。已改。
+- JetKVM 的 BusyBox 没有 scp：INSTALL 里改成用 `ssh … 'cat > 文件' < 文件` 拷。
+- test-edge.sh（容器）还没跑，沙箱里起不了 colima。
 
 ## 4. 第 2 期：让 KVM 网页的视频和键鼠经中继通
 
@@ -149,7 +153,7 @@
 
 ## 6. 风险
 
-- 内存：没在实机上量。smoke.sh 会打出各进程的 VmRSS，让小布发回来。
+- 内存：空闲时实测常驻约 9.4 MB（§3.6），不是问题。视频转发时的还没量。
 - 单核 CPU：视频经 rapp-edge 要走 TLS/QUIC 加密，可能和 JetKVM 自己的编码抢 CPU。
 - 带宽：中继默认不限速（relay_bps_* 都是 0）；中继服务器的出口带宽要够几 Mbps。
 - 安全：KVM 网页等于 Mac mini 的键鼠和屏幕。共享只 `--allow` 东家自己的设备，JetKVM 网页的密码开着，SSH 只用密钥。kvm_udp 只到 JetKVM 自己。
