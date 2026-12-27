@@ -66,7 +66,7 @@
   - `pub enum Mark { Counted, Waiting, Returned, ForOthers }`
   - `pub struct Item { pub id: String, pub at: u64, pub done_at: u64, pub from: From, pub head: String, pub mark: Mark }`
   - `pub struct Tally { pub since: Option<u64>, pub total: u64, pub waiting: u64, pub returned: u64, pub items: Vec<Item> }`
-  - `pub fn tally(tls: &[Timeline], now: u64, kept: &BTreeSet<String>) -> Tally`：`kept` 是以前记过的 `id`
+  - `pub fn tally(tls: &[Timeline], now: u64, kept: &BTreeSet<String>, cron: &BTreeSet<String>) -> Tally`：`kept` 是以前记过的 `id`，`cron` 是 Host 定时任务送的话（不是东家说的）
   - `pub fn level(total: u64, lines: Option<&[u64]>) -> Option<u8>`
   - `pub fn is_return(text: &str) -> bool`
   - `pub fn recent(t: &Tally, now: u64, days: u64) -> Vec<&Item>`

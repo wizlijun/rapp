@@ -117,13 +117,15 @@ enum Kind {
     Skip,
 }
 
-fn kind(t: &Turn) -> Kind {
+/// `cron`: the messages of the Host's timed jobs (`rapp host cron`), which come in bare, with no source: rApp's, not the
+/// owner's.
+fn kind(t: &Turn, cron: &BTreeSet<String>) -> Kind {
     let text = t.text.as_deref().unwrap_or("").trim();
     match &t.who {
         Who::Keys | Who::Own => Kind::More,
         Who::Auto => Kind::Skip,
         Who::Me if text.is_empty() => Kind::More,
-        Who::Me if SERVICE.iter().any(|p| text.starts_with(p)) => Kind::Skip,
+        Who::Me if SERVICE.iter().any(|p| text.starts_with(p)) || cron.contains(text) => Kind::Skip,
         Who::Me if !is_return(text) && short(text) => Kind::More,
         Who::Me => Kind::Ask(From::Owner, text.to_string()),
         // A terminal of this device: the crew answering, a shell; never the owner's words (they have no source).
@@ -134,7 +136,8 @@ fn kind(t: &Turn) -> Kind {
             }
             match task_of(text) {
                 Some(task) => Kind::Ask(From::Relayed { label: label.clone(), task }, text.to_string()),
-                None if short(text) => Kind::More,
+                // 「收到」「好」 from another Host go on with nothing of the owner's.
+                None if short(text) => Kind::Skip,
                 None => Kind::Ask(From::Host { label: label.clone() }, text.to_string()),
             }
         }
@@ -168,28 +171,34 @@ fn all_turns(tls: &[Timeline]) -> Vec<Turn> {
 }
 
 /// Counts what the timelines `tls` show at `now`; `kept`: the ids counted before, which stay counted (the count only
-/// goes up, also when history is gone).
-pub fn tally(tls: &[Timeline], now: u64, kept: &BTreeSet<String>) -> Tally {
+/// goes up, also when history is gone); `cron`: the messages of the Host's timed jobs, no words of the owner's.
+pub fn tally(tls: &[Timeline], now: u64, kept: &BTreeSet<String>, cron: &BTreeSet<String>) -> Tally {
     let since = tls.iter().filter_map(|tl| tl.lines.first()?["at"].as_u64()).min();
     let mut asks: Vec<Ask> = vec![];
     let mut by_task: BTreeMap<String, usize> = BTreeMap::new();
     let mut cur: Option<usize> = None;
     for t in all_turns(tls) {
         let at_done = t.answer.as_ref().map(|a| (a.state == "done").then_some(a.at));
-        match kind(&t) {
-            Kind::Skip => continue,
+        match kind(&t, cron) {
+            // Nothing after it goes on with the thing before: a stop of the Host's own after a patrol line is about the
+            // patrol.
+            Kind::Skip => {
+                cur = None;
+                continue;
+            }
             Kind::More => {}
             Kind::Ask(from, words) => {
-                if is_return(&words) && !matches!(from, From::Host { .. }) {
+                // The same again (sent twice, the same task id) is no new thing, and sends nothing back twice.
+                let again = match &from {
+                    From::Relayed { task, .. } => by_task.get(task).copied().filter(|&i| !asks[i].returned),
+                    _ => asks.iter().rposition(|a| !a.returned && a.from == from && a.words == words && t.at.saturating_sub(a.at) < SAME),
+                };
+                if again.is_none() && is_return(&words) && !matches!(from, From::Host { .. }) {
                     let back = asks.iter_mut().rev().find(|a| !a.returned && !matches!(a.from, From::Host { .. }) && a.done_at.is_some());
-                    if let Some(a) = back.filter(|a| a.done_at.is_some_and(|d| t.at.saturating_sub(d) < HOLD)) {
+                    if let Some(a) = back.filter(|a| !kept.contains(&a.id) && a.done_at.is_some_and(|d| t.at.saturating_sub(d) < HOLD)) {
                         a.returned = true;
                     }
                 }
-                let again = match &from {
-                    From::Relayed { task, .. } => by_task.get(task).copied(),
-                    _ => asks.iter().rposition(|a| a.from == from && a.words == words && t.at.saturating_sub(a.at) < SAME),
-                };
                 cur = Some(match again {
                     Some(i) => i,
                     None => {
@@ -218,8 +227,10 @@ pub fn tally(tls: &[Timeline], now: u64, kept: &BTreeSet<String>) -> Tally {
         let Some(done_at) = a.done_at else { continue };
         let mark = match (&a.from, a.returned) {
             (From::Host { .. }, _) => Mark::ForOthers,
+            // Counted before stays counted.
+            _ if kept.contains(&a.id) => Mark::Counted,
             (_, true) => Mark::Returned,
-            _ if kept.contains(&a.id) || now.saturating_sub(done_at) >= HOLD => Mark::Counted,
+            _ if now.saturating_sub(done_at) >= HOLD => Mark::Counted,
             _ => Mark::Waiting,
         };
         match mark {
@@ -295,7 +306,54 @@ mod tests {
     }
 
     fn count(lines: Vec<Value>, now: u64) -> Tally {
-        tally(&tl(lines), now, &BTreeSet::new())
+        tally(&tl(lines), now, &BTreeSet::new(), &BTreeSet::new())
+    }
+
+    /// Review 1: 「退回」 that came in twice sends back one thing only, and the thing done again counts.
+    #[test]
+    fn a_return_sent_twice_sends_back_one() {
+        let lines = vec![
+            said(T0, "把首页的副标题去掉"),
+            done(T0 + 10, 1),
+            said(T0 + 100, "把首页的标题改短"),
+            done(T0 + 110, 2),
+            said(T0 + 200, "退回：标题还是太长"),
+            said(T0 + 201, "退回：标题还是太长"),
+            done(T0 + 300, 3),
+        ];
+        let t = count(lines, T0 + 300 + HOLD);
+        assert_eq!((t.total, t.returned), (2, 1), "{t:?}");
+        assert_eq!(t.items[0].mark, Mark::Counted, "the older one is left alone");
+    }
+
+    /// Review 2: a stop after a line of rApp's is not the thing before's: it neither undoes nor moves it.
+    #[test]
+    fn a_stop_after_a_service_line_leaves_the_thing_before() {
+        let err = json!({"t": "stop", "at": T0 + 300, "state": "error", "seq": 3, "text": "x"});
+        let lines = vec![said(T0, "跑一遍门禁"), done(T0 + 10, 1), said(T0 + 100, "迷宫：梦境，最多 60 分钟"), done(T0 + 200, 2), err];
+        let t = count(lines, T0 + 10 + HOLD);
+        assert_eq!(t.total, 1, "{t:?}");
+        assert_eq!(t.items[0].done_at, T0 + 10);
+        // 「收到」 from another Host does not go on with it either.
+        let lines = vec![said(T0, "跑一遍门禁"), done(T0 + 10, 1), said(T0 + 50, "收到（来自 Xiaobu 小布 #1/term:pty:1）"), json!({"t": "stop", "at": T0 + 60, "state": "error", "seq": 2, "text": "x"})];
+        assert_eq!(count(lines, T0 + 10 + HOLD).total, 1);
+    }
+
+    /// Review 3: the messages of the Host's timed jobs come in bare: they are rApp's, not the owner's.
+    #[test]
+    fn timed_messages_are_no_task() {
+        let lines = vec![said(T0, "看一眼今天的日程"), done(T0 + 10, 1)];
+        let cron = BTreeSet::from(["看一眼今天的日程".to_string()]);
+        assert_eq!(tally(&tl(lines), T0 + 2 * HOLD, &BTreeSet::new(), &cron).items.len(), 0);
+    }
+
+    /// Review 6: one counted before is never sent back.
+    #[test]
+    fn a_kept_one_is_never_returned() {
+        let lines = vec![said(T0, "把首页的标题改短"), done(T0 + 10, 1), said(T0 + 60, "退回"), done(T0 + 70, 2)];
+        let kept = BTreeSet::from([format!("o:{T0}")]);
+        let t = tally(&tl(lines), T0 + 70 + HOLD, &kept, &BTreeSet::new());
+        assert_eq!((t.total, t.returned), (2, 0), "{t:?}");
     }
 
     #[test]
@@ -400,14 +458,14 @@ mod tests {
     fn the_same_turn_read_twice_counts_once() {
         let lines = vec![said(T0, "跑一遍门禁"), done(T0 + 10, 1)];
         let tls = vec![Timeline { key: "a".into(), lines: lines.clone() }, Timeline { key: "b".into(), lines }];
-        assert_eq!(tally(&tls, T0 + 2 * HOLD, &BTreeSet::new()).total, 1);
+        assert_eq!(tally(&tls, T0 + 2 * HOLD, &BTreeSet::new(), &BTreeSet::new()).total, 1);
     }
 
     #[test]
     fn kept_counts_never_go_down() {
         let lines = vec![said(T0, "跑一遍门禁"), done(T0 + 10, 1)];
         let kept = BTreeSet::from(["o:1700000000".to_string(), format!("o:{T0}")]);
-        let t = tally(&tl(lines), T0 + 20, &kept);
+        let t = tally(&tl(lines), T0 + 20, &kept, &BTreeSet::new());
         assert_eq!(t.total, 2, "the one gone from the history and the one kept before its 24 hours");
         assert_eq!(t.items[0].mark, Mark::Counted);
     }
@@ -428,8 +486,8 @@ mod tests {
             Timeline { key: "b".into(), lines: vec![json!({"t": "open", "at": T0 + 5})] },
             Timeline { key: "a".into(), lines: vec![json!({"t": "open", "at": T0})] },
         ];
-        assert_eq!(tally(&tls, T0, &BTreeSet::new()).since, Some(T0));
-        assert_eq!(tally(&[], T0, &BTreeSet::new()).since, None);
+        assert_eq!(tally(&tls, T0, &BTreeSet::new(), &BTreeSet::new()).since, Some(T0));
+        assert_eq!(tally(&[], T0, &BTreeSet::new(), &BTreeSet::new()).since, None);
     }
 
     #[test]
@@ -500,7 +558,7 @@ mod tests {
             })
             .collect();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-        let t = tally(&tls, now, &BTreeSet::new());
+        let t = tally(&tls, now, &BTreeSet::new(), &BTreeSet::new());
         let by = |m: Mark| t.items.iter().filter(|i| i.mark == m).count();
         let relayed = t.items.iter().filter(|i| matches!(i.from, From::Relayed { .. }) && i.mark == Mark::Counted).count();
         println!("since {:?} total {} waiting {} returned {} for_others {} relayed_counted {} items {}", t.since, t.total, t.waiting, t.returned, by(Mark::ForOthers), relayed, t.items.len());

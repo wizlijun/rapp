@@ -41,6 +41,18 @@ pub fn keep(home: &Path, dev: &str, ids: &BTreeSet<String>) {
     }
 }
 
+/// The messages the Host's timed jobs send it (`rapp host cron`), trimmed.
+fn cron_messages(dir: &Path) -> BTreeSet<String> {
+    let Ok((file, _)) = rapp_patrol::cron::load(dir) else { return BTreeSet::new() };
+    file.jobs
+        .iter()
+        .filter_map(|j| match &j.payload {
+            rapp_patrol::cron::Payload::AgentTurn { message } => Some(message.trim().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn err(e: &str) -> Value {
     json!({"ok": false, "error": e})
 }
@@ -82,7 +94,12 @@ pub async fn reply(state: &Arc<State>, cmd: &Value) -> Value {
     }
     let now = now();
     let kept = kept(&state.home, &dev.id);
-    let t = tally::tally(&tls, now, &kept);
+    // The timed jobs' messages, this device's Host only: another device's are not read from here.
+    let cron = match dev.local {
+        true => crate::host::settings::host_dir(state).map(|d| cron_messages(&d)).unwrap_or_default(),
+        false => BTreeSet::new(),
+    };
+    let t = tally::tally(&tls, now, &kept, &cron);
     let counted: BTreeSet<String> = t.items.iter().filter(|i| i.mark == tally::Mark::Counted).map(|i| i.id.clone()).collect();
     keep(&state.home, &dev.id, &counted);
     let (g, _) = super::look::global(state).await;

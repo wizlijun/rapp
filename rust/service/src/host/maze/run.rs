@@ -24,6 +24,9 @@ async fn doc(state: &Arc<State>, name: &str) -> Result<(u64, Value), &'static st
     tokio::time::timeout(DOC_WAIT, crate::center_doc::get_doc(state, name)).await.map_err(|_| "timeout")?
 }
 
+/// How the line to look at the clothes begins (`decide::look_line`).
+const LOOK_HEAD: &str = "换装：";
+
 /// Owner activity before this hour is the night before's last (Task 8).
 const NIGHT_HOUR: u32 = 5;
 /// How many days of the owner's first and last activity are kept (Task 9 looks at 14).
@@ -254,9 +257,13 @@ impl Maze {
                 let log = json!({"reason": reason_code(&reason), "notes": notes});
                 let text = up_line(&reason, notes);
                 // A start that never went in: nothing to come back from.
-                let before = self.file.unsent.len();
-                self.file.unsent.retain(|l| !l.starts_with("迷宫："));
-                if self.file.unsent.len() == before {
+                let unsent_start = self.file.unsent.iter().any(|l| l.starts_with("迷宫："));
+                // The night's look at the clothes is the dream's: not sent before the owner is up, it is not sent at all.
+                if self.file.unsent.iter().any(|l| l.starts_with(LOOK_HEAD)) {
+                    self.file.look_on = None;
+                }
+                self.file.unsent.retain(|l| !l.starts_with("迷宫：") && !l.starts_with(LOOK_HEAD));
+                if !unsent_start {
                     self.file.unsent.push(text.clone());
                 }
                 out.push(Out::Line { key: "maze-up", text, log });
@@ -651,6 +658,24 @@ mod tests {
         m.file.state = MazeState::default();
         let out = m.tick(&at(&w, "2026-12-22 00:10", Some("2026-12-21 23:30")), None);
         assert!(out.iter().any(|o| matches!(o, Out::Line { key: "look", .. })), "{out:?}");
+    }
+
+    /// Review 4: the owner up before the line to look at the clothes went in: it does not go, and the up line still does
+    /// when the maze's line had gone.
+    #[test]
+    fn look_not_sent_is_dropped_when_the_owner_is_up() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = Maze::load(d.path());
+        m.look = true;
+        let w = world();
+        m.tick(&at(&w, "2026-12-21 00:10", Some("2026-12-20 23:40")), None);
+        // The maze's line went in; the look line waits (somebody types).
+        m.file.unsent.remove(0);
+        let out = m.tick(&at(&w, "2026-12-21 08:00", Some("2026-12-21 07:59")), None);
+        assert!(out.iter().any(|o| matches!(o, Out::Line { key: "maze-up", .. })), "{out:?}");
+        assert!(m.file.unsent.iter().all(|l| !l.starts_with(LOOK_HEAD)), "{:?}", m.file.unsent);
+        assert!(m.file.unsent.iter().any(|l| l.starts_with("上线：")), "{:?}", m.file.unsent);
+        assert_eq!(m.file.look_on, None);
     }
 
     #[test]

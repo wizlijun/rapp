@@ -107,9 +107,9 @@ const SHIPPED: [&str; 68] = [
     // The patrol skill with both 开机接回 (boot-resume) and 清理空终端 (term-clean), as merged.
     "60622a7f9cd69214",
     // Self-appearance spec 2026-12-28 §10.2: the maze skill with the night's dressing up, and the three new skills.
-    "cbf9bd4bc777715b",
-    "453e43b4387e3067",
-    "743d0ee4dbf56f59",
+    "2f528e79522a9c46",
+    "afd2c3f13d7969ca",
+    "17c137a8c3e7af6b",
     "76f161dfc0871111",
 ];
 

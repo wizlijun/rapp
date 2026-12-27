@@ -175,26 +175,34 @@ pub async fn ended_every(state: &Arc<State>, dev: &Dev, name: &str) -> Vec<Strin
             Err(_) => vec![],
         };
     }
+    // Another device lists the parked ones apart.
     let mut rows = vec![];
-    let mut from = 0;
-    for _ in 0..ALL_PAGES {
-        let Ok(r) = page(state, dev, &Value::Null, &Op::EndedTerms { parked: false, from }).await else { break };
-        rows.extend(r["rows"].as_array().cloned().unwrap_or_default());
-        match r["next"].as_u64() {
-            Some(n) if n > from => from = n,
-            _ => break,
+    for parked in [false, true] {
+        let mut from = 0;
+        for _ in 0..ALL_PAGES {
+            let Ok(r) = page(state, dev, &Value::Null, &Op::EndedTerms { parked, from }).await else { break };
+            rows.extend(r["rows"].as_array().cloned().unwrap_or_default());
+            match r["next"].as_u64() {
+                Some(n) if n > from => from = n,
+                _ => break,
+            }
         }
     }
     ended_all(&json!({"rows": rows}), name)
 }
 
-/// The whole timeline of terminal `term` (key or id) on `dev`, page by page; and whether it was cut at [`ALL_PAGES`].
+/// The whole timeline of terminal `term` (key or id) on `dev`, page by page; and whether it was cut: at [`ALL_PAGES`], or
+/// a page after the first could not be read (what came before it is kept).
 pub async fn record_all(state: &Arc<State>, dev: &Dev, term: &str) -> Result<(Vec<Value>, bool), String> {
     let mut lines = vec![];
     let mut from = 0;
     for _ in 0..ALL_PAGES {
         let req = json!({"op": "record", "term": term, "from": from});
-        let r = page(state, dev, &req, &Op::TermRecord { term: term.to_string(), from, tail: None }).await?;
+        let r = match page(state, dev, &req, &Op::TermRecord { term: term.to_string(), from, tail: None }).await {
+            Ok(r) => r,
+            Err(_) if !lines.is_empty() => return Ok((lines, true)),
+            Err(e) => return Err(e),
+        };
         lines.extend(r["lines"].as_array().cloned().unwrap_or_default());
         match r["next"].as_u64() {
             Some(n) if n > from => from = n,
