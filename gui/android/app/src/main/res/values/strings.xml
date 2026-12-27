@@ -6,6 +6,9 @@
     <string name="web_load_failed">Couldn’t open this page</string>
     <string name="web_no_download">You can’t download here. Tap “Open in browser”</string>
     <string name="web_bad_cert">This site’s certificate has a problem, so it wasn’t opened</string>
+    <!-- Web page (rapp/web): the buttons of the page's alert, confirm and prompt -->
+    <string name="web_dialog_ok">OK</string>
+    <string name="web_dialog_cancel">Cancel</string>
     <!-- Remembered device passwords (rapp/unlock): messages of its errors -->
     <string name="unlock_keystore">Can\'t reach the system keystore</string>
     <string name="unlock_bad_device">The device ID isn’t valid</string>

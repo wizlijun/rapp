@@ -348,6 +348,124 @@ class WebPreviewTests: XCTestCase {
     XCTAssertEqual(theirs.first, "NotAllowedError", "WebKit's default asks for a tap: \(theirs)")
   }
 
+  /// A web page at http://localhost:28007/ (as a page lent a port is), its text from the test: no server, no network.
+  @MainActor private func dialogPage() async throws -> WebPane {
+    let pane = WebPane(URL(string: "https://e.test/")!)
+    pane.web.stopLoading()  // no lookup of e.test
+    pane.web.loadHTMLString("<!doctype html><p>dialogs</p>", baseURL: URL(string: "http://localhost:28007/")!)
+    for _ in 0..<200 {
+      let host = try? await pane.web.evaluateJavaScript("document.readyState == 'complete' ? location.host : ''") as? String
+      if host == "localhost:28007" { return pane }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    XCTFail("the page never came")
+    return pane
+  }
+
+  /// What [script] gives in [pane]'s page, as JSON; [asked] hears the dialog it brings up, if one comes up.
+  @MainActor private func run(_ script: String, in pane: WebPane, asked: (WebDialogs) -> Void = { _ in }) async throws -> String? {
+    var got: Result<Any, Error>?
+    pane.web.callAsyncJavaScript("return JSON.stringify(\(script))", arguments: [:], in: nil, in: .page) { got = $0 }
+    for _ in 0..<200 where got == nil && pane.dialogs.shown == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+    if pane.dialogs.shown != nil { asked(pane.dialogs) }
+    for _ in 0..<200 where got == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+    return try XCTUnwrap(got, "the page never answered").get() as? String
+  }
+
+  /// A page that is not on screen (taken off the stack, or under another page) gets WebKit's own answers at once, as before:
+  /// nothing comes up, and WebKit, which stops the app when a dialog is answered twice or never, hears each once.
+  @MainActor func testAPageOffScreenHasItsDialogsAnsweredAtOnce() async throws {
+    let pane = try await dialogPage()
+    var shown = 0
+    pane.dialogs.show = { _, _ in shown += 1; return true }
+    let got = try await run("[typeof alert('a'), confirm('c'), prompt('p', 'd')]", in: pane)
+    XCTAssertEqual(got, #"["undefined",false,null]"#)
+    XCTAssertEqual(shown, 0, "nothing came up")
+  }
+
+  /// A page on screen asks the person (JetKVM asks to confirm a restart): titled with its host and port, the page's words
+  /// under it, the app's buttons. What the person answers is what the page hears, once: a second answer is not heard.
+  @MainActor func testADialogIsAskedOverThePageAndAnsweredOnce() async throws {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+    let pane = try await dialogPage()
+    pane.web.frame = window.bounds
+    window.addSubview(pane.web)
+    defer { pane.web.removeFromSuperview() }
+    var clock: TimeInterval = 0
+    pane.dialogs.now = { clock }  // the person takes their time
+    var shown = [(title: String?, message: String?, buttons: [String], field: String?)]()
+    pane.dialogs.show = { controller, web in
+      XCTAssertTrue(web === pane.web)
+      shown.append((controller.title, controller.message, controller.actions.map { $0.title ?? "" }, controller.textFields?.first?.text))
+      return true
+    }
+    func answer(_ ok: Bool, typing: String? = nil) -> (WebDialogs) -> Void {
+      { dialogs in
+        if let typing { dialogs.shown?.textFields?.first?.text = typing }
+        dialogs.answer(ok)
+        dialogs.answer(!ok)
+        clock += 10
+      }
+    }
+    let alerted = try await run("typeof alert('它说了一句')", in: pane, asked: answer(true))
+    XCTAssertEqual(alerted, #""undefined""#)
+    let restart = try await run("confirm('重启？')", in: pane, asked: answer(true))
+    XCTAssertEqual(restart, "true")
+    let stay = try await run("confirm('断开？')", in: pane, asked: answer(false))
+    XCTAssertEqual(stay, "false")
+    let typed = try await run("prompt('名字', '默认')", in: pane, asked: answer(true, typing: "改了"))
+    XCTAssertEqual(typed, #""改了""#)
+    let kept = try await run("prompt('名字', '默认')", in: pane, asked: answer(true))
+    XCTAssertEqual(kept, #""默认""#, "what was in the field")
+    let none = try await run("prompt('名字')", in: pane, asked: answer(false, typing: "不要"))
+    XCTAssertEqual(none, "null")
+    XCTAssertEqual(shown.map(\.title), Array(repeating: "localhost:28007", count: 6))
+    XCTAssertEqual(shown.map(\.message), ["它说了一句", "重启？", "断开？", "名字", "名字", "名字"])
+    XCTAssertEqual(shown.map(\.buttons), [["好"]] + Array(repeating: ["取消", "好"], count: 5))
+    XCTAssertEqual(shown.map(\.field), [nil, nil, nil, "默认", "默认", ""])
+    XCTAssertNil(pane.dialogs.shown)
+  }
+
+  /// A dialog up when the page goes is answered as if cancelled; one that cannot be put up (no window to put it in) too.
+  @MainActor func testADialogLeftOpenIsCancelled() async throws {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+    let pane = try await dialogPage()
+    window.addSubview(pane.web)
+    defer { pane.web.removeFromSuperview() }
+    pane.dialogs.show = { _, _ in true }
+    let closed = try await run("confirm('重启？')", in: pane) { $0.close(); $0.close() }
+    XCTAssertEqual(closed, "false")
+    pane.dialogs.show = { _, _ in false }
+    let refused = try await run("[confirm('重启？'), prompt('名字', '默认')]", in: pane)
+    XCTAssertEqual(refused, "[false,null]")
+  }
+
+  /// A page that asks again right after each answer could ask for ever: from the fourth in a row on, it is answered at
+  /// once. One that asks after a while is not counted with them; a new page asks afresh.
+  func testAPageThatAsksRightAfterEachAnswerIsAnsweredAtOnce() {
+    var gate = DialogGate()
+    XCTAssertTrue(gate.mayAsk(at: 0))
+    gate.answered(at: 2)
+    XCTAssertTrue(gate.mayAsk(at: 5), "a while after")
+    gate.answered(at: 5.5)
+    for at in [5.6, 5.7, 5.8] {
+      XCTAssertTrue(gate.mayAsk(at: at), "\(at)")
+      gate.answered(at: at + 0.05)
+    }
+    XCTAssertFalse(gate.mayAsk(at: 5.9), "the fourth in a row")
+    XCTAssertFalse(gate.mayAsk(at: 100), "nor later, on this page")
+    gate = DialogGate()
+    XCTAssertTrue(gate.mayAsk(at: 101), "a new page")
+  }
+
+  /// A dialog is titled with the host of the page that asks, its port when it has one.
+  func testADialogIsTitledWithTheHost() {
+    XCTAssertEqual(WebDialogs.host("localhost", port: 28007), "localhost:28007")
+    XCTAssertEqual(WebDialogs.host("e.test", port: 0), "e.test")
+    XCTAssertEqual(WebDialogs.host("::1", port: 8080), "[::1]:8080")
+    XCTAssertNil(WebDialogs.host("", port: 0), "a page of its own text, without a base")
+  }
+
   /// A page that, as it loads, plays a muted `<video autoplay playsinline>` and an `<audio>` of a second of silence made
   /// in the page (no file, no network): `window.played` is [the video's play(), whether it is in the page, the sound's].
   private static let autoplay = """
