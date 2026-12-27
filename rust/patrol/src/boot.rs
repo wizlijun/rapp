@@ -22,13 +22,17 @@ fn kind_word(k: &str) -> &'static str {
     }
 }
 
-fn why_word(w: Option<&str>) -> &'static str {
+/// Why only the shell was opened; `prog`: the program the terminal ran (`many`: two of it in one directory).
+fn why_word(w: Option<&str>, prog: Option<&str>) -> String {
     match w {
-        Some("many") => "同目录有两个 agy，拿不准哪个是哪次对话",
-        Some("nocmd") => "没记下命令",
-        Some("untyped") => "命令没敲进去",
-        Some("ungated") => "门禁出了错",
-        _ => "拿不准是哪次对话",
+        Some("many") => {
+            let p = prog.map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p)).unwrap_or("这个程序");
+            format!("同目录有两个 {p}，拿不准哪个是哪次对话")
+        }
+        Some("nocmd") => "没记下命令".into(),
+        Some("untyped") => "命令没敲进去".into(),
+        Some("ungated") => "门禁出了错".into(),
+        _ => "拿不准是哪次对话".into(),
     }
 }
 
@@ -42,7 +46,7 @@ fn outcome(r: &Value) -> String {
         (Some("open"), Some("convo")) => both("接上了", "跑起来了"),
         (Some("open"), Some("waiting")) => both("还没接（等东家点头）", "在等东家点头"),
         (Some("open"), Some("host")) => both("还没接（在等你上岗）", "在等你上岗"),
-        (Some("open"), Some("shell")) => format!("只开了 shell（{}）；命令没跑", why_word(s("why"))),
+        (Some("open"), Some("shell")) => format!("只开了 shell（{}）；命令没跑", why_word(s("why"), s("prog"))),
         (Some("open"), Some(_)) => "开出来了，命令还没敲".into(),
         (Some("open"), None) => "东家自己打开了".into(),
         (Some("retry"), _) => "没接上（窗口没开出来，会再试）".into(),
@@ -131,7 +135,9 @@ mod tests {
             let v = json!({"rows": [row("term:pty:k", "a", "owner", Some("agy"), "open", Some("shell"), Some("latest"), why)], "host": {}});
             text(&v).unwrap().0
         };
-        assert!(say(Some("many")).contains("只开了 shell（同目录有两个 agy"));
+        assert!(say(Some("many")).contains("只开了 shell（同目录有两个 agy，"));
+        let v = json!({"rows": [row("term:pty:k", "a", "owner", Some("/opt/bin/gemini"), "open", Some("shell"), Some("latest"), Some("many"))], "host": {}});
+        assert!(text(&v).unwrap().0.contains("只开了 shell（同目录有两个 gemini，"));
         assert!(say(Some("latest")).contains("只开了 shell（拿不准是哪次对话）"));
         assert!(say(Some("nocmd")).contains("只开了 shell（没记下命令）"));
         let v = json!({"rows": [row("term:pty:k", "a", "kept", Some("agy"), "open", Some("convo"), Some("latest"), None)], "host": {}});

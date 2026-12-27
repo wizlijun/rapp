@@ -6935,6 +6935,47 @@ async fn agy_two_in_one_directory_only_the_shell() {
     stop_all(w).await;
 }
 
+/// Spec §4, §5: a gemini rApp opened has an id of ours (`--session-id`) and is taken up by it after the machine starts again,
+/// whoever else is in its directory. One opened without an id is told as agy is: alone in its directory, `gemini --resume
+/// latest`; with others of it there, only the shell.
+#[tokio::test]
+async fn gemini_by_its_id_or_alone_by_the_last_one_after_a_boot() {
+    let (w, logs) = restart_worker(&["gemini"], None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let ((_a, a_dir), (_b, b_dir)) = (real_dir(), real_dir());
+    let gemini_log = logs.join("gemini.log");
+    let pinned = opened(&one(&w, open_person("g0", &a_dir, &["gemini"])).await);
+    let first = wait_log(&gemini_log, |l| !l.is_empty()).await.remove(0);
+    let id = first.strip_prefix("--session-id ").unwrap_or_else(|| panic!("{first}")).to_string();
+    assert!(uuid4(&id), "{id}");
+    let s = wait_snap(&w, &pinned, |s| s.convo.is_some()).await;
+    assert_eq!(s.convo.map(|c| (c.prog, c.how, c.value)), Some(("gemini".into(), "id".into(), id.clone())));
+    let mut ids = vec![pinned.clone()];
+    for (n, cwd) in [("g1", &a_dir), ("g2", &a_dir), ("g3", &b_dir)] {
+        let mut req = open_person(n, cwd, &["gemini"]);
+        req["no_pin"] = json!(true);
+        let t = opened(&one(&w, req).await);
+        wait_snap(&w, &t, |s| s.prog.as_deref() == Some("gemini")).await;
+        ids.push(t);
+    }
+    let w = reboot(w, &logs, &ids.iter().map(String::as_str).collect::<Vec<_>>(), Vec::new(), None).await;
+    for t in &ids {
+        back(&w, t, None, Duration::from_secs(30)).await;
+    }
+    let v = boot_done(&w).await;
+    eprintln!("boot-resume: gemini {v}");
+    assert_eq!((&boot_row(&v, &pinned)["ran"], &boot_row(&v, &pinned)["how"]), (&json!("convo"), &json!("id")), "{v}");
+    wait_screen(&w, &pinned, &format!("gemini --resume {id}")).await;
+    for t in &ids[1..3] {
+        assert_eq!((&boot_row(&v, t)["ran"], &boot_row(&v, t)["why"]), (&json!("shell"), &json!("many")), "{v}");
+    }
+    assert_eq!((&boot_row(&v, &ids[3])["ran"], &boot_row(&v, &ids[3])["how"]), (&json!("convo"), &json!("latest")), "{v}");
+    wait_screen(&w, &ids[3], "gemini --resume latest").await;
+    stop_all(w).await;
+}
+
 /// Spec §4.1: a codex the owner started, that rested after its first turn, is given the tag `rapp-<key>` by itself; after the
 /// machine starts again it is taken up by that tag.
 #[tokio::test]

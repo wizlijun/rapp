@@ -101,10 +101,12 @@ impl Worker {
         boot::save(&self.opts.pty_dir, b);
     }
 
-    /// Whether `snap` is of an agy terminal on this start's list, the only one there in its directory (spec §5).
-    fn agy_alone(&self, snap: &Snapshot) -> bool {
+    /// Whether `snap` is of a terminal on this start's list whose program takes up the last conversation where it starts (agy,
+    /// gemini), the only one of that program there in its directory (spec §5).
+    fn alone(&self, snap: &Snapshot) -> bool {
         let b = lock(&self.boot);
-        b.as_ref().is_some_and(|b| b.rows.iter().any(|r| r.id == id_of(&snap.key)) && is_agy(snap) && boot::agy_alone(b, snap.cwd.as_deref()))
+        let prog = alone_prog(snap);
+        b.as_ref().zip(prog).is_some_and(|(b, p)| b.rows.iter().any(|r| r.id == id_of(&snap.key)) && boot::alone(b, p, snap.cwd.as_deref()))
     }
 
     /// The list of this start and what came of each of it now (spec §7.2), for the Host component.
@@ -292,9 +294,10 @@ impl Worker {
             note(None, Some("nocmd"));
             return ran("shell");
         };
-        // The last conversation there may be another (kept-restart spec §4); of an agy alone there, it is its (boot-resume §5).
-        if fill.how == "latest" && !self.agy_alone(snap) {
-            let many = is_agy(snap) && self.boot_ids().0.contains(&id_of(&snap.key));
+        // The last conversation there may be another (kept-restart spec §4); of an agy or a gemini alone there, it is its
+        // (boot-resume §5).
+        if fill.how == "latest" && !self.alone(snap) {
+            let many = alone_prog(snap).is_some() && self.boot_ids().0.contains(&id_of(&snap.key));
             note(Some("latest"), Some(if many { "many" } else { "latest" }));
             return ran("shell");
         }
@@ -357,7 +360,7 @@ impl Worker {
     }
 }
 
-/// Whether `snap` is of a terminal that ran agy.
-fn is_agy(snap: &Snapshot) -> bool {
-    snap.prog.as_deref().is_some_and(|p| p.rsplit(['/', '\\']).next() == Some("agy"))
+/// The program of `snap`'s terminal, when it is one whose last conversation is taken up only alone in its directory (agy, gemini).
+fn alone_prog(snap: &Snapshot) -> Option<&'static str> {
+    snap.prog.as_deref().and_then(resume::alone)
 }

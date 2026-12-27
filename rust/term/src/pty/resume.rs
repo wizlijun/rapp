@@ -27,6 +27,12 @@ struct Resume {
     /// The arguments that have it list its conversations, a row each that begins with the id and ends with the name: for a
     /// program that takes up an id only, the id of the one a tag named is looked up there ([`id_named`]).
     list: Option<&'static [&'static str]>,
+    /// Its handles are UUIDs only: any other value of its way back names no one conversation (gemini's `--resume 5` is the
+    /// fifth of its list, which moves; `latest` the last one).
+    uuid: bool,
+    /// When its conversation is not known, the last one where it starts is taken up after a boot if it is the only one of its
+    /// program in that directory on the list (boot-resume spec §5, [`alone`]).
+    alone: bool,
 }
 
 /// How a program takes up one conversation by its handle ([`saved::Convo`]).
@@ -49,8 +55,8 @@ impl Back {
 }
 
 enum Words {
-    /// A prompt.
-    Prompt,
+    /// A prompt; so is the value of one of `prompt`.
+    Prompt { prompt: &'static [&'static str] },
     /// The directory to work in, which is kept; a command whose first such word is one of `subs` is another program
     /// and stays as it is. The prompt is the value of one of `prompt`.
     Dir { subs: &'static [&'static str], prompt: &'static [&'static str] },
@@ -82,11 +88,13 @@ const TABLE: &[Resume] = &[
             "--agent",
             "--fallback-model",
         ],
-        words: Words::Prompt,
+        words: Words::Prompt { prompt: &[] },
         pin: Some("--session-id"),
         rename: Some("/rename"),
         back: Some(Back::Opt { opt: "--resume", name: true }),
         list: None,
+        uuid: false,
+        alone: false,
     },
     Resume {
         prog: "codex",
@@ -107,11 +115,13 @@ const TABLE: &[Resume] = &[
             "-i",
             "--image",
         ],
-        words: Words::Prompt,
+        words: Words::Prompt { prompt: &[] },
         pin: None,
         rename: Some("/rename"),
         back: Some(Back::Sub { word: "resume" }),
         list: None,
+        uuid: false,
+        alone: false,
     },
     Resume {
         prog: "opencode",
@@ -128,6 +138,8 @@ const TABLE: &[Resume] = &[
         rename: None,
         back: Some(Back::Opt { opt: "-s", name: false }),
         list: None,
+        uuid: false,
+        alone: false,
     },
     // Antigravity: `--continue` is the last conversation in the directory it starts in. It takes a name, but no name will
     // take one up: `--conversation <name>` opens an empty one and says nothing.
@@ -165,6 +177,8 @@ const TABLE: &[Resume] = &[
         rename: Some("/rename"),
         back: Some(Back::Opt { opt: "--conversation", name: false }),
         list: Some(&["conversations", "list", "--limit", "0"]),
+        uuid: false,
+        alone: true,
     },
     // dsh-tui (0.3.0-rc.3): `--resume session-<uuid>` only, no "the last one", and no id of ours to start with. The id is
     // the one its screen shows at the start (`<model> • session-<uuid>`, [`dsh_session`]).
@@ -177,6 +191,46 @@ const TABLE: &[Resume] = &[
         rename: None,
         back: Some(Back::Opt { opt: "--resume", name: false }),
         list: None,
+        uuid: false,
+        alone: false,
+    },
+    // Gemini CLI (0.74.1, by its `--help` and its code): `--session-id <id>` starts a new conversation with an id of ours, and
+    // `--resume <UUID>` takes one up; a number there is a place in its list, which moves, and `latest` (also `--resume` alone) is
+    // the last one in the directory it starts in. Those three, and `--session-file`, do not go together. It has no command that
+    // names a conversation: `/chat save <tag>` keeps a checkpoint, which `--resume` does not take. A prompt is a word of its own,
+    // or the value of `-i` (and then it stays) or `-p` (and then it answers and ends).
+    Resume {
+        prog: "gemini",
+        how: How::Append("--resume latest", &["-r", "--resume", "--session-id", "--session-file"]),
+        value_options: &[
+            "-m",
+            "--model",
+            "-p",
+            "--prompt",
+            "-i",
+            "--prompt-interactive",
+            "-w",
+            "--worktree",
+            "--approval-mode",
+            "--policy",
+            "--admin-policy",
+            "--allowed-mcp-server-names",
+            "--allowed-tools",
+            "-e",
+            "--extensions",
+            "--session-file",
+            "--delete-session",
+            "--include-directories",
+            "-o",
+            "--output-format",
+        ],
+        words: Words::Prompt { prompt: &["-p", "--prompt", "-i", "--prompt-interactive"] },
+        pin: Some("--session-id"),
+        rename: None,
+        back: Some(Back::Opt { opt: "--resume", name: false }),
+        list: None,
+        uuid: true,
+        alone: true,
     },
 ];
 
@@ -236,7 +290,7 @@ fn by_handle(cmd: &str, c: &saved::Convo, shell: &str) -> Option<(String, &'stat
     let r = known(words.get(prog_at(&words)?)?)?;
     let back = r.back.filter(|_| c.prog == r.prog)?;
     let how = ["id", "tag"].into_iter().find(|h| *h == c.how)?;
-    if !back.takes(how) || !tag_ok(&c.value) {
+    if !back.takes(how) || !tag_ok(&c.value) || (r.uuid && !is_uuid(&c.value)) {
         return None;
     }
     let value = crate::serve::commands::quote_words(std::slice::from_ref(&c.value), base(shell) == "fish")?;
@@ -263,6 +317,12 @@ pub fn tag_ok(name: &str) -> bool {
 /// The command that names the conversation of the program `prog` (a name, or a path to it), if it has one.
 pub fn rename_of(prog: &str) -> Option<&'static str> {
     entry(prog)?.rename
+}
+
+/// The program of the table that `prog` (a name, or a path to it) is, when it is one whose last conversation is taken up after
+/// a boot only alone in its directory (boot-resume spec §5): its name, to tell two of them apart from others.
+pub fn alone(prog: &str) -> Option<&'static str> {
+    entry(prog).filter(|r| r.alone).map(|r| r.prog)
 }
 
 /// The arguments that have the program `prog` list its conversations, when a name it was given will not take one up: the id
@@ -320,7 +380,7 @@ pub fn back_argv(argv: &[String], c: &saved::Convo) -> Option<Vec<String>> {
     let (first, args) = argv[at..].split_first()?;
     let r = entry(first).filter(|r| r.prog == c.prog)?;
     let back = r.back.filter(|b| b.takes(&c.how))?;
-    if !tag_ok(&c.value) || args.iter().any(|a| is_flag(a, convo_flags(r))) || asked(&typed.join(" ")) != Asked::Program(None) {
+    if !tag_ok(&c.value) || (r.uuid && !is_uuid(&c.value)) || args.iter().any(|a| is_flag(a, convo_flags(r))) || asked(&typed.join(" ")) != Asked::Program(None) {
         return None;
     }
     let mut out = argv[..=at].to_vec();
@@ -351,6 +411,13 @@ fn is_uuid(s: &str) -> bool {
     s.len() == 36 && s.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
 }
 
+/// The options of a program in the table whose value is a prompt.
+fn prompt_options(r: &Resume) -> &'static [&'static str] {
+    match r.words {
+        Words::Prompt { prompt } | Words::Dir { prompt, .. } => prompt,
+    }
+}
+
 /// The options of a program in the table that say which conversation it is to go on with.
 fn convo_flags(r: &Resume) -> &'static [&'static str] {
     match r.how {
@@ -375,7 +442,7 @@ pub fn split_convo(line: &str) -> (String, Option<saved::Convo>) {
         while let Some(&w) = args.get(i) {
             let bare = unquote(w);
             // What follows is another command, or the prompt.
-            if has_operator(w) || (bare == "--" && matches!(r.words, Words::Prompt)) {
+            if has_operator(w) || (bare == "--" && matches!(r.words, Words::Prompt { .. })) {
                 out.extend(&args[i..]);
                 break;
             }
@@ -394,7 +461,8 @@ pub fn split_convo(line: &str) -> (String, Option<saved::Convo>) {
                     Some((_, v)) => Some(v.to_string()).filter(|v| !v.is_empty()).map(|v| (v, 1)),
                     None => next.map(|v| (v, 2)),
                 };
-                if let Some((v, used)) = value {
+                // A value that names no one conversation is left in the line.
+                if let Some((v, used)) = value.filter(|(v, _)| !r.uuid || is_uuid(v)) {
                     let id = r.pin == Some(*f) || !matches!(back, Back::Opt { name: true, .. }) || is_uuid(&v);
                     found = Some(convo(if id { "id" } else { "tag" }, v));
                     i += used;
@@ -591,20 +659,22 @@ pub fn asked(cmd: &str) -> Asked {
     while let Some(w) = args.next() {
         let bare = unquote(w);
         match r.words {
-            Words::Prompt if bare == "--" => return prompt(args.map(unquote).collect::<Vec<_>>().join(" ")),
-            Words::Dir { prompt: options, .. } if is_one_of(w, options) => {
+            Words::Prompt { .. } if bare == "--" => return prompt(args.map(unquote).collect::<Vec<_>>().join(" ")),
+            _ if is_one_of(w, prompt_options(r)) => {
                 let value = bare.split_once('=').map(|(_, v)| v.to_string());
                 return prompt(value.or_else(|| args.next().map(unquote)).unwrap_or_default());
             }
             _ if bare.starts_with('-') => {
-                if r.value_options.contains(&bare.as_str()) || SESSION.contains(&bare.as_str()) {
+                // A session's value, of an option that is this program's (gemini's `-s` is `--sandbox`, and takes none).
+                let session = SESSION.contains(&bare.as_str()) && convo_flags(r).contains(&bare.as_str());
+                if r.value_options.contains(&bare.as_str()) || session {
                     args.next();
                 }
             }
-            Words::Prompt if matches!(r.how, How::Sub(sub) if bare == sub[0]) => return Asked::Program(None),
+            Words::Prompt { .. } if matches!(r.how, How::Sub(sub) if bare == sub[0]) => return Asked::Program(None),
             // A subcommand (`codex exec`, `claude mcp`), or the value of an option that is not in the table.
-            Words::Prompt if w.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') => return Asked::Other,
-            Words::Prompt => return prompt(bare),
+            Words::Prompt { .. } if w.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') => return Asked::Other,
+            Words::Prompt { .. } => return prompt(bare),
             Words::Dir { subs, .. } => {
                 if std::mem::take(&mut first_word) && subs.contains(&bare.as_str()) {
                     return Asked::Other;
@@ -663,7 +733,7 @@ fn rewrite(cmd: &str, back: Option<(Back, &str)>) -> Option<String> {
         if bare == "--" {
             match r.words {
                 // The rest is the prompt.
-                Words::Prompt => break,
+                Words::Prompt { .. } => break,
                 // An option put behind it would be taken for a word.
                 Words::Dir { .. } => return None,
             }
@@ -676,7 +746,7 @@ fn rewrite(cmd: &str, back: Option<(Back, &str)>) -> Option<String> {
                 value_next = valued.then_some(false);
                 continue;
             }
-            let keep = !matches!(r.words, Words::Dir { prompt, .. } if is_one_of(w, prompt));
+            let keep = !is_one_of(w, prompt_options(r));
             value_next = r.value_options.contains(&bare.as_str()).then_some(keep);
             if keep {
                 out.push(w.to_string());
@@ -1414,6 +1484,63 @@ mod tests {
         // A name will not do.
         assert_eq!(got(&snap("agy --effort low", Some(convo("agy", "tag", "rapp-x")))), want("agy --effort low --continue", "latest"));
         assert_eq!(got(&snap("env HOME=/h agy", None)), want("env HOME=/h agy --continue", "latest"));
+    }
+
+    /// Gemini CLI: started with an id of ours (`--session-id`) and taken up by it (`--resume <UUID>`); without one, the last one
+    /// where it starts (`--resume latest`). A number or `latest` given to `--resume` names no one conversation.
+    #[test]
+    fn gemini_is_pinned_and_goes_on_by_its_id_or_with_the_last_one() {
+        // The last one, the prompt dropped: a word of its own, or the value of -i or -p.
+        assert_eq!(prefill("gemini"), "gemini --resume latest");
+        assert_eq!(prefill("gemini -m gemini-3.1-pro 'fix it'"), "gemini -m gemini-3.1-pro --resume latest");
+        assert_eq!(prefill("gemini -i 'fix it' --yolo"), "gemini --yolo --resume latest");
+        assert_eq!(prefill("gemini --prompt-interactive=hi"), "gemini --resume latest");
+        assert_eq!(prefill("gemini -p 'fix it' -m m"), "gemini -m m --resume latest");
+        assert_eq!(prefill("gemini -s --approval-mode auto_edit"), "gemini -s --approval-mode auto_edit --resume latest");
+        for stays in ["gemini -r", "gemini --resume latest", "gemini -r 5", "gemini --session-id=x", "gemini --session-file s.json"] {
+            assert_eq!(prefill(stays), stays);
+        }
+        assert_eq!(asked("gemini -i 'fix it'"), Asked::Program(Some("fix it".into())));
+        assert_eq!(asked("gemini -p='fix it'"), Asked::Program(Some("fix it".into())));
+        assert_eq!(asked("gemini -s 'fix it'"), Asked::Program(Some("fix it".into())), "-s is --sandbox, without a value");
+        assert_eq!(asked("gemini -m flash -r 5"), Asked::Program(None));
+        for other in ["gemini mcp list", "gemini extensions install x", "gemini skills"] {
+            assert_eq!(asked(other), Asked::Other, "{other}");
+        }
+        // Started with a UUID of ours.
+        let hex = "797c67f9a2454d5687fd126c83b98e43";
+        let pinned = |argv: &[&str]| pin(&words(argv), &mut || hex.to_string()).map(|(a, c)| (a, c.how, c.value));
+        let (argv, how, id) = pinned(&["gemini", "-m", "flash"]).expect("an id");
+        assert_eq!((argv[..2].to_vec(), &argv[3..], how.as_str()), (words(&["gemini", "--session-id"]), &words(&["-m", "flash"])[..], "id"));
+        assert!(is_uuid(&id) && argv[2] == id, "{id}");
+        for none in [&["gemini", "-r", "latest"][..], &["gemini", "--session-file", "s.json"], &["gemini", "mcp", "list"], &["gemini", "--session-id", U]] {
+            assert_eq!(pinned(none), None, "{none:?}");
+        }
+        // The id on a command line; not a number, nor the last one.
+        assert_eq!(split_convo(&format!("gemini --session-id {U} -m flash")), ("gemini -m flash".into(), Some(convo("gemini", "id", U))));
+        assert_eq!(split_convo(&format!("gemini -r={U}")), ("gemini".into(), Some(convo("gemini", "id", U))));
+        for not in ["gemini -r 5", "gemini --resume latest", "gemini --resume", "gemini -r=3 -m x"] {
+            assert_eq!(split_convo(not), (not.to_string(), None), "{not}");
+        }
+        let snap = |cmd: &str, convo: Option<saved::Convo>| Snapshot { cmd: Some(cmd.into()), prog: saved::clean_cmd(cmd).1, convo, ..Default::default() };
+        let got = |s: &Snapshot| fill(s, "/bin/zsh", UTF8, |_| true).map(|f| (f.text, f.how));
+        let want = |text: &str, how: &'static str| Some((text.to_string(), how));
+        assert_eq!(got(&snap("gemini -m flash", Some(convo("gemini", "id", U)))), want(&format!("gemini -m flash --resume {U}"), "id"));
+        assert_eq!(got(&snap("gemini -m flash 'go on'", Some(convo("gemini", "id", U)))), want(&format!("gemini -m flash --resume {U}"), "id"));
+        // No id of its kind: the last one.
+        assert_eq!(got(&snap("gemini", Some(convo("gemini", "id", "5")))), want("gemini --resume latest", "latest"));
+        assert_eq!(got(&snap("gemini", Some(convo("gemini", "tag", "rapp-x")))), want("gemini --resume latest", "latest"));
+        assert_eq!(got(&snap("gemini", None)), want("gemini --resume latest", "latest"));
+        // The Host's start command.
+        assert_eq!(back_argv(&words(&["gemini", "-m", "flash"]), &convo("gemini", "id", U)), Some(words(&["gemini", "-m", "flash", "--resume", U])));
+        assert_eq!(back_argv(&words(&["gemini"]), &convo("gemini", "id", "5")), None);
+        // It cannot be named; after a boot, the last one only when it is alone in its directory.
+        assert_eq!(rename_of("gemini"), None);
+        assert_eq!(alone("/opt/homebrew/bin/gemini"), Some("gemini"));
+        assert_eq!(alone("agy"), Some("agy"));
+        for p in ["claude", "codex", "opencode", "dsh-tui", "vim"] {
+            assert_eq!(alone(p), None, "{p}");
+        }
     }
 
     #[test]
