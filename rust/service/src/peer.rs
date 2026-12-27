@@ -405,6 +405,8 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             | Op::SetTermApps { .. }
             | Op::RestoreTerms { .. }
             | Op::ForgetTerms { .. }
+            | Op::CleanTerms { .. }
+            | Op::CleanUndo { .. }
             | Op::EndTerm { .. }
             | Op::RiskTerm { .. }
             | Op::AdoptTerm { .. }

@@ -383,7 +383,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     // The `rapp term` commands; `term_open` is the app's. The process at the other end tells the terminal one was
                     // run in when its `RAPP_TERM` is no more.
                     "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" | "term_park" | "term_resume"
-                    | "term_keep" | "term_hist" | "term_show" | "term_risk" => {
+                    | "term_keep" | "term_hist" | "term_show" | "term_risk" | "term_clean" | "term_clean_undo" => {
                         // Answers and taking a mark off go by the process, never by what it says (spec §4.3).
                         let (cmd, peer_pid) = crate::origin::by_process(state, &mut origin, &cmd, peer_pid).await;
                         let mut gone = false;

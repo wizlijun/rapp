@@ -243,6 +243,20 @@ struct Cleaner {
 }
 
 impl Worker {
+    /// The terminal a clean was asked from ([`Worker::by_process`]); one that names none, but whose process runs in a terminal
+    /// here, is that terminal's: a crew is no person for leaving out its `RAPP_TERM`.
+    async fn cleaner_of(&self, here: &str, caller: Option<Caller>, far: Option<&Far>, pid: Option<u32>, person: bool) -> Result<super::commands::ByProcess, Value> {
+        let mut c = self.by_process(here, caller, far, pid).await?;
+        if let (None, Some(pid), None, false) = (&c.caller, pid, far, person) {
+            match self.run_in(pid).await {
+                Ok(Some(st)) => c.caller = Some(Caller { dev: here.to_string(), term: pty_id(&st) }),
+                Ok(None) => {}
+                Err(e) => return Err(json!({ "error": e })),
+            }
+        }
+        Ok(c)
+    }
+
     /// Who may clean (spec §5): the error is the answer.
     fn may_clean(&self, here: &str, caller: Option<&Caller>, far: Option<&Far>, person: bool, dry: bool, live: &[Status], busy: bool) -> Result<Cleaner, Value> {
         let anyone = Cleaner { by: None, host: false };
@@ -292,7 +306,7 @@ impl Worker {
     pub(super) async fn clean(&self, r: CleanReq) -> Value {
         let here = r.here.clone().unwrap_or_default();
         self.heard_here(&here);
-        let c = match self.by_process(&here, r.caller.clone(), r.far.as_ref(), r.caller_pid).await {
+        let c = match self.cleaner_of(&here, r.caller.clone(), r.far.as_ref(), r.caller_pid, r.person).await {
             Ok(c) => c,
             Err(v) => return v,
         };
@@ -364,7 +378,7 @@ impl Worker {
     pub(super) async fn clean_undo(&self, r: UndoReq) -> Value {
         let here = r.here.clone().unwrap_or_default();
         self.heard_here(&here);
-        let c = match self.by_process(&here, r.caller.clone(), r.far.as_ref(), r.caller_pid).await {
+        let c = match self.cleaner_of(&here, r.caller.clone(), r.far.as_ref(), r.caller_pid, r.person).await {
             Ok(c) => c,
             Err(v) => return v,
         };
@@ -772,6 +786,16 @@ mod tests {
         assert_eq!(v["terms"][0]["key"], KEY, "{v}");
         assert_eq!(d.w.clean(here_req(Some(&crew))).await, json!({"error": code::ONLY_HOST}));
         assert_eq!(ops(&mut owner), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_crew_without_its_name_is_found_by_its_process() {
+        let d = dev();
+        let (_c, _) = fake_at(&d.w, std::os::unix::process::parent_id(), json!({"key": OTHER_KEY, "fg": "claude", "shell": false,
+            "st": {"state": "working", "seq": 3}, "by": {"dev": HERE, "term": "term:pty:gone", "name": "boss"}}));
+        let v = d.w.clean(CleanReq { caller_pid: Some(std::process::id()), ..here_req(None) }).await;
+        assert_eq!(v, json!({"error": code::ONLY_HOST}));
     }
 
     #[cfg(unix)]

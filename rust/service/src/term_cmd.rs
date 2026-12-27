@@ -80,6 +80,9 @@ const KNOWN: &[&str] = &[
     code::UNREADABLE,
     code::LIVE,
     code::NO_MODEL,
+    code::ONLY_HOST,
+    code::FAR_CLEAN,
+    code::NOT_CLEANED,
     rapp_term::serve::gate::code::DENIED,
     rapp_term::serve::gate::code::WAITING,
     rapp_term::serve::gate::code::ONLY_PERSON,
@@ -107,7 +110,7 @@ struct Verb {
 }
 
 /// Those that another device may be asked for, and may ask this one for.
-static VERBS: [Verb; 10] = [
+static VERBS: [Verb; 12] = [
     Verb { ipc: "term_ls", word: "ls", op: "told", fields: &[], acts: false, told: &["busy", "terms"] },
     Verb { ipc: "term_find", word: "find", op: "find", fields: &["term"], acts: false, told: &["term", "name", "st"] },
     Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv", "hold", "no_pin", "note", "keep"], acts: true, told: &["term", "name"] },
@@ -133,6 +136,9 @@ static VERBS: [Verb; 10] = [
     Verb { ipc: "term_resume", word: "resume", op: "resume_cmd", fields: &["term", "run"], acts: true, told: &["term", "convo"] },
     // Marked 外部风险 by anyone; taken off once a person allows it on a card (external-risk card spec §3.2).
     Verb { ipc: "term_risk", word: "risk", op: "risk", fields: &["term", "off", "hold"], acts: true, told: &["term", "risk", "name"] },
+    // Another device's only with `dry` (term-clean spec §5): a closing one is refused here and there.
+    Verb { ipc: "term_clean", word: "clean", op: "clean", fields: &["dry"], acts: true, told: &["terms", "saved", "closed", "forgot", "skipped"] },
+    Verb { ipc: "term_clean_undo", word: "clean_undo", op: "clean_undo", fields: &["keys"], acts: true, told: &["reopened", "restored", "failed"] },
 ];
 
 /// Those for this device only (session-history spec §7.1): no other is asked for its history, and none gets this one's.
@@ -162,6 +168,8 @@ impl Verb {
             "park" => Some("park"),
             "resume" => Some("resume"),
             "risk" => Some("risk"),
+            "clean" if args["dry"] != true => Some("clean"),
+            "clean_undo" => Some("clean_undo"),
             "send" if !args["answer"].is_null() => Some("answer"),
             _ => None,
         }
@@ -189,6 +197,11 @@ impl Verb {
     /// The same with `args`: a send or an open may wait `hold` more for a person (exec-permission spec §4.4).
     fn wait_for(&self, args: &Value) -> Duration {
         match self.word {
+            // Each one it opens again opens a window.
+            "clean_undo" => {
+                let keys: Vec<String> = args["keys"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from)).collect();
+                crate::term::restore_wait(&keys).max(OPEN_WAIT)
+            }
             "send" | "open" | "risk" => self.wait() + Duration::from_secs(args["hold"].as_u64().unwrap_or(HOLD).min(HOLD_MAX)),
             _ => self.wait(),
         }
@@ -215,6 +228,12 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left
     tokio::pin!(left);
     let to = target(state, &cmd["device"]);
     if let Ok(Some((device, name))) = &to {
+        // Only a person in the app closes another device's terminals (term-clean spec §5).
+        if cmd["cmd"] == "term_clean_undo" || (cmd["cmd"] == "term_clean" && cmd["dry"] != true) {
+            let mut v = err(code::FAR_CLEAN);
+            (v["device"], v["device_name"]) = (json!(device), json!(name));
+            return v;
+        }
         let mut v = far::ask(state, device, cmd, peer_pid, left).await;
         (v["device"], v["device_name"]) = (json!(device), json!(name));
         return v;
@@ -235,7 +254,7 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left
         }
         let mut req = request(verb, args, id.as_deref().unwrap_or_default(), caller.as_ref(), None)?;
         // Taking a mark off goes by the process also when it names no terminal (external-risk card spec §4.3).
-        if let (true, true, Some(pid)) = (verb.acts, caller.is_some() || verb.word == "risk", peer_pid) {
+        if let (true, true, Some(pid)) = (verb.acts, caller.is_some() || matches!(verb.word, "risk" | "clean" | "clean_undo"), peer_pid) {
             req["caller_pid"] = json!(pid);
         }
         Ok((verb, req))
@@ -824,6 +843,40 @@ pub(crate) mod tests {
         }
         assert!(d.files().is_empty());
         assert!(!d.service_log().contains(SECRET));
+    }
+
+    #[tokio::test]
+    async fn clean_goes_to_serve_with_the_caller() {
+        let mut d = dev(|req| match req["op"].as_str() {
+            Some("clean") => Some(json!({"ok": true, "closed": [], "forgot": [], "skipped": []})),
+            Some("clean_undo") => Some(json!({"ok": true, "reopened": [], "restored": [], "failed": []})),
+            _ => Some(json!({"ok": true})),
+        })
+        .await;
+        assert_eq!(d.ask(json!({"cmd": "term_clean", "caller": ME, "dry": true})).await["ok"], true);
+        let asked = loop {
+            let v = d.next().await;
+            if v["op"] == "clean" {
+                break v;
+            }
+        };
+        assert_eq!((asked["here"].clone(), asked["caller"]["term"].clone(), asked["dry"].clone()), (json!(ID), json!(ME), json!(true)));
+        // Only a closing one leaves a line.
+        assert!(d.files().is_empty());
+        assert_eq!(d.ask(json!({"cmd": "term_clean", "caller": ME})).await["closed"], json!([]));
+        assert_eq!(d.ask(json!({"cmd": "term_clean_undo", "caller": ME, "keys": ["k"]})).await["failed"], json!([]));
+        let ops: Vec<String> = d.results().into_iter().map(|r| r.0).collect();
+        assert_eq!(ops, ["clean", "clean_undo"]);
+    }
+
+    #[tokio::test]
+    async fn clean_on_another_device_only_looks() {
+        let mut d = dev(|_| Some(json!({"ok": true}))).await;
+        for cmd in [json!({"cmd": "term_clean", "device": OTHER, "caller": ME}), json!({"cmd": "term_clean_undo", "device": OTHER, "keys": ["k"]})] {
+            let r = d.ask(cmd.clone()).await;
+            assert_eq!(r, json!({"ok": false, "error": code::FAR_CLEAN, "device": OTHER, "device_name": "Mac-B"}), "{cmd}");
+        }
+        assert!(d.asked.try_recv().is_err(), "nothing was asked");
     }
 
     /// For a `forget` no keys are all of them.

@@ -146,6 +146,26 @@ pub enum Op {
         #[serde(default)]
         keys: Vec<String>,
     },
+    /// A person closes the empty terminals (term-clean spec): with `dry` only which they are, `{"ok":true,"terms","saved"}`;
+    /// else the live ones of `terms` and those of `keys` in the restore list that are still empty, `{"ok":true,"closed",
+    /// "forgot","skipped"}`. None given closes none. An older device answers "unknown op"; the app offers it only where the
+    /// list says `clean`.
+    CleanTerms {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dry: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        terms: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keys: Vec<String>,
+    },
+    /// A person undoes what a clean did to `keys`: those it closed opened again in a window of `app` when the device has that
+    /// one, those it took out of the restore list put back: `{"ok":true,"reopened","restored","failed"}`.
+    CleanUndo {
+        #[serde(default)]
+        keys: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+    },
     /// A person puts terminal session `term` away, whoever opened it; with `force` also while its program works or asks:
     /// `{"ok":true}`. An older device answers "unknown op".
     ParkTerm {
@@ -1369,6 +1389,19 @@ mod tests {
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"forget_terms"})).unwrap(), Op::ForgetTerms { keys: vec![] });
         // `saved` is local to serve and no Op.
         assert!(serde_json::from_value::<Op>(json!({"op":"saved"})).is_err());
+    }
+
+    #[test]
+    fn clean_terms_roundtrip() {
+        for (v, op) in [
+            (json!({"op":"clean_terms","dry":true}), Op::CleanTerms { dry: true, terms: vec![], keys: vec![] }),
+            (json!({"op":"clean_terms","terms":["term:pty:a"],"keys":["b"]}), Op::CleanTerms { dry: false, terms: vec!["term:pty:a".into()], keys: vec!["b".into()] }),
+            (json!({"op":"clean_undo","keys":["b"]}), Op::CleanUndo { keys: vec!["b".into()], app: None }),
+        ] {
+            assert_eq!(serde_json::to_value(&op).unwrap(), v);
+            assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+        }
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"clean_terms"})).unwrap(), Op::CleanTerms { dry: false, terms: vec![], keys: vec![] });
     }
 
     #[test]
