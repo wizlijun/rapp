@@ -11,6 +11,7 @@ pub mod gate;
 pub mod adopt;
 pub mod kept;
 pub mod risk;
+mod clean;
 
 use crate::by::{Caller, Far};
 use crate::config::{self, TermConfig};

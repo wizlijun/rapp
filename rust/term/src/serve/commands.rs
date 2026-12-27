@@ -313,7 +313,7 @@ fn by_of(caller: &Caller, name: &str) -> By {
 }
 
 /// The terminal with the key `key`.
-fn id_of(key: &str) -> String {
+pub(super) fn id_of(key: &str) -> String {
     TermId { backend: PTY.into(), host: None, name: key.into() }.to_string()
 }
 
