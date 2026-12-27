@@ -6,18 +6,22 @@ use crate::tools::{self, Skills};
 use std::path::{Path, PathBuf};
 
 /// The skills, as the repository has them: front matter (`name`, `description`), then the text.
-pub const SKILLS: [&str; 4] = [
+pub const SKILLS: [&str; 7] = [
     include_str!("../../../integrations/host/rapp-host-patrol.md"),
     include_str!("../../../integrations/host/rapp-host-dispatch.md"),
     include_str!("../../../integrations/host/rapp-host-who.md"),
     include_str!("../../../integrations/host/rapp-host-maze.md"),
+    // Self-appearance spec 2026-12-28 §10.2: dressing up, drawing one, checking one; every Host gets all three.
+    include_str!("../../../integrations/host/rapp-host-look.md"),
+    include_str!("../../../integrations/host/rapp-host-draw.md"),
+    include_str!("../../../integrations/host/rapp-host-review.md"),
 ];
 
 /// Every text of the skills rApp has shipped, by `digest`: every version of the skill files in the repository's history,
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 64] = [
+const SHIPPED: [&str; 68] = [
     "f842238ac1d89c9d",
     "58766ab5eb512982",
     "681597e70d2c37d1",
@@ -102,6 +106,11 @@ const SHIPPED: [&str; 64] = [
     "317ad726ded2d275",
     // The patrol skill with both 开机接回 (boot-resume) and 清理空终端 (term-clean), as merged.
     "60622a7f9cd69214",
+    // Self-appearance spec 2026-12-28 §10.2: the maze skill with the night's dressing up, and the three new skills.
+    "cbf9bd4bc777715b",
+    "453e43b4387e3067",
+    "743d0ee4dbf56f59",
+    "76f161dfc0871111",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
@@ -695,6 +704,31 @@ fn demote(body: &str) -> String {
 mod tests {
     use super::*;
 
+    /// The names of [`SKILLS`], in order.
+    fn all_names() -> Vec<String> {
+        SKILLS.iter().map(|s| skill(s).unwrap().name.to_string()).collect()
+    }
+
+    /// Self-appearance spec 2026-12-28 §10.2: what the three skills must say, and the maze lets the night's one go.
+    #[test]
+    fn look_skills_say_the_rules() {
+        let by = |n: &str| SKILLS.iter().filter_map(|s| skill(s)).find(|s| s.name == n).unwrap_or_else(|| panic!("{n} in SKILLS")).body;
+        let look = by("rapp-host-look");
+        for must in ["换装：", "rapp host tally --json", "等级不改变权限", "一天最多一次，只在梦境里", "东家的话比规矩大", "来由", "不等", "lab/look.md", "今天不换", "wardrobe", "draw", "穿那身××的", "换回去", "别换了", "可以换了", "看看衣橱", "人不变", "主色不换", "画风全体统一", "1536×2048", "原创", "rapp host look"] {
+            assert!(look.contains(must), "look: {must}");
+        }
+        let draw = by("rapp-host-draw");
+        for must in ["draw", "一夜最多三身", "还要不要", "定妆稿", "第三位", "三晚内不再试", "等级不改变权限", "不在线、额度用完"] {
+            assert!(draw.contains(must), "draw: {must}");
+        }
+        let review = by("rapp-host-review");
+        for must in ["还是这个人", "主色在", "盔甲是这一级的", "240 像素", "手", "抠图", "没有文字、水印", "来由", "check", "三晚内不再试", "第三位"] {
+            assert!(review.contains(must), "review: {must}");
+        }
+        let maze = by("rapp-host-maze");
+        assert!(maze.contains("rapp-host-look") && maze.contains("lab/look.md") && maze.contains("换装请求"), "the maze lets the night's dressing up go");
+    }
+
     #[test]
     fn the_skills_read_and_use_only_rapp_commands() {
         for src in SKILLS {
@@ -784,7 +818,9 @@ mod tests {
         std::fs::write(p(&names[1]), "我自己改的派活").unwrap();
         std::fs::remove_file(p(&names[2])).unwrap();
         let states: Vec<SkillState> = skills_state(d, &h("claude")).into_iter().map(|r| r.state).collect();
-        assert_eq!(states, [SkillState::Old, SkillState::Changed, SkillState::Deleted, SkillState::Current]);
+        let mut want = vec![SkillState::Old, SkillState::Changed, SkillState::Deleted];
+        want.resize(SKILLS.len(), SkillState::Current);
+        assert_eq!(states, want);
         let got = refresh(d, &h("claude")).unwrap();
         assert_eq!(got, Refreshed { replaced: vec![names[0].clone()], installed: vec![], kept: vec![names[1].clone()], deleted: vec![names[2].clone()] });
         assert_eq!(std::fs::read_to_string(p(&names[0])).unwrap(), SKILLS[0]);
@@ -817,21 +853,21 @@ mod tests {
         let d = t.path();
         std::fs::write(d.join("AGENTS.md"), "# 我的说明\n").unwrap();
         assert!(skills_state(d, &h).iter().all(|r| r.state == SkillState::Missing));
-        assert_eq!(refresh(d, &h).unwrap().installed.len(), 4);
+        assert_eq!(refresh(d, &h).unwrap().installed.len(), SKILLS.len());
         let a = std::fs::read_to_string(d.join("AGENTS.md")).unwrap();
         assert!(a.starts_with("# 我的说明\n\n") && a.contains(BEGIN));
         // An older block between the marks, words around it.
         let old = format!("前面的话\n\n{BEGIN}\n旧的技能\n{END}\n\n后面的话\n");
         std::fs::write(d.join("AGENTS.md"), &old).unwrap();
         assert!(skills_state(d, &h).iter().all(|r| r.state == SkillState::Old));
-        assert_eq!(refresh(d, &h).unwrap().replaced.len(), 4);
+        assert_eq!(refresh(d, &h).unwrap().replaced.len(), SKILLS.len());
         let b = std::fs::read_to_string(d.join("AGENTS.md")).unwrap();
         assert!(b.starts_with("前面的话\n\n") && b.ends_with(&format!("{END}\n\n后面的话\n")) && !b.contains("旧的技能"), "{b}");
         assert!(skills_state(d, &h).iter().all(|r| r.state == SkillState::Current));
         // Taken out by the user: not put back.
         std::fs::write(d.join("AGENTS.md"), "只有我的\n").unwrap();
         assert!(skills_state(d, &h).iter().all(|r| r.state == SkillState::Deleted));
-        assert_eq!(refresh(d, &h).unwrap().deleted.len(), 4);
+        assert_eq!(refresh(d, &h).unwrap().deleted.len(), SKILLS.len());
         assert_eq!(std::fs::read_to_string(d.join("AGENTS.md")).unwrap(), "只有我的\n");
     }
 
@@ -875,7 +911,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
         let w = install(d, &Harness::parse("claude").unwrap(), None).unwrap().wrote;
-        assert_eq!(w.len(), 4);
+        assert_eq!(w.len(), SKILLS.len());
         assert_eq!(std::fs::read_to_string(d.join(".claude/skills/rapp-host-patrol/SKILL.md")).unwrap(), SKILLS[0]);
         std::fs::write(d.join("AGENTS.md"), "# 我的说明\n\n别动这句。").unwrap();
         install(d, &Harness::parse("codex").unwrap(), None).unwrap();
@@ -898,15 +934,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
         let w = install(d, &h("agy"), None).unwrap().wrote;
-        assert_eq!(
-            w,
-            [
-                d.join(".agents/skills/rapp-host-patrol/SKILL.md"),
-                d.join(".agents/skills/rapp-host-dispatch/SKILL.md"),
-                d.join(".agents/skills/rapp-host-who/SKILL.md"),
-                d.join(".agents/skills/rapp-host-maze/SKILL.md")
-            ]
-        );
+        assert_eq!(w, all_names().iter().map(|n| d.join(format!(".agents/skills/{n}/SKILL.md"))).collect::<Vec<_>>());
         assert_eq!(std::fs::read_to_string(&w[1]).unwrap(), SKILLS[1]);
         assert!(!d.join("AGENTS.md").exists());
         for p in ["opencode", "gemini"] {
@@ -949,28 +977,13 @@ mod tests {
         assert_eq!(got.removed, [d.join("AGENTS.md")]);
         assert_eq!(std::fs::read_to_string(d.join("AGENTS.md")).unwrap(), "# 我的说明\n");
         let got = install(d, &h("claude"), None).unwrap();
-        assert_eq!(
-            got.removed,
-            [
-                d.join(".agents/skills/rapp-host-patrol/SKILL.md"),
-                d.join(".agents/skills/rapp-host-dispatch/SKILL.md"),
-                d.join(".agents/skills/rapp-host-who/SKILL.md"),
-                d.join(".agents/skills/rapp-host-maze/SKILL.md")
-            ]
-        );
+        assert_eq!(got.removed, all_names().iter().map(|n| d.join(format!(".agents/skills/{n}/SKILL.md"))).collect::<Vec<_>>());
         assert!(!d.join(".agents/skills/rapp-host-patrol").exists());
         assert!(d.join(".agents/skills/mine/SKILL.md").is_file(), "not install's: kept");
         // One the user changed into their own is not install's any more.
         std::fs::write(d.join(".claude/skills/rapp-host-patrol/SKILL.md"), "我自己的").unwrap();
         let got = install(d, &h("codex"), None).unwrap();
-        assert_eq!(
-            got.removed,
-            [
-                d.join(".claude/skills/rapp-host-dispatch/SKILL.md"),
-                d.join(".claude/skills/rapp-host-who/SKILL.md"),
-                d.join(".claude/skills/rapp-host-maze/SKILL.md")
-            ]
-        );
+        assert_eq!(got.removed, all_names()[1..].iter().map(|n| d.join(format!(".claude/skills/{n}/SKILL.md"))).collect::<Vec<_>>());
         assert_eq!(std::fs::read_to_string(d.join(".claude/skills/rapp-host-patrol/SKILL.md")).unwrap(), "我自己的");
         // An AGENTS.md that held only the skills goes with them.
         let t = tempfile::tempdir().unwrap();
@@ -1171,7 +1184,9 @@ mod tests {
         let got = install(d, &h("codex"), None).unwrap();
         let who = d.join(".claude/skills/rapp-host-who/SKILL.md");
         let maze = d.join(".claude/skills/rapp-host-maze/SKILL.md");
-        assert_eq!(got.removed, [dispatch, who, maze], "the changed one stays, the CRLF one and the untouched one go");
+        let mut want = vec![dispatch, who, maze];
+        want.extend(all_names()[4..].iter().map(|n| d.join(format!(".claude/skills/{n}/SKILL.md"))));
+        assert_eq!(got.removed, want, "the changed one stays, the CRLF one and the untouched ones go");
         assert!(patrol.is_file());
         // What an older rApp wrote, with nothing recorded: one of the texts it shipped.
         let t = tempfile::tempdir().unwrap();

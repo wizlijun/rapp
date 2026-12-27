@@ -97,7 +97,7 @@ mod tests {
         let d = t.path();
         let (done, note) = at_start(d, "claude");
         let done = done.unwrap().unwrap();
-        assert_eq!(done.installed.len(), 4);
+        assert_eq!(done.installed.len(), install::SKILLS.len());
         assert!(log_fields(&done).is_some());
         assert_eq!(note, None);
         make_old(d, "rapp-host-patrol");
@@ -109,7 +109,7 @@ mod tests {
         assert_eq!(log_fields(&done.unwrap().unwrap()), None);
         assert_eq!(again, note);
         let s = state_json(d, "claude");
-        assert_eq!(s.as_array().map(Vec::len), Some(4));
+        assert_eq!(s.as_array().map(Vec::len), Some(install::SKILLS.len()));
         assert!(s.as_array().unwrap().iter().all(|r| r["state"] == "current"), "{s}");
         // No program's name: nothing is written.
         let t = tempfile::tempdir().unwrap();
@@ -125,10 +125,10 @@ mod tests {
         let d = t.path();
         let (done, note) = at_start(d, "claude");
         let done = done.unwrap().unwrap();
-        assert_eq!(done.installed.len(), 4);
+        assert_eq!(done.installed.len(), install::SKILLS.len());
         assert!(done.replaced.is_empty());
         let f = log_fields(&done).unwrap();
-        assert_eq!(f["installed"].as_array().map(Vec::len), Some(4), "{f}");
+        assert_eq!(f["installed"].as_array().map(Vec::len), Some(install::SKILLS.len()), "{f}");
         assert_eq!(note, None);
         assert_eq!(install::refreshed_note(d), None);
         // One more missing later: installed again, still not said.
