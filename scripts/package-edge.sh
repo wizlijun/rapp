@@ -147,7 +147,12 @@ for p in rapp-service rapp-term rapp-cli tmux; do
 done
 printf '{\n  "version": "%s",\n  "source_commit": "%s",\n  "source_url": "https://github.com/wizlijun/rapp/tree/%s",\n  "platform": "linux-armv7-edge",\n  "target": "%s",\n  "rust": "%s",\n  "zig": "0.13.0",\n  "tmux": "%s",\n  "built_on": "%s"\n}\n' \
     "$version" "$commit" "$commit" "$target" "$(rustc --version)" "3.5a" "$(uname -sm)" >"$stage/BUILD-INFO.json"
-(cd "$work/stage" && tar -czf "$work/$name.tar.gz" --uid 0 --gid 0 --uname root --gname root "$name")
+# Plain ustar/pax entries only: no macOS metadata or extended attributes for BusyBox tar to trip over.
+if [[ $(uname -s) == Darwin ]]; then
+    (cd "$work/stage" && COPYFILE_DISABLE=1 tar -czf "$work/$name.tar.gz" --no-mac-metadata --no-xattrs --no-acls --uid 0 --gid 0 --uname root --gname root "$name")
+else
+    (cd "$work/stage" && tar -czf "$work/$name.tar.gz" --owner=0 --group=0 --no-xattrs --no-acls "$name")
+fi
 mv "$work/$name.tar.gz" "$dist/$name.tar.gz"
 (cd "$dist" && shasum -a 256 "$name.tar.gz" >"$name-SHA256SUMS")
 echo "== done"
