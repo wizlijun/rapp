@@ -4,7 +4,9 @@
 use super::pty_id;
 use crate::pty::local::Status;
 use crate::pty::saved::Snapshot;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 /// How long a terminal must have had no output and no input to count as empty, in seconds (spec §4.1 ⑥): one just
 /// opened, or just used, stays.
@@ -106,10 +108,117 @@ pub(crate) fn empty_saved(saved: &[Snapshot], starting: &dyn Fn(&str) -> bool, c
         .collect()
 }
 
+/// What a clean did to a terminal, as [`Book`] keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum How {
+    /// A live one was ended.
+    Closed,
+    /// One in the restore list was taken out of it.
+    Forgot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct Noted {
+    how: How,
+    at: u64,
+}
+
+/// The terminals a clean closed or took out of the restore list, by key (`term/cleaned.json`): only these can be undone
+/// (spec §6). Those of the last 30 days, at most 500. Only which keys: the records themselves stay where they are.
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct Book(BTreeMap<String, Noted>);
+
+/// How long, and how many, [`Book`] keeps.
+const BOOK_DAYS: u64 = 30;
+const BOOK_MAX: usize = 500;
+const BOOK_FILE: &str = "cleaned.json";
+
+impl Book {
+    fn path(dir: &Path) -> PathBuf {
+        dir.join(BOOK_FILE)
+    }
+
+    /// The book in the `term` directory `dir`; an empty one when there is none, or it cannot be read.
+    pub(crate) fn load(dir: &Path) -> Book {
+        let read = std::fs::read(Self::path(dir)).ok().and_then(|b| serde_json::from_slice::<BTreeMap<String, Noted>>(&b).ok());
+        Book(read.unwrap_or_default())
+    }
+
+    /// Writes it, in one step (a whole file or the one before), for this user only.
+    pub(crate) fn save(&self, dir: &Path) -> std::io::Result<()> {
+        let text = serde_json::to_vec(&self.0).map_err(std::io::Error::other)?;
+        let tmp = dir.join(format!(".{BOOK_FILE}.{}", std::process::id()));
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+        std::io::Write::write_all(&mut open.open(&tmp)?, &text)?;
+        std::fs::rename(&tmp, Self::path(dir)).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+    }
+
+    /// Notes that a clean did `how` to `key` at `now`; the oldest go past 30 days and past 500.
+    pub(crate) fn note(&mut self, key: &str, how: How, now: u64) {
+        self.0.insert(key.to_string(), Noted { how, at: now });
+        self.0.retain(|_, n| now.saturating_sub(n.at) <= BOOK_DAYS * 86_400);
+        while self.0.len() > BOOK_MAX {
+            let Some(oldest) = self.0.iter().min_by_key(|(k, n)| (n.at, (*k).clone())).map(|(k, _)| k.clone()) else { break };
+            self.0.remove(&oldest);
+        }
+    }
+
+    /// What a clean did to `key`; none when it did nothing it can undo.
+    pub(crate) fn get(&self, key: &str) -> Option<How> {
+        self.0.get(key).map(|n| n.how)
+    }
+
+    /// `key` is undone.
+    pub(crate) fn forget(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{json, Value};
+
+    #[test]
+    fn the_book_keeps_30_days_and_500() {
+        let d = tempfile::tempdir().unwrap();
+        let mut b = Book::default();
+        b.note("old", How::Forgot, NOW - 31 * 86_400);
+        b.note("a", How::Closed, NOW - 30 * 86_400);
+        assert_eq!((b.get("old"), b.get("a")), (Some(How::Forgot), Some(How::Closed)));
+        b.note("b", How::Forgot, NOW);
+        assert_eq!((b.get("old"), b.get("a"), b.get("b")), (None, Some(How::Closed), Some(How::Forgot)));
+        for n in 0..BOOK_MAX {
+            b.note(&format!("k{n:03}"), How::Closed, NOW + n as u64);
+        }
+        assert_eq!((b.0.len(), b.get("a"), b.get("b"), b.get("k000")), (BOOK_MAX, None, None, Some(How::Closed)));
+        b.save(d.path()).unwrap();
+        let again = Book::load(d.path());
+        assert_eq!(again, b);
+        b.forget("k000");
+        assert_eq!(b.get("k000"), None);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(d.path().join(BOOK_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn a_bad_book_is_an_empty_one() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(Book::load(d.path()), Book::default());
+        std::fs::write(d.path().join(BOOK_FILE), "{not json").unwrap();
+        assert_eq!(Book::load(d.path()), Book::default());
+        std::fs::write(d.path().join(BOOK_FILE), r#"{"a":{"how":"lost","at":1}}"#).unwrap();
+        assert_eq!(Book::load(d.path()), Book::default());
+    }
 
     const NOW: u64 = 1_800_000_000;
     const HERE: &str = "123456789";

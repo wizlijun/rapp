@@ -354,6 +354,17 @@ pub(super) fn mark_cleared(term_dir: &Path, was: &Snapshot) -> bool {
     done
 }
 
+/// Takes the [`cleared`](Snapshot::cleared) mark off the snapshot `was` again (a clean undone), unless there is another by now;
+/// whether it did.
+pub(super) fn mark_uncleared(term_dir: &Path, was: &Snapshot) -> bool {
+    let Ok(tmp) = prepare(term_dir, &Snapshot { cleared: false, ..was.clone() }, true) else { return false };
+    let done = if_unchanged(term_dir, was, || put(&tmp, &path(term_dir, &was.key)));
+    if !done {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
 /// Does `f`, which replaces or deletes the snapshot `was`, unless a holder has written another since it was read. Whether it
 /// was done. Holders take no lock to write, so this is for a terminal that has none, and gets none meanwhile: whoever does it
 /// for the user holds the [`name_lock`](super::local::name_lock).

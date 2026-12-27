@@ -153,6 +153,28 @@ impl Index {
         go.iter().filter(done).count()
     }
 
+    /// Offers the terminals `keys` again, that were cleared: a clean undone (term-clean spec §6). Only those not alive nor being
+    /// restored. The keys of those it did.
+    pub fn unclear(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, keys: &[String]) -> Vec<String> {
+        if keys.is_empty() || !self.tidy(term_dir, live, boot) {
+            return Vec::new();
+        }
+        let back: Vec<Snapshot> = self
+            .not_alive(term_dir, live, boot)
+            .into_iter()
+            .filter(|s| s.cleared && keys.contains(&s.key) && !self.starting.contains_key(&s.key))
+            .cloned()
+            .collect();
+        let mut done = Vec::new();
+        for s in back {
+            self.look_again_at(&s.key);
+            if saved::mark_uncleared(term_dir, &s) {
+                done.push(s.key);
+            }
+        }
+        done
+    }
+
     /// Deletes the records `keys`, snapshots and timelines. A timeline is also deleted when its snapshot is gone. Not those of
     /// terminals that are alive or being restored, nor one whose snapshot cannot be read now.
     pub fn delete(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, keys: &[String]) -> Deleted {
@@ -799,6 +821,25 @@ mod tests {
         assert_eq!(i.restorable(d.path(), &live, None, NOW).len(), MAX_OFFERED);
         assert_eq!(i.clear(d.path(), &live, None, NOW, &[]), 120);
         assert_eq!((i.restorable(d.path(), &live, None, NOW).len(), i.ended(d.path(), &live, None).len()), (0, 120));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unclearing_puts_it_back() {
+        let d = short_dir();
+        (1..=3).for_each(|n| put(d.path(), &cut(n, NOW - 200 + n)));
+        put(d.path(), &ended("ended", 4, NOW - 10));
+        let (mut i, mut live) = (Index::default(), HashSet::new());
+        assert_eq!(i.clear(d.path(), &live, None, NOW, &[k(1), k(2)]), 2);
+        assert_eq!(started(&i.restorable(d.path(), &live, None, NOW)), [3]);
+        // One alive, one never cleared, one that is no record: left alone.
+        live.insert(k(2));
+        let back = i.unclear(d.path(), &live, None, &[k(1), k(2), k(3), k(4), k(9)]);
+        assert_eq!(back, [k(1)]);
+        live.clear();
+        assert_eq!(started(&i.restorable(d.path(), &live, None, NOW)), [1, 3]);
+        assert!(saved::read(d.path(), &k(2)).unwrap().cleared);
+        assert_eq!(i.unclear(d.path(), &live, None, &[]), Vec::<String>::new());
     }
 
     #[cfg(unix)]
