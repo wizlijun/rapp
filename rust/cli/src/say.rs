@@ -208,7 +208,11 @@ pub fn table(reply: &Value) -> String {
     let mut notes: Vec<Option<String>> = vec![None];
     for s in shares {
         rows.push(vec![
-            if s["lease"] == true { format!("{} 临时", s["port"]) } else { s["port"].to_string() },
+            {
+                let port = if s["lease"] == true { format!("{} 临时", s["port"]) } else { s["port"].to_string() };
+                // A KVM share's address is a web page's: the mark says its video goes through too.
+                if s["proto"] == "kvm" { format!("{port} KVM") } else { port }
+            },
             address(s).unwrap_or_else(|| "没有空的号".into()),
             if s["listening"] == true { "有服务在听" } else { "没有服务在听" }.into(),
             names(&s["allow"]).join(","),
