@@ -1,6 +1,6 @@
 //! Kept terminals opened again (kept-restart spec): one that was taken away (a signal, a restart of the machine or of the service),
-//! not ended by anyone, comes back as it was, with the same id, and what it ran runs again through the gates. Only here, not on
-//! Windows (§8): it needs `run --bare`.
+//! not ended by anyone, comes back as it was, with the same id, and what it ran runs again through the gates. So do the terminals
+//! the machine took away when it went down (boot-resume spec), on Windows too (§9).
 
 use super::*;
 use crate::pty::resume;

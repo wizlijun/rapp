@@ -140,7 +140,7 @@ pub fn pick(snaps: &[Snapshot], boot: u64, now: u64, hosts: &[Marked], kept: &BT
     let over = others.len().saturating_sub(MOST);
     others.truncate(MOST);
     rows.extend(others);
-    let host_old = hosts.iter().filter(|m| m.at < boot).next_back().map(|m| m.id.clone());
+    let host_old = hosts.iter().rfind(|m| m.at < boot).map(|m| m.id.clone());
     Batch { boot, at: now, rows, over, host_old, first: None, told: false }
 }
 

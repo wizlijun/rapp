@@ -88,9 +88,38 @@ struct NewTerm<'a> {
     never_late: bool,
     #[cfg_attr(windows, allow(dead_code))]
     enter: bool,
-    /// A restored one pre-types nothing (`run --bare`): a kept terminal opened again (kept-restart spec §4). Not on Windows.
-    #[cfg_attr(windows, allow(dead_code))]
+    /// A restored one pre-types nothing (`run --bare`): a terminal opened again (kept-restart spec §4, boot-resume spec §9).
     bare: bool,
+}
+
+/// What `rapp-term run` is started with on Windows, where no `.command` file is (boot-resume spec §9): `--bare` only with
+/// `--restore`, and never beside `--enter`, as `run` takes it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn win_run_args(dir: &std::path::Path, ticket: &str, shell: &str, cwd: Option<&std::path::Path>, restore: Option<&str>, new: &NewTerm<'_>) -> Vec<String> {
+    let mut a: Vec<String> = vec!["run".into(), "--dir".into(), dir.to_string_lossy().into_owned(), "--ticket".into(), ticket.into()];
+    if let Some(n) = new.name {
+        a.extend(["--name".into(), n.into()]);
+    }
+    if let Some(b) = new.by.and_then(|b| serde_json::to_string(b).ok()) {
+        a.extend(["--by".into(), b]);
+    }
+    if let Some(k) = restore {
+        a.extend(["--restore".into(), k.into()]);
+        if new.bare {
+            a.push("--bare".into());
+        } else if new.enter {
+            a.push("--enter".into());
+        }
+    }
+    if let Some(c) = cwd {
+        a.extend(["--cwd".into(), c.to_string_lossy().into_owned()]);
+    }
+    a.extend(["--".into(), shell.into()]);
+    let base = shell.rsplit(['/', '\\']).next().unwrap_or(shell);
+    if base.eq_ignore_ascii_case("bash.exe") || base.eq_ignore_ascii_case("sh.exe") {
+        a.push("-l".into());
+    }
+    a
 }
 
 /// Picks a shell that carries rApp's prompt hook (`pwsh` / `powershell` / Git `bash` on Windows; default elsewhere).
@@ -538,7 +567,6 @@ pub struct Worker {
     /// What came of opening them again (kept-restart spec).
     restart: Arc<kept::Book>,
     /// Those being opened again, and those to try again later.
-    #[cfg(unix)]
     tries: Mutex<commands::RestartTries>,
     /// The terminals marked 外部风险 ([`risk`]).
     risk: risk::Risks,
@@ -684,8 +712,8 @@ pub async fn serve(
             }
         })
     };
-    // Kept terminals that were taken away come back (kept-restart spec §2). Not on Windows (§8).
-    #[cfg(unix)]
+    // Kept terminals that were taken away come back (kept-restart spec §2), and those the machine took away when it went down
+    // (boot-resume spec); on Windows too (§9).
     let restarter = {
         let w = w.clone();
         tokio::spawn(async move {
@@ -713,7 +741,6 @@ pub async fn serve(
     }
     conns.shutdown().await;
     sweeper.abort();
-    #[cfg(unix)]
     restarter.abort();
 }
 
@@ -751,7 +778,6 @@ impl Worker {
             host: Default::default(),
             kept,
             restart,
-            #[cfg(unix)]
             tries: Default::default(),
             risk: risks,
             adopted: Arc::new(Mutex::new(adopted)),
@@ -1951,38 +1977,7 @@ impl Worker {
         let token = local::token(dir).map_err(|_| FAILED)?;
         let bin = std::env::current_exe().map_err(|_| FAILED)?;
         let ticket = ticket();
-        let mut run_args: Vec<String> = vec![
-            "run".into(),
-            "--dir".into(),
-            dir.to_string_lossy().into_owned(),
-            "--ticket".into(),
-            ticket.clone(),
-        ];
-        if let Some(n) = new.name {
-            run_args.push("--name".into());
-            run_args.push(n.into());
-        }
-        if let Some(b) = new.by.and_then(|b| serde_json::to_string(b).ok()) {
-            run_args.push("--by".into());
-            run_args.push(b);
-        }
-        if let Some(k) = restore {
-            run_args.push("--restore".into());
-            run_args.push(k.into());
-            if new.enter {
-                run_args.push("--enter".into());
-            }
-        }
-        if let Some(c) = cwd {
-            run_args.push("--cwd".into());
-            run_args.push(c.to_string_lossy().into_owned());
-        }
-        run_args.push("--".into());
-        run_args.push(shell.into());
-        let base = shell.rsplit(['/', '\\']).next().unwrap_or(shell);
-        if base.eq_ignore_ascii_case("bash.exe") || base.eq_ignore_ascii_case("sh.exe") {
-            run_args.push("-l".into());
-        }
+        let run_args = win_run_args(dir, &ticket, shell, cwd, restore, &new);
         let title = new.name.unwrap_or_else(|| crate::id::default_name(shell)).to_string();
         let bg = new.background;
         let (app_s, bin_c, args_c, cwd_c, title_c, with) = (
@@ -2735,6 +2730,30 @@ mod tests {
         assert_eq!(read_line(&mut r).await, Some(None));
         assert_eq!(read_line(&mut r).await, Some(Some(b"x".to_vec())));
         assert_eq!(read_line(&mut r).await, None);
+    }
+
+    /// Boot-resume spec §9: a terminal opened again on Windows is started bare; `--bare` only with `--restore`, never with `--enter`.
+    #[test]
+    fn win_run_args_carry_bare_only_with_restore() {
+        let d = std::path::Path::new("D:\\t");
+        let shell = "C:\\Program Files\\Git\\bin\\bash.exe";
+        let bare = NewTerm { bare: true, enter: true, ..NewTerm::default() };
+        let a = win_run_args(d, "tk", shell, None, Some("0123456789abcdef"), &bare);
+        assert_eq!(a, ["run", "--dir", "D:\\t", "--ticket", "tk", "--restore", "0123456789abcdef", "--bare", "--", shell, "-l"]);
+        let enter = NewTerm { enter: true, name: Some("w"), ..NewTerm::default() };
+        let a = win_run_args(d, "tk", "pwsh.exe", Some(std::path::Path::new("C:\\w")), Some("0123456789abcdef"), &enter);
+        assert_eq!(a, ["run", "--dir", "D:\\t", "--ticket", "tk", "--name", "w", "--restore", "0123456789abcdef", "--enter", "--cwd", "C:\\w", "--", "pwsh.exe"]);
+        let a = win_run_args(d, "tk", "pwsh.exe", None, None, &bare);
+        assert!(!a.iter().any(|w| w == "--bare" || w == "--enter"), "{a:?}");
+    }
+
+    /// The same on Windows itself, as `start_named` builds it there.
+    #[cfg(windows)]
+    #[test]
+    fn a_window_opened_again_on_windows_is_bare() {
+        let new = NewTerm { bare: true, background: true, ..NewTerm::default() };
+        let a = win_run_args(std::path::Path::new("C:\\d"), "t", "pwsh.exe", None, Some("0123456789abcdef"), &new);
+        assert!(a.windows(2).any(|w| w == ["0123456789abcdef", "--bare"]), "{a:?}");
     }
 
     #[test]

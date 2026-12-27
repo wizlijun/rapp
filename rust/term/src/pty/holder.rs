@@ -128,8 +128,7 @@ pub struct RunOpts {
     /// The command a restored terminal pre-types is run at once (`--enter`), not left for the user to press Enter.
     pub enter: bool,
     /// A restored terminal pre-types nothing (`--bare`): what runs in it is typed by `serve`, through the gates, once its shell is
-    /// at its first prompt (kept-restart spec §4). Not on Windows, which opens its windows otherwise.
-    #[cfg(unix)]
+    /// at its first prompt (kept-restart spec §4; on Windows too, boot-resume spec §9).
     pub bare: bool,
     /// Who opened this terminal (`--by`), overriding `RAPP_TERM_BY` when given (used on Windows across `rapp-svc`).
     pub by: Option<crate::by::By>,
@@ -199,6 +198,16 @@ fn new_key(dir: &Path, live: &[local::Status], now: u64) -> (String, bool) {
         key = key::after(Some(&key), now);
     }
     (key, false)
+}
+
+/// What a restored terminal pre-types: nothing when it is `bare`, and its prompt is then free for what `serve` types
+/// (kept-restart spec §4, boot-resume spec §9).
+fn bare_prefill(shared: &Shared, bare: bool, text: Option<String>) -> Option<String> {
+    if !bare {
+        return text;
+    }
+    shared.shell.lock().unwrap_or_else(|e| e.into_inner()).prefill = false;
+    None
 }
 
 /// Run the program until it exits or the window goes; its exit code.
@@ -506,14 +515,7 @@ async fn run_unix(
 
     // The only writer of this terminal's snapshot (`saved::write` has one temporary file per key and process).
     let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone()));
-    // Bare: nothing pre-typed, and the prompt is free for what `serve` types (kept-restart spec §4).
-    let prefill_text = match opts.bare {
-        true => {
-            shared.shell.lock().unwrap_or_else(|e| e.into_inner()).prefill = false;
-            None
-        }
-        false => prefill_text,
-    };
+    let prefill_text = bare_prefill(&shared, opts.bare, prefill_text);
     spawn_prefill_with(&shared, prefill_text, hook.is_some(), opts.enter);
 
     let mut tick = tokio::time::interval(TICK);
@@ -723,6 +725,7 @@ async fn run_win(
     });
 
     let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone()));
+    let prefill_text = bare_prefill(&shared, opts.bare, prefill_text);
     spawn_prefill_with(&shared, prefill_text, hook.is_some(), opts.enter);
 
     let mut tick = tokio::time::interval(TICK);

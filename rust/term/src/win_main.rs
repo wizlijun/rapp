@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 const USAGE: &str = "\
 usage: rapp-term version [--json]
-       rapp-term run [--name N] [--cwd DIR] [--dir DIR] [--ticket T] [--restore KEY] [-- COMMAND...]
+       rapp-term run [--name N] [--cwd DIR] [--dir DIR] [--ticket T] [--restore KEY [--enter | --bare]] [-- COMMAND...]
        rapp-term serve --token-env <variable> --config <path> [--bind <address>] [--port <port>] [--json]";
 
 /// Why the command stopped.
@@ -59,6 +59,8 @@ struct Args {
     restore: Option<String>,
     /// Run the pre-typed command of a restored terminal at once (`--enter`).
     enter: bool,
+    /// A restored terminal pre-types nothing (`--bare`): `serve` types what it ran, through the gates (boot-resume spec §9).
+    bare: bool,
     /// Who opened this terminal (`By` JSON, passed when spawning across `rapp-svc`).
     by: Option<String>,
     /// Hidden: the program `serve` runs to open a window instead of WT/conhost, for tests.
@@ -106,6 +108,10 @@ fn parse_args(allowed: &[&str], argv: &[String]) -> Res<Args> {
             a.enter = true;
             continue;
         }
+        if opt == "bare" {
+            a.bare = true;
+            continue;
+        }
         let slot = match opt {
             "name" => &mut a.name,
             "token-env" => &mut a.token_env,
@@ -143,7 +149,7 @@ fn version(a: &Args) {
     }
 }
 
-const RUN_ALLOWED: &[&str] = &["name", "cwd", "dir", "ticket", "restore", "enter", "by", "--"];
+const RUN_ALLOWED: &[&str] = &["name", "cwd", "dir", "ticket", "restore", "enter", "bare", "by", "--"];
 
 fn run_opts(a: &Args) -> Res<RunOpts> {
     if !a.pos.is_empty() {
@@ -160,6 +166,9 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
     }
     if a.enter && a.restore.is_none() {
         return Err(usage("--enter goes with --restore"));
+    }
+    if a.bare && (a.restore.is_none() || a.enter) {
+        return Err(usage("--bare goes with --restore, without --enter"));
     }
     let by = a.by.as_deref().and_then(|s| serde_json::from_str::<rapp_term::by::By>(s).ok());
     let dir = a.dir.as_ref().map_or_else(local::default_dir, PathBuf::from);
@@ -178,6 +187,7 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
         history,
         restore: a.restore.clone(),
         enter: a.enter,
+        bare: a.bare,
         by,
     })
 }
@@ -325,4 +335,25 @@ pub fn main() {
     };
     let _ = std::io::stdout().flush();
     std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Boot-resume spec §9: a terminal opened again on Windows pre-types nothing, only as one restored.
+    #[test]
+    fn bare_goes_only_with_restore_and_not_with_enter() {
+        let a = parse_args(RUN_ALLOWED, &args(&["--restore", "0123456789abcdef", "--bare", "--", "cmd.exe"])).ok().unwrap();
+        let o = run_opts(&a).ok().unwrap();
+        assert!(o.bare && !o.enter);
+        assert!(!run_opts(&parse_args(RUN_ALLOWED, &args(&[])).ok().unwrap()).ok().unwrap().bare);
+        for bad in [&["--bare", "--", "cmd.exe"][..], &["--restore", "0123456789abcdef", "--bare", "--enter"][..]] {
+            assert!(run_opts(&parse_args(RUN_ALLOWED, &args(bad)).ok().unwrap()).is_err(), "{bad:?}");
+        }
+    }
 }

@@ -1061,10 +1061,7 @@ impl Worker {
             kept.clone()
         };
         // By all that is opened again: never the count of a terminal handed to the Host (adopt-term spec §2.4, M2).
-        #[cfg(unix)]
         self.restart_retain();
-        #[cfg(not(unix))]
-        self.restart.retain(&ids);
         let _ = super::kept::save(&self.opts.pty_dir, &ids);
         self.rescan.send_modify(|g| *g += 1);
     }
@@ -1675,9 +1672,7 @@ impl Worker {
 
 mod adopt;
 mod gated;
-#[cfg(unix)]
 mod restart;
-#[cfg(unix)]
 pub(super) use restart::{Tries as RestartTries, EVERY as RESTART_EVERY};
 pub use adopt::{AdoptReq, CANNOT as ADOPT_CANNOT, CREW as ADOPT_CREW, FULL as ADOPT_FULL, NO_HOST as ADOPT_NO_HOST};
 pub(crate) use gated::{answers_permission, AskReq};
