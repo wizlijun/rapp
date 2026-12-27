@@ -269,6 +269,7 @@ impl Worker {
     }
 
     /// Who may clean (spec §5): the error is the answer.
+    #[allow(clippy::too_many_arguments)]
     fn may_clean(&self, here: &str, caller: Option<&Caller>, far: Option<&Far>, person: bool, dry: bool, live: &[Status], busy: bool) -> Result<Cleaner, Value> {
         let anyone = Cleaner { by: None, host: false };
         if person {
@@ -479,6 +480,7 @@ impl Worker {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     use std::path::Path;
 
     #[test]
@@ -731,9 +733,12 @@ mod tests {
         lines
     }
 
+    #[cfg(unix)]
     const KEY: &str = "0123456789abcdef";
+    #[cfg(unix)]
     const OTHER_KEY: &str = "00000000000000aa";
 
+    #[cfg(unix)]
     fn here_req(caller: Option<&str>) -> CleanReq {
         CleanReq { here: Some(HERE.into()), caller: caller.map(|t| Caller { dev: HERE.into(), term: t.into() }), ..Default::default() }
     }
