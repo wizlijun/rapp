@@ -454,7 +454,7 @@ String aiProviderName(String provider, [String name = '']) => switch (provider) 
       'claude' => 'Claude',
       'codex' => 'Codex',
       'agy' => 'agy',
-      'gemini' => 'Gemini',
+      'gemini' => 'Gemini CLI',
       'opencode' => 'opencode',
       _ => name.isNotEmpty ? name : provider,
     };

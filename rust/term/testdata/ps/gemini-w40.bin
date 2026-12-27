@@ -1,0 +1,528 @@
+[8m[?u]11;?\[>q[>4;?m─[6n[c[2K[0m]0;◇  Ready (ws)                                                                   [?25l[?2026h
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l[?25l[?1006l[?1002l[?1004h]0;◇  Ready (ws)                                                                   [?2004h[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G[?2026l[?2026h
+ ▝▜▄
+   ▝▜▄
+  ▗▟▀
+ ▝▀
+
+ Gemini CLI v0.74.1
+
+ Authenticated with gemini-api-key /auth
+
+[?2026l[?25l[?2026h
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > CMD touch file00 file01 file02
+   file03 file04 file05 file06
+   file07 file08 file09 file10
+   file11 file12 file13 file14
+   file15 file16 file17 file18
+   file19 file20 file21 file22
+   file23 file24 file25 file26
+   file27 file28 file29
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[24G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G[?2026l[?2026h▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > CMD touch file00 file01 file02
+   file03 file04 file05 file06 file07
+   file08 file09 file10 file11 file12
+   file13 file14 file15 file16 file17
+   file18 file19 file20 file21 file22
+   file23 file24 file25 file26 file27
+   file28 file29
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+[?2026l[?25l[?2026h
+
+ ⠋ Thinking... (esc to cancel, 0s)
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l]0;✦  Working… (ws)                                                                [?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+╭──────────────────────────────────────╮
+│ ? Shell  probe command               │
+│ ╭──────────────────────────────────╮ │
+│ │ touch file00 file01 file02       │ │
+│ │ file03 file04 file05 file06      │ │
+│ Allow execution of [Shell]?          │
+│                                      │
+│ ● 1. Allow once                      │
+│   2. Allow for this session          │
+│   3. No, suggest changes (esc)       │
+╰──────────────────────────────────────╯
+
+[?2026l]0;✋  Action Required (ws)                                                         [?2026h[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+╭──────────────────────────────────────╮
+│ ? Shell  probe command               │
+│ ╭──────────────────────────────────╮ │
+│ │ touch file00 file01 file02       │ │
+│ │ file03 file04 file05 file06      │ │
+│ │ file07 file08 file09 file10      │ │
+│ │ file11 file12 file13 file14      │ │
+│ │ file15 file16 file17 file18      │ │
+│ │ file19 file20 file21 file22      │ │
+│ │ file23 file24 file25 file26      │ │
+│ │ file27 file28 file29             │ │
+│ ╰──────────────────────────────────╯ │
+│ Allow execution of [Shell]?          │
+│                                      │
+│ ● 1. Allow once                      │
+│   2. Allow for this session          │
+│   3. No, suggest changes (esc)       │
+╰──────────────────────────────────────╯
+
+[?2026l[?2026h[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G[?2026l[?2026h
+╭──────────────────────────────────╮
+│ -  Shell probe command           │
+│                                  │
+╰──────────────────────────────────╯
+
+
+ℹ Request cancelled.
+[?2026l[?25l[?2026h
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l]0;◇  Ready (ws)                                                                   [?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > WRITE notes.txt
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[19G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G[?2026l[?2026h▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > WRITE notes.txt
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+[?2026l[?25l[?2026h
+
+ ⠋ Thinking... (esc to cancel, 0s)
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l]0;✦  Working… (ws)                                                                [?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+  o  WriteFile  Writing to notes.txt
+
+
+ ⠋ Thinking... (esc to cancel, 0s)
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+╭──────────────────────────────────────╮
+│ ? WriteFile  Writing to notes.txt    │
+│ ╭──────────────────────────────────╮ │
+│ │                                  │ │
+│ Apply this change?                   │
+│                                      │
+│ ● 1. Allow once                      │
+│   2. Allow for this session          │
+│   3. Modify with external editor     │
+│   4. No, suggest changes (esc)       │
+╰──────────────────────────────────────╯
+
+[?2026l]0;✋  Action Required (ws)                                                         [?2026h[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+╭──────────────────────────────────────╮
+│ ? WriteFile  Writing to notes.txt    │
+│ ╭──────────────────────────────────╮ │
+│ │                                  │ │
+│ │  No changes detected.            │ │
+│ │                                  │ │
+│ ╰──────────────────────────────────╯ │
+│ Apply this change?                   │
+│                                      │
+│ ● 1. Allow once                      │
+│   2. Allow for this session          │
+│   3. Modify with external editor     │
+│   4. No, suggest changes (esc)       │
+╰──────────────────────────────────────╯
+
+[?2026l[?2026h[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G[?2026l[?2026h
+  -  WriteFile  notes.txt
+   → Rejected (+0, -0)
+
+
+       No changes detected.
+
+
+
+
+ℹ Request cancelled.
+[?2026l[?25l[?2026h
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l]0;◇  Ready (ws)                                                                   [?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > ASK
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[7G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G[?2026l[?2026h▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > ASK
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+[?2026l[?25l[?2026h
+
+ ⠋ Thinking... (esc to cancel, 0s)
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l]0;✦  Working… (ws)                                                                [?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+╭──────────────────────────────────────╮
+│ Answer Questions                     │
+│                                      │
+│ Which color do you want?             │
+│                                      │
+│ ▲                                    │
+│ ● 1.  Red                            │
+│       warm                           │
+│   2.  Blue                           │
+│       cool                           │
+│ ▼                                    │
+│                                      │
+│ Enter to select · ↑/↓ to navigate ·  │
+│ Esc to cancel                        │
+╰──────────────────────────────────────╯
+
+[?2026l]0;✋  Action Required (ws)                                                         [?2026h[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+╭──────────────────────────────────────╮
+│ Answer Questions                     │
+│                                      │
+│ Which color do you want?             │
+│                                      │
+│ ▲                                    │
+│ ● 1.  Red                            │
+│       warm                           │
+│   2.  Blue                           │
+│       cool                           │
+│   3.  Green                          │
+│       calm                           │
+│ ▼                                    │
+│                                      │
+│ Enter to select · ↑/↓ to navigate ·  │
+│ Esc to cancel                        │
+╰──────────────────────────────────────╯
+
+[?2026l[?2026h[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G[?2026l[?2026h
+
+
+ℹ Request cancelled.
+[?2026l[?25l[?2026h
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l]0;◇  Ready (ws)                                                                   [?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > /quit
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[9G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > /quit
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ clear            Clear the screen a…
+ compress         Compresses the con…
+ directory        Manage workspace d…
+ footer           Configure which it…
+ quit             Exit the cli
+ stats            Check session stat…
+ tasks            Toggle background …
+ about            Show version info
+ ▼
+ (0/42)
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[14A[9G[?2026l[?2026h[14B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > /quit
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ clear            Clear the screen a…
+ compress         Compresses the con…
+ directory        Manage workspace d…
+ footer           Configure which it…
+ quit             Exit the cli
+ stats            Check session stat…
+ tasks            Toggle background …
+ about            Show version info
+ ▼
+ (1/42)
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[14A[9G[?2026l[?2026h[14B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > /quit
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ quit   Exit the cli
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[5A[9G[?2026l[?2026h[5B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /private/.../gp0/ws     no sandbox   …
+[4A[4G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > /quit
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+╭──────────────────────────────────────╮
+│                                      │
+│  Agent powering down. Goodbye!       │
+│                                      │
+│  Interaction Summary                 │
+│  Session ID:    23678aea-e7df-49b9-  │
+│                 816a-4148b2955a6b    │
+│  Tool Calls:            3 ( ✓ 0 x 3  │
+│                         )            │
+│  Success Rate:               0.0%    │
+│  User Agreement:      0.0% (3        │
+│                       reviewed)      │
+│                                      │
+│  Performance                         │
+│  Wall Time:                  11.6s   │
+│  Agent Active:               4.9s    │
+│    » API Time:           60ms        │
+│                          (1.2%)      │
+│    » Tool Time:         4.8s         │
+│                         (98.8%)      │
+│                                      │
+│                                      │
+│  Model Usage                         │
+│  Use /model to view model quota      │
+│  information                         │
+│                                      │
+│  Model       Req Input  CacheOutput  │
+│              s   Tokens ReadsTokens  │
+│  ──────────────────────────────────  │
+│  probe-1       7    840     0    49  │
+│    ↳ main      3    360     0    21  │
+│    ↳ utility…  3    360     0    21  │
+│    ↳ utility…  1    120     0     7  │
+│  To resume this session: gemini      │
+│  --resume                            │
+│  23678aea-e7df-49b9-816a-4148b2955a  │
+│  6b                                  │
+╰──────────────────────────────────────╯
+
+[?2026l[?1006l[?1002l[?2026h[2J[3J[H
+ ▝▜▄
+   ▝▜▄
+  ▗▟▀
+ ▝▀
+
+ Gemini CLI v0.74.1
+
+ Authenticated with gemini-api-key /auth
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > CMD touch file00 file01 file02
+   file03 file04 file05 file06 file07
+   file08 file09 file10 file11 file12
+   file13 file14 file15 file16 file17
+   file18 file19 file20 file21 file22
+   file23 file24 file25 file26 file27
+   file28 file29
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+╭──────────────────────────────────╮
+│ -  Shell probe command           │
+│                                  │
+╰──────────────────────────────────╯
+
+
+ℹ Request cancelled.
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > WRITE notes.txt
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+  -  WriteFile  notes.txt
+   → Rejected (+0, -0)
+
+
+       No changes detected.
+
+
+
+
+ℹ Request cancelled.
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > ASK
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+
+
+ℹ Request cancelled.
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > /quit
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+╭──────────────────────────────────────╮
+│                                      │
+│  Agent powering down. Goodbye!       │
+│                                      │
+│  Interaction Summary                 │
+│  Session ID:    23678aea-e7df-49b9-  │
+│                 816a-4148b2955a6b    │
+│  Tool Calls:            3 ( ✓ 0 x 3  │
+│                         )            │
+│  Success Rate:               0.0%    │
+│  User Agreement:      0.0% (3        │
+│                       reviewed)      │
+│                                      │
+│  Performance                         │
+│  Wall Time:                  11.6s   │
+│  Agent Active:               4.9s    │
+│    » API Time:           60ms        │
+│                          (1.2%)      │
+│    » Tool Time:         4.8s         │
+│                         (98.8%)      │
+│                                      │
+│                                      │
+│  Model Usage                         │
+│  Use /model to view model quota      │
+│  information                         │
+│                                      │
+│  Model       Req Input  CacheOutput  │
+│              s   Tokens ReadsTokens  │
+│  ──────────────────────────────────  │
+│  probe-1       7    840     0    49  │
+│    ↳ main      3    360     0    21  │
+│    ↳ utility…  3    360     0    21  │
+│    ↳ utility…  1    120     0     7  │
+│  To resume this session: gemini      │
+│  --resume                            │
+│  23678aea-e7df-49b9-816a-4148b2955a  │
+│  6b                                  │
+╰──────────────────────────────────────╯
+[?2026l[?25h[?25h[?1006l[?1002l[?1004l[<u[>4;0m[?2004l[?1000l[?1002l[?1003l[?1006l[?7h]0;[?25h

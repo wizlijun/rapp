@@ -1,0 +1,95 @@
+[8m[?u]11;?\[>q[>4;?m─[6n[c[2K[0m]0;◇  Ready (ws)                                                                   [?25l[?2026h
+
+
+────────────────────────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace (/directory)              sandbox         /model
+ /private/tmp/claude-501/gp0/ws      no sandbox        Auto
+[4A[4G[?2026l[?25l[?1006l[?1002l[?1004h]0;◇  Ready (ws)                                                                   [?2004h[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G[?2026l[?2026h
+ ▝▜▄     Gemini CLI v0.74.1
+   ▝▜▄
+  ▗▟▀    Authenticated with gemini-api-key /auth
+ ▝▀
+
+
+Tips for getting started:
+1. Create GEMINI.md files to customize your interactions
+2. /help for more information
+3. Ask coding questions, edit code or run commands
+4. Be specific for the best results
+[?2026l[?25l[?2026h
+
+
+────────────────────────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace (/directory)              sandbox         /model
+ /private/tmp/claude-501/gp0/ws      no sandbox        Auto
+[4A[4G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > CMD touch file00 file01 file02 file03 file04 file05
+   file06 file07 file08 file09 file10 file11 file12
+   file13 file14 file15 file16 file17 file18 file19
+   file20 file21 file22 file23 file24 file25 file26
+   file27 file28 file29
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace (/directory)              sandbox         /model
+ /private/tmp/claude-501/gp0/ws      no sandbox        Auto
+[4A[24G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+
+
+────────────────────────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace (/directory)              sandbox         /model
+ /private/tmp/claude-501/gp0/ws      no sandbox        Auto
+[4A[4G[?2026l[?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G[?2026l[?2026h▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > CMD touch file00 file01 file02 file03 file04 file05
+   file06 file07 file08 file09 file10 file11 file12 file13
+   file14 file15 file16 file17 file18 file19 file20 file21
+   file22 file23 file24 file25 file26 file27 file28 file29
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+[?2026l[?25l[?2026h
+
+ ⠋ Thinking... (esc to cancel, 0s)
+────────────────────────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace (/directory)              sandbox         /model
+ /private/tmp/claude-501/gp0/ws      no sandbox        Auto
+[4A[4G[?2026l]0;✦  Working… (ws)                                                                [?2026h[4B[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+╭──────────────────────────────────────────────────────────╮
+│ ? Shell  probe command                                   │
+│ ╭──────────────────────────────────────────────────────╮ │
+│ │ touch file00 file01 file02 file03 file04 file05      │ │
+│ │ file06 file07 file08 file09 file10 file11 file12     │ │
+│ │ file13 file14 file15 file16 file17 file18 file19     │ │
+│ │ file20 file21 file22 file23 file24 file25 file26     │ │
+│ │ file27 file28 file29                                 │ │
+│ ╰──────────────────────────────────────────────────────╯ │
+│ Allow execution of [Shell]?                              │
+│                                                          │
+│ ● 1. Allow once                                          │
+│   2. Allow for this session                              │
+│   3. No, suggest changes (esc)                           │
+╰──────────────────────────────────────────────────────────╯
+
+[?2026l]0;✋  Action Required (ws)                                                         

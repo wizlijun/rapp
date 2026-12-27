@@ -1109,6 +1109,10 @@
   "@replyMaybeCut": {
     "description": "Codex / dsh 的确认卡片"
   },
+  "replyEditGoIn": "Changes to files are answered in the session, after you look",
+  "@replyEditGoIn": {
+    "description": "Gemini CLI 要改文件的卡片：手机上只有「拒绝」，允许要进去看过再按"
+  },
   "replyTrustFolder": "Trust this folder? Then Claude Code can read, change and run the files here",
   "@replyTrustFolder": {
     "description": "Claude Code 启动时问信不信任目录"

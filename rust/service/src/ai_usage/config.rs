@@ -14,6 +14,7 @@ pub fn plans(p: Provider) -> &'static [&'static str] {
         Provider::Claude => &["claude-pro", "claude-max-5x", "claude-max-20x", "claude-team", "claude-enterprise"],
         Provider::Codex => &["chatgpt-plus", "chatgpt-pro", "chatgpt-business", "chatgpt-enterprise"],
         Provider::Agy => &["google-ai-pro", "google-ai-ultra"],
+        Provider::Gemini => &[],
     }
 }
 
@@ -134,15 +135,13 @@ pub fn data_dir(p: Provider, home: &Path) -> PathBuf {
         Provider::Claude => home.join(".claude"),
         Provider::Codex => home.join(".codex"),
         Provider::Agy => home.join(".gemini").join("antigravity-cli"),
+        Provider::Gemini => home.join(".gemini").join("tmp"),
     }
 }
 
-/// Where a CLI that is listed but not counted keeps its data (`gemini`, `opencode`).
-fn later_dir(id: &str, home: &Path) -> PathBuf {
-    match id {
-        "gemini" => home.join(".gemini").join("tmp"),
-        _ => home.join(".local").join("share").join("opencode"),
-    }
+/// Where a CLI that is listed but not counted keeps its data: opencode's, which is looked for for each of them.
+fn later_dir(_id: &str, home: &Path) -> PathBuf {
+    home.join(".local").join("share").join("opencode")
 }
 
 /// Whether the executable `name` is on this user's usual paths.
@@ -199,6 +198,7 @@ pub fn detect(home: &Path, now: i64) -> Vec<Value> {
                     .into_iter()
                     .flatten()
                     .max(),
+                Provider::Gemini => last_used(&dir),
             };
             let found = on_path(p.exe(), home) || used.is_some_and(|u| now - u < 30 * 86400);
             json!({"provider": p.id(), "name": p.name(), "found": found, "last_used": used, "supported": true, "caps": p.caps()})
@@ -219,8 +219,9 @@ mod tests {
     fn checks() {
         assert!(check(&Value::Null).is_ok());
         assert!(check(&json!({"version":1,"subscriptions":[{"provider":"claude","on":true,"plan":"claude-max-20x","monthly_fee":{"amount":200,"currency":"USD"}}],"currency":"CNY"})).is_ok());
-        assert!(check(&json!({"subscriptions":[{"provider":"gemini","on":false}]})).is_ok());
-        assert!(check(&json!({"subscriptions":[{"provider":"gemini","on":true}]})).is_err());
+        assert!(check(&json!({"subscriptions":[{"provider":"gemini","on":true}]})).is_ok());
+        assert!(check(&json!({"subscriptions":[{"provider":"opencode","on":false}]})).is_ok());
+        assert!(check(&json!({"subscriptions":[{"provider":"opencode","on":true}]})).is_err());
         assert!(check(&json!({"subscriptions":[{"provider":"claude","plan":"chatgpt-pro"}]})).is_err());
         assert!(check(&json!({"subscriptions":[{"provider":"nope"}]})).is_err());
         assert!(check(&json!({"currency":"EUR"})).is_err());
@@ -244,7 +245,7 @@ mod tests {
         assert_eq!(c.sub(Provider::Codex).unwrap().plan, "api");
         assert!(c.on(Provider::Agy), "a provider the settings do not name follows detection");
         assert_eq!(c.currency, "JPY");
-        // Three counted, three only listed (gemini, opencode, dsh-tui).
+        // Four counted, two only listed (opencode, dsh-tui).
         assert_eq!(c.json()["subscriptions"].as_array().unwrap().len(), 6);
     }
 
@@ -258,6 +259,7 @@ mod tests {
         let claude = found.iter().find(|v| v["provider"] == "claude").unwrap();
         assert_eq!(claude["found"], true);
         assert!(claude["last_used"].as_i64().is_some_and(|t| now - t < 60));
-        assert_eq!(found.iter().find(|v| v["provider"] == "gemini").unwrap()["supported"], false);
+        assert_eq!(found.iter().find(|v| v["provider"] == "gemini").unwrap()["supported"], true);
+        assert_eq!(found.iter().find(|v| v["provider"] == "opencode").unwrap()["supported"], false);
     }
 }

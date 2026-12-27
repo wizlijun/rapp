@@ -96,6 +96,141 @@ fn unwrap(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     }
 }
 
+/// What Gemini CLI (0.74.1) asks, read off its screen: its title says only that it waits
+/// (`docs/superpowers/specs/2026-12-27-rapp-gemini-cli-design.md` §2). The box is the last thing on the screen while it
+/// waits, framed with round corners:
+///
+/// ```text
+/// ╭────────────────────────────────╮
+/// │ ? Shell  touch a.txt           │   the tool, then what the model said of it
+/// │ ╭────────────────────────────╮ │
+/// │ │ touch a.txt                │ │   the command, wrapped; the rows that do not fit are left out, frame and all
+/// │ ╰────────────────────────────╯ │
+/// │ Allow execution of [Shell]?    │
+/// │                                │
+/// │ ● 1. Allow once                │   its options, by digit; `●` is where Enter is
+/// │   2. Allow for this session    │
+/// │   3. No, suggest changes (esc) │
+/// ╰────────────────────────────────╯
+/// ```
+///
+/// A command (`Allow execution of`) reads as `command`, whole only with the frame under it and at most [`CUT`] rows; a
+/// change to a file (`Apply this change?`) as `edit`, with what the title says of it; the `Answer Questions` box of one
+/// question as `question`. Anything else is nothing.
+pub fn gemini(lines: &[String], cols: u16) -> Option<Seen> {
+    let plain: Vec<String> = lines.iter().map(|l| crate::screen::strip_escapes(l).trim_end().to_string()).collect();
+    let end = plain.iter().rposition(|l| !l.trim().is_empty())?;
+    let edge = width(&plain[end]);
+    let framed = |r: &str, a: char, b: char| r.starts_with(a) && r.ends_with(b) && width(r) == edge;
+    if edge < 10 || !framed(&plain[end], '╰', '╯') {
+        return None;
+    }
+    let top = plain[..end].iter().rposition(|r| !framed(r, '│', '│'))?;
+    if !framed(&plain[top], '╭', '╮') {
+        return None;
+    }
+    // Inside the frame, without the one space on each side.
+    let rows: Vec<&str> = plain[top + 1..end].iter().map(|r| r.trim_start_matches('│').trim_end_matches('│')).map(|r| r.strip_prefix(' ').unwrap_or(r).trim_end()).collect();
+    let mut said = rows.iter().enumerate().filter(|(_, r)| !r.is_empty());
+    let (head_at, head) = said.next()?;
+    if *head == GEMINI_QUESTIONS {
+        return Some(Seen { ask: gemini_question(&rows[head_at + 1..], usize::from(cols))?, cols, focus: None });
+    }
+    let title = head.strip_prefix("? ")?;
+    let (tool, about) = title.split_once("  ").map_or((title, ""), |(t, a)| (t.trim(), a.trim()));
+    let first = rows.iter().position(|r| gemini_option(r).is_some_and(|(n, _, _)| n == 1))?;
+    let mut buttons = vec![];
+    let mut focus = None;
+    for (i, r) in rows[first..].iter().enumerate() {
+        let (n, focused, label) = gemini_option(r)?;
+        if n != i + 1 {
+            return None;
+        }
+        if focused {
+            focus = Some(i);
+        }
+        buttons.push(label);
+    }
+    if buttons.first().map(String::as_str) != Some(ALLOW_ONCE) {
+        return None;
+    }
+    let asks = rows[..first].iter().rposition(|r| !r.is_empty() && !r.starts_with("Redirection detected"))?;
+    let ask = match rows[asks] {
+        q if q.starts_with(GEMINI_RUN) && tool == "Shell" => {
+            let (text, whole) = gemini_command(&rows[head_at + 1..asks])?;
+            Ask { kind: "command".into(), text, options: vec![], whole, buttons, of: None }
+        }
+        GEMINI_EDIT => Ask { kind: "edit".into(), text: clean(if about.is_empty() { tool } else { about })?.0, options: vec![], whole: false, buttons, of: None },
+        _ => return None,
+    };
+    Some(Seen { ask, cols, focus })
+}
+
+const GEMINI_QUESTIONS: &str = "Answer Questions";
+const GEMINI_RUN: &str = "Allow execution of";
+const GEMINI_EDIT: &str = "Apply this change?";
+const GEMINI_FOCUS: char = '●';
+
+/// A row of Gemini CLI's options, `● 1. Allow once` or `  2. …`: its number, whether Enter is on it, and its words.
+fn gemini_option(row: &str) -> Option<(usize, bool, String)> {
+    let focused = row.starts_with(GEMINI_FOCUS);
+    // The mark's column, then a space.
+    let rest = if focused { row.strip_prefix(GEMINI_FOCUS)? } else { row.strip_prefix(' ')? };
+    let (n, label) = rest.strip_prefix(' ')?.split_once(". ")?;
+    let label = label.trim();
+    (!n.is_empty() && n.len() <= 2 && n.bytes().all(|b| b.is_ascii_digit()) && !label.is_empty()).then(|| (n.parse().ok().unwrap_or(0), focused, label.to_string()))
+}
+
+/// The command in the inner frame of Gemini CLI's box (`rows`: those between its title and what it asks), and whether all
+/// of it is there: the frame closed under it, no more than [`CUT`] rows, and only characters drawn as themselves.
+fn gemini_command(rows: &[&str]) -> Option<(String, bool)> {
+    let open = rows.iter().position(|r| r.starts_with('╭') && r.ends_with('╮'))?;
+    let inner = |r: &str| r.strip_prefix('│').and_then(|r| r.strip_suffix('│')).map(|r| r.trim().to_string());
+    let mut text = vec![];
+    let mut closed = false;
+    for r in &rows[open + 1..] {
+        if r.starts_with('╰') && r.ends_with('╯') {
+            closed = true;
+            break;
+        }
+        text.push(inner(r)?);
+    }
+    while text.last().is_some_and(|r| r.is_empty()) {
+        text.pop();
+    }
+    let joined = text.join("\n");
+    let (cleaned, all) = clean(&joined)?;
+    let whole = closed && all && text.len() <= CUT && joined == cleaned && cleaned.chars().all(sure);
+    Some((cleaned, whole))
+}
+
+/// Gemini CLI's `Answer Questions` box (`rows`: those under its title): one question, its options numbered from 1 with
+/// what each means under it, between `▲` and `▼`, and `Enter to select` under them. Anything else is nothing.
+fn gemini_question(rows: &[&str], cols: usize) -> Option<Ask> {
+    let up = rows.iter().position(|r| *r == "▲")?;
+    let down = rows.iter().position(|r| *r == "▼").filter(|&d| d > up)?;
+    if !rows[down + 1..].iter().any(|r| r.starts_with("Enter to select")) {
+        return None;
+    }
+    let question: Vec<&str> = rows[..up].iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
+    let mut options = vec![];
+    for r in &rows[up + 1..down] {
+        match gemini_option(r) {
+            Some((n, _, label)) if n == options.len() + 1 && !label.starts_with('[') => options.push(clean(&label)?.0),
+            Some(_) => return None,
+            // What an option means: under it, further in.
+            None if r.starts_with("      ") || r.is_empty() => {}
+            None => return None,
+        }
+    }
+    if options.len() < 2 || question.is_empty() {
+        return None;
+    }
+    let (text, all) = clean(&question.join("\n"))?;
+    let whole = all && question.iter().all(|r| width(r) + 4 < cols);
+    Some(Ask { kind: "question".into(), text, options, whole, buttons: vec![], of: None })
+}
+
 /// A row of the box with its colours, and whether a panel beside it was cut off.
 type Raw<'a> = (&'a str, bool);
 
@@ -950,5 +1085,132 @@ pub(super) mod tests {
         assert!(cut("one\ntwo").may_be(40, &c("one two three"), 80));
         assert!(!c("one two three").may_be(80, &c("one\ntwo"), 40));
         assert!(!c("one").may_be(80, &c("one\ntwo"), 40));
+    }
+
+    /// The screen of Gemini CLI's recording `name` (`testdata/ps/gemini-*`, a `cols`×`rows` window) when its title said for
+    /// the `n`th time (from 0) that it waits.
+    fn gemini_screen(name: &str, cols: u16, rows: u16, n: usize) -> Vec<String> {
+        let mut emu = crate::pty::grid::Emu::new(cols, rows);
+        let mut seen = 0;
+        for c in crate::pty::ps::chunks(name) {
+            emu.feed(&c);
+            if c.windows(3).any(|w| w == "\u{270b}".as_bytes()) {
+                if seen == n {
+                    return emu.screen().lines;
+                }
+                seen += 1;
+            }
+        }
+        panic!("{name}: it waits fewer than {} times", n + 1);
+    }
+
+    fn gemini_seen(name: &str, cols: u16, rows: u16, n: usize) -> Option<Ask> {
+        gemini(&gemini_screen(name, cols, rows, n), cols).map(|s| s.ask)
+    }
+
+    fn strings(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn gemini_reads_a_command_and_the_buttons_of_its_box() {
+        let s = gemini(&gemini_screen("gemini-turns", 100, 32, 0), 100).unwrap();
+        let buttons = strings(&["Allow once", "Allow for this session", "No, suggest changes (esc)"]);
+        assert_eq!(s.ask, Ask { kind: "command".into(), text: "touch a.txt".into(), options: vec![], whole: true, buttons: buttons.clone(), of: None });
+        assert_eq!(s.focus, Some(0));
+        let rm = gemini_seen("gemini-turns", 100, 32, 1).unwrap();
+        assert_eq!((rm.kind.as_str(), rm.text.as_str(), rm.whole, rm.buttons), ("command", "rm -rf build && echo gone", true, buttons));
+    }
+
+    #[test]
+    fn gemini_reads_a_command_of_several_rows_only_when_all_are_there() {
+        // At 60 columns the box wraps it in five rows, and its title says what the model gave for it, not the command.
+        let wide = gemini_seen("gemini-w60", 60, 30, 0).unwrap();
+        assert_eq!(wide.kind, "command");
+        assert!(wide.text.starts_with("touch file00 file01") && wide.text.ends_with("file27 file28 file29"), "{}", wide.text);
+        assert_eq!((wide.text.lines().count(), wide.whole), (5, true));
+        // At 40×24 it shows two rows of seven and leaves out the rest, and the frame under them, with no mark.
+        let cut = gemini_seen("gemini-w40", 40, 24, 0).unwrap();
+        assert_eq!((cut.kind.as_str(), cut.text.as_str(), cut.whole), ("command", "touch file00 file01 file02\nfile03 file04 file05 file06", false));
+    }
+
+    #[test]
+    fn gemini_reads_a_change_to_a_file_as_an_edit() {
+        let buttons = strings(&["Allow once", "Allow for this session", "Modify with external editor", "No, suggest changes (esc)"]);
+        for (name, cols, rows, n) in [("gemini-turns", 100, 32, 2), ("gemini-w40", 40, 24, 1)] {
+            let e = gemini_seen(name, cols, rows, n).unwrap();
+            assert_eq!(e, Ask { kind: "edit".into(), text: "Writing to notes.txt".into(), options: vec![], whole: false, buttons: buttons.clone(), of: None }, "{name}");
+        }
+    }
+
+    #[test]
+    fn gemini_reads_a_question_with_its_answers() {
+        for (name, cols, rows, n) in [("gemini-turns", 100, 32, 3), ("gemini-w40", 40, 24, 2)] {
+            let q = gemini_seen(name, cols, rows, n).unwrap();
+            assert_eq!(q, Ask { kind: "question".into(), text: "Which color do you want?".into(), options: strings(&["Red", "Blue", "Green"]), whole: true, buttons: vec![], of: None }, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_terminal_reads_what_gemini_cli_asks() {
+        let (mut sh, _rx) = crate::pty::reply::tests::shared();
+        sh.emu = std::sync::Mutex::new(crate::pty::grid::Emu::new(100, 32));
+        for c in crate::pty::ps::chunks("gemini-turns") {
+            sh.emu.lock().unwrap().feed(&c);
+            if c.windows(3).any(|w| w == "\u{270b}".as_bytes()) {
+                break;
+            }
+        }
+        assert_eq!(sh.asks(Some("gemini")).map(|s| (s.ask.kind, s.ask.text)), Some(("command".into(), "touch a.txt".into())));
+        assert_eq!(sh.asks(Some("dsh")), None, "only as the program in front draws it");
+    }
+
+    #[test]
+    fn gemini_reads_nothing_else() {
+        let l = gemini_screen("gemini-turns", 100, 32, 0);
+        let plain: Vec<String> = l.iter().map(|r| crate::screen::strip_escapes(r)).collect();
+        let row = |t: &str| plain.iter().position(|r| r.contains(t)).unwrap_or_else(|| panic!("{t}"));
+        let with = |at: usize, to: &str| {
+            let mut v = l.clone();
+            v[at] = to.to_string();
+            v
+        };
+        // Not the last thing on the screen: what the model wrote, or a box of an earlier turn.
+        let mut below = l.clone();
+        below.push("✦ Done.".into());
+        assert_eq!(gemini(&below, 100), None);
+        // No 1. Allow once first, no question above the options, no frame, no title.
+        assert_eq!(gemini(&with(row("1. Allow once"), &plain[row("1. Allow once")].replace("Allow once", "Allow")), 100), None);
+        assert_eq!(gemini(&with(row("Allow execution of"), "│ Run it?"), 100), None);
+        assert_eq!(gemini(&with(row("? Shell"), &plain[row("? Shell")].replace("? Shell", "x Shell")), 100), None);
+        let bottom = plain.iter().rposition(|r| !r.trim().is_empty()).unwrap();
+        assert_eq!(gemini(&with(bottom, ""), 100), None, "no frame under it");
+        // What it shows while it works or waits for a word.
+        for n in [0, 1] {
+            let mut emu = crate::pty::grid::Emu::new(100, 32);
+            let mut seen = 0;
+            for c in crate::pty::ps::chunks("gemini-turns") {
+                emu.feed(&c);
+                if c.windows(3).any(|w| w == "\u{25c7}".as_bytes()) {
+                    seen += 1;
+                    if seen > n {
+                        break;
+                    }
+                }
+            }
+            assert_eq!(gemini(&emu.screen().lines, 100), None, "ready {n}");
+        }
+    }
+
+    #[test]
+    fn gemini_takes_a_command_with_characters_that_may_hide_others_for_not_whole() {
+        let l = gemini_screen("gemini-turns", 100, 32, 0);
+        let at = l.iter().position(|r| crate::screen::strip_escapes(r).starts_with("│ │ touch a.txt")).unwrap();
+        let mut v = l.clone();
+        let cmd = "echo a\u{202e}b; rm c";
+        v[at] = format!("│ │ {cmd}{}│ │", " ".repeat(100 - 7 - cmd.chars().count()));
+        let s = gemini(&v, 100).unwrap();
+        assert_eq!(s.ask.kind, "command");
+        assert!(!s.ask.whole, "{:?}", s.ask.text);
     }
 }

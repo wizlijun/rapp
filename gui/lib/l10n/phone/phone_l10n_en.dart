@@ -883,6 +883,9 @@ class PhoneL10nEn extends PhoneL10n {
   String get replyMaybeCut => 'The command may not show in full. Go in and look before you answer';
 
   @override
+  String get replyEditGoIn => 'Changes to files are answered in the session, after you look';
+
+  @override
   String get replyTrustFolder => 'Trust this folder? Then Claude Code can read, change and run the files here';
 
   @override

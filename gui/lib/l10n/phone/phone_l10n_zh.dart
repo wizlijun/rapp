@@ -881,6 +881,9 @@ class PhoneL10nZh extends PhoneL10n {
   String get replyMaybeCut => '命令可能没显示全，进去看过再答';
 
   @override
+  String get replyEditGoIn => '改文件要进去看过再答';
+
+  @override
   String get replyTrustFolder => '信任这个目录吗？信任后 Claude Code 能读、改、运行这里的文件';
 
   @override

@@ -881,6 +881,9 @@ class PhoneL10nJa extends PhoneL10n {
   String get replyMaybeCut => 'コマンドが全部表示されていない可能性があります。開いて確認してから答えてください';
 
   @override
+  String get replyEditGoIn => 'ファイルの変更は、開いて確認してから答えてください';
+
+  @override
   String get replyTrustFolder => 'このフォルダーを信頼しますか？信頼すると、Claude Code がここのファイルを読み取り・変更・実行できます';
 
   @override

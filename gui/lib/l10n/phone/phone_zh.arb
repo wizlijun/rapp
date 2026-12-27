@@ -264,6 +264,7 @@
   "replyAttach": "加附件",
   "replyAlwaysAsk": "永远要问",
   "replyMaybeCut": "命令可能没显示全，进去看过再答",
+  "replyEditGoIn": "改文件要进去看过再答",
   "replyTrustFolder": "信任这个目录吗？信任后 Claude Code 能读、改、运行这里的文件",
   "replyTrustDenyNote": "拒绝的话 Claude Code 会退出",
   "replyDenyAllNote": "拒绝的话，这个会话里其他在等的请求也会一起拒绝",

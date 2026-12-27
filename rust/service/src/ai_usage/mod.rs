@@ -337,6 +337,7 @@ impl Scan {
                     adapters::agy_history(&data, self.files.entry(key).or_default(), &mut out);
                     adapters::agy_conversations(&data, &mut self.agy_dbs, &mut out);
                 }
+                Provider::Gemini => take(adapters::gemini_files(&data), adapters::gemini_scan, &mut self.files, &mut out, &mut more),
             }
         }
         // Files that are gone are forgotten (their tasks stay in the records).
@@ -865,6 +866,8 @@ fn snapshot(
                 let (plan, email) = quota::agy_account(&rec);
                 (quota::agy_windows(&rec), plan, email)
             }
+            // No quota: asking for it takes its sign-in.
+            Provider::Gemini => (vec![], None, None),
         };
         let (plan, source) = plan_of(cfg, p, auto_plan.as_deref());
         let mut level = Level::Ok;

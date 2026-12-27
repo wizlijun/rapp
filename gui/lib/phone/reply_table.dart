@@ -26,7 +26,8 @@ const _claudeKeys = ToolKeys(
 const _codexKeys = ToolKeys();
 const _agyKeys = ToolKeys(allow: ['1']);
 
-/// Null for tools without a table (gemini, opencode, unknown).
+/// Null for tools without a table: opencode, dsh and Gemini CLI, whose cards come from what was read off their screen
+/// (`reply_model.dart`), and unknown ones.
 ToolKeys? toolKeysOf(AgentTool? tool) => switch (tool?.id) {
       'claude-code' => _claudeKeys,
       'codex' => _codexKeys,
