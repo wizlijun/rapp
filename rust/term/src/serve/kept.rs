@@ -58,6 +58,12 @@ pub struct Entry {
     /// What came of what that one ran ([`TermRow::restart_ran`](crate::list::TermRow::restart_ran)).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ran: Option<String>,
+    /// How what it ran took its conversation up ([`resume::Fill::how`](crate::pty::resume::Fill::how)), when it ran something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub how: Option<String>,
+    /// Why only its shell was opened (boot-resume spec §7.3): `latest`, `many`, `nocmd`, `untyped`, `ungated`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// A kept terminal that is not opened again any more, as the list shows it: never its directory or command.
@@ -161,7 +167,17 @@ impl Book {
             e.at.retain(|t| now.saturating_sub(*t) < WINDOW);
             e.at.push(now);
             e.pid = Some(pid);
-            e.ran = None;
+            (e.ran, e.how, e.why) = (None, None, None);
+        });
+    }
+
+    /// Notes how what `id`, opened again with holder `pid`, ran took up its conversation, and why only its shell was opened;
+    /// nothing when that is no longer the one.
+    pub fn note(&self, id: &str, pid: u32, how: Option<&str>, why: Option<&str>) {
+        self.change(|m| {
+            if let Some(e) = m.get_mut(id).filter(|e| e.pid == Some(pid)) {
+                (e.how, e.why) = (how.map(String::from), why.map(String::from));
+            }
         });
     }
 
@@ -184,7 +200,7 @@ impl Book {
     pub fn alive(&self, id: &str, pid: u32) -> bool {
         self.change(|m| match m.get_mut(id) {
             Some(e) if e.stopped.is_some() && e.pid != Some(pid) => {
-                (e.stopped, e.at, e.pid, e.ran) = (None, Vec::new(), None, None);
+                (e.stopped, e.at, e.pid, e.ran, e.how, e.why) = (None, Vec::new(), None, None, None, None);
                 true
             }
             _ => false,
@@ -267,6 +283,19 @@ mod tests {
         // An entry with nothing in it is not written.
         b.marked("term:pty:b", false);
         assert_eq!(std::fs::read_to_string(d.path().join("restart.json")).unwrap(), "{}");
+    }
+
+    #[test]
+    fn how_and_why_go_with_the_holder_and_a_new_opening() {
+        let d = tempfile::tempdir().unwrap();
+        let b = Book::load(d.path());
+        b.opened("term:pty:a", 50, 7);
+        b.note("term:pty:a", 8, Some("id"), None);
+        assert_eq!((b.entry("term:pty:a").how, b.entry("term:pty:a").why), (None, None), "another holder's");
+        b.note("term:pty:a", 7, None, Some("many"));
+        assert_eq!(Book::load(d.path()).entry("term:pty:a").why.as_deref(), Some("many"));
+        b.opened("term:pty:a", 60, 9);
+        assert_eq!(b.entry("term:pty:a").why, None);
     }
 
     #[test]

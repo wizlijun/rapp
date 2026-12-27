@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::pty::resume;
+use crate::serve::boot::{self, Kind};
 use crate::serve::kept::{May, MOST};
 use crate::serve::{lock, may_come, starting, unix_now, LAUNCH_KEEP, NO_LAUNCHER, NO_SHELL};
 use std::collections::{HashMap, HashSet};
@@ -32,9 +33,108 @@ impl Worker {
         set
     }
 
-    /// Forgets what came of opening again every terminal no longer in [`Worker::restart_set`].
+    /// Forgets what came of opening again every terminal no longer in [`Worker::restart_set`], nor on this start's list.
     pub(crate) fn restart_retain(&self) {
-        self.restart.retain(&self.restart_set());
+        let mut set = self.restart_set();
+        set.extend(self.boot_ids().0);
+        self.restart.retain(&set);
+    }
+
+    /// The ids on this start's list ([`boot`]), and those of it still to be opened again: the crew and the owner's that were not
+    /// opened for it yet (boot-resume spec §3.4). Opened once, they do not come back again.
+    pub(crate) fn boot_ids(&self) -> (std::collections::BTreeSet<String>, std::collections::BTreeSet<String>) {
+        let b = lock(&self.boot);
+        let Some(b) = b.as_ref() else { return Default::default() };
+        let due = b.rows.iter().filter(|r| !r.opened && matches!(r.kind, Kind::Crew | Kind::Owner)).map(|r| r.id.clone()).collect();
+        (b.rows.iter().map(|r| r.id.clone()).collect(), due)
+    }
+
+    /// This start's list, at the first look of this serve (boot-resume spec §3.1), out of `snaps`, the terminals to restore: the
+    /// one a serve before made, when it is of this start; else made now. None with no boot time: nothing comes back for it.
+    fn boot_batch(&self, snaps: &[Snapshot]) {
+        if lock(&self.boot).is_some() {
+            return;
+        }
+        let b = match self.boot_time() {
+            Some(at) => {
+                let dir = self.opts.pty_dir.clone();
+                let kept = lock(&self.kept).clone();
+                let adopted = lock(&self.adopted).keys().cloned().collect();
+                let now = unix_now();
+                let b = boot::ensure(&dir, at, || boot::pick(snaps, at, now, &boot::hosts(&dir), &kept, &adopted));
+                eprintln!("{{\"ev\":\"boot_list\",\"n\":{},\"over\":{}}}", b.rows.len(), b.over);
+                b
+            }
+            None => boot::Batch::default(),
+        };
+        *lock(&self.boot) = Some(b);
+    }
+
+    /// Notes that `id` was opened again: on this start's list, it is not opened for it again, and the first one opened starts the
+    /// time the Host waits for (spec §7.1).
+    fn boot_opened(&self, id: &str) {
+        let mut g = lock(&self.boot);
+        let Some(b) = g.as_mut() else { return };
+        let Some(r) = b.rows.iter_mut().find(|r| r.id == id) else { return };
+        r.opened = true;
+        b.first.get_or_insert(unix_now());
+        boot::save(&self.opts.pty_dir, b);
+    }
+
+    /// Whether `snap` is of an agy terminal on this start's list, the only one there in its directory (spec §5).
+    fn agy_alone(&self, snap: &Snapshot) -> bool {
+        let b = lock(&self.boot);
+        b.as_ref().is_some_and(|b| b.rows.iter().any(|r| r.id == id_of(&snap.key)) && is_agy(snap) && boot::agy_alone(b, snap.cwd.as_deref()))
+    }
+
+    /// The list of this start and what came of each of it now (spec §7.2), for the Host component.
+    pub(crate) async fn boot_reply(&self) -> Value {
+        let Some(b) = lock(&self.boot).clone() else { return json!({"ok": true, "made": false}) };
+        let (live, _) = self.pty_scan().await;
+        let now = unix_now();
+        let mut settled = HashMap::new();
+        let rows: Vec<Value> = b
+            .rows
+            .iter()
+            .map(|r| {
+                let e = self.restart.entry(&r.id);
+                let alive = live.iter().find(|s| pty_id(s) == r.id);
+                let ours = alive.is_some_and(|s| e.pid == Some(s.pid));
+                let trying = self.tries(|t| t.busy.contains(&r.id) || t.after.contains_key(&r.id));
+                let state = match alive {
+                    Some(_) => "open",
+                    None if e.stopped.is_some() => "stopped",
+                    None if trying => "retry",
+                    None if r.opened => "gone",
+                    None => "pending",
+                };
+                let (ran, how, why) = if ours { (e.ran, e.how, e.why) } else { (None, None, None) };
+                // One a person opened meanwhile is theirs: nothing more comes of it here.
+                let done = match state {
+                    "open" => !ours || ran.as_deref().is_some_and(|r| r != "host"),
+                    "stopped" | "gone" => true,
+                    _ => false,
+                };
+                settled.insert(r.id.clone(), done);
+                json!({"id": r.id, "name": crate::serve::plain(r.name.clone()), "kind": r.kind, "state": state, "prog": r.prog, "ran": ran, "how": how, "why": why})
+            })
+            .collect();
+        let done = boot::done(&b, |r| settled.get(&r.id) == Some(&true), now);
+        let host = json!({"old": b.host_old, "new": lock(&self.host).clone()});
+        json!({"ok": true, "made": true, "boot": b.boot, "done": done, "told": b.told, "over": b.over, "host": host, "rows": rows})
+    }
+
+    /// The Host was woken with the list of the start at `at`: it is not told again.
+    pub(crate) fn boot_told(&self, at: u64) -> Value {
+        let mut g = lock(&self.boot);
+        match g.as_mut() {
+            Some(b) if b.boot != 0 && boot::same_boot(b.boot, at) => {
+                b.told = true;
+                boot::save(&self.opts.pty_dir, b);
+                json!({"ok": true})
+            }
+            _ => json!({"error": code::NOT_FOUND}),
+        }
     }
 
     fn tries<T>(&self, f: impl FnOnce(&mut Tries) -> T) -> T {
@@ -45,20 +145,27 @@ impl Worker {
     /// in a task of its own; unless it is being restored or taken up by hand, waits to be tried again, or stopped (§5). One
     /// alive that a person opened again after it stopped starts over.
     pub(crate) async fn restart_round(self: &Arc<Self>) {
-        // Kept, or handed to the Host (adopt-term spec §2.4): one set, everywhere.
-        if self.restart_set().is_empty() {
+        // Kept, or handed to the Host (adopt-term spec §2.4): one set, everywhere. The first look of a serve makes this start's
+        // list (boot-resume spec §3.1).
+        let first = lock(&self.boot).is_none();
+        if !first && self.restart_set().is_empty() && self.boot_ids().1.is_empty() {
             return;
         }
         let (live, _) = self.pty_scan().await;
         // Those handed over that ended go from the list first (§2.1.1).
         self.prune_adopted(&live);
-        let kept = self.restart_set();
+        let snaps = self.restorable(&live).await;
+        if first {
+            self.boot_batch(&snaps);
+        }
+        let mut kept = self.restart_set();
+        kept.extend(self.boot_ids().1);
         let mut changed = false;
         for s in live.iter().filter(|s| kept.contains(&pty_id(s))) {
             changed |= self.restart.alive(&pty_id(s), s.pid);
         }
         let now = unix_now();
-        for snap in self.restorable(&live).await {
+        for snap in snaps {
             let id = id_of(&snap.key);
             if !kept.contains(&id) || starting(&mut lock(&self.restoring), Instant::now()).contains_key(&snap.key) {
                 continue;
@@ -125,7 +232,8 @@ impl Worker {
             return Ok(None);
         }
         // As it is now: ended, cleared, or no longer kept nor handed to the Host meanwhile.
-        if !self.restart_set().contains(&id) || !saved::read(&self.opts.pty_dir, key).is_some_and(|s| s.restorable()) {
+        let wanted = self.restart_set().contains(&id) || self.boot_ids().1.contains(&id);
+        if !wanted || !saved::read(&self.opts.pty_dir, key).is_some_and(|s| s.restorable()) {
             return Ok(None);
         }
         lock(&self.restoring).insert(key.to_string(), None);
@@ -145,6 +253,7 @@ impl Worker {
         match started {
             Ok(st) if st.key.as_deref() == Some(key) => {
                 self.restart.opened(&id, unix_now(), st.pid);
+                self.boot_opened(&id);
                 self.rescan.send_modify(|g| *g += 1);
                 eprintln!("{{\"ev\":\"kept_restarted\"}}");
                 Ok(Some((st, shell)))
@@ -168,13 +277,26 @@ impl Worker {
             self.restart.set_ran(&pty_id(st), st.pid, what);
             self.rescan.send_modify(|g| *g += 1);
         };
-        let Some(fill) = fill.filter(|f| f.how != "latest") else { return ran("shell") };
+        let note = |how: Option<&str>, why: Option<&str>| self.restart.note(&pty_id(st), st.pid, how, why);
+        let Some(fill) = fill else {
+            note(None, Some("nocmd"));
+            return ran("shell");
+        };
+        // The last conversation there may be another (kept-restart spec §4); of an agy alone there, it is its (boot-resume §5).
+        if fill.how == "latest" && !self.agy_alone(snap) {
+            let many = is_agy(snap) && self.boot_ids().0.contains(&id_of(&snap.key));
+            note(Some("latest"), Some(if many { "many" } else { "latest" }));
+            return ran("shell");
+        }
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
         let cwd = [fill.cwd.as_ref(), snap.cwd.as_ref()].into_iter().flatten().map(std::path::PathBuf::from).find(|p| p.is_dir());
         let cwd = cwd.unwrap_or(home);
         let id = pty_id(st);
         let host_now = lock(&self.host).clone();
-        let mut host = self.restart.entry(&id).host || snap.by.as_ref().is_some_and(|b| host_now.as_deref() == Some(b.term.as_str()));
+        // Opened by the Host at work, or by one that was the Host before the machine started (boot-resume spec §3.3).
+        let hosts = boot::hosts(&self.opts.pty_dir);
+        let by_host = |b: &crate::by::By| host_now.as_deref() == Some(b.term.as_str()) || hosts.iter().any(|m| m.id == b.term);
+        let mut host = self.restart.entry(&id).host || snap.by.as_ref().is_some_and(by_host);
         // Handed to the Host (adopt-term spec §2.4, S1): the Host's while it is at work; at a start, waited for a while.
         if !host && self.opts.gates && self.is_adopted(&id) {
             host = host_now.is_some() || {
@@ -187,16 +309,24 @@ impl Worker {
                 let gone = std::future::pending::<()>();
                 tokio::pin!(gone);
                 match self.type_first(st, &fill.text, gone).await {
-                    Ok(()) => ran("convo"),
+                    Ok(()) => {
+                        note(Some(fill.how), None);
+                        ran("convo")
+                    }
                     Err(e) => {
                         eprintln!("{{\"ev\":\"kept_restart_untyped\",\"err\":{}}}", json!(e));
+                        note(None, Some("untyped"));
                         ran("shell")
                     }
                 }
             }
-            Ok(false) => ran("waiting"),
+            Ok(false) => {
+                note(Some(fill.how), None);
+                ran("waiting")
+            }
             Err(e) => {
                 eprintln!("{{\"ev\":\"kept_restart_ungated\",\"err\":{}}}", json!(e));
+                note(None, Some("ungated"));
                 ran("shell")
             }
         }
@@ -215,4 +345,9 @@ impl Worker {
             tokio::time::sleep(Duration::from_secs(1).min(end.saturating_duration_since(Instant::now()))).await;
         }
     }
+}
+
+/// Whether `snap` is of a terminal that ran agy.
+fn is_agy(snap: &Snapshot) -> bool {
+    snap.prog.as_deref().is_some_and(|p| p.rsplit(['/', '\\']).next() == Some("agy"))
 }

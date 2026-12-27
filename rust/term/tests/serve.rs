@@ -6714,3 +6714,188 @@ async fn not_known_for_sure_only_the_shell() {
     eprintln!("adopt-restart: only the shell: {row}");
     stop_all(w).await;
 }
+
+// ---- 开机接回 (boot-resume spec) ----
+
+/// The list of this start of the machine, once it is done (spec §7.1).
+async fn boot_done(w: &Worker) -> Value {
+    let end = Instant::now() + Duration::from_secs(40);
+    loop {
+        let v = one(w, json!({"op": "boot"})).await;
+        if v["done"] == true {
+            return v;
+        }
+        assert!(Instant::now() < end, "the list is never done: {v}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// The ids on a `boot` answer, in order.
+fn boot_ids(v: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = v["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect();
+    ids.sort();
+    ids
+}
+
+/// The row of `id` on a `boot` answer.
+fn boot_row<'a>(v: &'a Value, id: &str) -> &'a Value {
+    v["rows"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap_or_else(|| panic!("{id} not on {v}"))
+}
+
+/// The machine goes down and starts again: serve stops, every terminal of `ids` is taken away, and serve starts again as after
+/// a start of the machine just now (`RAPP_TERM_BOOT_AT`), gated with `root` when there is one.
+async fn reboot(w: Worker, logs: &Path, ids: &[&str], root: Option<&Path>) -> Worker {
+    let mut pids = Vec::new();
+    for id in ids {
+        pids.push(pid_of(&w, id).await.unwrap_or_else(|| panic!("{id} is not alive")));
+    }
+    let (_, _, code, dir) = w.stop_keeping().await;
+    assert_eq!(code, Some(0));
+    for p in pids {
+        unsafe { libc::kill(p as i32, libc::SIGTERM) };
+        gone_within(p, Duration::from_secs(5));
+    }
+    let boot = (now_secs() + 1).to_string();
+    Worker::start_env(dir, None, None, Some(&logs.join("launch.sh")), root, &[("RAPP_TERM_BOOT_AT", boot.as_str())]).await
+}
+
+/// Spec §3, §7: after the machine starts again, the Host's crew and the owner's terminal that ran something come back with the
+/// same ids, their commands running again; the owner's empty shell and the Host's own terminal do not. The list says so, and
+/// the Host's new number; opened once, one taken away again stays away.
+#[tokio::test]
+async fn after_a_boot_crew_and_a_busy_owner_terminal_come_back() {
+    let (w, logs) = restart_worker(&["workd", "llmd"], None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_h, host) = host_on(&w).await;
+    let (_d, cwd) = real_dir();
+    let kid = opened(&one(&w, open_keep(&host, "kid", &cwd, &["workd", "x"], false)).await);
+    let llm = opened(&one(&w, open_person("llm", &cwd, &["llmd", "serve"])).await);
+    let sh = opened(&one(&w, open_person("sh", &cwd, &[])).await);
+    let (work_log, llm_log) = (logs.join("workd.log"), logs.join("llmd.log"));
+    wait_log(&work_log, |l| !l.is_empty()).await;
+    wait_log(&llm_log, |l| !l.is_empty()).await;
+    wait_snap(&w, &kid, |s| s.cmd.as_deref() == Some("workd x")).await;
+    wait_snap(&w, &llm, |s| s.cmd.as_deref() == Some("llmd serve")).await;
+    wait_snap(&w, &sh, |s| s.cwd.is_some()).await;
+    std::fs::remove_file(&work_log).unwrap();
+    std::fs::remove_file(&llm_log).unwrap();
+    let w = reboot(w, &logs, &[&kid, &llm, &sh, &host], None).await;
+    back(&w, &kid, None, Duration::from_secs(20)).await;
+    back(&w, &llm, None, Duration::from_secs(20)).await;
+    assert_eq!(wait_log(&work_log, |l| !l.is_empty()).await[0], "x");
+    assert_eq!(wait_log(&llm_log, |l| !l.is_empty()).await[0], "serve");
+    stays_away(&w, &sh, Duration::from_secs(4)).await;
+    stays_away(&w, &host, Duration::from_millis(400)).await;
+    let v = boot_done(&w).await;
+    eprintln!("boot-resume: the list {v}");
+    assert_eq!(boot_ids(&v), { let mut i = vec![kid.clone(), llm.clone()]; i.sort(); i });
+    assert_eq!((&boot_row(&v, &kid)["kind"], &boot_row(&v, &llm)["kind"]), (&json!("crew"), &json!("owner")));
+    for id in [&kid, &llm] {
+        assert_eq!((&boot_row(&v, id)["state"], &boot_row(&v, id)["ran"]), (&json!("open"), &json!("convo")), "{v}");
+    }
+    assert_eq!((&v["host"]["old"], &v["told"]), (&json!(host), &json!(false)));
+    // The Host component opens the Host's terminal again: its new number.
+    let (_h2, host2) = host_on(&w).await;
+    let v = one(&w, json!({"op": "boot"})).await;
+    assert_eq!((&v["host"]["old"], &v["host"]["new"]), (&json!(host), &json!(host2)));
+    assert_eq!(one(&w, json!({"op": "boot_told", "boot": v["boot"]})).await, json!({"ok": true}));
+    assert_eq!(one(&w, json!({"op": "boot"})).await["told"], true);
+    // Not kept: once only.
+    std::fs::remove_file(&llm_log).unwrap();
+    take_away(&w, &llm).await;
+    stays_away(&w, &llm, Duration::from_secs(6)).await;
+    assert!(!llm_log.exists(), "it ran again");
+    stop_all(w).await;
+}
+
+/// Spec §3.2: what a person ended or put away before the machine went down stays away; the list is empty.
+#[tokio::test]
+async fn what_was_ended_before_the_boot_stays_away() {
+    let (w, logs) = restart_worker(&["endd", "parkd", "liv"], None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_d, cwd) = real_dir();
+    let mut ids = Vec::new();
+    for n in ["endd", "parkd", "liv"] {
+        let id = opened(&one(&w, open_person(n, &cwd, &[n, "run"])).await);
+        wait_log(&logs.join(format!("{n}.log")), |l| !l.is_empty()).await;
+        wait_snap(&w, &id, |s| s.cmd.is_some()).await;
+        ids.push(id);
+    }
+    assert_eq!(one(&w, json!({"op": "end", "term": ids[0]})).await, json!({"ok": true}));
+    assert_eq!(one(&w, park(&ids[1], true)).await["ok"], true);
+    for id in &ids[..2] {
+        wait_snap(&w, id, |s| s.end.is_some()).await;
+    }
+    let w = reboot(w, &logs, &[&ids[2]], None).await;
+    back(&w, &ids[2], None, Duration::from_secs(20)).await;
+    let v = boot_done(&w).await;
+    assert_eq!(boot_ids(&v), [ids[2].clone()], "{v}");
+    for id in &ids[..2] {
+        stays_away(&w, id, Duration::from_secs(2)).await;
+    }
+    stop_all(w).await;
+}
+
+/// Spec §6: what the owner had to allow at the open waits for the owner again after the machine starts: a card, nothing runs.
+#[tokio::test]
+async fn a_command_that_needs_a_person_waits_after_the_boot() {
+    let root = gate_root(&["read-only"]);
+    let (w, logs) = restart_worker(&[], Some(root.path())).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_d, cwd) = real_dir();
+    std::fs::write(Path::new(&cwd).join("f"), "hello\n").unwrap();
+    let v = one(&w, open_person("tail", &cwd, &["tail", "-f", "f"])).await;
+    assert_eq!(v["error"], "waiting", "{v}");
+    let id = v["term"].as_str().unwrap().to_string();
+    let seq = row_of(&w, &id).await["ps"]["seq"].clone();
+    assert_eq!(w.ask(person(&id, &seq, "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
+    wait_snap(&w, &id, |s| s.cmd.as_deref() == Some("tail -f f")).await;
+    let w = reboot(w, &logs, &[&id], Some(root.path())).await;
+    back(&w, &id, None, Duration::from_secs(20)).await;
+    let row = ran_is(&w, &id, "waiting").await;
+    assert!(row["card"].is_object(), "{row}");
+    let v = boot_done(&w).await;
+    assert_eq!((&boot_row(&v, &id)["kind"], &boot_row(&v, &id)["ran"]), (&json!("owner"), &json!("waiting")), "{v}");
+    let screen = one(&w, json!({"op": "read", "term": id, "lines": 0})).await;
+    assert!(!screen["text"].as_str().unwrap_or_default().contains("hello"), "it ran: {screen}");
+    stop_all(w).await;
+}
+
+/// Spec §5: agy, whose conversation is not known: alone in its directory, `agy --continue`; two in one directory, only the shell.
+#[tokio::test]
+async fn agy_two_in_one_directory_only_the_shell() {
+    let (w, logs) = restart_worker(&["agy"], None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let ((_a, a_dir), (_b, b_dir)) = (real_dir(), real_dir());
+    let agy_log = logs.join("agy.log");
+    let mut ids = Vec::new();
+    for (n, cwd) in [("a1", &a_dir), ("a2", &a_dir), ("b1", &b_dir)] {
+        let id = opened(&one(&w, open_person(n, cwd, &["agy"])).await);
+        wait_snap(&w, &id, |s| s.prog.as_deref() == Some("agy")).await;
+        ids.push(id);
+    }
+    wait_log(&agy_log, |l| l.len() == 3).await;
+    std::fs::remove_file(&agy_log).unwrap();
+    let w = reboot(w, &logs, &ids.iter().map(String::as_str).collect::<Vec<_>>(), None).await;
+    for id in &ids {
+        back(&w, id, None, Duration::from_secs(30)).await;
+    }
+    let v = boot_done(&w).await;
+    eprintln!("boot-resume: agy {v}");
+    for id in &ids[..2] {
+        assert_eq!((&boot_row(&v, id)["ran"], &boot_row(&v, id)["why"]), (&json!("shell"), &json!("many")), "{v}");
+    }
+    assert_eq!((&boot_row(&v, &ids[2])["ran"], &boot_row(&v, &ids[2])["how"]), (&json!("convo"), &json!("latest")), "{v}");
+    let lines = wait_log(&agy_log, |l| !l.is_empty()).await;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].split_whitespace().any(|w| w == "--continue"), "{lines:?}");
+    stop_all(w).await;
+}
