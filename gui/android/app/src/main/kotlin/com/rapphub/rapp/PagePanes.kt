@@ -258,6 +258,8 @@ internal class CopyPane(
             loadWithOverviewMode = true
             builtInZoomControls = true
             displayZoomControls = false
+            // Media plays as the page asks, without a tap first (JetKVM's screen is a muted autoplay video).
+            mediaPlaybackRequiresUserGesture = false
         }
         web.webViewClient = Client()
         web.webChromeClient = QuietChrome()
@@ -355,6 +357,8 @@ internal class WebPane(
             loadWithOverviewMode = true
             builtInZoomControls = true
             displayZoomControls = false
+            // Media plays as the page asks, without a tap first (JetKVM's screen is a muted autoplay video).
+            mediaPlaybackRequiresUserGesture = false
         }
         web.webViewClient = Client()
         web.webChromeClient = WebChrome()

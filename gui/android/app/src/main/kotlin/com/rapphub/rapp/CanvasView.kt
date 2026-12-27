@@ -137,6 +137,8 @@ internal class CanvasPane(
             builtInZoomControls = false
             displayZoomControls = false
             setSupportZoom(false)
+            // Media plays as the page asks, without a tap first (JetKVM's screen is a muted autoplay video).
+            mediaPlaybackRequiresUserGesture = false
         }
         // Flutter's page shows through until the canvas is in: no white flash on a dark app.
         w.setBackgroundColor(Color.TRANSPARENT)
