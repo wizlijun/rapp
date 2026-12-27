@@ -47,7 +47,7 @@ class _Group implements ChatSource {
         'lead': lead,
       });
   @override
-  Future<ChatSend> say(String? device, String text, {bool queue = false}) async {
+  Future<ChatSend> say(String? device, String text, {bool queue = false, String? trace}) async {
     said.add((device, text));
     return ChatSend.fromJson(text, answer);
   }

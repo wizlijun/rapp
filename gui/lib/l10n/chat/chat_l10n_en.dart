@@ -325,6 +325,21 @@ class ChatL10nEn extends ChatL10n {
   String get rtVoiceFailed => 'Could not start listening';
 
   @override
+  String get rtTalkInterrupted => 'Not sent: the hold was cut off. Your words are in the box below';
+
+  @override
+  String get rtTalkSlidOff => 'Let go off the avatar, so nothing was sent';
+
+  @override
+  String get rtHeardNothing => 'Heard nothing, so nothing was sent';
+
+  @override
+  String get rtTalkDropped => 'You left the round table while holding. What you said was not sent';
+
+  @override
+  String get rtTalkUnsure => 'Not sure it arrived. Your words are in the box below. Say them again if no answer comes';
+
+  @override
   String get rtAnswerFirst => 'It is waiting for your answer. Answer its question first';
 
   @override

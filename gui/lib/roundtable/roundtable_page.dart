@@ -259,6 +259,7 @@ class _RoundtablePageState extends State<RoundtablePage> {
       answer: _answer,
       actions: _actions,
       tell: _s.say,
+      sayLog: _s.rtSayLog,
       onTerminal: _terminal,
       onBack: back,
       queueFirst: () => _s.prefs.chatQueueBusy,
@@ -344,7 +345,11 @@ class RoundtableView extends StatefulWidget {
     this.honorRight,
     this.setHonorRight,
     this.spots,
+    this.sayLog,
   });
+
+  /// Where each line said by a hold is noted by its number (rt-voice-lost); null: nowhere.
+  final RtSayLog? sayLog;
 
   /// Where the owner put seats by hand (自由拖放, rt-desk); null: seats are not kept where they are dragged.
   final RtSpotStore? spots;
@@ -386,10 +391,13 @@ class _RoundtableViewState extends State<RoundtableView> {
   late final RtTalk _talk = RtTalk(
     voice: widget.voice,
     // 全局设置 「干活时发的话」 (spec §12) for a working Host's avatar; the owner's seat (大群) only says.
-    say: (d, text, {required everyone}) => widget.source.say(d, text,
-        queue: !everyone && (widget.queueFirst?.call() ?? false) && _c.hostOf(d)?.status == ChatStatus.working),
+    say: (d, text, {required everyone, trace}) => widget.source.say(d, text,
+        queue: !everyone && (widget.queueFirst?.call() ?? false) && _c.hostOf(d)?.status == ChatStatus.working, trace: trace),
     answer: widget.answer,
     openChat: (d, draft, why) => _openChat(d, draft: draft, why: why),
+    // A hold on the owner's seat talked in the group chat: what did not go waits in its input.
+    openGroup: (draft, why) => _openGroup(draft: draft, why: why),
+    log: widget.sayLog,
     tell: widget.tell,
     hostOf: _c.hostOf,
     words: _c.words,
@@ -496,17 +504,19 @@ class _RoundtableViewState extends State<RoundtableView> {
     );
   }
 
-  void _openGroup({(String, String)? pair}) {
+  /// The group chat; [draft]: words that did not go, put in its input, and [why].
+  void _openGroup({(String, String)? pair, String? draft, String? why}) {
     if (!mounted) return;
     setState(() {
       _dropLine();
-      // Open already with the same lines: kept as it is (what is typed, what was just said).
-      if (!_group || _pair != pair) _opened++;
+      // Open already with the same lines: kept as it is (what is typed, what was just said); words to put back open it anew.
+      if (!_group || _pair != pair || draft != null) _opened++;
       _chat = null;
       _group = true;
       _pair = pair;
       _fromRight = true;
-      _draft = _why = null;
+      _draft = draft;
+      _why = why;
     });
   }
 
@@ -835,6 +845,8 @@ class _RoundtableViewState extends State<RoundtableView> {
         load: widget.everyone ?? everyoneOf(widget.source),
         say: (device, text) => widget.source.say(device, text),
         pair: _pair,
+        draft: _draft,
+        draftWhy: _why,
         onClose: _closeChat,
         // While the named Host waits, the line answers what it asks, the way its own chat does (spec §9 rule 4).
         answer: (device, text) async {

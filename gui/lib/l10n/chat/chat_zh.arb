@@ -80,6 +80,12 @@
   "rtHoldHint": "松手发送 · 滑开取消",
   "rtNoVoice": "这台设备没开按住说话",
   "rtVoiceFailed": "没能开始听",
+
+  "rtTalkInterrupted": "按住被打断了，没发。刚才的话在下面的输入框里",
+  "rtTalkSlidOff": "松手时不在头像上，没发",
+  "rtHeardNothing": "没听到话，没发",
+  "rtTalkDropped": "按住时离开了圆桌，刚才的话没发",
+  "rtTalkUnsure": "不确定送到没有。话在下面的输入框里，没回音就再说一次",
   "rtAnswerFirst": "它在等你回答，先回答它问的那件事",
   "rtChatNotReady": "聊天记录页还没接上",
   "rtDraftLabel": "你说的",

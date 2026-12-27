@@ -179,12 +179,18 @@ pub async fn host_send(
     again: bool,
     risk: Option<&str>,
     queue: bool,
+    trace: Option<&str>,
     left: impl Future<Output = ()>,
 ) -> Value {
     let caller = caller.map(|(term, name)| FarCaller { term, name, gone: None });
     let mut args = json!({"text": text});
     if queue {
         args["queue"] = json!(true);
+    }
+    // The line's number (rt-voice-lost): that device notes it with how its Host took the line (`host_send_in`). An older
+    // device leaves it be.
+    if let Some(t) = trace {
+        args["trace"] = json!(t);
     }
     if let Some(card) = risk {
         (args["text"], args["risk"]) = (json!(format!("{text}{}", crate::host::send::risk_tag(card))), json!({"card": card}));
@@ -525,12 +531,31 @@ async fn host_send_here(state: &Arc<State>, mut s: Pipe, peer: &Peer, caller: Op
         let result = if r["ok"] == true { "ok" } else { r["error"].as_str().unwrap_or(BAD_REPLY) };
         log_request(state, peer, json!({"op": "term_cmd", "cmd": HOST_SEND}), &json!({"error": result}));
     }
+    // A line with a number (a hold on another device's round table, rt-voice-lost): how this Host took it, by that number;
+    // the length, never the words. Written whether or not the asker is still there to hear.
+    if let Some(t) = crate::chat::trace_of(args) {
+        note_in(state, t, text, peer.id.as_deref(), &r, gone);
+    }
     if gone {
         return Ok(());
     }
     finish(&mut s, &r).await?;
     taken(&mut s, TAKE_WAIT).await;
     Ok(())
+}
+
+/// `host_send_in` in service.log: a numbered line from another device, its length, whose it was and how this Host took it.
+fn note_in(state: &State, trace: &str, text: &str, from: Option<&str>, r: &Value, gone: bool) {
+    let result = if r["ok"] == true {
+        if r["held"] == true || r["queued"] == true { "queued" } else { "sent" }
+    } else {
+        r["error"].as_str().unwrap_or(BAD_REPLY)
+    };
+    state.log.event(
+        rapp_net::log::Lvl::Info,
+        "host_send_in",
+        json!({"trace": trace, "len": text.chars().count(), "from": from, "result": result, "asker_gone": gone}),
+    );
 }
 
 /// What the device of `peer` is called here: by its name in this device's list, else by the name it gave itself, else by
@@ -1482,6 +1507,35 @@ pub(crate) mod tests {
             let asked = json!({"op": "term_cmd", "cmd": HOST_SEND, "args": {"text": "x"}});
             assert_eq!(all(&mut b.asked), [json!("ping"), asked], "{said}");
         }
+    }
+
+    /// rt-voice-lost: a line's number goes along to that device; an older one leaves it be.
+    #[tokio::test]
+    async fn a_lines_number_goes_along() {
+        let mut b = fake(|_| Some(json!({"ok": true, "term": CHILD, "name": "host", "seq": null})));
+        let a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        let r = host_send(&a, json!({"cmd": "host_send", "device": OTHER, "text": "x", "trace": "v00aa11bb"})).await;
+        assert_eq!(r["ok"], true, "{r}");
+        let asked = json!({"op": "term_cmd", "cmd": HOST_SEND, "args": {"text": "x", "trace": "v00aa11bb"}});
+        assert_eq!(all(&mut b.asked), [json!("ping"), asked]);
+    }
+
+    /// rt-voice-lost: the device a numbered line comes to notes how its Host took it, by the number, never the words.
+    #[tokio::test]
+    async fn the_device_a_numbered_line_comes_to_notes_it() {
+        let a = dev(boss).await;
+        let b = dev_as(OTHER, "Mac-B", |_| None).await;
+        meet(&a, &b);
+        log_in(&a, &b);
+        let r = host_send(&a, json!({"cmd": "host_send", "device": OTHER, "text": "zq半句话", "trace": "v00aa11bb"})).await;
+        assert_eq!(r["ok"], false, "no Host there: {r}");
+        let log = b.service_log();
+        assert!(!log.contains("zq半句话"), "{log}");
+        let ins: Vec<Value> = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["ev"] == "host_send_in").collect();
+        assert_eq!(ins.len(), 1, "{log}");
+        assert_eq!((&ins[0]["trace"], &ins[0]["len"]), (&json!("v00aa11bb"), &json!(5)));
+        assert!(ins[0]["result"].is_string() && ins[0]["result"] != "sent", "{}", ins[0]);
     }
 
     /// `--queue` goes along; how it went comes back, as that device says it.

@@ -241,7 +241,7 @@ class _Source implements ChatSource {
   @override
   Future<void> seen(String device) async {}
   @override
-  Future<ChatSend> say(String? device, String text, {bool queue = false}) async => ChatSend.notSent(text, 'x');
+  Future<ChatSend> say(String? device, String text, {bool queue = false, String? trace}) async => ChatSend.notSent(text, 'x');
   @override
   Future<void> stop(String device) async {}
   @override

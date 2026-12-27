@@ -58,7 +58,7 @@ class FakeChat implements ChatSource {
   @override
   Future<void> seen(String device) async {}
   @override
-  Future<ChatSend> say(String? device, String text, {bool queue = false}) async {
+  Future<ChatSend> say(String? device, String text, {bool queue = false, String? trace}) async {
     said.add((device, text));
     queued.add(queue);
     return ChatSend.fromJson(text, answer(device, text));
@@ -206,6 +206,18 @@ class FakeVoice extends ChangeNotifier implements RtVoice {
   bool canStart = true;
   int starts = 0, stops = 0, cancels = 0;
 
+  /// What [stop] ends with instead of [heard] (a recogniser interrupted, or one whose final came empty).
+  String? stopsWith;
+
+  /// [stop] clears what is shown too (an empty final), as VoiceInput does.
+  bool clearOnStop = false;
+
+  /// Words shown while listening, as a partial: the listeners hear of them.
+  void show(String words) {
+    heard = words;
+    notifyListeners();
+  }
+
   @override
   String get text => heard;
   @override
@@ -217,7 +229,9 @@ class FakeVoice extends ChangeNotifier implements RtVoice {
   @override
   Future<String> stop() async {
     stops++;
-    return heard;
+    final out = stopsWith ?? heard;
+    if (clearOnStop) show('');
+    return out;
   }
 
   @override

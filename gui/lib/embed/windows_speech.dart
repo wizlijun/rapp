@@ -57,7 +57,30 @@ class WindowsSpeechChannel extends MethodChannel
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _interrupt();
+    if (state == AppLifecycleState.resumed) return;
+    if (state == AppLifecycleState.inactive) {
+      // Flutter's view lost the keyboard focus. That also happens with the window still in front, when a press goes into
+      // a web view inside it: the round table's canvas is WebView2 in a child window, so holding a seat there took the
+      // focus and cut the recording off mid-hold (rt-voice-lost 12-27). Only a window no longer in front stops it; the
+      // hold's own end (the left button's release, polled natively) stops it otherwise.
+      final epoch = _runEpoch;
+      unawaited(_inFront().then((front) {
+        if (!front && epoch == _runEpoch) _interrupt();
+      }));
+      return;
+    }
+    _interrupt();
+  }
+
+  /// Whether rApp's window is still the one in front; false when that cannot be asked.
+  Future<bool> _inFront() async {
+    try {
+      return await isFocused();
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
   }
 
   @override

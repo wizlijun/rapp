@@ -27,8 +27,9 @@ abstract class ChatSource {
   Future<void> seen(String device);
 
   /// Says [text] to [device]'s Host (null: whoever takes up what is said to everyone). [queue]: behind its turn. Never
-  /// throws: what did not go is a [ChatSend] that says why.
-  Future<ChatSend> say(String? device, String text, {bool queue = false});
+  /// throws: what did not go is a [ChatSend] that says why. [trace]: the line's number (a hold on the round table), noted
+  /// by the service and the Host's device with its length and result, never its words (rt-voice-lost).
+  Future<ChatSend> say(String? device, String text, {bool queue = false, String? trace});
 
   /// Stops [device]'s Host while it works (Esc for Claude Code). Throws [ChatException] (`not working`, `no stop`…).
   Future<void> stop(String device);
@@ -230,10 +231,10 @@ class HubChatSource implements ChatSource {
   Future<void> seen(String device) => _either(device, 'seen', {'device': device});
 
   @override
-  Future<ChatSend> say(String? device, String text, {bool queue = false}) async {
+  Future<ChatSend> say(String? device, String text, {bool queue = false, String? trace}) async {
     if (device == null) return ChatSend.notSent(text, 'no lead', queue: queue);
     try {
-      final m = await hub.chat(device, 'say', {'device': device, 'text': text, if (queue) 'queue': true});
+      final m = await hub.chat(device, 'say', {'device': device, 'text': text, if (queue) 'queue': true, 'trace': ?trace});
       return ChatSend.fromJson(text, m, queue: queue);
     } on HubException catch (e) {
       return ChatSend.notSent(text, e.message, queue: queue);
@@ -299,9 +300,9 @@ class ServiceChatSource implements ChatSource {
   Future<void> seen(String device) => _ask({'cmd': 'chat_seen', 'device': device});
 
   @override
-  Future<ChatSend> say(String? device, String text, {bool queue = false}) async {
+  Future<ChatSend> say(String? device, String text, {bool queue = false, String? trace}) async {
     try {
-      final m = await _raw({'cmd': 'chat_say', 'device': ?device, 'text': text, if (queue) 'queue': true});
+      final m = await _raw({'cmd': 'chat_say', 'device': ?device, 'text': text, if (queue) 'queue': true, 'trace': ?trace});
       return ChatSend.fromJson(text, m, queue: queue);
     } on ServiceException catch (e) {
       return ChatSend.notSent(text, e.code ?? e.said, queue: queue);

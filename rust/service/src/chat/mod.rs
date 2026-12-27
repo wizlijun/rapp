@@ -522,6 +522,19 @@ pub async fn say(
     owner: Option<&str>,
     left: impl std::future::Future<Output = ()>,
 ) -> Value {
+    let r = say_to(state, cmd, peer_pid, card, owner, left).await;
+    note_say(state, cmd, &r);
+    r
+}
+
+async fn say_to(
+    state: &Arc<State>,
+    cmd: &Value,
+    peer_pid: Option<u32>,
+    card: Option<&(String, String)>,
+    owner: Option<&str>,
+    left: impl std::future::Future<Output = ()>,
+) -> Value {
     let dev = match target(state, cmd["device"].as_str(), true).await {
         Ok(d) => d,
         Err(e) => return e,
@@ -549,6 +562,11 @@ pub async fn say(
     if !dev.local {
         send["device"] = json!(dev.id);
     }
+    // The line's number (a hold on the round table, rt-voice-lost): noted here and by the Host's device, never the words.
+    let trace = trace_of(cmd);
+    if let Some(t) = trace {
+        send["trace"] = json!(t);
+    }
     let sent_at = now();
     let mut r = crate::host::send::ipc_from(state, &send, peer_pid, card, owner, left).await;
     if r["ok"] == true && r["held"] == true {
@@ -568,6 +586,22 @@ pub async fn say(
     }
     r["sent_at"] = json!(sent_at);
     named(r, &dev)
+}
+
+/// A line's number as the asker gave it (`trace`): letters, digits and `-`, at most 32; anything else, none.
+pub(crate) fn trace_of(cmd: &Value) -> Option<&str> {
+    cmd["trace"].as_str().filter(|t| !t.is_empty() && t.len() <= 32 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
+
+/// `chat_say` in service.log, for every line however it ended: its number (`trace`, when it has one), its length, whose
+/// Host, and how it went (round-table spec §5.6.1). Never the words.
+fn note_say(state: &State, cmd: &Value, r: &Value) {
+    let result = r["result"].as_str().unwrap_or(if r["ok"] == true { "sent" } else { "failed" });
+    state.log.event(
+        rapp_net::log::Lvl::Info,
+        "chat_say",
+        json!({"trace": trace_of(cmd), "len": cmd["text"].as_str().map_or(0, |t| t.chars().count()), "device": r["device"], "result": result, "error": r["error"]}),
+    );
 }
 
 /// `chat_stop` (spec §9 rule 1): `{"device", "caller"?}`. Only while the Host is at work, with the keys its program stops
@@ -813,6 +847,27 @@ mod tests {
         assert!(held_rows(&json!({"ok": false, "error": "old version"}), now).is_empty(), "an older device tells none");
     }
 
+
+    /// rt-voice-lost: every line said is noted by its number with its length and how it went, never its words; however it
+    /// ended (here: no Host on the device).
+    #[tokio::test]
+    async fn a_line_said_is_noted_by_its_number_never_its_words() {
+        let d = crate::term_cmd::tests::dev(|_| None).await;
+        let state = d.svc.state.clone();
+        let id = crate::term_cmd::tests::ID;
+        let r = say(&state, &json!({"device": id, "text": "zq秘密的话", "trace": "v00aa11bb"}), None, None, None, std::future::pending::<()>()).await;
+        assert_eq!(r["ok"], false, "{r}");
+        let log = d.service_log();
+        assert!(!log.contains("zq秘密的话"), "{log}");
+        let said: Vec<Value> = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["ev"] == "chat_say").collect();
+        assert_eq!(said.len(), 1, "{log}");
+        assert_eq!((&said[0]["trace"], &said[0]["len"], &said[0]["result"], &said[0]["device"]), (&json!("v00aa11bb"), &json!(6), &json!("failed"), &json!(id)));
+        // A number that is not one is left out; the line is still noted.
+        say(&state, &json!({"device": id, "text": "x", "trace": "v 1\n"}), None, None, None, std::future::pending::<()>()).await;
+        let log = d.service_log();
+        let last = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).rfind(|l| l["ev"] == "chat_say").unwrap();
+        assert_eq!(last["trace"], Value::Null);
+    }
 
     /// From a phone by the hub (spec §7, §10): the metrics as `rapp metric ls` has them here, and a held line taken back
     /// on this device only.
