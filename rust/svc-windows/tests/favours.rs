@@ -2,7 +2,8 @@
 //! plus `#[ignore]` SYSTEM test placeholders (Step 2).
 
 use rapp_svc_windows::favours::{
-    check_reattach, check_sas, check_spawn_host, helper_pipe_ok, PeerFacts,
+    check_helper, check_reattach, check_sas, check_spawn_host, helper_pipe_ok, HelperBook,
+    HelperFor, PeerFacts, SpawnedHostFact, MAX_HELPERS_PER_KIND,
 };
 use rapp_svc_windows::sessions::SessionFact;
 
@@ -164,6 +165,190 @@ fn helper_pipe_name_table() {
     assert!(!helper_pipe_ok(r"\\.\pipe\rapp-helper.2.4321.0123456789abcdef\123456789abcdef", 2, 4321));
     // Empty / non-pipe.
     assert!(!helper_pipe_ok("", 2, 4321));
+}
+
+// ---- secure-desktop helper: who may ask (check_helper) ----
+
+const PRELOGIN: u32 = 500; // pid of the current prelogin `rapp-service` (session 0)
+const HOST: u32 = 600; // pid of a `rapp-host` that PRELOGIN asked rapp-svc to start
+const HOST_CREATED: u64 = 133_000_000_000_000_000; // its creation FILETIME
+
+fn host(pid: u32, session: u32, created: u64, requester: u32, alive: bool) -> SpawnedHostFact {
+    SpawnedHostFact { pid, session, created, requester, alive }
+}
+
+#[test]
+fn check_helper_owner_table() {
+    let hosts = [host(HOST, 1, HOST_CREATED, PRELOGIN, true)];
+    // The owner's own rapp-host (any session, prelogin running or not) -> Owner.
+    for pre in [None, Some(PRELOGIN)] {
+        assert_eq!(
+            check_helper(&peer(OWNER, 1, 4000, false), Some(1), OWNER, pre, &hosts),
+            Ok(HelperFor::Owner)
+        );
+        assert_eq!(
+            check_helper(&peer(OWNER, 3, 4001, false), None, OWNER, pre, &[]),
+            Ok(HelperFor::Owner)
+        );
+    }
+    // SID compared case-insensitively, as everywhere else in favours.
+    assert_eq!(
+        check_helper(&peer(&OWNER.to_lowercase(), 1, 4000, false), None, OWNER, None, &[]),
+        Ok(HelperFor::Owner)
+    );
+    // Another user -> refused, also when its pid/session/created match a live prelogin host.
+    assert_eq!(
+        check_helper(&peer(OTHER, 1, 4002, false), None, OWNER, None, &[]),
+        Err("access denied: not owner")
+    );
+    assert_eq!(
+        check_helper(&peer(OTHER, 1, HOST, false), Some(HOST_CREATED), OWNER, Some(PRELOGIN), &hosts),
+        Err("access denied: not owner")
+    );
+}
+
+#[test]
+fn check_helper_prelogin_host_table() {
+    let live = host(HOST, 1, HOST_CREATED, PRELOGIN, true);
+    let sys = peer(SYSTEM, 1, HOST, true);
+    let one = [live.clone()];
+
+    // SYSTEM, live, started for THIS prelogin instance, same session, same creation time -> ok.
+    assert_eq!(
+        check_helper(&sys, Some(HOST_CREATED), OWNER, Some(PRELOGIN), &one),
+        Ok(HelperFor::PreloginHost)
+    );
+    // Found among several hosts.
+    let many = [
+        host(601, 1, 1, PRELOGIN, true),
+        live.clone(),
+        host(602, 1, 2, PRELOGIN, false),
+    ];
+    assert_eq!(
+        check_helper(&sys, Some(HOST_CREATED), OWNER, Some(PRELOGIN), &many),
+        Ok(HelperFor::PreloginHost)
+    );
+
+    const DENY: Result<HelperFor, &str> = Err("access denied: not a prelogin host");
+    // No prelogin instance running (owner logged in / service idle) -> refused.
+    assert_eq!(check_helper(&sys, Some(HOST_CREATED), OWNER, None, &one), DENY);
+    // Started by an earlier prelogin instance (a different requester pid) -> refused.
+    assert_eq!(check_helper(&sys, Some(HOST_CREATED), OWNER, Some(501), &one), DENY);
+    // The host has exited -> refused.
+    let dead = host(HOST, 1, HOST_CREATED, PRELOGIN, false);
+    assert_eq!(check_helper(&sys, Some(HOST_CREATED), OWNER, Some(PRELOGIN), &[dead]), DENY);
+    // Pid not one rapp-svc started -> refused (any other SYSTEM process).
+    let stranger = peer(SYSTEM, 1, 9999, true);
+    assert_eq!(check_helper(&stranger, Some(HOST_CREATED), OWNER, Some(PRELOGIN), &one), DENY);
+    // The prelogin rapp-service itself (SYSTEM, session 0, not a spawned host) -> refused.
+    let pre_itself = peer(SYSTEM, 0, PRELOGIN, true);
+    assert_eq!(check_helper(&pre_itself, Some(7), OWNER, Some(PRELOGIN), &one), DENY);
+    // Same pid, other session -> refused (session alone never decides, and must match).
+    let other_session = peer(SYSTEM, 2, HOST, true);
+    assert_eq!(check_helper(&other_session, Some(HOST_CREATED), OWNER, Some(PRELOGIN), &one), DENY);
+    // Same pid, different creation time (pid reused) -> refused; unknown creation time -> refused.
+    assert_eq!(check_helper(&sys, Some(HOST_CREATED + 1), OWNER, Some(PRELOGIN), &one), DENY);
+    assert_eq!(check_helper(&sys, None, OWNER, Some(PRELOGIN), &one), DENY);
+    // No spawned hosts at all -> refused.
+    assert_eq!(check_helper(&sys, Some(HOST_CREATED), OWNER, Some(PRELOGIN), &[]), DENY);
+    // Inconsistent identity: flag says SYSTEM but SID is a user, or the reverse -> refused.
+    let fake_flag = peer(OTHER, 1, HOST, true);
+    assert_eq!(check_helper(&fake_flag, Some(HOST_CREATED), OWNER, Some(PRELOGIN), &one), DENY);
+    let no_flag = peer(SYSTEM, 1, HOST, false);
+    assert_eq!(
+        check_helper(&no_flag, Some(HOST_CREATED), OWNER, Some(PRELOGIN), &one),
+        Err("access denied: not owner")
+    );
+    // A SYSTEM peer is never treated as the owner, even if the owner setting were S-1-5-18.
+    assert_eq!(check_helper(&sys, Some(HOST_CREATED), SYSTEM, None, &[]), DENY);
+}
+
+// ---- secure-desktop helper: bookkeeping (HelperBook) ----
+
+#[test]
+fn helper_book_two_requesters_in_one_session_keep_their_own_helpers() {
+    // Two controllers watch the login screen: two prelogin hosts in session 1, pids 601 and 602.
+    let mut book: HelperBook<&str> = HelperBook::new();
+    assert_eq!(book.make_room(601, HelperFor::PreloginHost), Ok(None));
+    book.insert(601, HelperFor::PreloginHost, "h601");
+    assert_eq!(book.make_room(602, HelperFor::PreloginHost), Ok(None));
+    book.insert(602, HelperFor::PreloginHost, "h602");
+    assert_eq!(book.len(), 2);
+    // Same for the owner's hosts after login.
+    assert_eq!(book.make_room(4000, HelperFor::Owner), Ok(None));
+    book.insert(4000, HelperFor::Owner, "h4000");
+    assert_eq!(book.make_room(4001, HelperFor::Owner), Ok(None));
+    book.insert(4001, HelperFor::Owner, "h4001");
+    assert_eq!(book.len(), 4);
+    assert!(!book.is_empty());
+}
+
+#[test]
+fn helper_book_same_requester_only_replaces_its_own() {
+    for kind in [HelperFor::Owner, HelperFor::PreloginHost] {
+        let mut book: HelperBook<&str> = HelperBook::new();
+        book.insert(601, kind, "old601");
+        book.insert(602, kind, "h602");
+        // 601 asks again: only its own old helper comes back to be closed.
+        assert_eq!(book.make_room(601, kind), Ok(Some("old601")));
+        book.insert(601, kind, "new601");
+        let mut left = book.requesters();
+        left.sort();
+        assert_eq!(left, vec![(601, kind), (602, kind)]);
+        assert_eq!(book.take_all().len(), 2);
+        assert!(book.is_empty());
+    }
+}
+
+#[test]
+fn helper_book_caps_each_kind_at_four() {
+    assert_eq!(MAX_HELPERS_PER_KIND, 4);
+    for (kind, other) in [
+        (HelperFor::Owner, HelperFor::PreloginHost),
+        (HelperFor::PreloginHost, HelperFor::Owner),
+    ] {
+        let mut book: HelperBook<u32> = HelperBook::new();
+        for pid in 1..=4 {
+            assert_eq!(book.make_room(pid, kind), Ok(None));
+            book.insert(pid, kind, pid);
+        }
+        // Fifth requester of this kind refused; nobody is kicked.
+        assert_eq!(book.make_room(5, kind), Err("too many helpers"));
+        assert_eq!(book.len(), 4);
+        // A requester already in the book may still renew its own.
+        assert_eq!(book.make_room(3, kind), Ok(Some(3)));
+        book.insert(3, kind, 33);
+        // The other kind has its own room.
+        assert_eq!(book.make_room(100, other), Ok(None));
+    }
+}
+
+#[test]
+fn helper_book_closes_helpers_of_requesters_that_stopped() {
+    for kind in [HelperFor::Owner, HelperFor::PreloginHost] {
+        let mut book: HelperBook<(u32, bool)> = HelperBook::new();
+        book.insert(601, kind, (601, true));
+        book.insert(602, kind, (602, false)); // its rapp-host has exited
+        let dead = book.take_dead(|j| j.1);
+        assert_eq!(dead, vec![(602, false)]);
+        assert_eq!(book.requesters(), vec![(601, kind)]);
+        // Nothing more to take on a second pass.
+        assert!(book.take_dead(|j| j.1).is_empty());
+    }
+}
+
+#[test]
+fn helper_book_stopping_prelogin_hosts_closes_only_their_helpers() {
+    let mut book: HelperBook<&str> = HelperBook::new();
+    book.insert(601, HelperFor::PreloginHost, "p601");
+    book.insert(4000, HelperFor::Owner, "o4000");
+    book.insert(602, HelperFor::PreloginHost, "p602");
+    let mut gone = book.take_kind(HelperFor::PreloginHost);
+    gone.sort();
+    assert_eq!(gone, vec!["p601", "p602"]);
+    assert_eq!(book.requesters(), vec![(4000, HelperFor::Owner)]);
+    assert_eq!(book.take_kind(HelperFor::Owner), vec!["o4000"]);
+    assert!(book.is_empty());
 }
 
 #[cfg(windows)]

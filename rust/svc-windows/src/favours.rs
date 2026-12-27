@@ -122,6 +122,179 @@ pub fn check_spawn_host(
     Ok(())
 }
 
+/// `S-1-5-18`, compared as text here so the pure rules compile on every OS.
+const SYSTEM_SID_TEXT: &str = "S-1-5-18";
+
+/// What `rapp-svc` knows about one `rapp-host` it started through `spawn-host`.
+///
+/// `rapp-svc` holds the process handle of every such host, so while an entry is in its list the
+/// pid cannot be reused by another process; `created` (the creation `FILETIME` read from that
+/// handle) and `session` are checked as well so a stale entry never matches a newcomer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpawnedHostFact {
+    pub pid: u32,
+    /// Login session the host was started in (the console session at that moment).
+    pub session: u32,
+    /// Process creation time (`FILETIME` as `u64`).
+    pub created: u64,
+    /// Pid of the prelogin `rapp-service` that asked for it.
+    pub requester: u32,
+    /// The host process has not exited.
+    pub alive: bool,
+}
+
+/// Whose `rapp-host` a secure-desktop helper serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HelperFor {
+    /// The owner's own `rapp-host` (system-service mode, owner logged in).
+    Owner,
+    /// A SYSTEM `rapp-host` the current prelogin instance asked `rapp-svc` to start.
+    PreloginHost,
+}
+
+/// Live helpers allowed per `HelperFor` kind (same cap as prelogin hosts in `check_spawn_host`).
+pub const MAX_HELPERS_PER_KIND: usize = 4;
+
+/// Pure decision for `Request::Helper` (spec §7.6): who may have `rapp-svc` start
+/// `rapp-host secure-helper` for it.
+///
+/// - The owner (by SID, never a SYSTEM peer) -> `Owner`.
+/// - A SYSTEM peer only when it is a `rapp-host` that **this** prelogin instance had `rapp-svc`
+///   start and that is still running: its pid is in `hosts`, the entry is alive, the entry's
+///   requester is the current `prelogin_pid`, the peer's login session equals the session the host
+///   was started in, and the peer's process creation time equals the one recorded at start.
+///   The session alone never decides. Every other SYSTEM process is refused.
+///
+/// `peer_created` is the creation time of the peer process as read by `rapp-svc` (None when it
+/// could not be read). The caller still checks the image path and the pipe name.
+pub fn check_helper(
+    peer: &PeerFacts,
+    peer_created: Option<u64>,
+    owner: &str,
+    prelogin_pid: Option<u32>,
+    hosts: &[SpawnedHostFact],
+) -> Result<HelperFor, &'static str> {
+    if !peer.is_system {
+        if peer.sid.eq_ignore_ascii_case(owner) {
+            return Ok(HelperFor::Owner);
+        }
+        return Err("access denied: not owner");
+    }
+    const DENY: &str = "access denied: not a prelogin host";
+    if !peer.sid.eq_ignore_ascii_case(SYSTEM_SID_TEXT) {
+        return Err(DENY);
+    }
+    let Some(prelogin) = prelogin_pid else {
+        return Err(DENY);
+    };
+    let Some(created) = peer_created else {
+        return Err(DENY);
+    };
+    let ours = hosts.iter().any(|h| {
+        h.pid == peer.pid
+            && h.alive
+            && h.requester == prelogin
+            && h.session == peer.session
+            && h.created == created
+    });
+    if ours {
+        Ok(HelperFor::PreloginHost)
+    } else {
+        Err(DENY)
+    }
+}
+
+/// Live secure-desktop helpers, one per requesting `rapp-host` process (not per login session),
+/// so two controllers watching the same session never close each other's helper.
+///
+/// `J` is whatever the caller needs to close a helper and tell whether its requester still runs
+/// (on Windows: the requester's process handle plus the helper's job object).
+pub struct HelperBook<J> {
+    entries: Vec<(u32, HelperFor, J)>,
+}
+
+impl<J> Default for HelperBook<J> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<J> HelperBook<J> {
+    pub const fn new() -> Self {
+        Self { entries: Vec::new() }
+    }
+
+    /// Makes room for `requester`'s new helper: takes out its own previous helper (the caller
+    /// closes it) and leaves everyone else's alone. Refuses with `"too many helpers"` when
+    /// `kind` already has `MAX_HELPERS_PER_KIND` helpers of other requesters.
+    pub fn make_room(&mut self, requester: u32, kind: HelperFor) -> Result<Option<J>, &'static str> {
+        if let Some(i) = self.entries.iter().position(|e| e.0 == requester) {
+            return Ok(Some(self.entries.remove(i).2));
+        }
+        if self.entries.iter().filter(|e| e.1 == kind).count() >= MAX_HELPERS_PER_KIND {
+            return Err("too many helpers");
+        }
+        Ok(None)
+    }
+
+    /// Records `requester`'s helper. Returns a previous one of the same requester, if any.
+    pub fn insert(&mut self, requester: u32, kind: HelperFor, job: J) -> Option<J> {
+        let old = self
+            .entries
+            .iter()
+            .position(|e| e.0 == requester)
+            .map(|i| self.entries.remove(i).2);
+        self.entries.push((requester, kind, job));
+        old
+    }
+
+    /// Takes out the helpers whose requester has stopped (`alive` false), for the caller to close.
+    pub fn take_dead(&mut self, mut alive: impl FnMut(&J) -> bool) -> Vec<J> {
+        let mut gone = Vec::new();
+        let mut i = 0;
+        while i < self.entries.len() {
+            if alive(&self.entries[i].2) {
+                i += 1;
+            } else {
+                gone.push(self.entries.remove(i).2);
+            }
+        }
+        gone
+    }
+
+    /// Takes out every helper of `kind` (e.g. all prelogin hosts were stopped).
+    pub fn take_kind(&mut self, kind: HelperFor) -> Vec<J> {
+        let mut gone = Vec::new();
+        let mut i = 0;
+        while i < self.entries.len() {
+            if self.entries[i].1 == kind {
+                gone.push(self.entries.remove(i).2);
+            } else {
+                i += 1;
+            }
+        }
+        gone
+    }
+
+    /// Takes out every helper (service stop).
+    pub fn take_all(&mut self) -> Vec<J> {
+        self.entries.drain(..).map(|e| e.2).collect()
+    }
+
+    /// `(requester pid, kind)` of every recorded helper, in insertion order.
+    pub fn requesters(&self) -> Vec<(u32, HelperFor)> {
+        self.entries.iter().map(|e| (e.0, e.1)).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
 /// Pure decision for `Request::SpawnTerm`: only the verified owner's `rapp-term` may ask `rapp-svc`
 /// to start a detached elevated `rapp-term.exe run ...` session.
 pub fn check_spawn_term(peer: &PeerFacts, owner: &str, args: &[String]) -> Result<(), &'static str> {
@@ -140,15 +313,15 @@ pub fn check_spawn_term(peer: &PeerFacts, owner: &str, args: &[String]) -> Resul
 #[cfg(windows)]
 mod win_impl {
     use super::*;
-    use std::collections::HashMap;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::io::{AsRawHandle, OwnedHandle};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, DuplicateHandle, FreeLibrary, DUPLICATE_SAME_ACCESS, HANDLE, WAIT_OBJECT_0,
+        CloseHandle, DuplicateHandle, FreeLibrary, DUPLICATE_SAME_ACCESS, FILETIME, HANDLE,
+        WAIT_OBJECT_0,
     };
     use windows_sys::Win32::System::LibraryLoader::{
         GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH,
@@ -160,7 +333,8 @@ mod win_impl {
     };
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcess, WaitForSingleObject, PROCESS_DUP_HANDLE,
+        GetCurrentProcess, GetProcessTimes, OpenProcess, WaitForSingleObject, PROCESS_DUP_HANDLE,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     };
 
     use crate::elevate::{self, Stdio};
@@ -171,15 +345,76 @@ mod win_impl {
 
     struct SpawnedEntry {
         pid: u32,
+        /// Console session the host was started in.
+        session: u32,
+        /// Creation time read from `process` right after start (0 if unreadable: never matches).
+        created: u64,
+        /// Pid of the prelogin `rapp-service` that asked for it.
+        requester: u32,
         job: JobObject,
         process: OwnedHandle,
     }
 
-    static HELPERS: OnceLock<Mutex<HashMap<u32, JobObject>>> = OnceLock::new();
+    /// One recorded secure-desktop helper. `requester` is a handle to the `rapp-host` it serves:
+    /// it tells when that process stops (then `rapp-svc` closes the helper itself) and keeps the
+    /// pid from being reused while the entry exists. Dropping `job` kills the helper
+    /// (`KILL_ON_JOB_CLOSE`); `close_helpers` also terminates it explicitly.
+    struct HelperJob {
+        requester: OwnedHandle,
+        job: JobObject,
+    }
+
+    static HELPERS: OnceLock<Mutex<HelperBook<HelperJob>>> = OnceLock::new();
     static SPAWNED_HOSTS: OnceLock<Mutex<Vec<SpawnedEntry>>> = OnceLock::new();
 
-    fn helper_jobs() -> &'static Mutex<HashMap<u32, JobObject>> {
-        HELPERS.get_or_init(|| Mutex::new(HashMap::new()))
+    fn helper_book() -> &'static Mutex<HelperBook<HelperJob>> {
+        HELPERS.get_or_init(|| Mutex::new(HelperBook::new()))
+    }
+
+    fn close_helpers(jobs: Vec<HelperJob>) {
+        for h in jobs {
+            let _ = h.job.terminate(0);
+        }
+    }
+
+    /// True while the process behind `h` has not exited.
+    pub(super) fn process_running(h: HANDLE) -> bool {
+        // SAFETY: non-blocking check whether the process handle has signaled.
+        unsafe { WaitForSingleObject(h, 0) != WAIT_OBJECT_0 }
+    }
+
+    /// Creation time of the process behind `h` as a 64-bit `FILETIME`.
+    pub(super) fn process_created(h: HANDLE) -> Option<u64> {
+        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+        // SAFETY: `h` is a live process handle with query rights; all out-params are valid.
+        let ok = unsafe { GetProcessTimes(h, &mut created, &mut exited, &mut kernel, &mut user) };
+        if ok == 0 {
+            return None;
+        }
+        Some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+    }
+
+    /// Closes the helpers whose `rapp-host` has stopped (called every service tick).
+    pub fn reap_helpers() {
+        let dead = helper_book()
+            .lock()
+            .unwrap()
+            .take_dead(|h| process_running(h.requester.as_raw_handle() as HANDLE));
+        close_helpers(dead);
+    }
+
+    fn spawned_host_facts() -> Vec<SpawnedHostFact> {
+        let list = spawned_hosts().lock().unwrap();
+        list.iter()
+            .map(|e| SpawnedHostFact {
+                pid: e.pid,
+                session: e.session,
+                created: e.created,
+                requester: e.requester,
+                alive: process_running(e.process.as_raw_handle() as HANDLE),
+            })
+            .collect()
     }
 
     fn spawned_hosts() -> &'static Mutex<Vec<SpawnedEntry>> {
@@ -194,12 +429,15 @@ mod win_impl {
         });
     }
 
-    /// Terminates every active prelogin `rapp-host` job (called on prelogin exit or service stop).
+    /// Terminates every active prelogin `rapp-host` job and their helpers (called on prelogin
+    /// exit or service stop).
     pub fn stop_all_spawned_hosts() {
-        let mut list = spawned_hosts().lock().unwrap();
-        for entry in list.drain(..) {
+        let drained: Vec<SpawnedEntry> = spawned_hosts().lock().unwrap().drain(..).collect();
+        for entry in drained {
             let _ = entry.job.terminate(0);
         }
+        let helpers = helper_book().lock().unwrap().take_kind(HelperFor::PreloginHost);
+        close_helpers(helpers);
     }
 
     /// True if `pid` is a currently live prelogin `rapp-host` started by `spawn_host`.
@@ -227,17 +465,36 @@ mod win_impl {
 
     /// Terminates every active secure-desktop helper job (called on service stop/shutdown).
     pub fn stop_all_helpers() {
-        let mut map = helper_jobs().lock().unwrap();
-        for (_, job) in map.drain() {
-            let _ = job.terminate(0);
-        }
+        let all = helper_book().lock().unwrap().take_all();
+        close_helpers(all);
     }
 
-    /// Starts `rapp-host.exe secure-helper --pipe <pipe>` as SYSTEM in `peer.session`.
-    pub fn helper(peer: &Peer, owner: &str, pipe: &str) -> Response {
-        if !peer.sid.eq_ignore_ascii_case(owner) {
-            return Response::err("access denied: not owner");
+    /// Starts `rapp-host.exe secure-helper --pipe <pipe>` as SYSTEM in `peer.session` for the
+    /// owner's `rapp-host` or for a live `rapp-host` the current prelogin instance (`prelogin_pid`)
+    /// had started (`check_helper`). One helper per requesting process: asking again replaces only
+    /// its own; when the requester stops, `reap_helpers` closes its helper.
+    pub fn helper(peer: &Peer, owner: &str, prelogin_pid: Option<u32>, pipe: &str) -> Response {
+        reap_helpers();
+        // SAFETY: opens the connected requester for wait + query; the handle is owned below.
+        let raw = unsafe {
+            OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, peer.pid)
+        };
+        if raw.is_null() {
+            return Response::err("open requester process failed");
         }
+        // SAFETY: `raw` is a freshly opened, valid handle owned by nobody else.
+        let requester = unsafe { OwnedHandle::from_raw_handle(raw as RawHandle) };
+        let created = process_created(raw);
+        let kind = match check_helper(
+            &peer_facts(peer),
+            created,
+            owner,
+            prelogin_pid,
+            &spawned_host_facts(),
+        ) {
+            Ok(k) => k,
+            Err(why) => return Response::err(why),
+        };
         let cur_exe = match std::env::current_exe() {
             Ok(p) => p,
             Err(e) => return Response::err(&format!("current_exe: {e}")),
@@ -254,11 +511,12 @@ mod win_impl {
             return Response::err("invalid helper pipe name");
         }
 
-        {
-            let mut map = helper_jobs().lock().unwrap();
-            if let Some(prev) = map.remove(&peer.session) {
-                let _ = prev.terminate(0);
-            }
+        // Held while starting so two requests cannot both pass the cap.
+        let mut book = helper_book().lock().unwrap();
+        match book.make_room(peer.pid, kind) {
+            Ok(Some(prev)) => close_helpers(vec![prev]),
+            Ok(None) => {}
+            Err(why) => return Response::err(why),
         }
 
         let job = match JobObject::new() {
@@ -281,7 +539,9 @@ mod win_impl {
             return Response::err(&format!("start helper: {e}"));
         }
 
-        helper_jobs().lock().unwrap().insert(peer.session, job);
+        if let Some(prev) = book.insert(peer.pid, kind, HelperJob { requester, job }) {
+            close_helpers(vec![prev]);
+        }
         Response::ok()
     }
 
@@ -543,8 +803,12 @@ mod win_impl {
 
         match dup_res {
             Ok(spawned) => {
+                let created = process_created(started.process.as_raw_handle() as HANDLE).unwrap_or(0);
                 spawned_hosts().lock().unwrap().push(SpawnedEntry {
                     pid: started.pid,
+                    session: console_session,
+                    created,
+                    requester: peer.pid,
                     job,
                     process: started.process,
                 });
@@ -562,10 +826,73 @@ mod win_impl {
     }
 }
 
+#[cfg(all(windows, test))]
+mod win_tests {
+    //! Windows-only: the real handle checks behind `check_helper` and `reap_helpers`.
+    use super::win_impl::{process_created, process_running};
+    use super::{HelperBook, HelperFor};
+    use std::os::windows::io::AsRawHandle;
+    use std::process::{Child, Command, Stdio};
+
+    fn exits_at_once() -> Child {
+        Command::new("cmd")
+            .args(["/c", "exit", "0"])
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("spawn cmd")
+    }
+
+    fn waits_on_stdin() -> Child {
+        Command::new("cmd")
+            .arg("/q")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("spawn cmd")
+    }
+
+    #[test]
+    fn creation_time_and_running_follow_a_real_process() {
+        let mut child = exits_at_once();
+        let h = child.as_raw_handle() as _;
+        let created = process_created(h).expect("creation time readable");
+        assert!(created > 0);
+        child.wait().expect("wait");
+        assert!(!process_running(h), "exited process must not count as running");
+        // Still readable and unchanged after exit: a recorded host keeps its identity.
+        assert_eq!(process_created(h), Some(created));
+
+        let mut live = waits_on_stdin();
+        let lh = live.as_raw_handle() as _;
+        assert!(process_running(lh));
+        assert_ne!(process_created(lh), None);
+        let _ = live.kill();
+        let _ = live.wait();
+    }
+
+    #[test]
+    fn helper_book_with_real_handles_closes_only_the_stopped_requester() {
+        let mut done = exits_at_once();
+        done.wait().expect("wait");
+        let mut live = waits_on_stdin();
+        for kind in [HelperFor::Owner, HelperFor::PreloginHost] {
+            let mut book: HelperBook<&Child> = HelperBook::new();
+            book.insert(done.id(), kind, &done);
+            book.insert(live.id(), kind, &live);
+            let gone = book.take_dead(|c| process_running(c.as_raw_handle() as _));
+            assert_eq!(gone.len(), 1);
+            assert_eq!(gone[0].id(), done.id());
+            assert_eq!(book.requesters(), vec![(live.id(), kind)]);
+        }
+        let _ = live.kill();
+        let _ = live.wait();
+    }
+}
+
 #[cfg(windows)]
 pub use win_impl::{
-    helper, is_spawned_host_pid, live_spawned_host_count, reattach, sas, sas_with_prelogin,
-    spawn_host, spawn_term, stop_all_helpers, stop_all_spawned_hosts,
+    helper, is_spawned_host_pid, live_spawned_host_count, reap_helpers, reattach, sas,
+    sas_with_prelogin, spawn_host, spawn_term, stop_all_helpers, stop_all_spawned_hosts,
 };
 
 #[cfg(test)]

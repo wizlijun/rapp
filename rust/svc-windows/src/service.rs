@@ -507,11 +507,19 @@ impl ServiceRuntime {
                 Response::ok()
             }
             Request::Helper { pipe } => {
-                let owner = self.state.lock().unwrap().settings.owner.clone();
+                let (owner, prelogin_pid) = {
+                    let st = self.state.lock().unwrap();
+                    let pre_pid = if matches!(st.running_want, Some(Want::Prelogin { .. })) {
+                        st.child.as_ref().map(SupervisedProcess::pid)
+                    } else {
+                        None
+                    };
+                    (st.settings.owner.clone(), pre_pid)
+                };
                 let Some(owner) = owner else {
                     return Response::err("no owner");
                 };
-                crate::favours::helper(peer, &owner, &pipe)
+                crate::favours::helper(peer, &owner, prelogin_pid, &pipe)
             }
             Request::Sas => {
                 let (owner, prelogin_pid) = {
@@ -593,7 +601,10 @@ impl ServiceRuntime {
             }
         }
 
-        // 2. Check if the currently running child has exited.
+        // 2. Close helpers whose `rapp-host` has stopped (they do not have to exit on their own).
+        crate::favours::reap_helpers();
+
+        // 2b. Check if the currently running child has exited.
         let mut exited: Option<(u32, Duration)> = None;
         {
             let st = self.state.lock().unwrap();
