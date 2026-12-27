@@ -73,7 +73,7 @@ pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBuf
 /// key or the relay. With it, anything that reaches the IPC could pair a device of its own (SF-261213-08 review, item 1).
 /// Also which device keeps the full tier of the center's backups, and restoring one: the owner says where the private data
 /// goes, and a restore replaces the whole center (reliability spec §9.8).
-pub const OWNER_ONLY: [&str; 6] = ["connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore"];
+pub const OWNER_ONLY: [&str; 7] = ["connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore", "host_look_set"];
 /// The answer to one of [`OWNER_ONLY`] without the owner's token.
 pub const OWNER_REFUSED: &str = "owner only";
 
@@ -327,6 +327,11 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     c if c.starts_with("metric_") => crate::metric::ipc(state, &cmd).await,
                     #[cfg(feature = "full")]
                     "host_health" => crate::host::health::reply(state).await,
+                    // `rapp host tally`, `rapp host look` (self-appearance spec §10.1): to look at only, no permission reads them.
+                    #[cfg(feature = "full")]
+                    "host_tally" => crate::host::tally_serve::reply(state, &cmd).await,
+                    #[cfg(feature = "full")]
+                    "host_look" | "host_look_set" => crate::host::look::ipc(state, &cmd).await,
                     #[cfg(feature = "full")]
                     "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
                     #[cfg(feature = "full")]

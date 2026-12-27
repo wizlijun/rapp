@@ -130,6 +130,80 @@ pub fn ended_named(r: &Value, name: &str) -> Vec<String> {
     named.into_iter().map(|(_, k)| k).take(EARLIER).collect()
 }
 
+/// Like [`ended_named`], every one of them, the first to end first (`rapp host tally` reads them all).
+pub fn ended_all(r: &Value, name: &str) -> Vec<String> {
+    let rows = r["hist"].as_array().or(r["rows"].as_array()).cloned().unwrap_or_default();
+    let mut named: Vec<(u64, String)> = rows
+        .iter()
+        .filter(|row| row["name"] == name)
+        .filter_map(|row| {
+            let at = row["end"]["at"].as_u64().or(row["at"].as_u64()).or(row["saved"].as_u64()).unwrap_or(0);
+            Some((at, row["key"].as_str()?.to_string()))
+        })
+        .collect();
+    named.sort();
+    named.dedup_by(|a, b| a.1 == b.1);
+    named.into_iter().map(|(_, k)| k).collect()
+}
+
+/// The most pages of one list or one timeline read by [`ended_every`] and [`record_all`] (48 KB a page: about 48 MB).
+pub const ALL_PAGES: usize = 1000;
+
+/// One page of `op` on `dev` (rapp-term's `req` here, `op` on another device).
+async fn page(state: &Arc<State>, dev: &Dev, req: &Value, op: &Op) -> Result<Value, String> {
+    let r = if dev.local {
+        crate::term::local(state, req, WAIT).await
+    } else {
+        match tokio::time::timeout(WAIT, crate::pipe::request(state, &dev.id, op)).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => return Err(e.as_str().to_string()),
+            Err(_) => return Err("offline".into()),
+        }
+    };
+    match r["ok"] == true {
+        true => Ok(r),
+        false => Err(r["error"].as_str().unwrap_or("bad reply").to_string()),
+    }
+}
+
+/// The keys of every ended terminal of the Host (named `name`) on `dev`, the first to end first; none when that cannot be
+/// asked.
+pub async fn ended_every(state: &Arc<State>, dev: &Dev, name: &str) -> Vec<String> {
+    if dev.local {
+        return match page(state, dev, &json!({"op": "hist"}), &Op::EndedTerms { parked: false, from: 0 }).await {
+            Ok(r) => ended_all(&r, name),
+            Err(_) => vec![],
+        };
+    }
+    let mut rows = vec![];
+    let mut from = 0;
+    for _ in 0..ALL_PAGES {
+        let Ok(r) = page(state, dev, &Value::Null, &Op::EndedTerms { parked: false, from }).await else { break };
+        rows.extend(r["rows"].as_array().cloned().unwrap_or_default());
+        match r["next"].as_u64() {
+            Some(n) if n > from => from = n,
+            _ => break,
+        }
+    }
+    ended_all(&json!({"rows": rows}), name)
+}
+
+/// The whole timeline of terminal `term` (key or id) on `dev`, page by page; and whether it was cut at [`ALL_PAGES`].
+pub async fn record_all(state: &Arc<State>, dev: &Dev, term: &str) -> Result<(Vec<Value>, bool), String> {
+    let mut lines = vec![];
+    let mut from = 0;
+    for _ in 0..ALL_PAGES {
+        let req = json!({"op": "record", "term": term, "from": from});
+        let r = page(state, dev, &req, &Op::TermRecord { term: term.to_string(), from, tail: None }).await?;
+        lines.extend(r["lines"].as_array().cloned().unwrap_or_default());
+        match r["next"].as_u64() {
+            Some(n) if n > from => from = n,
+            _ => return Ok((lines, false)),
+        }
+    }
+    Ok((lines, true))
+}
+
 /// What was seen of one Host last.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cached {
@@ -201,6 +275,19 @@ mod tests {
         assert_eq!(ended_named(&here, "森·太一"), ["k3", "k1"]);
         let far = json!({"ok": true, "rows": [{"key": "a", "name": "h", "at": 3}, {"key": "b", "name": "h", "at": 7}]});
         assert_eq!(ended_named(&far, "h"), ["b", "a"]);
+    }
+
+    #[test]
+    fn ended_all_takes_every_one_oldest_first() {
+        let here = json!({"ok": true, "hist": [
+            {"key": "k1", "name": "森·太一", "end": {"at": 10}},
+            {"key": "k2", "name": "别的", "end": {"at": 30}},
+            {"key": "k3", "name": "森·太一", "end": {"at": 20}},
+            {"key": "k4", "name": "森·太一", "end": {"at": 5}},
+            {"key": "k5", "name": "森·太一", "end": {"at": 40}},
+        ]});
+        assert_eq!(ended_all(&here, "森·太一"), ["k4", "k1", "k3", "k5"]);
+        assert!(ended_all(&json!({"ok": true}), "x").is_empty());
     }
 
     #[test]

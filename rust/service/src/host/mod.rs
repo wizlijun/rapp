@@ -17,7 +17,9 @@ pub(crate) mod serve;
 pub(crate) mod settings;
 pub(crate) mod skills;
 pub(crate) mod stuck;
+pub(crate) mod look;
 pub(crate) mod tally;
+pub(crate) mod tally_serve;
 mod upgrade;
 
 pub use act::Ctl;
