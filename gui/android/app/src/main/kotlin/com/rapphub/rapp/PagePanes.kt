@@ -1,11 +1,18 @@
 package com.rapphub.rapp
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.net.Uri
 import android.net.http.SslError
+import android.os.SystemClock
 import android.view.View
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.webkit.GeolocationPermissions
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -19,6 +26,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.flutter.plugin.platform.PlatformView
 import java.io.File
+import java.net.URI
 
 /** The web pages' own store (built-in browser spec §16 item 5): it keeps their logins, and no page of a file sees it. */
 internal const val WEB_PROFILE = "rapp-web"
@@ -300,17 +308,19 @@ internal class CopyPane(
  * A page of the web (built-in browser spec §16): links go on in it, and it keeps its logins in a store of its own
  * ([WEB_PROFILE]), which no page of a file sees; a device without profiles gives it the default store, which keeps nothing
  * once the pages are closed. No file, no other app, no download; the microphone, the camera and where the person is are
- * refused, dialogs answered no at once. It tells the app [told]: `webState`, `webTell` (text), `pageFailed`. [url]: http
- * or https. [gone] is called once it ends.
+ * refused. Its alerts, confirms and prompts are asked of the person ([PageDialogs]) in [window], the Activity up now. It tells
+ * the app [told]: `webState`, `webTell` (text), `pageFailed`. [url]: http or https. [gone] is called once it ends.
  */
 internal class WebPane(
     context: Context,
     url: String,
     private val told: (String, Map<String, Any>) -> Unit,
     gone: () -> Unit,
+    window: () -> Activity?,
 ) : PlatformView {
     private val web = WebView(context)
     private val life: PageLife
+    private val dialogs = PageDialogs(window)
 
     /** The address the page itself is loading now, to tell its certificate from that of something it uses. */
     @Volatile private var loading: String? = null
@@ -336,7 +346,13 @@ internal class WebPane(
 
     override fun getView(): View = web
 
-    override fun dispose() = life.dispose()
+    override fun dispose() {
+        dialogs.close()
+        life.dispose()
+    }
+
+    /** A dialog up in [activity], which is going, is answered as if cancelled and taken away. */
+    fun closeDialogs(activity: Activity) = dialogs.close(activity)
 
     fun back() {
         if (!life.dead) web.goBack()
@@ -361,7 +377,7 @@ internal class WebPane(
             mediaPlaybackRequiresUserGesture = false
         }
         web.webViewClient = Client()
-        web.webChromeClient = WebChrome()
+        web.webChromeClient = WebChrome(dialogs)
         // Nothing is saved: the person is told to open it in the browser.
         web.setDownloadListener { _, _, _, _, _ -> tell("no_download", R.string.web_no_download) }
         web.loadUrl(url)
@@ -389,6 +405,7 @@ internal class WebPane(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             arriving = false
+            dialogs.newPage()
         }
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
@@ -425,10 +442,153 @@ internal class WebPane(
     }
 }
 
-/** [QuietChrome], and no microphone, camera or place either. */
-private class WebChrome : QuietChrome() {
+/** [QuietChrome] but for its dialogs, which [dialogs] asks of the person; and no microphone, camera or place either. */
+private class WebChrome(private val dialogs: PageDialogs) : QuietChrome() {
     override fun onPermissionRequest(request: PermissionRequest) = request.deny()
 
     override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback) =
         callback.invoke(origin, false, false)
+
+    override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult) =
+        dialogs.ask(PageDialogs.Ask.ALERT, view, url, message, null, result)
+
+    override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult) =
+        dialogs.ask(PageDialogs.Ask.CONFIRM, view, url, message, null, result)
+
+    override fun onJsPrompt(view: WebView?, url: String?, message: String?, value: String?, result: JsPromptResult) =
+        dialogs.ask(PageDialogs.Ask.PROMPT, view, url, message, value, result)
+}
+
+/**
+ * A web page's alert, confirm and prompt, asked of the person over it (the owner's JetKVM asks to confirm a restart), titled
+ * with the host of the page, in the app's language. A page whose view is not in a window, with no Activity up ([window]),
+ * or one that asks again right after each answer ([DialogGate]) gets the old answers at once (nothing, no, none): it could
+ * otherwise ask for ever. Each [JsResult] is answered once. On the main thread only.
+ */
+internal class PageDialogs(private val window: () -> Activity?, private val now: () -> Long = SystemClock::uptimeMillis) {
+    enum class Ask { ALERT, CONFIRM, PROMPT }
+
+    /** The dialog up, the Activity it is in, and what answers it: true for 好, false for 取消 or nothing chosen. */
+    private class Open(val dialog: AlertDialog, val activity: Activity, val finish: (Boolean) -> Unit)
+
+    private var open: Open? = null
+    private var gate = DialogGate()
+
+    /** Always true: the page's question is taken, and answered here or by the person. */
+    fun ask(ask: Ask, view: WebView?, url: String?, message: String?, value: String?, result: JsResult): Boolean {
+        val once = DialogAnswer({ text -> if (result is JsPromptResult) result.confirm(text) else result.confirm() }, result::cancel)
+        val activity = window()
+        // One at a time: a second, from another frame say, is not stacked on the first.
+        if (view == null || !view.isAttachedToWindow || activity == null || activity.isFinishing || activity.isDestroyed ||
+            open != null || !gate.mayAsk(now())
+        ) {
+            once.no()
+            return true
+        }
+        val words = AppLanguage.context(view.context)
+        val field = if (ask == Ask.PROMPT) EditText(activity).apply {
+            setText(value ?: "")
+            setSingleLine()
+            setSelection(text.length)
+        } else null
+        lateinit var dialog: AlertDialog
+        var finished = false
+        val finish = { yes: Boolean ->
+            if (!finished) {
+                finished = true
+                // Cleared first: the page may ask again as soon as it hears.
+                if (open?.dialog === dialog) open = null
+                gate.answered(now())
+                if (yes) once.yes(field?.text?.toString() ?: "") else once.no()
+            }
+        }
+        val builder = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(dialogTitle(url))
+            .setMessage(message ?: "")
+            .setPositiveButton(words.getString(R.string.web_dialog_ok)) { _, _ -> finish(true) }
+            .setOnDismissListener { finish(false) }
+        if (ask != Ask.ALERT) builder.setNegativeButton(words.getString(R.string.web_dialog_cancel)) { _, _ -> finish(false) }
+        if (field != null) {
+            val pad = (20 * activity.resources.displayMetrics.density).toInt()
+            builder.setView(FrameLayout(activity).apply { setPadding(pad, pad / 2, pad, 0); addView(field) })
+        }
+        dialog = builder.create()
+        open = Open(dialog, activity, finish)
+        try {
+            dialog.show()
+        } catch (e: RuntimeException) { // the window is going (a bad token)
+            finish(false)
+        }
+        return true
+    }
+
+    /** A dialog up (in [activity] only, when one is named) is answered as if cancelled and taken away. */
+    fun close(activity: Activity? = null) {
+        val o = open ?: return
+        if (activity != null && o.activity !== activity) return
+        o.finish(false)
+        try {
+            o.dialog.dismiss()
+        } catch (e: RuntimeException) { // its window is gone already
+        }
+    }
+
+    /** Another page is in the view now: it may ask as any page may. */
+    fun newPage() {
+        gate = DialogGate()
+    }
+}
+
+/** A dialog's answer, given once and only once: [onYes] (what a prompt's field has) or [onNo]. */
+internal class DialogAnswer(private val onYes: (String) -> Unit, private val onNo: () -> Unit) {
+    private var done = false
+
+    fun yes(text: String) {
+        if (done) return
+        done = true
+        onYes(text)
+    }
+
+    fun no() {
+        if (done) return
+        done = true
+        onNo()
+    }
+}
+
+/**
+ * When a page has asked too often: once [LIMIT] dialogs in a row each come within [QUICK_MS] of the last answer, the page's
+ * dialogs are answered at once from then on, until another page comes. One that comes later breaks the row.
+ */
+internal class DialogGate {
+    private var last: Long? = null
+    private var inARow = 0
+    private var quiet = false
+
+    fun mayAsk(now: Long): Boolean {
+        if (quiet) return false
+        inARow = if (last?.let { now - it < QUICK_MS } == true) inARow + 1 else 0
+        if (inARow >= LIMIT) quiet = true
+        return !quiet
+    }
+
+    fun answered(now: Long) {
+        last = now
+    }
+
+    companion object {
+        const val QUICK_MS = 1000L
+        const val LIMIT = 4
+    }
+}
+
+/** What a dialog of the page at [url] is titled: its host, with its port when it says one (localhost:28007); null: none. */
+internal fun dialogTitle(url: String?): String? {
+    val uri = try {
+        URI(url ?: return null)
+    } catch (e: Exception) {
+        return null
+    }
+    val host = uri.host?.takeIf { it.isNotEmpty() } ?: return null
+    return if (uri.port > 0) "$host:${uri.port}" else host
 }

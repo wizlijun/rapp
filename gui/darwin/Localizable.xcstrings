@@ -385,6 +385,54 @@
         }
       }
     },
+    "web.dialogOK": {
+      "comment": "Built-in browser, iOS: the button of a web page’s alert, confirm and prompt",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "OK"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "好"
+          }
+        }
+      }
+    },
+    "web.dialogCancel": {
+      "comment": "Built-in browser, iOS: the cancel button of a web page’s confirm and prompt",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "キャンセル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消"
+          }
+        }
+      }
+    },
     "PUSH_TITLE": {
       "comment": "Title of a push (push spec §4): loc-key set by the push gateway",
       "extractionState": "manual",

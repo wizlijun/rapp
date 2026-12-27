@@ -112,4 +112,45 @@ class PagePanesTest {
         assertEquals(good, sectionOf(" $good\n"))
         for (bad in listOf(null, "null", "", "[]", "\"{}\"", "7", "{")) assertNull(bad, sectionOf(bad))
     }
+
+    /** A web page's dialog is answered once: WebKit's page waits for one answer, and a second (a tap, then the dismiss) is not heard. */
+    @Test fun aDialogIsAnsweredOnce() {
+        val heard = mutableListOf<String>()
+        val yes = DialogAnswer({ heard += "yes:$it" }, { heard += "no" })
+        yes.yes("typed")
+        yes.no()
+        yes.yes("again")
+        val no = DialogAnswer({ heard += "yes:$it" }, { heard += "no" })
+        no.no()
+        no.yes("late")
+        assertEquals(listOf("yes:typed", "no"), heard)
+    }
+
+    /**
+     * A page that asks again right after each answer could ask for ever: from the fourth in a row on, it is answered at once.
+     * One that asks after a while is not counted with them; a new page asks afresh.
+     */
+    @Test fun aPageThatAsksRightAfterEachAnswerIsAnsweredAtOnce() {
+        var gate = DialogGate()
+        assertTrue(gate.mayAsk(0))
+        gate.answered(2_000)
+        assertTrue("a while after", gate.mayAsk(5_000))
+        gate.answered(5_500)
+        for (at in listOf(5_600L, 5_700L, 5_800L)) {
+            assertTrue("$at", gate.mayAsk(at))
+            gate.answered(at + 50)
+        }
+        assertFalse("the fourth in a row", gate.mayAsk(5_900))
+        assertFalse("nor later, on this page", gate.mayAsk(100_000))
+        gate = DialogGate()
+        assertTrue("a new page", gate.mayAsk(101_000))
+    }
+
+    /** A dialog is titled with the host of the page that asks, its port when it has one. */
+    @Test fun aDialogIsTitledWithTheHost() {
+        assertEquals("localhost:28007", dialogTitle("http://localhost:28007/devices/1?x=1"))
+        assertEquals("e.test", dialogTitle("https://e.test/a"))
+        assertEquals("[::1]:8080", dialogTitle("http://[::1]:8080/"))
+        for (none in listOf(null, "", "about:blank", "data:text/html,x", "not a url")) assertNull(none, dialogTitle(none))
+    }
 }

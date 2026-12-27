@@ -4,6 +4,8 @@
     <string name="web_load_failed">このページを開けません</string>
     <string name="web_no_download">ここではダウンロードできません。「ブラウザで開く」をタップしてください</string>
     <string name="web_bad_cert">このサイトの証明書に問題があるため、開きませんでした</string>
+    <string name="web_dialog_ok">OK</string>
+    <string name="web_dialog_cancel">キャンセル</string>
     <string name="unlock_keystore">システムのキーストアにアクセスできません</string>
     <string name="unlock_bad_device">デバイス ID が正しくありません</string>
     <string name="unlock_bad_password">パスワードのデータが正しくありません</string>

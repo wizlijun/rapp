@@ -139,6 +139,8 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     /** From MainActivity.onDestroy; a newer Activity that attached already stays. */
     fun detach(a: Activity) {
         if (activity === a) activity = null
+        // A web page's dialog was in its window.
+        for (p in panes.values) (p as? WebPane)?.closeDialogs(a)
         if (a.isFinishing) Files.windowGone()
     }
 
@@ -325,7 +327,7 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
         val id = args["id"] as? String ?: return NoReader(context)
         val url = args["url"] as? String ?: ""
         if (Uri.parse(url).scheme?.lowercase() !in setOf("http", "https")) return failed(context, id)
-        return keep(context, id) { gone -> WebPane(context, url, teller(id), gone) }
+        return keep(context, id) { gone -> WebPane(context, url, teller(id), gone) { activity } }
     }
 
     /**

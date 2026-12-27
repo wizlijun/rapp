@@ -170,10 +170,12 @@ extension CopyPane: WKNavigationDelegate, WKUIDelegate {
 
 /// A page of the web (built-in browser spec §16): links go on in it, and it keeps its logins, in the default store, which no
 /// page of a file sees. No file, no other app, no download; the microphone, the camera and where the person is (the app asks
-/// for no location) are refused, dialogs answered no at once.
+/// for no location) are refused. Its alerts, confirms and prompts are asked of the person ([WebDialogs]).
 final class WebPane: NSObject, FlutterPlatformView {
   let web: WKWebView
   private var state: PageState!
+  /// The page's dialogs.
+  let dialogs = WebDialogs()
   /// Tells the app: `webState` (url, canBack, canForward), `webTell` (text), `pageFailed`.
   var told: (String, [String: Any]) -> Void = { _, _ in }
 
@@ -190,6 +192,9 @@ final class WebPane: NSObject, FlutterPlatformView {
     web.allowsBackForwardNavigationGestures = true
     web.load(URLRequest(url: url))
   }
+
+  /// A dialog still up when Flutter lets the page go is answered as if cancelled, and taken away.
+  deinit { dialogs.close() }
 
   func view() -> UIView { web }
 
@@ -282,25 +287,30 @@ extension WebPane: WKNavigationDelegate, WKUIDelegate {
     nil
   }
 
+  /// A new page asks afresh, however often the last one did.
+  func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) { dialogs.newPage() }
+
   func webView(
     _ web: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
     completionHandler: @escaping () -> Void
   ) {
-    completionHandler()
+    dialogs.ask(.alert, message, host: WebDialogs.host(frame.securityOrigin), in: web) { _ in completionHandler() }
   }
 
   func webView(
     _ web: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
     completionHandler: @escaping (Bool) -> Void
   ) {
-    completionHandler(false)
+    dialogs.ask(.confirm, message, host: WebDialogs.host(frame.securityOrigin), in: web) { completionHandler($0.ok) }
   }
 
   func webView(
     _ web: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void
   ) {
-    completionHandler(nil)
+    dialogs.ask(.prompt(defaultText), prompt, host: WebDialogs.host(frame.securityOrigin), in: web) {
+      completionHandler($0.ok ? $0.text ?? "" : nil)
+    }
   }
 
   /// The microphone and the camera are the app's, not the page's.
@@ -312,6 +322,117 @@ extension WebPane: WKNavigationDelegate, WKUIDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ web: WKWebView) { state.ended(web) }
+}
+
+/// A web page's alert, confirm and prompt, asked of the person over it (the owner's JetKVM asks to confirm a restart), titled
+/// with the host of the page that asks, in the app's language. A page that is not on screen, or one that asks again right
+/// after each answer, gets WebKit's own answer at once (nothing, no, none): it could otherwise ask for ever. Each question
+/// is answered once and only once, which WebKit insists on. On the main thread only.
+final class WebDialogs {
+  enum Ask: Equatable {
+    case alert, confirm
+    /// With what is in its field to begin with.
+    case prompt(String?)
+  }
+
+  /// [ok]: 好 rather than 取消, or nothing chosen; [text]: what is in a prompt's field.
+  typealias Answer = (ok: Bool, text: String?)
+
+  /// Puts the dialog over [web]; false when it cannot (no window). Tests put their own.
+  var show: (UIAlertController, WKWebView) -> Bool = WebDialogs.present
+  /// The time now, in seconds. Tests put their own.
+  var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+  /// The dialog up and who hears its answer.
+  private var open: (controller: UIAlertController, field: UITextField?, done: (Answer) -> Void)?
+  private var gate = DialogGate()
+
+  /// The dialog up now, if any.
+  var shown: UIAlertController? { open?.controller }
+
+  /// [ask] with the page's [message], from the page at [host] (nil: none to say) in [web]; [done] hears the answer once.
+  func ask(_ ask: Ask, _ message: String, host: String?, in web: WKWebView, _ done: @escaping (Answer) -> Void) {
+    var answered = false
+    let once: (Answer) -> Void = { answer in
+      guard !answered else { return }
+      answered = true
+      done(answer)
+    }
+    // One at a time: a second, from another frame say, is not stacked on the first.
+    guard open == nil, web.window != nil, gate.mayAsk(at: now()) else { return once((false, nil)) }
+    let controller = UIAlertController(title: host, message: message, preferredStyle: .alert)
+    var field: UITextField?
+    if case .prompt(let text) = ask {
+      controller.addTextField { $0.text = text }
+      field = controller.textFields?.first
+    }
+    if ask != .alert {
+      controller.addAction(
+        UIAlertAction(title: RunnerWords.text("web.dialogCancel"), style: .cancel) { [weak self] _ in self?.answer(false) })
+    }
+    let ok = UIAlertAction(title: RunnerWords.text("web.dialogOK"), style: .default) { [weak self] _ in self?.answer(true) }
+    controller.addAction(ok)
+    controller.preferredAction = ok
+    open = (controller, field, once)
+    guard show(controller, web) else {
+      open = nil
+      return once((false, nil))
+    }
+  }
+
+  /// Answers the dialog up now, if any: [ok], with what is in its field; taken away when it is still there.
+  func answer(_ ok: Bool) {
+    guard let open else { return }
+    self.open = nil
+    gate.answered(at: now())
+    if open.controller.presentingViewController != nil, !open.controller.isBeingDismissed {
+      open.controller.dismiss(animated: true)
+    }
+    open.done((ok, ok ? open.field?.text ?? "" : nil))
+  }
+
+  /// The page goes: a dialog up is answered as if cancelled.
+  func close() { answer(false) }
+
+  /// Another page is in the view now: it may ask as any page may.
+  func newPage() { gate = DialogGate() }
+
+  /// What a dialog is titled for a page of [origin]: its host, with its port when it says one (localhost:28007).
+  static func host(_ origin: WKSecurityOrigin) -> String? { host(origin.host, port: origin.port) }
+
+  static func host(_ host: String, port: Int) -> String? {
+    guard !host.isEmpty else { return nil }
+    let name = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host  // IPv6
+    return port > 0 ? "\(name):\(port)" : name
+  }
+
+  /// Over whatever is on top in [web]'s window.
+  static func present(_ controller: UIAlertController, over web: WKWebView) -> Bool {
+    guard var top = web.window?.rootViewController else { return false }
+    while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+    // UIKit refuses one over a controller that is not on screen, and says nothing: the page would wait for ever.
+    guard top.viewIfLoaded?.window != nil else { return false }
+    top.present(controller, animated: true)
+    return true
+  }
+}
+
+/// When a page has asked too often: once [limit] dialogs in a row each come within [quick] seconds of the last answer, the
+/// page's dialogs are answered at once from then on, until another page comes. One that comes later breaks the row.
+struct DialogGate {
+  static let quick: TimeInterval = 1
+  static let limit = 4
+  private var last: TimeInterval?
+  private var inARow = 0
+  private var quiet = false
+
+  mutating func mayAsk(at now: TimeInterval) -> Bool {
+    guard !quiet else { return false }
+    inARow = last.map { now - $0 < Self.quick } == true ? inARow + 1 : 0
+    if inARow >= Self.limit { quiet = true }
+    return !quiet
+  }
+
+  mutating func answered(at now: TimeInterval) { last = now }
 }
 
 /// Knows when the person last tapped, and takes no touch from anybody. For the canvas it also knows the press going on
