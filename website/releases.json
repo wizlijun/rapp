@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.288",
+    "name": "rApp 0.15.288",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-27T12:10:43Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.288",
+    "body": "KVM port sharing support for JetKVM web video and keyboard/mouse control.\n\n- Added `rapp share <port> --proto kvm` so JetKVM web video and keyboard/mouse input tunnel end-to-end through rApp on macOS, iOS, Android, and Windows, including over relays.\n- `rapp share` clearly labels KVM shares (`80 KVM`) and enforces a single active browser session with clear status messages.\n- Added lightweight ARMv7 edge packaging support for constrained Linux devices such as JetKVM.\n- Compatible with 0.15.35 and later.\n\n新增 KVM 端口共享支持，可通过 rApp 远程访问 JetKVM 网页视频与键鼠控制。\n\n- 新增 `rapp share <端口> --proto kvm`，在 macOS、iOS、Android 与 Windows 访客端支持经 rApp（含中继）完整打通 JetKVM 网页视频与键鼠操作。\n- `rapp share` 列表清晰标示 KVM 共享（如 `80 KVM`），并限制同一时刻仅单个浏览器接入视频流。\n- 新增面向 JetKVM 等精简 ARMv7 Linux 设备的轻量级打包支持。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "KVM port sharing support for JetKVM web video and keyboard/mouse control.\n\n- Added `rapp share <port> --proto kvm` so JetKVM web video and keyboard/mouse input tunnel end-to-end through rApp on macOS, iOS, Android, and Windows, including over relays.\n- `rapp share` clearly labels KVM shares (`80 KVM`) and enforces a single active browser session with clear status messages.\n- Added lightweight ARMv7 edge packaging support for constrained Linux devices such as JetKVM.\n- Compatible with 0.15.35 and later.",
+      "zh": "新增 KVM 端口共享支持，可通过 rApp 远程访问 JetKVM 网页视频与键鼠控制。\n\n- 新增 `rapp share <端口> --proto kvm`，在 macOS、iOS、Android 与 Windows 访客端支持经 rApp（含中继）完整打通 JetKVM 网页视频与键鼠操作。\n- `rapp share` 列表清晰标示 KVM 共享（如 `80 KVM`），并限制同一时刻仅单个浏览器接入视频流。\n- 新增面向 JetKVM 等精简 ARMv7 Linux 设备的轻量级打包支持。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1866,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.288/latest.json"
+      },
+      {
+        "name": "rapp-0.15.288-android-arm64.apk",
+        "size": 90713793,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.288/rapp-0.15.288-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.288-macos-arm64.pkg",
+        "size": 57247709,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.288/rapp-0.15.288-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.288-macos-arm64.zip",
+        "size": 57301177,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.288/rapp-0.15.288-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.288-macos-x86_64.pkg",
+        "size": 53120448,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.288/rapp-0.15.288-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.288-macos-x86_64.zip",
+        "size": 53173128,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.288/rapp-0.15.288-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.287",
     "name": "rApp 0.15.287",
     "draft": false,
