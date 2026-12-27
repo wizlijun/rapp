@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.293",
+    "name": "rApp 0.15.293",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-27T22:24:41Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.293",
+    "body": "Host self-appearance support: completed-work tallying, look settings, and automatic appearance skills.\n\n- Track completed work and thresholds: use `rapp host tally` to review completed tasks and reverts for your Host, and `rapp host look` to toggle appearance updates and configure per-level thresholds (owner-only changes; levels never alter permissions).\n- New appearance skills bundled automatically: `rapp-host-look`, `rapp-host-draw`, and `rapp-host-review` ship with this version alongside updated `rapp-host-maze` notes (7 built-in Host skills in total, auto-refreshed on upgrade).\n- Optional nightly appearance review: the nightly maze routine can trigger an appearance review when both toggles are enabled (off by default).\n- Compatible with 0.15.35 and later.\n\n新增 Host 换装支持：件数统计、换装开关与门槛、三份换装技能随版本自动安装。\n\n- 件数与门槛管理：支持 `rapp host tally` 统计 Host 为你完成的件数与退回情况，支持 `rapp host look` 开关换装及调整每级门槛（仅东家可改，等级不影响任何权限）。\n- 三份新技能随版本自动安装：`rapp-host-look`、`rapp-host-draw`、`rapp-host-review` 及更新后的迷宫技能 `rapp-host-maze` 随版本自动补装与刷新（内置 Host 技能共 7 份）。\n- 梦境可选换装回顾：每晚梦境支持触发一次换装回顾，需两项开关同时打开才运行（默认关闭）。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Host self-appearance support: completed-work tallying, look settings, and automatic appearance skills.\n\n- Track completed work and thresholds: use `rapp host tally` to review completed tasks and reverts for your Host, and `rapp host look` to toggle appearance updates and configure per-level thresholds (owner-only changes; levels never alter permissions).\n- New appearance skills bundled automatically: `rapp-host-look`, `rapp-host-draw`, and `rapp-host-review` ship with this version alongside updated `rapp-host-maze` notes (7 built-in Host skills in total, auto-refreshed on upgrade).\n- Optional nightly appearance review: the nightly maze routine can trigger an appearance review when both toggles are enabled (off by default).\n- Compatible with 0.15.35 and later.",
+      "zh": "新增 Host 换装支持：件数统计、换装开关与门槛、三份换装技能随版本自动安装。\n\n- 件数与门槛管理：支持 `rapp host tally` 统计 Host 为你完成的件数与退回情况，支持 `rapp host look` 开关换装及调整每级门槛（仅东家可改，等级不影响任何权限）。\n- 三份新技能随版本自动安装：`rapp-host-look`、`rapp-host-draw`、`rapp-host-review` 及更新后的迷宫技能 `rapp-host-maze` 随版本自动补装与刷新（内置 Host 技能共 7 份）。\n- 梦境可选换装回顾：每晚梦境支持触发一次换装回顾，需两项开关同时打开才运行（默认关闭）。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2322,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.293/latest.json"
+      },
+      {
+        "name": "rapp-0.15.293-android-arm64.apk",
+        "size": 90731081,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.293/rapp-0.15.293-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.293-macos-arm64.pkg",
+        "size": 57470295,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.293/rapp-0.15.293-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.293-macos-arm64.zip",
+        "size": 57529770,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.293/rapp-0.15.293-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.293-macos-x86_64.pkg",
+        "size": 53381978,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.293/rapp-0.15.293-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.293-macos-x86_64.zip",
+        "size": 53438877,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.293/rapp-0.15.293-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.292",
     "name": "rApp 0.15.292",
     "draft": false,
