@@ -155,6 +155,8 @@ fn reply_wait(op: &Op) -> Duration {
     match op {
         Op::OpenTerm { .. } => OPEN_TERM_WAIT,
         Op::ResumeTerm { .. } => RESUME_TERM_WAIT,
+        // Each one opened again may queue for its own open, as a restore's.
+        Op::CleanUndo { keys, .. } => RESUME_TERM_WAIT.max(OPEN_TERM_WAIT * u32::try_from(keys.len().max(1)).unwrap_or(u32::MAX)),
         Op::ResOpen { .. } => RES_OPEN_WAIT,
         Op::HostAct { .. } => HOST_ACT_WAIT,
         Op::ResLink { .. } => RES_LINK_WAIT,
@@ -204,6 +206,8 @@ fn repeatable(op: &Op) -> bool {
             | Op::ReplyTerm { .. }
             | Op::ParkTerm { .. }
             | Op::ResumeTerm { .. }
+            | Op::CleanUndo { .. }
+            | Op::CleanTerms { dry: false, .. }
             | Op::HostAct { .. }
             | Op::ResLink { .. }
     ) && !matches!(op, Op::Diag { .. } | Op::Chat { .. } if op.once())
@@ -1486,6 +1490,11 @@ mod tests {
     fn park_and_resume_are_not_repeatable() {
         assert!(!repeatable(&Op::ParkTerm { term: "term:pty:k".into(), force: false }));
         assert!(!repeatable(&Op::ResumeTerm { term: "k".into(), app: None }));
+        // Only a clean that only looks is sent again (term-clean spec §7.2).
+        assert!(repeatable(&Op::CleanTerms { dry: true, terms: vec![], keys: vec![] }));
+        assert!(!repeatable(&Op::CleanTerms { dry: false, terms: vec!["term:pty:k".into()], keys: vec![] }));
+        assert!(!repeatable(&Op::CleanUndo { keys: vec!["k".into()], app: None }));
+        assert!(reply_wait(&Op::CleanUndo { keys: vec!["k".into(); 3], app: None }) >= RESUME_TERM_WAIT);
         assert!(repeatable(&Op::EndedTerms { parked: false, from: 0 }));
         assert!(repeatable(&Op::TermRecord { term: "k".into(), from: 0, tail: None }));
         assert_eq!(reply_wait(&Op::ResumeTerm { term: "k".into(), app: None }), RESUME_TERM_WAIT);

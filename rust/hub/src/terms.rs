@@ -92,6 +92,7 @@ pub(crate) fn due(w: Option<&Watch>, now: Instant) -> Option<Option<Duration>> {
 
 /// The terminal commands; `cmd` is one of `terms`, `open_term`, `rename_term`, `end_term`, `reply_term`, `restore_terms`,
 /// `forget_terms`, `set_term_apps`, `park_term`, `resume_term`, `ended_terms`, `term_record`, `risk_term`, `adopt_term`,
+/// `clean_terms`, `clean_undo`,
 /// whose fields (other than `cmd`, `id`, `req`) are the device request's. A `risk_term` and an `adopt_term` are a person's in
 /// the app (`via` `app`).
 pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Value> {
@@ -192,6 +193,10 @@ fn event(op: &Op, id: &str, r: &Value) -> Value {
             e
         }
         Op::ForgetTerms { .. } => json!({"event":"terms_forgotten","id":id}),
+        // What was found, or what was done: the reply says (term-clean spec §7.2).
+        Op::CleanTerms { dry, .. } => json!({"event":"terms_clean","id":id,"dry":dry,"terms":r["terms"],"saved":r["saved"],
+            "closed":r["closed"],"forgot":r["forgot"],"skipped":r["skipped"]}),
+        Op::CleanUndo { .. } => json!({"event":"terms_unclean","id":id,"reopened":r["reopened"],"restored":r["restored"],"failed":r["failed"]}),
         Op::SetTermApps { .. } => json!({"event":"term_apps_set","id":id}),
         Op::ParkTerm { term, .. } => json!({"event":"term_parked","id":id,"term":term}),
         Op::ResumeTerm { .. } => json!({"event":"term_resumed","id":id,"term":r["term"],"convo":r["convo"]}),
@@ -360,6 +365,19 @@ mod tests {
         let op = Op::RenameTerm { term: "term:pty:k".into(), name: "n".into() };
         let e = event(&op, "d1", &json!({"ok": true}));
         assert_eq!(e, json!({"event":"term_renamed","id":"d1","term":"term:pty:k"}));
+    }
+
+    #[test]
+    fn clean_terms_are_answered_with_their_events() {
+        let r = json!({"ok": true, "terms": [{"key": "k"}], "saved": []});
+        let e = event(&Op::CleanTerms { dry: true, terms: vec![], keys: vec![] }, "1", &r);
+        assert_eq!((e["event"].clone(), e["dry"].clone(), e["terms"].clone(), e["saved"].clone()), (json!("terms_clean"), json!(true), json!([{"key": "k"}]), json!([])));
+        let r = json!({"ok": true, "closed": [{"key": "k"}], "forgot": [], "skipped": []});
+        let e = event(&Op::CleanTerms { dry: false, terms: vec!["term:pty:k".into()], keys: vec![] }, "1", &r);
+        assert_eq!((e["closed"].clone(), e["dry"].clone()), (json!([{"key": "k"}]), json!(false)));
+        let r = json!({"ok": true, "reopened": [{"key": "k", "id": "term:pty:k"}], "restored": [], "failed": []});
+        let e = event(&Op::CleanUndo { keys: vec!["k".into()], app: None }, "1", &r);
+        assert_eq!((e["event"].clone(), e["reopened"][0]["id"].clone()), (json!("terms_unclean"), json!("term:pty:k")));
     }
 
     #[test]
