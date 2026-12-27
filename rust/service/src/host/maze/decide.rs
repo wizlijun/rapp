@@ -121,7 +121,7 @@ pub fn in_window(local: NaiveTime, start: NaiveTime, end: NaiveTime) -> bool {
 
 /// The end of the night `local` belongs to: inside the window the end coming up, outside it the last one. Its date is
 /// the day the owner gets up (`woke_on`).
-fn night_end(local: NaiveDateTime, r: &MazeRules) -> NaiveDateTime {
+pub(crate) fn night_end(local: NaiveDateTime, r: &MazeRules) -> NaiveDateTime {
     let (t, d, end) = (local.time(), local.date(), r.dream.end);
     let day = match (in_window(t, r.dream.start, end), t < end) {
         (true, true) | (false, false) => d,
@@ -250,6 +250,12 @@ pub fn start_line(kind: Kind, minutes: u32, tokens: u64, roles: &Roles) -> Strin
         parts.push("畅想家".to_string());
     }
     format!("迷宫：{kind}，最多 {minutes} 分钟，最多 {} token；角色：{}", token_words(tokens), parts.join("、"))
+}
+
+/// The line that sends the Host to look at its clothes, after the dream's (self-appearance spec §10.3); the skill
+/// `rapp-host-look` reads it.
+pub fn look_line() -> String {
+    "换装：今晚回顾一次（照技能 rapp-host-look），换了、没换都在 lab/look.md 记一句".to_string()
 }
 
 /// The line that brings the Host back online (spec §6).

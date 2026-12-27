@@ -50,6 +50,20 @@ pub enum What {
     /// `rapp host adopt` / `release` (adopt-term spec §2.3): this device's terminal `term` handed to its Host, or (`off`) taken
     /// back; `hold`: how long a person is waited for when one has to allow it.
     Adopt { term: String, off: bool, hold: Option<u64> },
+    /// `rapp host tally` (self-appearance spec §10.1): how many things the Host of this device, or of `on`, finished for the
+    /// owner, and the list of the last `days` days.
+    Tally { on: Option<String>, days: u64 },
+    /// `rapp host look` (self-appearance spec §10.3): the switches of the night round and the level lines.
+    Look(LookCmd),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum LookCmd {
+    Show,
+    /// This device's Host's switch, or (`all`) everybody's: the owner's.
+    Night { on: bool, all: bool },
+    /// How many things levels 2 to 5 take; none: not set. The owner's.
+    Lines(Option<Vec<u64>>),
 }
 
 #[derive(Debug, PartialEq, Default)]
@@ -58,7 +72,7 @@ pub struct Opts {
     pub json: bool,
 }
 
-pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send、queue、adopt、release 或 cron";
+pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send、queue、adopt、release、tally、look 或 cron";
 
 pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     let Some((verb, rest)) = args.split_first() else { return Err(format!("要写 {VERBS}")) };
@@ -89,6 +103,45 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
         }
         let term = term.filter(|t| !t.is_empty()).ok_or("要写会话（编号、id 或名字）")?;
         return Ok((What::Adopt { term, off: verb == "release", hold }, Opts { dir: None, json }));
+    }
+    if verb == "tally" {
+        let (mut on, mut days, mut json) = (None, TALLY_DAYS, false);
+        let mut it = rest.iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--json" => json = true,
+                "--days" => {
+                    let d = it.next().ok_or("--days 后面要写天数")?;
+                    days = d.parse::<u64>().ok().filter(|n| (1..=TALLY_DAYS_MAX).contains(n)).ok_or_else(|| format!("--days 要在 1 到 {TALLY_DAYS_MAX} 天之间：{d}"))?;
+                }
+                f if f.starts_with("--") => return Err(format!("不认识的选项：{f}")),
+                w if on.is_none() => on = Some(w.to_string()),
+                w => return Err(format!("多写了：{w}")),
+            }
+        }
+        return Ok((What::Tally { on, days }, Opts { dir: None, json }));
+    }
+    if verb == "look" {
+        let (mut all, mut json, mut words) = (false, false, Vec::new());
+        for a in rest {
+            match a.as_str() {
+                "--json" => json = true,
+                "--all" => all = true,
+                f if f.starts_with("--") => return Err(format!("不认识的选项：{f}")),
+                w => words.push(w),
+            }
+        }
+        let cmd = match words.as_slice() {
+            [] if !all => LookCmd::Show,
+            ["on"] => LookCmd::Night { on: true, all },
+            ["off"] => LookCmd::Night { on: false, all },
+            ["lines", "off"] if !all => LookCmd::Lines(None),
+            ["lines", l] if !all => LookCmd::Lines(Some(parse_lines(l)?)),
+            ["lines"] => return Err("lines 后面要写 4 个数，比如 10,30,60,100；不要线写 off".into()),
+            [w, ..] => return Err(format!("look 后面写 on、off 或 lines，不认识：{w}")),
+            [] => return Err("--all 要和 on 或 off 一起写".into()),
+        };
+        return Ok((What::Look(cmd), Opts { dir: None, json }));
     }
     if verb == "queue" {
         let (mut on, mut json) = (None, false);
@@ -160,6 +213,21 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
         v => return Err(format!("不认识的命令：host {v}")),
     };
     Ok((what, o))
+}
+
+/// The days `rapp host tally` lists, unless told; and the most.
+const TALLY_DAYS: u64 = 7;
+const TALLY_DAYS_MAX: u64 = 90;
+/// How long `rapp host tally` waits: another device's history comes 48 KB a request.
+const TALLY_CALL: Duration = Duration::from_secs(180);
+
+/// `10,30,60,100`: four numbers, each above the one before, the first above 0.
+fn parse_lines(s: &str) -> Result<Vec<u64>, String> {
+    let v: Vec<u64> = s.split([',', '，']).map(|n| n.trim().parse::<u64>()).collect::<Result<_, _>>().map_err(|_| format!("要写 4 个数，用逗号隔开：{s}"))?;
+    if v.len() != 4 || v[0] == 0 || v.windows(2).any(|w| w[1] <= w[0]) {
+        return Err(format!("要写 4 个数，升到 2、3、4、5 级各要多少件，一个比一个大：{s}"));
+    }
+    Ok(v)
 }
 
 /// The most seconds `rapp host send --wait` takes.
@@ -393,6 +461,136 @@ async fn wait_queued(on: &Value, text: &str, mut r: Value, until: std::time::Ins
     }
 }
 
+/// What a refusal of `host_tally` or `host_look` says.
+fn tally_failed(r: &Value) -> String {
+    match r["error"].as_str().unwrap_or("") {
+        "no host" => "这台设备上没有 Host".into(),
+        "unknown device" => "不认识这台设备：写设备的名字或编号（rapp hosts 看）".into(),
+        "not_running" => "rApp 服务没在运行".into(),
+        "unsure" => "等太久了，不知道数完没有：过一会儿再运行一次".into(),
+        "no_center" => "这台没有接中心服务：开关和每级的线放在中心服务里".into(),
+        "owner only" => crate::ipc::OWNER_ONLY_LINE.into(),
+        e => format!("没数成：{e}"),
+    }
+}
+
+/// `rapp host tally`: how many things the Host of this device, or of `on`, finished for the owner.
+async fn show_tally(json_out: bool, on: Option<String>, days: u64) -> ! {
+    let cmd = json!({"cmd": "host_tally", "device": on, "days": days});
+    let mut r = answer_of(&cmd["device"], ipc::ask(cmd.clone(), TALLY_CALL).await);
+    if r["ok"] != true {
+        eprintln!("{}", tally_failed(&r));
+        std::process::exit(1)
+    }
+    if json_out {
+        if let Some(o) = r.as_object_mut() {
+            o.remove("ok");
+        }
+        crate::term::put(&crate::term::one_line(&r));
+        std::process::exit(0)
+    }
+    println!("{}", tally_lines(&r).join("
+"));
+    std::process::exit(0)
+}
+
+/// The local time of unix seconds `at`, as `12-27 09:10`.
+fn clock_of(at: &Value) -> String {
+    at.as_i64().and_then(|s| chrono::DateTime::from_timestamp(s, 0)).map(|t| t.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string()).unwrap_or_default()
+}
+
+/// The lines `rapp host tally` prints for the answer `r`.
+fn tally_lines(r: &Value) -> Vec<String> {
+    let name = crate::say::plain(r["name"].as_str().unwrap_or("Host"));
+    let Some(_) = r["since"].as_u64() else { return vec![format!("{name}：还没有终端历史，数不出来")] };
+    let mut head = format!("{name}：从 {} 数起，给东家做完 {} 件", clock_of(&r["since"]), r["total"]);
+    let (waiting, returned) = (r["waiting"].as_u64().unwrap_or(0), r["returned"].as_u64().unwrap_or(0));
+    let mut also = vec![];
+    if waiting > 0 {
+        also.push(format!("{waiting} 件交差不到一天"));
+    }
+    if returned > 0 {
+        also.push(format!("{returned} 件被退回"));
+    }
+    if !also.is_empty() {
+        head += &format!("（另有 {}）", also.join("，"));
+    }
+    head += &match r["level"].as_u64() {
+        Some(l) => format!("，第 {l} 级"),
+        None => "；每级的线还没定，谁都不升级".into(),
+    };
+    let mut out = vec![head];
+    if r["unread"].as_u64().is_some_and(|n| n > 0) {
+        out.push(format!("有 {} 个终端的历史没读到，数可能偏少", r["unread"]));
+    }
+    if r["cut"] == true {
+        out.push("有的终端历史太长，只读了前面一部分".into());
+    }
+    let none = Vec::new();
+    let recent = r["recent"].as_array().unwrap_or(&none);
+    out.push(format!("最近 {} 天做完的 {} 件：", r["days"], recent.len()));
+    for i in recent {
+        let from = match i["from"]["kind"].as_str() {
+            Some("owner") => "东家".to_string(),
+            Some("relayed") => format!("{} 转来的东家的活", crate::say::plain(i["from"]["label"].as_str().unwrap_or(""))),
+            _ => format!("{} 派的", crate::say::plain(i["from"]["label"].as_str().unwrap_or(""))),
+        };
+        let mark = match i["mark"].as_str() {
+            Some("waiting") => "（交差不到一天）",
+            Some("returned") => "（退回了）",
+            Some("for_others") => "（不算）",
+            _ => "",
+        };
+        out.push(format!("  {} {from} · {}{mark}", clock_of(&i["at"]), crate::say::plain(i["head"].as_str().unwrap_or(""))));
+    }
+    out
+}
+
+/// `rapp host look`: the switches and the lines; changing them is the owner's.
+async fn look(json_out: bool, cmd: LookCmd) -> ! {
+    let ask = match cmd {
+        LookCmd::Show => Ok(json!({"cmd": "host_look"})),
+        LookCmd::Night { on, all } => ipc::with_owner(json!({"cmd": "host_look_set", "night": on, "all": all})),
+        LookCmd::Lines(l) => ipc::with_owner(json!({"cmd": "host_look_set", "lines": l})),
+    };
+    let ask = match ask {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+    };
+    let mut r = answer_of(&Value::Null, ipc::ask(ask, CALL).await);
+    if r["ok"] != true {
+        eprintln!("{}", tally_failed(&r));
+        std::process::exit(1)
+    }
+    if json_out {
+        if let Some(o) = r.as_object_mut() {
+            o.remove("ok");
+        }
+        crate::term::put(&crate::term::one_line(&r));
+        std::process::exit(0)
+    }
+    println!("{}", look_lines(&r).join("
+"));
+    std::process::exit(0)
+}
+
+/// The lines `rapp host look` prints for the answer `r`.
+fn look_lines(r: &Value) -> Vec<String> {
+    let on = |v: &Value| if *v == true { "开" } else { "关" };
+    let mut out = vec![format!("夜里换装回顾：所有 Host {}，这台的 Host {}（两个都开才走）", on(&r["night_all"]), on(&r["night_here"]))];
+    out.push(match r["lines"].as_array() {
+        Some(l) => format!("每级的线：{}", l.iter().enumerate().map(|(n, v)| format!("{} 级 {v} 件", n + 2)).collect::<Vec<_>>().join("、")),
+        None => "每级的线：还没定，谁都不升级".into(),
+    });
+    if r["center"] == false {
+        out.push("读不到中心服务：全部按关算".into());
+    }
+    out
+}
+
 /// `rapp host queue`: what waits for the Host of this device, or of `on`, and what left the queue lately.
 async fn show_queue(json_out: bool, on: Option<String>) -> ! {
     let cmd = json!({"cmd": "host_send", "look": true, "device": on});
@@ -589,6 +787,8 @@ pub async fn run(what: What, o: Opts) {
     match what {
         What::Send { on, project, wait, text } => send_line(o.json, on, project, wait, text).await,
         What::Queue { on } => show_queue(o.json, on).await,
+        What::Tally { on, days } => show_tally(o.json, on, days).await,
+        What::Look(cmd) => look(o.json, cmd).await,
         What::Adopt { term, off, hold } => crate::term::adopt(o.json, term, off, hold).await,
         What::Init => {
             if !dir.is_dir() {
@@ -1336,8 +1536,59 @@ mod tests {
     }
 
     #[test]
+    fn parse_tally() {
+        let p = |s: &str| parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>());
+        assert_eq!(p("tally").unwrap(), (What::Tally { on: None, days: 7 }, Opts::default()));
+        assert_eq!(p("tally mini --days 3 --json").unwrap(), (What::Tally { on: Some("mini".into()), days: 3 }, Opts { dir: None, json: true }));
+        assert!(p("tally --days 0").is_err());
+        assert!(p("tally --days 91").is_err());
+        assert!(p("tally a b").is_err());
+    }
+
+    #[test]
+    fn parse_look() {
+        let p = |s: &str| parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>()).map(|(w, _)| w);
+        assert_eq!(p("look").unwrap(), What::Look(LookCmd::Show));
+        assert_eq!(p("look on").unwrap(), What::Look(LookCmd::Night { on: true, all: false }));
+        assert_eq!(p("look off --all").unwrap(), What::Look(LookCmd::Night { on: false, all: true }));
+        assert_eq!(p("look lines 10,30,60,100").unwrap(), What::Look(LookCmd::Lines(Some(vec![10, 30, 60, 100]))));
+        assert_eq!(p("look lines off").unwrap(), What::Look(LookCmd::Lines(None)));
+        for bad in ["look lines 10,10,60,100", "look lines 0,1,2,3", "look lines 1,2,3", "look --all", "look lines", "look up"] {
+            assert!(p(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn tally_lines_say_since_and_marks() {
+        let since = chrono::NaiveDate::from_ymd_opt(2026, 12, 13).unwrap().and_hms_opt(18, 5, 0).unwrap().and_local_timezone(chrono::Local).unwrap().timestamp();
+        let r = json!({"name": "森·太一", "since": since, "total": 320, "waiting": 3, "returned": 1, "level": null, "days": 7, "unread": 0, "cut": false, "recent": [
+            {"at": since, "from": {"kind": "owner"}, "head": "把发版说明改成英文在前", "mark": "counted"},
+            {"at": since, "from": {"kind": "relayed", "label": "Xiaobu 小布", "task": "wx-a"}, "head": "峻哥要周报", "mark": "waiting"},
+            {"at": since, "from": {"kind": "host", "label": "Brece M4 老布"}, "head": "帮我看图", "mark": "for_others"},
+        ]});
+        let l = tally_lines(&r);
+        assert_eq!(l[0], "森·太一：从 12-13 18:05 数起，给东家做完 320 件（另有 3 件交差不到一天，1 件被退回）；每级的线还没定，谁都不升级");
+        assert_eq!(l[1], "最近 7 天做完的 3 件：");
+        assert_eq!(l[2], "  12-13 18:05 东家 · 把发版说明改成英文在前");
+        assert_eq!(l[3], "  12-13 18:05 Xiaobu 小布 转来的东家的活 · 峻哥要周报（交差不到一天）");
+        assert_eq!(l[4], "  12-13 18:05 Brece M4 老布 派的 · 帮我看图（不算）");
+        let r = json!({"name": "小布", "since": since, "total": 12, "waiting": 0, "returned": 0, "level": 2, "days": 7, "recent": []});
+        assert_eq!(tally_lines(&r)[0], "小布：从 12-13 18:05 数起，给东家做完 12 件，第 2 级");
+        assert_eq!(tally_lines(&json!({"name": "x", "since": null}))[0], "x：还没有终端历史，数不出来");
+    }
+
+    #[test]
+    fn look_lines_say_the_switches() {
+        let l = look_lines(&json!({"night_all": false, "night_here": true, "lines": null, "center": true}));
+        assert_eq!(l, ["夜里换装回顾：所有 Host 关，这台的 Host 开（两个都开才走）", "每级的线：还没定，谁都不升级"]);
+        let l = look_lines(&json!({"night_all": true, "night_here": true, "lines": [10, 30, 60, 100], "center": false}));
+        assert_eq!(l[1], "每级的线：2 级 10 件、3 级 30 件、4 级 60 件、5 级 100 件");
+        assert_eq!(l[2], "读不到中心服务：全部按关算");
+    }
+
+    #[test]
     fn the_usage_has_the_host_lines() {
-        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile", "rapp host lessons", "rapp host rename [--yes]", "rapp host cron list", "rapp host cron add", "rapp host cron runs", "rapp host send"] {
+        for w in ["rapp host tally", "rapp host look", "rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile", "rapp host lessons", "rapp host rename [--yes]", "rapp host cron list", "rapp host cron add", "rapp host cron runs", "rapp host send"] {
             assert!(crate::args::USAGE.contains(w), "{w}");
         }
     }

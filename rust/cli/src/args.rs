@@ -174,6 +174,10 @@ rapp host profile [--dir 目录] [--json]   看 Host 的档案：名字、入职
 rapp host lessons [--dir 目录] [--json]   看每条带序号的经验用到了几次、分在几个日子、最后一次哪天、够不够候选、是不是久没用到（只读）
 rapp host send [--on 设备|--project 项目] [--wait 秒] [--json] [--] <一句话>   给这台（或那台、或这个项目的项目经理）的 Host 送一句话：收得下就送；有人正在 Host 的终端里打字就排队，空下来再送（最多排 30 分钟）；别的原因收不下马上说为什么
 rapp host queue [--on 设备] [--json]   看给这台（或那台）Host 排着的话，和最近送出去、过期丢掉的
+rapp host tally [设备] [--days N] [--json]   数这台（或那台）的 Host 给东家做完了多少件、从哪天数起，列出最近 N 天（默认 7）做完的每一件（只读；数只用来看，不管权限）
+rapp host look [--json]               看夜里换装回顾的开关和每级的线
+rapp host look on|off [--all]         开、关这台 Host 的夜里换装回顾；--all 是所有 Host 的（东家自己运行；两个都开才走，默认都关）
+rapp host look lines <2级>,<3级>,<4级>,<5级>|off   定每级要多少件，比如 10,30,60,100（东家自己运行；没定之前谁都不升级）
 rapp host cron list [--all] [--json]   Host 的定时任务：时刻、做什么、谁加的、上次和下次
 rapp host cron add --name <名字> (--at <时刻> | --every 10m|1h|1d | --cron '<分 时 日 月 星期>' [--tz +09:00]) (--message '<话>' | --command '<命令>' | --command-argv '<JSON>') [--id <id>] [--active-hours-start 09:00 --active-hours-end 22:00] [--timeout-seconds N] [--delete-after-run | --keep-after-run]   加一条（命令任务要东家批准）
 rapp host cron edit <id> [同上的选项]|rm <id>|enable <id>|disable <id>|run <id>   改、删、开关、马上跑一次
