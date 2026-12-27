@@ -577,6 +577,36 @@ abstract class ChatL10n {
   /// **'Could not start listening'**
   String get rtVoiceFailed;
 
+  /// 按住说话：系统把这次按住收走了（窗口切走、画布被挪开等），听到的话没发出去，放进聊天页（大群或那位 Host 的）输入框
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent: the hold was cut off. Your words are in the box below'**
+  String get rtTalkInterrupted;
+
+  /// 按住说话：松手的地方离头像太远，算取消；告诉东家这句没发
+  ///
+  /// In en, this message translates to:
+  /// **'Let go off the avatar, so nothing was sent'**
+  String get rtTalkSlidOff;
+
+  /// 按住说话：松手时语音识别什么字都没有
+  ///
+  /// In en, this message translates to:
+  /// **'Heard nothing, so nothing was sent'**
+  String get rtHeardNothing;
+
+  /// 按住说话时圆桌页关掉了：听到的话没发出去
+  ///
+  /// In en, this message translates to:
+  /// **'You left the round table while holding. What you said was not sent'**
+  String get rtTalkDropped;
+
+  /// 按住说话：发出去了但不确定对方收到（超时、断线），话放进输入框，东家可以再说一次
+  ///
+  /// In en, this message translates to:
+  /// **'Not sure it arrived. Your words are in the box below. Say them again if no answer comes'**
+  String get rtTalkUnsure;
+
   /// 按住说的话没送：那位 Host 在等东家回答（确认框），这句话不能当回答送进去；话放进聊天页的输入框
   ///
   /// In en, this message translates to:

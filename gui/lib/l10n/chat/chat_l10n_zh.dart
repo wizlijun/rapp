@@ -289,6 +289,21 @@ class ChatL10nZh extends ChatL10n {
   String get rtVoiceFailed => '没能开始听';
 
   @override
+  String get rtTalkInterrupted => '按住被打断了，没发。刚才的话在下面的输入框里';
+
+  @override
+  String get rtTalkSlidOff => '松手时不在头像上，没发';
+
+  @override
+  String get rtHeardNothing => '没听到话，没发';
+
+  @override
+  String get rtTalkDropped => '按住时离开了圆桌，刚才的话没发';
+
+  @override
+  String get rtTalkUnsure => '不确定送到没有。话在下面的输入框里，没回音就再说一次';
+
+  @override
   String get rtAnswerFirst => '它在等你回答，先回答它问的那件事';
 
   @override

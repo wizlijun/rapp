@@ -37,7 +37,7 @@ class FakeSource implements ChatSource {
   @override
   Future<void> seen(String device) async => seens++;
   @override
-  Future<ChatSend> say(String? device, String text, {bool queue = false}) async {
+  Future<ChatSend> say(String? device, String text, {bool queue = false, String? trace}) async {
     said.add(text);
     queued.add(queue);
     return ChatSend.fromJson(text, answer(text), queue: queue);

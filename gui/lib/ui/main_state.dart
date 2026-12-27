@@ -50,6 +50,7 @@ import '../state/center_part.dart';
 import '../state/owner_seen.dart';
 import '../state/doc_sync.dart';
 import '../state/host_call_doc.dart';
+import '../roundtable/rt_say_log.dart' show RtSayLog;
 import '../roundtable/rt_spots.dart' show RtSpotsDoc;
 import '../state/share_link_doc.dart';
 import '../term/link_api.dart';
@@ -569,6 +570,10 @@ class MainState extends ChangeNotifier {
     _lastError = hub?.lastError;
     _netLevel = hub?.net?.level;
     syncLog = SyncLog(Platform.isIOS || Platform.isAndroid
+        ? '${data.localDir}/logs'
+        : logDir(Platform.environment, Platform.operatingSystem));
+    // Each line said by holding an avatar on the round table, by its number, beside service.log (rt-voice-lost).
+    rtSayLog = RtSayLog(dir: () => Platform.isIOS || Platform.isAndroid
         ? '${data.localDir}/logs'
         : logDir(Platform.environment, Platform.operatingSystem));
     workspaceDoc = WorkspaceDoc(deviceDir: () => data.prefsDir(), sharedDir: () => data.sharedDir, device: () => data.deviceId(), onAdopt: _onWorkspaceAdopt);
@@ -11447,6 +11452,9 @@ class MainState extends ChangeNotifier {
 
   /// One line per sync step, no contents (§7.4).
   late final SyncLog syncLog;
+
+  /// What became of each line said by holding an avatar on the round table (rt_say_log.dart).
+  late final RtSayLog rtSayLog;
   late final WorkspaceDoc workspaceDoc;
   late final AppsDoc appsDoc;
   late final PanesSyncDoc panesDoc;

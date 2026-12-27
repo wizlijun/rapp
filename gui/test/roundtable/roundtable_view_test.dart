@@ -587,6 +587,37 @@ void main() {
     r.c.dispose();
   });
 
+  // rt-voice-lost 12-27: a line said by holding the owner's seat that did not go waits in the group chat's input, with why.
+  testWidgets("a hold on the owner's seat that did not go opens the group chat with the words in its input and why", (tester) async {
+    final r = Rig([hostJson('a', 0, name: '阿树', lead: true), hostJson('b', 1, name: '阿远')]);
+    r.chat.answer = (_, _) => {'ok': false, 'error': 'offline'};
+    await r.pump(tester);
+    r.said([turn('a', '阿树', text: '看一下')]);
+    await r.pump(tester);
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fme&x=10&y=20&width=220&height=216'));
+    await tester.pump();
+    await tester.pump();
+    r.voice.show('我说话你们听得见吗');
+    r.pane.emit(const CanvasHoldEnded(x: 50, y: 60));
+    await tester.pumpAndSettle();
+    expect(r.chat.said, [('a', '我说话你们听得见吗')]);
+    expect(find.byKey(const Key('everyone-page')), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(const Key('everyone-input'))).controller!.text, '我说话你们听得见吗');
+    expect(tester.widget<Text>(find.byKey(const Key('everyone-route'))).data, startsWith(w.chatNotSent('').split('·').first.trim()));
+    // Cut off by the system mid-hold: the words heard wait there too.
+    await tester.tap(find.byKey(const Key('everyone-close')));
+    await tester.pumpAndSettle();
+    r.pane.emit(const CanvasDoUrl('rapp-do:hold?node=rt%2Fk%2Fme&x=10&y=20&width=220&height=216'));
+    await tester.pump();
+    await tester.pump();
+    r.voice.show('第二句');
+    r.pane.emit(const CanvasHoldEnded(cancelled: true));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const Key('everyone-input'))).controller!.text, '第二句');
+    expect(tester.widget<Text>(find.byKey(const Key('everyone-route'))).data, w.rtTalkInterrupted);
+    r.c.dispose();
+  });
+
   /// The rapp.seat the page was last given for [key]'s node.
   Map<String, Object?> seatOf(Rig r, String key) {
     final n = (r.c.shown!['nodes'] as List).cast<Map>().firstWhere((n) => (n['rapp'] as Map?)?['key'] == key);

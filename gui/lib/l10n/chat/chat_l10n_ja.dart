@@ -289,6 +289,21 @@ class ChatL10nJa extends ChatL10n {
   String get rtVoiceFailed => '聞き取りを始められませんでした';
 
   @override
+  String get rtTalkInterrupted => '押さえが途中で切れたので送っていません。話した内容は下の入力欄にあります';
+
+  @override
+  String get rtTalkSlidOff => 'アバターの外で離したので送っていません';
+
+  @override
+  String get rtHeardNothing => '何も聞き取れなかったので送っていません';
+
+  @override
+  String get rtTalkDropped => '押さえたまま円卓を離れたので、話した内容は送っていません';
+
+  @override
+  String get rtTalkUnsure => '届いたか分かりません。内容は下の入力欄にあります。返事がなければもう一度送ってください';
+
+  @override
   String get rtAnswerFirst => '返事を待っています。先に質問に答えてください';
 
   @override

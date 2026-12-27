@@ -225,7 +225,8 @@ pub async fn ipc_from(
             v
         }
         Some((id, name)) => {
-            let mut v = elsewhere(state, &from, (&id, &name), caller.map(|(term, name, _)| (term, name)), text, again, risk, queue, left).await;
+            let trace = crate::chat::trace_of(cmd);
+            let mut v = elsewhere(state, &from, (&id, &name), caller.map(|(term, name, _)| (term, name)), text, again, risk, queue, trace, left).await;
             (v["device"], v["device_name"]) = (json!(id), json!(name));
             v
         }
@@ -251,6 +252,7 @@ async fn elsewhere(
     again: bool,
     risk: Option<&str>,
     queue: bool,
+    trace: Option<&str>,
     left: impl Future<Output = ()>,
 ) -> Value {
     let v = if text.trim().is_empty() {
@@ -258,7 +260,7 @@ async fn elsewhere(
     } else if text.len() > MAX {
         err(TOO_LONG)
     } else {
-        crate::term_cmd::far::host_send(state, id, caller, text, again, risk, queue, left).await
+        crate::term_cmd::far::host_send(state, id, caller, text, again, risk, queue, trace, left).await
     };
     let target = match v["term"].as_str() {
         Some(term) if v["ok"] == true => {

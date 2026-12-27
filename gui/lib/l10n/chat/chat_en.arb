@@ -426,6 +426,27 @@
   "@rtVoiceFailed": {
     "description": "按住头像说话：语音识别没能开始（没给麦克风权限、识别器不可用）"
   },
+
+  "rtTalkInterrupted": "Not sent: the hold was cut off. Your words are in the box below",
+  "@rtTalkInterrupted": {
+    "description": "按住说话：系统把这次按住收走了（窗口切走、画布被挪开等），听到的话没发出去，放进聊天页（大群或那位 Host 的）输入框"
+  },
+  "rtTalkSlidOff": "Let go off the avatar, so nothing was sent",
+  "@rtTalkSlidOff": {
+    "description": "按住说话：松手的地方离头像太远，算取消；告诉东家这句没发"
+  },
+  "rtHeardNothing": "Heard nothing, so nothing was sent",
+  "@rtHeardNothing": {
+    "description": "按住说话：松手时语音识别什么字都没有"
+  },
+  "rtTalkDropped": "You left the round table while holding. What you said was not sent",
+  "@rtTalkDropped": {
+    "description": "按住说话时圆桌页关掉了：听到的话没发出去"
+  },
+  "rtTalkUnsure": "Not sure it arrived. Your words are in the box below. Say them again if no answer comes",
+  "@rtTalkUnsure": {
+    "description": "按住说话：发出去了但不确定对方收到（超时、断线），话放进输入框，东家可以再说一次"
+  },
   "rtAnswerFirst": "It is waiting for your answer. Answer its question first",
   "@rtAnswerFirst": {
     "description": "按住说的话没送：那位 Host 在等东家回答（确认框），这句话不能当回答送进去；话放进聊天页的输入框"

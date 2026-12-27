@@ -189,6 +189,32 @@
 - **它在等你时**，对它说的话是在回答那件事，不是新的一句（第 9 节第 4 条）。【东家 12-22 点头】
 - **对整张桌子说**：点东家自己的座位，打开大群（第 7.3 节）；按住东家自己的头像，是在大群里讲。【东家 12-22 点头】
 
+#### 5.6.1 按住说的话不许悄悄丢（rt-voice-lost，东家 12-27）
+
+东家在 Windows 的圆桌上按住自己的座位说话，识别出的字看得到，话却经常没进大群。修好的标准：按住说的每一句，要么进了大群，要么东家当场看到「没发出去」和原因，话还在输入框里，点「说」就重发。
+
+- **看到什么就发什么**：松手时识别器给的最终结果是空的（中途出错、被打断、最终结果为空），就发按住时层上最后显示的那句。
+- **被系统收走的按住**（窗口切走、画布被挪开或隐藏，外壳报 `up` 带 `cancel`）：不发，把听到的话放进输入框，写「按住被打断了，没发」。
+- **松手时不在头像上**（滑开）：照旧不发，但提示一句「松手时不在头像上，没发」。什么都没听到：提示「没听到话，没发」。按住时圆桌页关了：提示「按住时离开了圆桌，刚才的话没发」。
+- **没送到**、**发送出错**（连接断了、服务报错）：话放进输入框，写原因。**不确定送到没有**（`unsure`，或 110 秒没回音）：也放进输入框，写「不确定送到没有……没回音就再说一次」。
+- **话放进哪个输入框**：按住东家自己的座位说的，放进大群的输入框；按住某位 Host 头像说的，放进它的聊天页。
+- **Windows 识别**：Flutter 的视图丢了键盘焦点（`inactive`）不再一律打断录音。点进画布（WebView2 是 rApp 窗口里的子窗口）也会让 Flutter 丢焦点，但窗口还在最前面，录音照常，到松手为止。窗口真的不在最前面了（`onWindowBlur`，或 `inactive` 时窗口已不是前台）才打断。
+
+**每句话一个编号**：按住一次，app 出一个编号（`v` 加 8 位十六进制，如 `v3fa91c0e`）。发送端、服务、接话的 Host 所在设备各记一行，只记编号、长度、结果，**不记话的内容**：
+
+| 哪一步 | 记在哪 | 一行里有什么 |
+|---|---|---|
+| app（按住的那台） | 日志目录下 `rt-say.log`（和 `service.log` 同一个目录；超过 512 KB 换成 `rt-say.log.1`） | `ev: rt_say`、`trace`、`step`：`hold`（按下，带 `device`、`everyone`）、`listen`（没能开始听）、`let go`（`slid off` / `cancelled`）、`heard`（`final` 识别器给的 / `shown` 用了层上显示的 / `none`）、`said`（`sent` / `held` / `unsure` / `failed:<原因>`）、`dropped`；`len` |
+| 服务（同一台，`chat_say`） | `service.log` | `ev: chat_say`、`trace`、`len`、`device`（接话的 Host 所在设备）、`result`、`error`。每一句都记，没编号的（命令行 `rapp chat say`）`trace` 为空 |
+| 接话的 Host 在别的设备上时，那台设备 | 那台的 `service.log` | `ev: host_send_in`、`trace`、`len`、`from`（发来的设备）、`result`（`sent` / `queued` / 拒绝的原因）、`asker_gone` |
+
+编号经 `chat_say` 的 `trace` 字段到服务，经 `host_send` 请求的 `args.trace` 到别的设备（老版本不认这个字段，照常收话，只是不记）。手机、Pad 经 hub 的 `chat say` 也带着它。编号只认字母、数字和 `-`，最长 32 个字符，别的不记。
+
+**怎么查**：在按住的那台找 `rt-say.log` 里那个编号，看到哪一步；再在同一台的 `service.log` 找 `"trace":"<编号>"` 的 `chat_say`；接话的 Host 在别的设备上，就到那台的 `service.log` 找 `host_send_in`。哪一步没有这一行，就是断在哪一步。
+
+- Mac：`grep v3fa91c0e ~/Library/Logs/rapp/rt-say.log ~/Library/Logs/rapp/service.log`（日志目录以「日志」页的「打开文件夹」为准）
+- Windows：`Select-String v3fa91c0e $env:LOCALAPPDATA\rapp\logs\rt-say.log, $env:LOCALAPPDATA\rapp\logs\service.log`（设了 `RAPP_HOME` 就在 `%RAPP_HOME%\local\logs`；同上，以「日志」页为准）
+
 ### 5.7 Host 之间在对话
 
 - 一位 Host 给另一位送了话，两个座位之间连一条淡线。次要色，不闪，不用强调色。（U15；【东家 12-22 点头】）

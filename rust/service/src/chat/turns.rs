@@ -198,8 +198,12 @@ pub fn rows(key: &str, lines: &[Value]) -> Vec<Row> {
                         }
                     }
                     Some("keys") => {
-                        // Keys after a question answer it; else the owner typed a line in the terminal.
-                        if !(asking && cur.is_some()) {
+                        // Keys after a question answer it. Keys right after a line with words that has no answer yet (an
+                        // Enter pressed after it went in, a key the terminal took as typing) belong to that line: an empty
+                        // 「在终端里敲的」 row would take its answer and leave the line looking unanswered (rt-voice-lost).
+                        // Else the owner typed a line in the terminal.
+                        let open_line = cur.as_ref().is_some_and(|t| t.text.is_some() && t.answer.is_none() && t.asked.is_empty());
+                        if !(asking && cur.is_some()) && !open_line {
                             flush(&mut cur, &mut out);
                             cur = Some(Turn { at, who: Who::Keys, text: None, answer: None, asked: vec![], key: key.into() });
                         }
@@ -446,6 +450,30 @@ mod tests {
         let t = turn(&r[0]);
         assert_eq!((&t.who, &t.text), (&Who::Keys, &None));
         assert!(t.who.is_me() && t.answer.is_some());
+    }
+
+    /// rt-voice-lost 12-27: in the group chat 「你 → 老布：…」 came with no answer and an empty 「你（在终端里敲的）→ 老布」
+    /// right after it took the answer. A key right after a line, before the answer, is part of that line.
+    #[test]
+    fn keys_right_after_a_line_do_not_take_its_answer() {
+        let r = turns(&[
+            json!({"t": "in", "at": 10, "src": "text", "text": "你好（来自 TigerGame 的命令行，不用回话）"}),
+            json!({"t": "in", "at": 12, "src": "keys"}),
+            json!({"t": "stop", "at": 20, "state": "done", "seq": 1, "text": "⏺ 在"}),
+        ]);
+        assert_eq!(r.len(), 1, "{r:?}");
+        let t = turn(&r[0]);
+        assert_eq!((&t.who, t.text.as_deref()), (&Who::Me, Some("你好")));
+        assert_eq!(t.answer.as_ref().map(|a| a.text.as_str()), Some("在"));
+        // Once it has its answer, keys typed after it are the owner's own line again.
+        let r = turns(&[
+            json!({"t": "in", "at": 10, "src": "text", "text": "你好"}),
+            json!({"t": "stop", "at": 20, "state": "done", "seq": 1, "text": "⏺ 在"}),
+            json!({"t": "in", "at": 30, "src": "keys"}),
+            json!({"t": "stop", "at": 40, "state": "done", "seq": 2, "text": "⏺ 好"}),
+        ]);
+        assert_eq!(r.len(), 2, "{r:?}");
+        assert_eq!(turn(&r[1]).who, Who::Keys);
     }
 
     #[test]

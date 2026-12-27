@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/voice_input.dart';
 import 'package:rapp/embed/windows_speech.dart';
@@ -167,6 +168,42 @@ void main() {
     expect(voice.engineStatus.value?.model, 'missing');
     // Persistent worker stays alive across calls without re-spawning.
     expect(spawns, 1);
+  });
+
+  // rt-voice-lost 12-27: holding a seat on the round table's canvas (WebView2 in a child window) takes the keyboard focus
+  // from Flutter's view; Flutter says inactive though the window is still in front. That cut the recording off mid-hold.
+  test('inactive with the window still in front keeps recording; with it gone, interrupts', () async {
+    final proc = _FakeProcess();
+    proc.onCommand = (cmd) {
+      if (cmd['cmd'] == 'start') {
+        proc.emit({'event': 'start_reply', 'id': cmd['id'], 'result': 'ok'});
+      }
+    };
+    var front = true;
+    final channel = WindowsSpeechChannel(
+      executable: 'rapp-speech.exe',
+      isFocused: () async => front,
+      spawn: (_, _) async => proc,
+    );
+    final voice = VoiceInput(channel: channel);
+    addTearDown(voice.dispose);
+
+    String? err;
+    voice.onError = (c) => err = c;
+    expect(await voice.start(), VoiceStart.ok);
+    proc.emit({'event': 'partial', 'text': '大家好'});
+    channel.didChangeAppLifecycleState(AppLifecycleState.inactive);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(err, isNull);
+    expect(voice.phase, VoicePhase.listening);
+    expect(proc.sent.any((m) => m['cmd'] == 'cancel'), isFalse);
+
+    front = false;
+    channel.didChangeAppLifecycleState(AppLifecycleState.inactive);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(err, 'interrupted');
+    expect(voice.phase, VoicePhase.idle);
+    expect(voice.text, '大家好', reason: 'what was heard stays on show');
   });
 
   test('window blur interrupts an active recording and sends cancel', () async {

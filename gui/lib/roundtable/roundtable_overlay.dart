@@ -12,14 +12,22 @@ import '../chat/chat_avatar.dart';
 import '../chat/chat_role_tags.dart';
 import '../chat/chat_model.dart';
 import '../chat/chat_pinned_ask.dart' show chatAskSettle, chatTint;
+import '../chat/chat_source.dart' show ChatException;
 import '../chat/chat_words.dart';
 import '../embed/voice_input.dart';
 import '../l10n/chat/chat_l10n.dart';
 import '../l10n/words.dart';
 import '../ui/tokens.dart';
+import 'rt_say_log.dart';
+
+export 'rt_say_log.dart' show RtSayLog, rtTraceId;
 
 /// How far outside the held avatar a press may be let go of and still send (contract §4: the hold's r, 24 wider).
 const rtHoldSlack = 24.0;
+
+/// How long a line said by a hold may take before it is taken as unsure: past the service's own wait for a far device
+/// (rust/service/src/term_cmd/far.rs HOST_SEND_ALL, 97 s).
+const rtSayWait = Duration(seconds: 110);
 
 /// Hold to talk as the round table needs it: the press is the page's, so the recogniser is started and ended here.
 abstract class RtVoice implements Listenable {
@@ -72,8 +80,10 @@ bool rtLetGoInside(CanvasHoldEnded e, CanvasRect r) {
 }
 
 /// One hold on a Host's avatar (spec §5.6): listening from the hold until the shell says the press ended; then said
-/// (chat_say), or, while it waits for the owner, the answer to what it asks; what did not go opens its chat with the words
-/// in the input and why.
+/// (chat_say), or, while it waits for the owner, the answer to what it asks. Nothing heard is lost without a word
+/// (rt-voice-lost 12-27): each line is either said, or its words wait in a chat's input with why ([openChat], or the group
+/// chat for a hold on the owner's seat), or the owner is told why nothing went. Each hold has a number ([RtSayLog]): the
+/// app, the service and the Host's device note it with the length and how it went, never the words.
 class RtTalk extends ChangeNotifier {
   RtTalk({
     required this.voice,
@@ -83,27 +93,46 @@ class RtTalk extends ChangeNotifier {
     required this.tell,
     required this.hostOf,
     required this.words,
+    this.openGroup,
+    this.log,
+    this.sayWait = rtSayWait,
   });
 
   /// The recogniser; null: hold to talk is off here.
   final RtVoice? Function() voice;
-  /// Says [text] to [device]'s Host; [everyone]: the hold was on the owner's seat (大群, which only says: never behind a turn).
-  final Future<ChatSend> Function(String device, String text, {required bool everyone}) say;
+
+  /// Says [text] to [device]'s Host; [everyone]: the hold was on the owner's seat (大群, which only says: never behind a
+  /// turn). [trace]: the line's number, for the service and the Host's device to note.
+  final Future<ChatSend> Function(String device, String text, {required bool everyone, String? trace}) say;
 
   /// [text] as the answer to [ask] of [host]; true when it went that way.
   final Future<bool> Function(ChatHost host, ChatAsk ask, String text) answer;
   final void Function(String device, String draft, String why) openChat;
+
+  /// The group chat with [draft] in its input and why; null: [openChat] of the one who takes it up.
+  final void Function(String draft, String why)? openGroup;
 
   /// One line for the person (a toast).
   final void Function(String words) tell;
   final ChatHost? Function(String device) hostOf;
   final ChatL10n Function() words;
 
+  /// Where each hold's steps are noted (no words); null: nowhere.
+  final RtSayLog? log;
+
+  /// How long a line may take to be said before it is taken as unsure (the service gives up on a far device by 97 s).
+  final Duration sayWait;
+
   String? _device;
   CanvasRect? _at;
   bool _everyone = false;
   RtVoice? _voice;
   Future<bool>? _started;
+  String _trace = '';
+
+  /// The last words the layer showed in this hold: what was seen is what goes, even when the recogniser ends with none
+  /// (an error, an interruption, an empty final).
+  String _heard = '';
 
   /// The device whose avatar is held; null when none is.
   String? get device => _device;
@@ -115,6 +144,17 @@ class RtTalk extends ChangeNotifier {
   bool get everyone => _device != null && _everyone;
   RtVoice? get listening => _device == null ? null : _voice;
 
+  /// The number of the hold going on, or the last one.
+  String get trace => _trace;
+
+  void _hear() {
+    final t = _voice?.text.trim() ?? '';
+    if (t.isNotEmpty) _heard = t;
+  }
+
+  void _note(String step, {int? len, String? result, String? device, bool? everyone}) =>
+      log?.note(_trace, step, len: len, result: result, device: device, everyone: everyone);
+
   /// The press on [device]'s avatar at [r] held; [everyone]: on the owner's seat, said to [device] as the one who takes up
   /// what is said to everyone (大群: always 「说」, whatever 全局设置 says for a working Host).
   Future<void> begin(String device, CanvasRect r, {bool everyone = false}) async {
@@ -124,63 +164,120 @@ class RtTalk extends ChangeNotifier {
       tell(words().rtNoVoice);
       return;
     }
+    _voice?.removeListener(_hear);
     _device = device;
     _at = r;
     _everyone = everyone;
     _voice = v;
+    _heard = '';
+    _trace = rtTraceId();
+    v.addListener(_hear);
+    _note('hold', device: device, everyone: everyone);
     notifyListeners();
     final started = _started = v.start();
     final ok = await started;
     if (!ok && identical(_started, started) && _device == device) {
       _device = null;
       _started = null;
+      v.removeListener(_hear);
       notifyListeners();
+      _note('listen', result: 'failed');
       tell(words().rtVoiceFailed);
     }
   }
 
-  /// The press ended: let go on the avatar (or near it) sends; cancelled or let go away from it does not.
+  /// The words that did not go, back in an input with why: the group chat's for a hold on the owner's seat, else [device]'s
+  /// chat.
+  void _keep(String device, String text, String why, {required bool everyone}) {
+    final g = openGroup;
+    if (everyone && g != null) {
+      g(text, why);
+    } else {
+      openChat(device, text, why);
+    }
+  }
+
+  /// The press ended: let go on the avatar (or near it) sends; let go away from it does not (said so). A press the
+  /// system took away (cancelled) keeps what was heard in the input.
   Future<void> end(CanvasHoldEnded e) async {
     final d = _device, r = _at, v = _voice;
     if (d == null || r == null || v == null) return;
+    // Read now: another hold may begin while this one is still being said.
+    final everyone = _everyone;
+    _hear();
     _device = null;
     _at = null;
     final started = _started;
     _started = null;
     notifyListeners();
+    final w = words();
     if (e.cancelled || !rtLetGoInside(e, r)) {
+      v.removeListener(_hear);
+      final heard = _heard;
       await v.cancel();
+      if (!e.cancelled) {
+        _note('let go', len: heard.length, result: 'slid off');
+        if (heard.isNotEmpty) tell(w.rtTalkSlidOff);
+        return;
+      }
+      _note('let go', len: heard.length, result: 'cancelled');
+      if (heard.isNotEmpty) _keep(d, heard, w.rtTalkInterrupted, everyone: everyone);
       return;
     }
-    if (started != null && !await started) return;
-    final text = (await v.stop()).trim();
-    if (text.isEmpty) return;
-    final w = words();
+    if (started != null && !await started) {
+      v.removeListener(_hear);
+      return;
+    }
+    final stopped = (await v.stop()).trim();
+    v.removeListener(_hear);
+    // What the recogniser ended with; when that is nothing (it stopped by itself, was interrupted, or its final came
+    // empty), the words the layer last showed.
+    final text = stopped.isNotEmpty ? stopped : _heard;
+    _note('heard', len: text.length, result: stopped.isNotEmpty ? 'final' : (text.isEmpty ? 'none' : 'shown'));
+    if (text.isEmpty) {
+      tell(w.rtHeardNothing);
+      return;
+    }
     final host = hostOf(d);
     final name = host?.deviceName ?? d;
-    final s = await say(d, text, everyone: _everyone);
+    ChatSend s;
+    try {
+      s = await say(d, text, everyone: everyone, trace: _trace).timeout(sayWait);
+    } on TimeoutException {
+      s = ChatSend(text: text, at: DateTime.now().millisecondsSinceEpoch ~/ 1000, result: ChatResult.unsure);
+    } catch (x) {
+      s = ChatSend.notSent(text, x is ChatException ? x.code : 'error');
+    }
+    _note('said', len: text.length, result: s.result == ChatResult.failed ? 'failed:${s.reason ?? ''}' : s.result.name);
     switch (s.result) {
       // Held for the end of its turn (排到后面 for Claude Code): 「排着，这一轮完了送」; the chat has 「撤」.
-      case ChatResult.sent || ChatResult.read || ChatResult.unsure || ChatResult.held:
+      case ChatResult.sent || ChatResult.read || ChatResult.held:
         tell(chatSendWord(w, s, device: name));
+      // It may not have gone: the words wait in the input, to be said again if no answer comes.
+      case ChatResult.unsure:
+        _keep(d, text, w.rtTalkUnsure, everyone: everyone);
       case ChatResult.failed when s.reason == 'blocked':
         final ask = s.ask ?? host?.ask;
         if (host != null && ask != null && await answer(host, ask, text)) {
           tell(w.chatSentNow);
         } else {
-          openChat(d, text, w.rtAnswerFirst);
+          _keep(d, text, w.rtAnswerFirst, everyone: everyone);
         }
       case ChatResult.failed:
-        openChat(d, text, chatSendWord(w, s, device: name));
+        _keep(d, text, chatSendWord(w, s, device: name), everyone: everyone);
     }
   }
 
-  /// The page goes: a hold still on is dropped.
+  /// The page goes: a hold still on is dropped; when words were heard, the owner is told they did not go.
   Future<void> drop() async {
     final v = _voice;
     if (_device == null || v == null) return;
+    _hear();
     _device = null;
+    v.removeListener(_hear);
     notifyListeners();
+    _note('dropped', len: _heard.length, result: 'page closed');
+    if (_heard.isNotEmpty) tell(words().rtTalkDropped);
     await v.cancel();
   }
 }
