@@ -526,5 +526,13 @@
   "pushNeeds": "{n, plural, other{{n} 件の対応待ちがあります}}",
   "pushWatching": "{n, plural, =0{rApp が対応待ちを見ています} other{rApp が {n} 台のコンピュータを見ています}}",
   "pushChannelNeeds": "対応待ち",
-  "pushChannelWatch": "バックグラウンド通知"
+  "pushChannelWatch": "バックグラウンド通知",
+  "trustApproveHeading": "承認の許可",
+  "trustApproveNote": "AI ツールのこれらの種類のリクエストは、確認なしで許可されます。危険なコマンドは毎回確認します。",
+  "trustApproveSession": "このセッション · {term}",
+  "trustApproveProject": "このプロジェクト · {project}",
+  "trustDecisionAllowedSession": "セッション中は許可",
+  "trustDecisionAllowedProject": "プロジェクトで許可",
+  "trustDecisionAllowedByRule": "承認の許可で自動許可",
+  "trustWhoRule": "承認の許可"
 }

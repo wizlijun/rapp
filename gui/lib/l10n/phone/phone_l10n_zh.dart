@@ -2017,4 +2017,20 @@ class PhoneL10nZh extends PhoneL10n {
 
   @override
   String get assistantMoved => '以后的话在大群里：首页按住说话，就是在大群里说。这里留着以前记在手机上的。';
+
+  @override
+  String get replyAllowSession => '这个会话都允许';
+
+  @override
+  String replyAllowProject(String project) {
+    return '在 $project 里都允许';
+  }
+
+  @override
+  String get replyAllowedSession => '这个会话都允许了';
+
+  @override
+  String replyAllowedProject(String project) {
+    return '在 $project 里都允许了';
+  }
 }

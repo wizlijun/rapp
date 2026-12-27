@@ -1819,4 +1819,32 @@ class PagesL10nZh extends PagesL10n {
 
   @override
   String get pushChannelWatch => '后台提醒';
+
+  @override
+  String get trustApproveHeading => '审批放行';
+
+  @override
+  String get trustApproveNote => 'AI 工具的这几类请求会自动放行，不再问你。危险命令照样每次问。';
+
+  @override
+  String trustApproveSession(String term) {
+    return '这个会话 · $term';
+  }
+
+  @override
+  String trustApproveProject(String project) {
+    return '这个项目 · $project';
+  }
+
+  @override
+  String get trustDecisionAllowedSession => '这个会话都允许';
+
+  @override
+  String get trustDecisionAllowedProject => '这个项目都允许';
+
+  @override
+  String get trustDecisionAllowedByRule => '按审批放行自动允许';
+
+  @override
+  String get trustWhoRule => '审批放行';
 }

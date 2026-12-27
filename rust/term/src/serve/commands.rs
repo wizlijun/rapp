@@ -1675,7 +1675,7 @@ mod gated;
 mod restart;
 pub(super) use restart::{Tries as RestartTries, EVERY as RESTART_EVERY};
 pub use adopt::{AdoptReq, CANNOT as ADOPT_CANNOT, CREW as ADOPT_CREW, FULL as ADOPT_FULL, NO_HOST as ADOPT_NO_HOST};
-pub(crate) use gated::{answers_permission, AskReq};
+pub(crate) use gated::{allow_keys, answers_permission, AskReq};
 
 #[cfg(test)]
 mod tests {

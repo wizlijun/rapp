@@ -98,7 +98,56 @@ fn page(root: &std::path::Path, host_name: Option<String>) -> Value {
     if let Some(why) = why {
         v["why"] = json!(why);
     }
+    // What a person let AI tools' questions through for beyond once (approve-tier spec §3.8).
+    let (rules, why) = rapp_net::approve::load(root);
+    v["approve"] = json!(rules);
+    if let Some(why) = why {
+        v["approve_why"] = json!(why);
+    }
     v
+}
+
+/// A person takes away the rule `id` of `approve.json` (approve-tier spec §3.8): the page, with `changed`.
+fn revoke(state: &State, root: &std::path::Path, peer: &Peer, id: &str) -> Value {
+    let page_now = |changed: bool| {
+        let mut v = page(root, host_name(state));
+        v["changed"] = json!(changed);
+        v
+    };
+    match revoke_rule(root, peer.id.clone(), id) {
+        Ok((gone, audit_err)) => {
+            if let Some(e) = audit_err {
+                state.log.event(Lvl::Warn, "audit_failed", json!({"err": e.kind().to_string()}));
+            }
+            if gone {
+                state.log.event(Lvl::Info, "approve_revoked", By::Remote(peer).fields(json!({})));
+            }
+            page_now(gone)
+        }
+        Err(e) => rapp_net::line::err(e),
+    }
+}
+
+/// Takes the rule `id` away, with a line in the audit record for it: whether there was one, and the line's write error.
+fn revoke_rule(root: &std::path::Path, device: Option<String>, id: &str) -> Result<(bool, Option<std::io::Error>), &'static str> {
+    if id.trim().is_empty() {
+        return Err("id");
+    }
+    let gone = rapp_net::approve::remove(root, |r| r.id == id).map_err(|_| "cannot write")?;
+    let Some(r) = gone.into_iter().next() else { return Ok((false, None)) };
+    let line = Line {
+        ts: audit::now_ms(),
+        via: via::APPROVE.into(),
+        who: who::PERSON.into(),
+        device,
+        target: r.term.clone().map(|id| Term { id, name: r.term_name.clone().unwrap_or_default(), cwd: Some(r.project.clone()) }),
+        kind: vec![r.kind.clone()],
+        text: r.text.clone(),
+        decision: decision::CLOSED.into(),
+        by: vec![r.id.clone()],
+        ..Default::default()
+    };
+    Ok((true, audit::append(root, &line).err()))
 }
 
 /// Whether `kind` may be opened (§4.3): a class, or a kind seen in the record lately and not always asked; a literal one
@@ -125,6 +174,7 @@ pub async fn request(state: &Arc<State>, mut s: rapp_conn::Pipe, peer: &Peer, op
         (Some(root), Ok(_)) => match op {
             Op::Trust => page(root, host_name(state)),
             Op::SetTrust { kind, open, text, mark, of } => set(state, root, peer, &kind, open, text, mark, of),
+            Op::SetApprove { id } => revoke(state, root, peer, &id),
             _ => rapp_net::line::err("unknown op"),
         },
     };
@@ -209,6 +259,34 @@ fn apply(root: &std::path::Path, device: &str, kind: &str, open: bool, text: Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rapp_net::approve::{self, Rule};
+
+    /// Approve-tier spec §3.8: the page lists the rules; taking one away leaves a line, and the others.
+    #[test]
+    fn the_page_lists_the_rules_and_one_is_taken_away() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        assert_eq!(page(root, None)["approve"], json!([]), "none yet");
+        let p = Rule::project("/w/a", "cargo test", 7, "phone", Some("approve Bash: cargo test".into()));
+        let s = Rule::session("term:pty:k", "工作", 9, "claude-code", "/w/a", "write-in-dir", 8, "phone", None);
+        approve::add(root, vec![p.clone(), s.clone()]).unwrap();
+        let v = page(root, None);
+        assert_eq!(v["approve"], json!([p, s]));
+        assert!(v.get("approve_why").is_none());
+        assert!(!revoke_rule(root, Some("mac".into()), "nope").unwrap().0, "not there: nothing");
+        assert!(audit::read(root, 1, today()).is_empty());
+        let (gone, err) = revoke_rule(root, Some("mac".into()), &s.id).unwrap();
+        assert!(gone && err.is_none());
+        assert_eq!(approve::load(root).0, vec![p]);
+        let l = audit::read(root, 1, today());
+        assert_eq!(l.len(), 1);
+        assert_eq!((l[0].via.as_str(), l[0].who.as_str(), l[0].decision.as_str(), l[0].device.as_deref()), ("approve", "person", "closed", Some("mac")));
+        assert_eq!((l[0].kind.clone(), l[0].by.clone()), (vec!["write-in-dir".to_string()], vec![s.id.clone()]));
+        assert_eq!(l[0].target.as_ref().map(|t| (t.id.as_str(), t.name.as_str())), Some(("term:pty:k", "工作")));
+        assert_eq!(revoke_rule(root, None, " ").err(), Some("id"));
+        std::fs::write(approve::path(root), "[]").unwrap();
+        assert!(page(root, None)["approve_why"].is_string(), "a file that cannot be used says so");
+    }
 
     fn line(kind: &[&str], never: Option<&str>, text: &str) -> Line {
         Line {

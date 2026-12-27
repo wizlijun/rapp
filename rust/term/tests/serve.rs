@@ -6931,3 +6931,155 @@ async fn a_codex_is_tagged_after_its_first_turn_and_taken_up_by_it_after_a_boot(
     end_all(&w.pty_dir()).await;
     w.stop().await;
 }
+
+// ---- 审批分档 (approve-tier spec §3.6–§3.9) ----
+
+/// A program in `cwd` that asks Claude Code's `msgs` one after another, each once a key came (`stty -icanon`: one key is
+/// enough), saying `got-<n>` as each is answered; then takes keys as `cat` does.
+fn asks_in_turn(msgs: &[&str]) -> Vec<String> {
+    use base64::Engine as _;
+    let mut s = String::from("stty -icanon; ");
+    for (i, m) in msgs.iter().enumerate() {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(m);
+        s.push_str(&format!("printf '\\033]7501;state=blocked:kind=permission:app=claude-code:msg={b64}\\007'; head -c 1 >/dev/null; printf 'got-{}'; printf '\\033]7501;state=working:app=claude-code\\007'; ", i + 1));
+    }
+    s.push_str("exec cat");
+    vec!["/bin/sh".into(), "-c".into(), s]
+}
+
+/// A project: a directory with `.git` in it.
+fn project() -> (tempfile::TempDir, String) {
+    let (d, p) = real_dir();
+    std::fs::create_dir_all(Path::new(&p).join(".git")).unwrap();
+    (d, p)
+}
+
+/// A window called `name` in `cwd` running `argv`, once it reported its directory and blocked; its id and question's seq.
+async fn tier_window(w: &Worker, name: &str, cwd: &str, argv: &[String]) -> (Window, String, u64) {
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let win = Window::start(&w.pty_dir(), &[&["--name", name, "--cwd", cwd, "--"], argv.as_slice()].concat());
+    let id = id_of(&w.pty_dir(), name).await;
+    wait_cwd(&w.pty_dir(), name).await;
+    let seq = row_seq(w, &id).await;
+    (win, id, seq)
+}
+
+/// The `ps.seq` of `id`'s row once it is blocked.
+async fn row_seq(w: &Worker, id: &str) -> u64 {
+    wait_st(w, id, "blocked").await;
+    row_of(w, id).await["ps"]["seq"].as_u64().unwrap()
+}
+
+fn approve_rules(root: &Path) -> Vec<Value> {
+    let f = root.join("local/approve.json");
+    std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["rules"].as_array().cloned()).unwrap_or_default()
+}
+
+/// Waits until `f` holds of the rules, or 10 s.
+async fn wait_rules(root: &Path, f: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let r = approve_rules(root);
+        if f(&r) {
+            return r;
+        }
+        assert!(Instant::now() < end, "never: {r:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_person_lets_a_kind_through_for_the_session_and_it_is_answered_after() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_p, dir) = project();
+    let name = Path::new(&dir).file_name().unwrap().to_string_lossy().into_owned();
+    let argv = asks_in_turn(&["approve Bash: cargo test -p a", "approve Bash: cargo test -p b", "approve Bash: cargo build"]);
+    let (win, id, seq) = tier_window(&w, "mine", &dir, &argv).await;
+    // The row says it may be let through beyond once, and in which project.
+    assert_eq!(row_of(&w, &id).await["tier"], json!({"project": name}));
+    // A question of another seq: changed, and nothing sent.
+    assert_eq!(one(&w, person(&id, &json!(seq + 7), "Rapp-Allow-Session", None)).await, json!({"error": "changed"}));
+    assert_eq!(one(&w, person(&id, &json!(seq), "Rapp-Allow-Session", None)).await, json!({"ok": true}));
+    win.wait_output("got-1");
+    let rules = approve_rules(root.path());
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    assert_eq!((&rules[0]["scope"], &rules[0]["kind"], &rules[0]["term"], &rules[0]["app"]), (&json!("session"), &json!("cargo test"), &json!(id), &json!("claude-code")));
+    // The next of the same kind: answered by the rule, without anybody.
+    win.wait_output("got-2");
+    // Another kind: asked.
+    let seq3 = row_seq(&w, &id).await;
+    assert_eq!(row_of(&w, &id).await["ps"]["msg"], "approve Bash: cargo build");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(row_seq(&w, &id).await, seq3, "still asking");
+    let lines = audit_lines(root.path());
+    let decided: Vec<(String, String)> = lines.iter().map(|l| (l["who"].as_str().unwrap().into(), l["decision"].as_str().unwrap().into())).collect();
+    assert_eq!(decided, [("person".to_string(), "allowed_session".to_string()), ("rule".into(), "allowed_by_rule".into())], "{lines:?}");
+    assert_eq!((&lines[1]["kind"], &lines[1]["by"], &lines[1]["target"]["id"]), (&json!(["cargo test"]), &json!([rules[0]["id"]]), &json!(id)));
+    // Once the terminal is gone, so is its session's rule.
+    assert_eq!(one(&w, json!({"op": "end", "term": id})).await, json!({"ok": true}));
+    wait_rules(root.path(), |r| r.is_empty()).await;
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn a_project_rule_answers_another_terminal_of_the_project_only() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_p, dir) = project();
+    let (_o, other) = project();
+    std::fs::create_dir_all(Path::new(&dir).join("src")).unwrap();
+    let argv = asks_in_turn(&[format!("approve Edit: {dir}/src/a.rs").as_str()]);
+    let (win, id, seq) = tier_window(&w, "a", &dir, &argv).await;
+    assert_eq!(one(&w, person(&id, &json!(seq), "Rapp-Allow-Project", None)).await, json!({"ok": true}));
+    win.wait_output("got-1");
+    let rules = approve_rules(root.path());
+    assert_eq!((&rules[0]["scope"], &rules[0]["kind"], &rules[0]["project"]), (&json!("project"), &json!("write-in-dir"), &json!(dir)), "{rules:?}");
+    // Another terminal, of the same project, in a directory under it: answered.
+    let sub = format!("{dir}/src");
+    let argv = asks_in_turn(&[format!("approve Edit: {sub}/b.rs").as_str()]);
+    let win2 = Window::start(&w.pty_dir(), &[&["--name", "b", "--cwd", sub.as_str(), "--"], argv.iter().map(String::as_str).collect::<Vec<_>>().as_slice()].concat());
+    win2.wait_output("got-1");
+    // Of another project: asked.
+    let argv = asks_in_turn(&[format!("approve Edit: {other}/c.rs").as_str()]);
+    let (_win3, id3, seq3) = tier_window(&w, "c", &other, &argv).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(row_seq(&w, &id3).await, seq3, "still asking");
+    let by_rule = audit_lines(root.path()).into_iter().filter(|l| l["decision"] == "allowed_by_rule").count();
+    assert_eq!(by_rule, 1);
+    w.stop().await;
+}
+
+/// Spec §3.2: what cannot be undone, what is always asked and what is not seen through take no tier, whatever is asked.
+#[tokio::test]
+async fn the_floor_takes_no_tier() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_p, dir) = project();
+    for (i, msg) in ["approve Bash: git push origin main", "approve Bash: rm -rf /", "approve Bash: echo $(date)", "approve Bash: rm ./x"].iter().enumerate() {
+        let (_win, id, seq) = tier_window(&w, &format!("f{i}"), &dir, &asks_in_turn(&[msg])).await;
+        assert!(row_of(&w, &id).await.get("tier").is_none(), "{msg}");
+        for key in ["Rapp-Allow-Session", "Rapp-Allow-Project"] {
+            assert_eq!(one(&w, person(&id, &json!(seq), key, None)).await, json!({"error": "always ask"}), "{msg}");
+        }
+        assert_eq!(row_seq(&w, &id).await, seq, "nothing sent: {msg}");
+    }
+    assert!(approve_rules(root.path()).is_empty());
+    // A rule in the file that would cover it lets nothing of the floor through either.
+    let argv = asks_in_turn(&["approve Bash: git push origin main"]);
+    let (_win, id, seq) = tier_window(&w, "push", &dir, &argv).await;
+    let rule = json!({"id": "p:x", "scope": "project", "kind": "git push", "project": dir, "since": 1, "device": "d"});
+    std::fs::write(root.path().join("local/approve.json"), json!({"version": 1, "rules": [rule]}).to_string()).unwrap();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(row_seq(&w, &id).await, seq, "still asking");
+    // A command a terminal runs that sends the keys: not a person's, and nothing comes of it.
+    let (_c, cat) = window(&w, "cat", CAT).await;
+    let argv = asks_in_turn(&["approve Bash: cargo test"]);
+    let (_win, id, seq) = tier_window(&w, "t", &dir, &argv).await;
+    let mut send = say(Some(&cat), &id, "", Some(seq));
+    send["enter"] = json!(false);
+    send["keys"] = json!(["Rapp-Allow-Project"]);
+    assert!(one(&w, send).await.get("ok").is_none());
+    assert_eq!(approve_rules(root.path()).len(), 1, "only the rule written by hand");
+    w.stop().await;
+}

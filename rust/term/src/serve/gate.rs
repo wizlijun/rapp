@@ -478,6 +478,11 @@ impl Gate {
         }
     }
 
+    /// The data root, when there is one.
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
     pub fn trust(&self) -> Trust {
         self.root.as_deref().map(|r| Trust::load(r).0).unwrap_or_default()
     }

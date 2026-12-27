@@ -157,7 +157,7 @@ pub(crate) struct AskReq {
 
 /// The keys that allow, once, what `ps` asks (`verdict` is what it asks); none where that is not known (§11:
 /// measured in `docs/superpowers/measurements/2026-12-09-rapp-exec-permission-keys.md`).
-fn allow_keys(ps: &crate::pty::ps::Ps, verdict: &Verdict) -> Option<Vec<String>> {
+pub(crate) fn allow_keys(ps: &crate::pty::ps::Ps, verdict: &Verdict) -> Option<Vec<String>> {
     let trust_dir = matches!(verdict, Verdict::Kinds(k) if k.len() == 1 && k[0] == "trust-dir");
     match ps.app.as_deref() {
         Some("claude-code") if trust_dir => Some(vec!["Down".into(), "Enter".into()]),

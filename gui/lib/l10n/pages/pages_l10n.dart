@@ -3252,6 +3252,54 @@ abstract class PagesL10n {
   /// In en, this message translates to:
   /// **'Background alerts'**
   String get pushChannelWatch;
+
+  /// 放行页一节的标题（审批分档）：人在卡片上按了「这个会话都允许」「在项目里都允许」留下的规则
+  ///
+  /// In en, this message translates to:
+  /// **'Approvals you allowed'**
+  String get trustApproveHeading;
+
+  /// 审批放行一节的说明
+  ///
+  /// In en, this message translates to:
+  /// **'AI tools get these kinds of requests allowed without asking you. Dangerous commands are still asked every time.'**
+  String get trustApproveNote;
+
+  /// 一条会话规则的范围；term 是终端名
+  ///
+  /// In en, this message translates to:
+  /// **'This session · {term}'**
+  String trustApproveSession(String term);
+
+  /// 一条项目规则的范围；project 是项目目录名
+  ///
+  /// In en, this message translates to:
+  /// **'This project · {project}'**
+  String trustApproveProject(String project);
+
+  /// 记录：人按了「这个会话都允许」
+  ///
+  /// In en, this message translates to:
+  /// **'allowed for the session'**
+  String get trustDecisionAllowedSession;
+
+  /// 记录：人按了「在项目里都允许」
+  ///
+  /// In en, this message translates to:
+  /// **'allowed in the project'**
+  String get trustDecisionAllowedProject;
+
+  /// 记录：审批放行的规则自动放行了这一问
+  ///
+  /// In en, this message translates to:
+  /// **'allowed by your approval'**
+  String get trustDecisionAllowedByRule;
+
+  /// 记录里「谁」：审批放行的规则
+  ///
+  /// In en, this message translates to:
+  /// **'Approval'**
+  String get trustWhoRule;
 }
 
 class _PagesL10nDelegate extends LocalizationsDelegate<PagesL10n> {

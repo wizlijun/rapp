@@ -256,6 +256,14 @@ fn full_kind(argv: &[String], kind: &str) -> String {
     }
 }
 
+/// Whether a command of `line` cannot be undone: what the card says 「撤不回」 of, by the same table (approve-tier spec §3.2).
+pub fn has_danger(line: &str) -> bool {
+    lex(line).cmds.iter().any(|c| {
+        let k = kind_of(c);
+        !k.is_empty() && danger(unwrap(c), &k).is_some()
+    })
+}
+
 /// The half sentence of what cannot be taken back, same words as the phone's reply table, and its code.
 fn danger(argv: &[String], kind: &str) -> Option<(&'static str, &'static str)> {
     let fk = full_kind(argv, kind);

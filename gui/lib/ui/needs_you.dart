@@ -423,6 +423,10 @@ class _NeedsList extends StatelessWidget {
                   // A new question is a new, unarmed button: a press armed for the last one does not carry over.
                   child: ConfirmButton(key: ValueKey(('need-confirm', id, reply.seq)), label: yesWord, onConfirmed: yes))
               : RappButton.accent(key: Key('need-allow-${n.target}'), label: yesWord, onPressed: yes),
+        // The same, and this kind from then on (approve-tier spec §3.9): only beside a plain yes.
+        if (allow != null && risk == null)
+          for (final b in reply.tiers)
+            RappButton.secondary(key: Key('need-tier-${n.target}-${b.keys.first}'), label: b.label, onPressed: send('allow', b.keys, b.word)),
         if (deny != null)
           RappButton.secondary(key: Key('need-deny-${n.target}'), label: c.commonWords.deny, onPressed: send('deny', deny, w.needsYouDenied)),
       ]);

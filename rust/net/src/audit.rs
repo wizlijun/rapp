@@ -23,6 +23,8 @@ pub mod via {
     pub const APP: &str = "app";
     /// What a kept terminal ran, run again when it was opened again after being taken away (kept-restart spec §6).
     pub const RESTART: &str = "restart";
+    /// A rule of `approve.json` taken away (approve-tier spec §3.8).
+    pub const APPROVE: &str = "approve";
 }
 
 /// Where a person answered, when that is not the app or the phone.
@@ -35,6 +37,8 @@ pub mod at {
 pub mod who {
     pub const PERSON: &str = "person";
     pub const TERM: &str = "term";
+    /// A rule of `approve.json` answered for the person who gave it (approve-tier spec §3.7).
+    pub const RULE: &str = "rule";
 }
 
 /// What came of it.
@@ -56,6 +60,12 @@ pub mod decision {
     pub const REGRETTED: &str = "regretted";
     /// A person said no to a proposal.
     pub const DECLINED: &str = "declined";
+    /// A person allowed a question, and the same kind from then on in that session, or in that project (approve-tier
+    /// spec §3.6).
+    pub const ALLOWED_SESSION: &str = "allowed_session";
+    pub const ALLOWED_PROJECT: &str = "allowed_project";
+    /// A rule of `approve.json` allowed a question (§3.7): `by` has the rules.
+    pub const ALLOWED_BY_RULE: &str = "allowed_by_rule";
 }
 
 /// A terminal: its id, its name, and its directory then.

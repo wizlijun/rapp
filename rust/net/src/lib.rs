@@ -3,6 +3,7 @@
 #[cfg(target_vendor = "apple")]
 pub mod added;
 pub mod addr;
+pub mod approve;
 pub mod auth_pack;
 pub mod bins;
 pub mod config;

@@ -156,6 +156,21 @@ void main() {
     expect(replies().last, containsPair('seq', 10));
   });
 
+  testWidgets('a question the device may let through beyond once: both tiers beside 允许, with their keys (approve-tier §3.9)', (tester) async {
+    await setUp(tester, {...cc('approve Bash: cargo test', seq: 7), 'tier': {'project': 'rapp'}});
+    expect(inRow(find.text('这个会话都允许')), findsOneWidget);
+    expect(inRow(find.text('在 rapp 里都允许')), findsOneWidget);
+    await tap(tester, '在 rapp 里都允许');
+    expect(replies().single, containsPair('keys', ['Rapp-Allow-Project']));
+    expect(replies().single, containsPair('seq', 7));
+    expect(inRow(find.text('在 rapp 里都允许')), findsNothing, reason: 'sent: the word stands in for the buttons');
+  });
+
+  testWidgets('no tier from an old device', (tester) async {
+    await setUp(tester, cc('approve Bash: cargo test'));
+    expect(inRow(find.text('这个会话都允许')), findsNothing);
+  });
+
   testWidgets('a double tap sends once', (tester) async {
     await setUp(tester, rapp(9));
     await tester.tap(inRow(find.text('允许这一次')));
