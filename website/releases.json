@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.292",
+    "name": "rApp 0.15.292",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-27T20:16:38Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.292",
+    "body": "Automatic reboot recovery now also supports Gemini CLI sessions.\n\n- Gemini CLI reboot resume: Gemini CLI sessions started in rApp automatically pin a session ID so they reopen with `--resume <id>` after a reboot or OS update (and fall back to `--resume latest` when a single untagged session is alone in its folder).\n- Cross-platform support: works on macOS and Windows (including `gemini.cmd`), keeping existing approval gates and terminal IDs intact.\n- Compatible with 0.15.35 and later.\n\n「开机接回」现已支持自动恢复 Gemini CLI 对话。\n\n- Gemini CLI 开机接回：在 rApp 中启动的 Gemini CLI 会自动固定会话编号，电脑重启或系统升级后自动通过 `--resume <id>` 接回原对话；若未固定编号且目录内只有它一个会话，则自动接回最近一次对话。\n- 跨平台支持：同时支持 macOS 与 Windows（识别 `gemini.cmd`），原有终端编号与审批规则保持不变。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Automatic reboot recovery now also supports Gemini CLI sessions.\n\n- Gemini CLI reboot resume: Gemini CLI sessions started in rApp automatically pin a session ID so they reopen with `--resume <id>` after a reboot or OS update (and fall back to `--resume latest` when a single untagged session is alone in its folder).\n- Cross-platform support: works on macOS and Windows (including `gemini.cmd`), keeping existing approval gates and terminal IDs intact.\n- Compatible with 0.15.35 and later.",
+      "zh": "「开机接回」现已支持自动恢复 Gemini CLI 对话。\n\n- Gemini CLI 开机接回：在 rApp 中启动的 Gemini CLI 会自动固定会话编号，电脑重启或系统升级后自动通过 `--resume <id>` 接回原对话；若未固定编号且目录内只有它一个会话，则自动接回最近一次对话。\n- 跨平台支持：同时支持 macOS 与 Windows（识别 `gemini.cmd`），原有终端编号与审批规则保持不变。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1825,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.292/latest.json"
+      },
+      {
+        "name": "rapp-0.15.292-android-arm64.apk",
+        "size": 90731081,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.292/rapp-0.15.292-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.292-macos-arm64.pkg",
+        "size": 57478714,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.292/rapp-0.15.292-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.292-macos-arm64.zip",
+        "size": 57531608,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.292/rapp-0.15.292-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.292-macos-x86_64.pkg",
+        "size": 53398826,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.292/rapp-0.15.292-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.292-macos-x86_64.zip",
+        "size": 53451356,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.292/rapp-0.15.292-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.291",
     "name": "rApp 0.15.291",
     "draft": false,
