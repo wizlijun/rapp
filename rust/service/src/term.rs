@@ -220,7 +220,8 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
                 true => json!({"ok": false, "error": "only person"}),
                 false => {
                     let by = peer.id.clone().or_else(|| peer.name.clone());
-                    answer(ask(state, &person_clean(dry, terms, keys, by)).await)
+                    let here = state.cfg.lock().unwrap_or_else(|e| e.into_inner()).id.clone();
+                    answer(ask(state, &person_clean(here, dry, terms, keys, by)).await)
                 }
             },
             Op::CleanUndo { keys, app } => match crate::peer::still_guest(state, peer) {
@@ -285,8 +286,8 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
 }
 
 /// What serve is asked for a person's `clean_terms`, done at `by` (the device they are at): always with what they picked.
-fn person_clean(dry: bool, terms: Vec<String>, keys: Vec<String>, by: Option<String>) -> Value {
-    json!({"op": "clean", "person": true, "by_device": by, "dry": dry, "terms": terms, "keys": keys})
+fn person_clean(here: Option<String>, dry: bool, terms: Vec<String>, keys: Vec<String>, by: Option<String>) -> Value {
+    json!({"op": "clean", "here": here, "person": true, "by_device": by, "dry": dry, "terms": terms, "keys": keys})
 }
 
 /// A terminal opened in place of `from` (one that is gone) takes over its label, in one step; nothing to do when the
@@ -895,9 +896,9 @@ mod tests {
 
     #[test]
     fn a_person_cleans_with_picks() {
-        let req = person_clean(false, vec![], vec![], Some("234567891".into()));
-        assert_eq!(req, json!({"op": "clean", "person": true, "by_device": "234567891", "dry": false, "terms": [], "keys": []}));
-        let req = person_clean(true, vec!["term:pty:a".into()], vec!["b".into()], None);
+        let req = person_clean(Some("123456789".into()), false, vec![], vec![], Some("234567891".into()));
+        assert_eq!(req, json!({"op": "clean", "here": "123456789", "person": true, "by_device": "234567891", "dry": false, "terms": [], "keys": []}));
+        let req = person_clean(None, true, vec!["term:pty:a".into()], vec!["b".into()], None);
         assert_eq!((req["dry"].clone(), req["terms"].clone(), req["keys"].clone()), (json!(true), json!(["term:pty:a"]), json!(["b"])));
         let f = log_fields(&Op::CleanTerms { dry: false, terms: vec!["term:pty:secret".into()], keys: vec!["k-secret".into()] });
         assert_eq!(f, json!({"op": "clean_terms", "dry": false, "terms": 1, "keys": 1}));
