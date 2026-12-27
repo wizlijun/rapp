@@ -5,7 +5,7 @@
 
 use super::component::{off_thread_for, term_rows};
 use super::serve::{READ_WAIT, SLOW};
-use crate::components::Coded;
+use crate::said::Coded;
 use crate::forward::{admit, Caller};
 use crate::sharing::By;
 use crate::state::{Peer, State};
@@ -33,82 +33,7 @@ pub(crate) const WRITE_SLOW: &str = "写得太慢，没等到结果：可能已�
 /// [`WRITE_SLOW`]'s code: the app checks it to read again.
 pub(crate) const WRITE_SLOW_CODE: &str = "hset_write_slow";
 
-/// Words for the app (i18n spec §2.3): the Chinese `say`, and the code that says it in the app's language when there
-/// is one (words from elsewhere, `rapp_patrol`'s, have none yet). It reads as its words (`Deref`, `Display`, equal
-/// to the same words), as `Why` does: the code only says them again. Used by the other service replies too (diag,
-/// labels, AI usage, the center service).
-#[derive(Debug, Clone)]
-pub struct Said {
-    pub say: String,
-    pub code: Option<Coded>,
-}
-
-impl Said {
-    pub fn coded(code: &str, args: Value, say: impl Into<String>) -> Said {
-        Said { say: say.into(), code: Some(Coded::new(code, args)) }
-    }
-
-    /// `{"ok":false,"error":say,"code":…,"args":{…}}` (no `code` without one).
-    pub fn err(&self) -> Value {
-        let mut v = err(&self.say);
-        if let Some(c) = &self.code {
-            (v["code"], v["args"]) = (json!(c.code), c.args.clone());
-        }
-        v
-    }
-
-    /// `field` = the words into `v`, `<field>_code` / `<field>_args` beside them.
-    pub fn put(&self, v: &mut Value, field: &str) {
-        v[field] = json!(self.say);
-        if let Some(c) = &self.code {
-            v[format!("{field}_code")] = json!(c.code);
-            v[format!("{field}_args")] = c.args.clone();
-        }
-    }
-}
-
-impl PartialEq for Said {
-    fn eq(&self, o: &Said) -> bool {
-        self.say == o.say
-    }
-}
-
-impl PartialEq<&str> for Said {
-    fn eq(&self, o: &&str) -> bool {
-        self.say == *o
-    }
-}
-
-impl PartialEq<String> for Said {
-    fn eq(&self, o: &String) -> bool {
-        self.say == *o
-    }
-}
-
-impl std::ops::Deref for Said {
-    type Target = str;
-    fn deref(&self) -> &str {
-        &self.say
-    }
-}
-
-impl std::fmt::Display for Said {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.say)
-    }
-}
-
-impl From<String> for Said {
-    fn from(say: String) -> Said {
-        Said { say, code: None }
-    }
-}
-
-impl From<&str> for Said {
-    fn from(say: &str) -> Said {
-        Said { say: say.into(), code: None }
-    }
-}
+pub use crate::said::Said;
 
 /// The failure reply of coded words.
 pub(crate) fn fail(code: &str, args: Value, say: &str) -> Value {

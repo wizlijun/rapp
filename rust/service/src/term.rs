@@ -173,8 +173,26 @@ fn whole_answer(r: Result<Value>) -> Value {
     }
 }
 
+/// When a session's handed-over files change (`Grants::said_changes`); never in the JetKVM build (rapp-edge design §3.1).
+#[cfg(feature = "full")]
+fn said_changes(state: &State) -> tokio::sync::watch::Receiver<u64> {
+    state.res.said_changes()
+}
+
+#[cfg(not(feature = "full"))]
+fn said_changes(_: &State) -> tokio::sync::watch::Receiver<u64> {
+    crate::state::never_changes()
+}
+
+/// The JetKVM build has no resource lists (rapp-edge design §3.1): `v` as it is.
+#[cfg(not(feature = "full"))]
+fn with_files(_state: &State, v: Value) -> Value {
+    v
+}
+
 /// `list` or watch line `v` with `files` on each session that has handed over some (`Grants::said`), as many as there are.
 /// None are told without a data root (pre-login).
+#[cfg(feature = "full")]
 fn with_files(state: &State, mut v: Value) -> Value {
     let Some(data) = state.own_name.data_root() else { return v };
     let Some(rows) = v["terms"].as_array_mut() else { return v };
@@ -430,7 +448,7 @@ pub(crate) async fn follow_local<S: AsyncRead + AsyncWrite + Unpin>(state: &Arc<
         Ok(w) => w,
         Err(e) => return finish(s, &err(&format!("{e:#}"))).await,
     };
-    let mut changes = state.res.said_changes();
+    let mut changes = said_changes(state);
     let (mut raw, mut sent) = (Value::Null, Value::Null);
     let mut buf = [0u8; 256];
     loop {
@@ -473,6 +491,7 @@ async fn watch<S: AsyncRead + AsyncWrite + Unpin + Send>(
         }
     };
     // While it follows, that phone sees for itself: no push to it (push spec §7).
+    #[cfg(feature = "full")]
     let _watching = crate::push::watching(state, peer);
     follow(state, s, peer, what, port, &token).await
 }
@@ -487,7 +506,7 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin + Send>(
     port: u16,
     token: &str,
 ) -> Result<()> {
-    let mut changes = state.res.said_changes();
+    let mut changes = said_changes(state);
     let mut raw = Value::Null;
     let (mut w, line) = match first(port, token, &json!({"op": "watch"}), ASK_WAIT).await {
         Ok((w, v)) => {
@@ -545,6 +564,7 @@ pub async fn open<S: AsyncRead + AsyncWrite + Unpin + Send>(
     let ready = async {
         allowed(state)?;
         // Counts as "in use" for the updater from now until the session ends.
+        #[cfg(feature = "full")]
         crate::update::begin_open(state).map_err(str::to_string)?;
         let (port, token, counted) = start(state).await.map_err(|e| format!("{e:#}"))?;
         Ok::<_, String>((port, token, counted))
@@ -679,6 +699,7 @@ pub fn set(state: &State, cmd: &Value) -> Value {
             if allow == Some(false) {
                 workers::stop(state, TERM);
             }
+            #[cfg(feature = "full")]
             state.outbox.poke();
             state.notify();
             ok(json!({}))

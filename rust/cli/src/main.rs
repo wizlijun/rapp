@@ -1,4 +1,8 @@
 //! `rapp-cli share|unshare|hosts|pipe|update` — talks to the local service's IPC only.
+
+// The JetKVM build (`--no-default-features --features edge`, rapp-edge design §3.1) leaves out whole commands; what only
+// they used is left over there, on purpose.
+#![cfg_attr(not(feature = "full"), allow(dead_code, unused_imports, unused_variables, unused_mut))]
 //! The service's `local/` directory is found the way the service finds it (`$RAPP_HOME`, the
 //! `data-root` pointer, `~/rapp`); `$RAPP_LOCAL` names it directly (for tests).
 
@@ -6,28 +10,40 @@ mod app;
 mod args;
 mod auth;
 mod backup;
+#[cfg(feature = "full")]
 mod canvas;
 mod center;
+#[cfg(feature = "full")]
 mod chat;
 mod emit;
+#[cfg(feature = "full")]
 mod gather;
 // Called on Windows only; its tests run everywhere.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod gui;
+#[cfg(feature = "full")]
 mod host;
+#[cfg(feature = "full")]
 mod host_cron;
 mod ipc;
 mod components;
+#[cfg(feature = "full")]
 mod ctx;
+#[cfg(feature = "full")]
 mod ctx_pm;
+#[cfg(feature = "full")]
 mod diag;
 mod doctor;
+#[cfg(feature = "full")]
 mod doc;
+#[cfg(feature = "full")]
 mod ctx_table;
+#[cfg(feature = "full")]
 mod ctx_store;
 mod statusline;
 mod tokens;
 mod load;
+#[cfg(feature = "full")]
 mod lock;
 mod metric;
 mod out;
@@ -45,7 +61,9 @@ mod setup;
 mod term;
 mod trust;
 mod audit;
+#[cfg(feature = "full")]
 mod update;
+#[cfg(feature = "full")]
 mod who;
 
 use args::Cmd;
@@ -226,31 +244,43 @@ async fn main() {
         Cmd::Load { .. } | Cmd::LoadPick { .. } => load::run(cmd).await,
         Cmd::Components { what, device, json } => components::run(what, device, json).await,
         Cmd::Auth { what, json } => auth::run(what, json).await,
+        #[cfg(feature = "full")]
         Cmd::Ctx { what, json } => ctx::run(what, json).await,
+        #[cfg(feature = "full")]
         Cmd::Gather { what, json } => gather::run(what, json).await,
+        #[cfg(feature = "full")]
         Cmd::Canvas { what, json } => canvas::run(what, json).await,
+        #[cfg(feature = "full")]
         Cmd::Who { what, json } => std::process::exit(who::run(what, json).await),
+        #[cfg(feature = "full")]
         Cmd::Chat { what, json } => chat::run(what, json).await,
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
         Cmd::Metric { what, json } => metric::run(what, json).await,
         Cmd::Trust { what, json } => trust::run(what, json).await,
         Cmd::Audit { days, json } => audit::run(days, json),
+        #[cfg(feature = "full")]
         Cmd::Lock { what, json } => lock::run(what, json).await,
+        #[cfg(feature = "full")]
         Cmd::Wipe { yes, json } => lock::wipe(yes, json).await,
+        #[cfg(feature = "full")]
         Cmd::Diag { what, device, json } => diag::run(what, device, json).await,
         Cmd::Doctor { net, json } => std::process::exit(doctor::run(net, json).await),
+        #[cfg(feature = "full")]
         Cmd::Host { what, opts } => host::run(what, opts).await,
         Cmd::Statusline { agy } => statusline::run(agy),
         Cmd::Emit { .. } => emit::run(cmd).await,
         Cmd::Res { what, json } => res::run(what, json).await,
+        #[cfg(feature = "full")]
         Cmd::Doc { what, json } => doc::run(what, json).await,
         Cmd::Term { what, json } => term::run(what, json).await,
         Cmd::App { what, json } => app::run(what, json).await,
         Cmd::TermRestore { list, forget, picks } => term_restore(list, forget, picks).await,
+        #[cfg(feature = "full")]
         Cmd::Update { what, yes, timeout, proxy, json } => update::run(what, yes, timeout, proxy, out::Out { json }).await,
         Cmd::Owner { name } => owner_cmd(name),
         Cmd::PasswordSet { stdin } => setup::password_set(stdin).await,
         Cmd::Relay { set } => setup::relay(set).await,
+        #[cfg(feature = "full")]
         Cmd::UpdateProxy { proxy } => setup::update_proxy(proxy).await,
         Cmd::Screen { what } => screen_cmd(what),
     }

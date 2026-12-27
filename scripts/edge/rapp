@@ -1,0 +1,10 @@
+#!/bin/sh
+# rApp on the JetKVM (rapp-edge design §3.4): every argument goes to rapp-cli, with the data in <here>/data. With none,
+# what to do the first time.
+here=$(dirname "$(readlink -f "$0")")
+export RAPP_HOME="${RAPP_HOME:-$here/data}"
+if [ $# -eq 0 ]; then
+    echo "rApp（JetKVM 版）。第一次用：rapp password set，rapp relay set <地址:端口> <key>，然后 rapp connect，把打出来的那串贴到 Mac 的「添加设备」。"
+    echo
+fi
+exec "$here/rapp-cli" "$@"

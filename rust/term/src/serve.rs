@@ -594,9 +594,14 @@ fn mark_risk(rows: &mut [TermRow], risks: &Mutex<std::collections::BTreeSet<Stri
     }
 }
 
+/// The JetKVM build keeps no context record (rapp-edge design §3.1): no row is in a project.
+#[cfg(not(feature = "full"))]
+fn mark_projects(_rows: &mut [TermRow], _statuses: &[Status], _root: Option<&std::path::Path>) {}
+
 /// Each row's [`TermRow::projects`] (SF-261217-04): read from this device's context record under `root`
 /// (`local/ctx.json`, as `rapp ctx here` writes it) against the directory its program works in. Nothing without a root,
 /// a record or a directory. `statuses` are those `rows` were made of.
+#[cfg(feature = "full")]
 fn mark_projects(rows: &mut [TermRow], statuses: &[Status], root: Option<&std::path::Path>) {
     let Some(root) = root else { return };
     let table = rapp_ctx::local::load_local(root);
@@ -622,6 +627,7 @@ fn mark_projects(rows: &mut [TermRow], statuses: &[Status], root: Option<&std::p
 
 /// Of `dirs` (project id, directory; an id may come more than once), the ids whose directory is `cwd` or holds it: those
 /// of the deepest such directory only, each once, in `dirs` order. Relative paths count for nothing.
+#[cfg_attr(not(feature = "full"), allow(dead_code))]
 fn projects_at(cwd: &std::path::Path, dirs: &[(String, PathBuf)]) -> Vec<String> {
     if !cwd.is_absolute() {
         return Vec::new();
@@ -3640,6 +3646,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "full")]
     fn mark_projects_reads_the_context_record() {
         let root = tempfile::tempdir().unwrap();
         let repo = root.path().join("repo");

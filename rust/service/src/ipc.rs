@@ -10,6 +10,7 @@
 //! person's own terminal read it; the Host, and what it starts in its sandbox, do not.
 
 use crate::state::State;
+#[cfg(feature = "full")]
 use crate::update;
 use anyhow::Result;
 use rapp_conn::Pipe;
@@ -213,6 +214,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     rx.mark_unchanged();
                     feed = Some(rx);
                 }
+                #[cfg(feature = "full")]
                 let mut wipe_asked = false;
                 let reply = match cmd["cmd"].as_str().unwrap_or("") {
                     "permissions" => {
@@ -224,8 +226,10 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         r["ok"] = json!(true);
                         r
                     }
+                    #[cfg(feature = "full")]
                     "update_check" if update::by_installer(state) => update::not_owner(),
                     // `wait`: reply once the check is done (`rapp update check`), not right away.
+                    #[cfg(feature = "full")]
                     "update_check" if cmd["wait"] == true => match parse_update_proxy(&cmd) {
                         Ok(proxy) => {
                             update::check_now(state, proxy).await;
@@ -233,6 +237,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         }
                         Err(e) => err(&e),
                     },
+                    #[cfg(feature = "full")]
                     "update_check" => match parse_update_proxy(&cmd) {
                         Ok(proxy) => {
                             let state = state.clone();
@@ -241,9 +246,11 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         }
                         Err(e) => err(&e),
                     },
+                    #[cfg(feature = "full")]
                     "update_apply" => {
                         update::apply(state, cmd["confirm_signature_change"] == true, by(&cmd), closed.clone()).await
                     }
+                    #[cfg(feature = "full")]
                     "update_rollback" => update::rollback(state, by(&cmd), closed.clone()).await,
                     // The GUI's remote windows other than text terminals: they keep the auto-update out.
                     "gui_windows" => match cmd["count"].as_u64() {
@@ -261,45 +268,76 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "hosts" => hosts(state).await,
                     "hosts_ping" => hosts_ping(state).await,
                     "relay_check" => crate::relay_out::check(state).await,
+                    #[cfg(feature = "full")]
                     "state" => crate::companion::ipc(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "center_backup" => crate::center_backup::ipc(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "center_backup_set" => crate::center_backup::set_ipc(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "center_restore" => crate::center_backup::restore_ipc(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "emit" => emit_reply(&state.outbox, &cmd),
+                    #[cfg(feature = "full")]
                     "gather_add" => crate::gather::add_ipc(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "gather_ls" => crate::gather::ls_ipc(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "who_check" => crate::who::check_ipc(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "who_scan" => crate::who::scan_ipc(state, &cmd).await,
                     // The canvas file channel (canvas spec §9, D30), for this device's repos.
+                    #[cfg(feature = "full")]
                     "canvas_list" | "canvas_files" | "project_file" | "canvas_place" => crate::canvas::ipc(state, &cmd).await,
                     // Live documents (step 2 spec §10): the same as another device asks.
+                    #[cfg(feature = "full")]
                     c if c.starts_with("doc_") => crate::docs::serve::ipc(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "auth_give" => crate::auth::give(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "auth_take" => crate::auth::take(state, &cmd),
+                    #[cfg(feature = "full")]
                     "auth_get" => crate::auth::get(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "auth_ls" => crate::auth::list(state),
+                    #[cfg(feature = "full")]
                     "auth_log" => crate::auth::log_lines(state),
+                    #[cfg(feature = "full")]
                     "load" => crate::load::serve::reply(state, cmd["history"] == true, cmd["top"] == true),
+                    #[cfg(feature = "full")]
                     "load_all" => load_all(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "chat_ls" | "chat_log" | "chat_seen" | "chat_seat" | "chat_unsay" => crate::chat::ipc(state, &cmd).await,
                     "trust_ls" => crate::trust_cmd::list(state),
                     "trust_close" => crate::trust_cmd::close(state, &cmd),
+                    #[cfg(feature = "full")]
                     "components" if cmd["device"].is_string() => components_at(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "components" => crate::components::serve::list(state),
+                    #[cfg(feature = "full")]
                     "ai_usage_daily" | "ai_usage_tasks" if cmd["device"].is_string() => ai_usage_at(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "ai_usage" | "ai_usage_daily" | "ai_usage_budget" | "ai_usage_tasks" | "ai_usage_refresh" | "ai_usage_link" | "ai_usage_clear" => {
                         crate::ai_usage::serve::ipc(state, &cmd).await
                     }
+                    #[cfg(feature = "full")]
                     "tokens_all" => tokens_all(state, &cmd).await,
                     // `rapp metric` (roundtable spec §10).
+                    #[cfg(feature = "full")]
                     c if c.starts_with("metric_") => crate::metric::ipc(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "host_health" => crate::host::health::reply(state).await,
+                    #[cfg(feature = "full")]
                     "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
+                    #[cfg(feature = "full")]
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" => crate::host::settings::ipc(state, &cmd).await,
                     // `rapp host send`: the process at the other end tells which terminal it runs in. Once the command line
                     // hangs up (Ctrl-C) no send of it is begun, and another device is no longer asked.
+                    #[cfg(feature = "full")]
                     "host_send" => {
                         let mut gone = false;
                         let left = async {
@@ -315,6 +353,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         reply
                     }
                     // `rapp chat say` / `stop`: as `host_send` and `term_send` (they go by them); `note` by who calls, as they.
+                    #[cfg(feature = "full")]
                     "chat_say" | "chat_stop" | "chat_note" => {
                         let (cmd, peer_pid) = crate::origin::by_process(state, &mut origin, &cmd, peer_pid).await;
                         let mut gone = false;
@@ -342,6 +381,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         reply
                     }
                     // `rapp host adopt` / `release` (adopt-term spec §2.3): by the process at the other end, never by what it says.
+                    #[cfg(feature = "full")]
                     "host_adopt" => {
                         let pid = origin.pid().await.or(peer_pid);
                         let mut gone = false;
@@ -357,20 +397,27 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         reply
                     }
                     // 主机资源诊断 (resource-diag spec §8).
+                    #[cfg(feature = "full")]
                     "diag" if cmd["device"].is_string() => diag_at(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "diag" => crate::diag::ipc(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "watch_ai_usage" => {
                         watching_ai = true;
                         continue;
                     }
                     // `components::serve::follow` writes every line itself.
+                    #[cfg(feature = "full")]
                     "watch_components" => {
                         watching_components = true;
                         continue;
                     }
+                    #[cfg(feature = "full")]
                     "set_component" if cmd["device"].is_string() => components_at(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "set_component" => crate::components::serve::ipc_set(state, &cmd).await,
                     // `serve::follow` writes the first line itself.
+                    #[cfg(feature = "full")]
                     "watch_load" => {
                         watching = true;
                         continue;
@@ -400,6 +447,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         reply
                     }
                     // `rapp app`, for this device or another.
+                    #[cfg(feature = "full")]
                     "app_ls" | "app_send" | "app_wait" | "app_read" | "app_clear" | "app_key" => {
                         let mut gone = false;
                         let left = async {
@@ -455,21 +503,29 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         _ => err("keys"),
                     },
                     // `main` is told only once the reply has been written (below): it stops, wipes and exits.
+                    #[cfg(feature = "full")]
                     "wipe" if state.applock.is_some() => {
                         wipe_asked = true;
                         ok(json!({}))
                     }
                     "wipe" => err("wipe not available"),
+                    #[cfg(feature = "full")]
                     "res_add" => crate::res::local::add(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "res_ls" => res_ls(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "res_get" => {
                         let (far, at) = tokio::sync::watch::channel((0, 0));
                         let work = attended(lines.get_mut(), |asker| crate::res::fetch::get(state, &cmd, far, asker));
                         telling(work, at, &mut w, "got", cmd["progress"] == true).await
                     }
+                    #[cfg(feature = "full")]
                     "res_open" => crate::res::there::ask(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "res_dir" => crate::res::dir::ask(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "res_link" => crate::res::link::ask(state, &cmd).await,
+                    #[cfg(feature = "full")]
                     "res_put" => {
                         let (far, at) = tokio::sync::watch::channel((0, 0));
                         let work = attended(lines.get_mut(), |asker| res_put(state, &cmd, far, asker));
@@ -494,6 +550,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                 };
                 // Asked for even when the client hung up before reading the reply.
                 let written = write_json(&mut w, &reply).await;
+                #[cfg(feature = "full")]
                 if wipe_asked {
                     state.wipe.send_replace(true);
                 }
@@ -513,14 +570,17 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
             Err(e) => crate::term::finish(&mut near, &err(e)).await,
         };
     }
+    #[cfg(feature = "full")]
     if watching_ai {
         let mut near = tokio::io::join(lines.into_inner(), w);
         return crate::ai_usage::serve::follow(state, &mut near).await;
     }
+    #[cfg(feature = "full")]
     if watching_components {
         let mut near = tokio::io::join(lines.into_inner(), w);
         return crate::components::serve::follow(state, &mut near).await;
     }
+    #[cfg(feature = "full")]
     if watching {
         let mut near = tokio::io::join(lines.into_inner(), w);
         return crate::load::serve::follow(state, &mut near).await;
@@ -568,6 +628,7 @@ fn handle(state: &State, cmd: &Value) -> Value {
             None => err("password required"),
         },
         "set_relay" => set_relay(state, cmd),
+        #[cfg(feature = "full")]
         "set_update_proxy" => set_update_proxy(state, cmd),
         "connect" => connect(state),
         "show_key" => ok(json!({"key": state.cfg.lock().unwrap().key})),
@@ -575,8 +636,11 @@ fn handle(state: &State, cmd: &Value) -> Value {
             Some(sid) if state.kick(sid) => ok(json!({})),
             _ => err("unknown sid"),
         },
+        #[cfg(feature = "full")]
         "update_status" => ok(update::status_json(state)),
+        #[cfg(feature = "full")]
         "update_dismiss" => update::dismiss(state, cmd["version"].as_str().unwrap_or("")),
+        #[cfg(feature = "full")]
         "set_update" => update::set(state, cmd["auto_update"].as_bool(), cmd["check_updates"].as_bool()),
         "term" => crate::term::settings(state),
         "set_term" => crate::term::set(state, cmd),
@@ -591,6 +655,7 @@ fn handle(state: &State, cmd: &Value) -> Value {
             None => err("on required"),
         },
         // 有活在跑时不睡 (awake spec §2.3): this device's own settings only.
+        #[cfg(feature = "full")]
         "set_awake" => match cmd["on"].as_bool() {
             Some(on) => {
                 let r = update(state, |c| c.awake = Some(on));
@@ -618,6 +683,7 @@ const HISTORY_MAX: u64 = 500;
 /// 访问记录 (spec §6): sessions, terminal inputs, failed auths, refused requests and blocked input; never side
 /// connections, nor the hub's background `watch_terms`, `watch_labels`, `doc_*`, `load` or `watch_load` (polled like `ping`, not a user action).
 /// Who sent an `update_apply`/`update_rollback`: `rapp update` says `"by": "cli"`.
+#[cfg(feature = "full")]
 fn by(cmd: &Value) -> update::By {
     if cmd["by"] == "cli" {
         update::By::Cli
@@ -626,6 +692,7 @@ fn by(cmd: &Value) -> update::By {
     }
 }
 
+#[cfg(feature = "full")]
 fn parse_update_proxy(cmd: &Value) -> Result<Option<String>, String> {
     match cmd.get("proxy") {
         None | Some(Value::Null) => Ok(None),
@@ -724,6 +791,7 @@ fn set_relay(state: &State, cmd: &Value) -> Value {
 }
 
 /// `set_update_proxy {proxy}` (headless design §5): the proxy of scheduled update checks; null or empty clears it.
+#[cfg(feature = "full")]
 fn set_update_proxy(state: &State, cmd: &Value) -> Value {
     let proxy = match cmd["proxy"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
         None => None,
@@ -861,6 +929,7 @@ pub(crate) fn device_or_id(state: &State, name: &str) -> Device {
 
 /// `res_ls` `{"term","device"?,"dirs"?}`: what a session has handed over; without `device`, a session of this device. With
 /// it, this device's own answer or the other one's, with its `device` and `name`. `dirs`: folders too.
+#[cfg(feature = "full")]
 async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
     let term = &rapp_term::key::stored_id(cmd["term"].as_str().unwrap_or(""));
     let dirs = cmd["dirs"] == true;
@@ -884,6 +953,7 @@ async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
 /// `res_put` `{"to":"<device>/<session>","file","ui"?,"again"?,"progress"?}`: sends a file of this device into a session of
 /// another, named as for `res_ls`. `ui`: a person did. `again`: not the first one of it, and none before
 /// succeeded, however it ended: it may be there. With `progress`, lines `{"sent","size"}` come before the reply.
+#[cfg(feature = "full")]
 async fn res_put(state: &Arc<State>, cmd: &Value, far: tokio::sync::watch::Sender<(u64, u64)>, asker: Asker) -> Value {
     let to = cmd["to"].as_str().and_then(|t| t.split_once('/')).filter(|(d, t)| !d.is_empty() && !t.is_empty());
     let Some((name, term)) = to else { return err("bad target") };
@@ -900,6 +970,7 @@ async fn res_put(state: &Arc<State>, cmd: &Value, far: tokio::sync::watch::Sende
 /// `components` / `set_component` with `device` (`rapp components … <设备>`): this device's own answer, or the
 /// other device's reply passed on (`old version`, `offline`, `unknown name` when it cannot be asked), with its
 /// `device` and `name`.
+#[cfg(feature = "full")]
 async fn components_at(state: &Arc<State>, cmd: &Value) -> Value {
     let set = cmd["cmd"] == "set_component";
     let name = cmd["device"].as_str().unwrap_or("");
@@ -940,6 +1011,7 @@ async fn components_at(state: &Arc<State>, cmd: &Value) -> Value {
 
 /// `ai_usage_tasks` / `ai_usage_daily` with `device` (`rapp tokens tasks|daily <设备>`): this device's answer or the
 /// other device's, with its `device` and `name`.
+#[cfg(feature = "full")]
 async fn ai_usage_at(state: &Arc<State>, cmd: &Value) -> Value {
     let op = if cmd["cmd"] == "ai_usage_tasks" {
         rapp_net::msg::Op::AiUsageTasks { since: cmd["since"].as_i64().unwrap_or(0), until: cmd["until"].as_i64() }
@@ -956,6 +1028,7 @@ async fn ai_usage_at(state: &Arc<State>, cmd: &Value) -> Value {
 
 /// `host_profile` with `device`: the Host's profile on this device or on the other one, with the device's `device` and
 /// `device_name` (`name` is the Host's).
+#[cfg(feature = "full")]
 pub(crate) async fn host_profile_at(state: &Arc<State>, cmd: &Value) -> Value {
     let have = cmd["avatar"].as_str();
     let op = rapp_net::msg::Op::HostProfile { avatar: have.map(String::from) };
@@ -969,6 +1042,7 @@ pub(crate) async fn host_profile_at(state: &Arc<State>, cmd: &Value) -> Value {
 
 /// `host_get` / `host_set` / `host_init` with `device`: done on this device or on the other one, with the device's
 /// `device` and `device_name`.
+#[cfg(feature = "full")]
 async fn host_settings_at(state: &Arc<State>, cmd: &Value) -> Value {
     let op = match crate::host::settings::op_of(cmd) {
         Ok(op) => op,
@@ -990,6 +1064,7 @@ async fn host_settings_at(state: &Arc<State>, cmd: &Value) -> Value {
 }
 
 /// `diag` for the device `cmd["device"]` names: this one's own answer, or another's, given longer for a `start`.
+#[cfg(feature = "full")]
 async fn diag_at(state: &Arc<State>, cmd: &Value) -> Value {
     let op = match crate::diag::op_of(cmd) {
         Ok(op) => op,
@@ -1046,6 +1121,7 @@ async fn at_device_for(
 }
 
 /// `rapp tokens`: every device's AI usage snapshot (or why there is none), this one first. `devices` narrows it.
+#[cfg(feature = "full")]
 pub(crate) async fn tokens_all(state: &Arc<State>, cmd: &Value) -> Value {
     let wanted: Option<Vec<String>> = cmd["devices"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_lowercase).collect());
     let keep = |id: &str, name: &str| wanted.as_ref().is_none_or(|w| w.iter().any(|x| *x == id.to_lowercase() || *x == name.to_lowercase()));
@@ -1099,6 +1175,7 @@ pub(crate) async fn tokens_all(state: &Arc<State>, cmd: &Value) -> Value {
     ok(json!({"devices": devices}))
 }
 
+#[cfg(feature = "full")]
 pub(crate) async fn load_all(state: &Arc<State>, cmd: &Value) -> Value {
     let wanted: Option<Vec<String>> = cmd["devices"]
         .as_array()
@@ -1164,6 +1241,7 @@ pub(crate) async fn load_all(state: &Arc<State>, cmd: &Value) -> Value {
 async fn reached(state: &Arc<State>, id: &str, name: &str, mut shares: Value, listed: u64) -> Value {
     use crate::share_cmds::{addr, numbers, protocol, told, wanted};
     let list = shares.as_array_mut().map(std::mem::take).unwrap_or_default();
+    #[cfg(feature = "full")]
     crate::sink::saw(state, id, &list);
     crate::numbers::saw(state, id, name, &numbers(&list));
     let wants = rapp_ports::wants(&list);
@@ -1197,6 +1275,7 @@ async fn pipe(state: &State, cmd: &Value) -> Result<(Pipe, &'static str), String
 }
 
 /// IPC `emit`: queue one event for the central service. The text goes nowhere else (no log).
+#[cfg(feature = "full")]
 fn emit_reply(outbox: &crate::outbox::Outbox, cmd: &Value) -> Value {
     let level = cmd["level"].as_str().unwrap_or("");
     if !matches!(level, "done" | "ask" | "info" | "clear") {

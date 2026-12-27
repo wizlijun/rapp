@@ -9,6 +9,26 @@ name = "rapp-service"
 path = "src/main.rs"
 
 [features]
+# Everything but the JetKVM build (rapp-edge design §3.1). Off (`--no-default-features --features edge`): no Host, AI
+# usage, patrol, canvas, docs, who, gather, app lock, push, online update, center service, screen or resource pages.
+default = ["full"]
+full = [
+    "dep:rapp-patrol",
+    "dep:rapp-canvas",
+    "dep:rapp-docs",
+    "dep:rapp-who",
+    "dep:rapp-gather",
+    "dep:rapp-applock",
+    "dep:rapp-push",
+    "dep:rapp-update",
+    "dep:rapp-ctx",
+    "dep:rapp-client-core",
+    "dep:pulldown-cmark",
+    "rapp-term/full",
+]
+# The JetKVM build (rapp-edge design §3): only relay, password login, terminals, CLI and port shares (with `kvm`).
+# Root is allowed there. Only scripts/package-edge.sh turns it on, always without `full`.
+edge = []
 # The headless Linux ARM64 package (headless design §5): its service updates itself from the `linux-arm64-headless`
 # item of latest.json. Only scripts/package-linux-headless.sh turns it on; it does nothing outside Linux.
 headless = []
@@ -27,23 +47,23 @@ rapp-net.workspace = true
 rapp-wire.workspace = true
 rapp-conn.workspace = true
 rapp-ports.workspace = true
-rapp-update.workspace = true
-rapp-push.workspace = true
-rapp-term.workspace = true
-rapp-patrol.workspace = true
-rapp-applock.workspace = true
-rapp-gather.workspace = true
-rapp-canvas.workspace = true
-rapp-ctx.workspace = true
-rapp-who.workspace = true
-rapp-docs.workspace = true
+rapp-update = { workspace = true, optional = true }
+rapp-push = { workspace = true, optional = true }
+rapp-term = { path = "../term", default-features = false }
+rapp-patrol = { workspace = true, optional = true }
+rapp-applock = { workspace = true, optional = true }
+rapp-gather = { workspace = true, optional = true }
+rapp-canvas = { workspace = true, optional = true }
+rapp-ctx = { workspace = true, optional = true }
+rapp-who = { workspace = true, optional = true }
+rapp-docs = { workspace = true, optional = true }
 sha2.workspace = true
-rapp-client-core = { path = "../client-core" }
+rapp-client-core = { path = "../client-core", optional = true }
 rustls.workspace = true
 libc = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 data-encoding.workspace = true
-pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rapp-svc-macos = { workspace = true }

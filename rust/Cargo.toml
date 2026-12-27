@@ -69,6 +69,16 @@ opt-level = 3
 [profile.dev.package.rapp-speech-xasr]
 opt-level = 3
 
+# The JetKVM build (rapp-edge design §3.2): smallest binary for a single-core ARMv7 with 199 MB; an abort on panic ends the
+# process (its keeper script starts it again). Only scripts/package-edge.sh uses it.
+[profile.edge]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
 # The relay image: smallest and fastest binary; an abort on panic ends the process (the container restarts it).
 [profile.relay]
 inherits = "release"

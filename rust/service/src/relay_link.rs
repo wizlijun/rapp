@@ -236,15 +236,15 @@ async fn session(
     pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // The relay's list of center services (center spec §11): what was said of this device's own one (None: the relay
     // does not know `center`), and the newest list seen.
-    let mut sinks = state.sinks.subscribe();
-    let mut said = say_center(state, conn, state.sinks.local()).await;
+    let mut sinks = center_changes(state);
+    let mut said = say_center(state, conn, own_center(state)).await;
     let mut asked = Instant::now();
     let mut seen_seq = 0;
     loop {
         let push = tokio::select! {
             p = conn.next_push() => p,
             Ok(()) = sinks.changed(), if said.is_some() => {
-                let now = state.sinks.local();
+                let now = own_center(state);
                 if said != Some(now) {
                     said = say_center(state, conn, now).await.or(said);
                     asked = Instant::now();
@@ -257,7 +257,7 @@ async fn session(
             }
             _ = every.tick() => {
                 if said.is_some() && center_due(asked, Instant::now()) {
-                    said = say_center(state, conn, state.sinks.local()).await.or(said);
+                    said = say_center(state, conn, own_center(state)).await.or(said);
                     asked = Instant::now();
                 }
                 match guard.check(Instant::now(), conn.stats().rx_datagrams, local_addrs()) {
@@ -291,7 +291,9 @@ async fn session(
             Ok(Pushed::Centers { seq, centers }) => {
                 if seq > seen_seq {
                     seen_seq = seq;
+                    #[cfg(feature = "full")]
                     let list: Vec<(String, u16)> = centers.into_iter().map(|c| (c.id, c.port)).collect();
+                    #[cfg(feature = "full")]
                     crate::sink::from_relay(state, &list);
                 }
             }
@@ -311,6 +313,28 @@ async fn session(
 
 /// Tells the relay where this device's own center service is (`port`, None: none), which also asks for the list of
 /// them. What was said, or None when the relay did not take it (one from before `center`, or no answer).
+/// This device's own center service (`Sinks::local`), and when it changes. The JetKVM build runs none (rapp-edge design
+/// §3.1): the relay is told so, as on any device without one.
+#[cfg(feature = "full")]
+fn own_center(state: &State) -> Option<u16> {
+    state.sinks.local()
+}
+
+#[cfg(feature = "full")]
+fn center_changes(state: &State) -> tokio::sync::watch::Receiver<u64> {
+    state.sinks.subscribe()
+}
+
+#[cfg(not(feature = "full"))]
+fn own_center(_: &State) -> Option<u16> {
+    None
+}
+
+#[cfg(not(feature = "full"))]
+fn center_changes(_: &State) -> tokio::sync::watch::Receiver<u64> {
+    crate::state::never_changes()
+}
+
 async fn say_center(state: &State, conn: &RelayConn, port: Option<u16>) -> Option<Option<u16>> {
     match tokio::time::timeout(CENTER_WAIT, conn.center(port)).await {
         Ok(Ok(())) => Some(port),

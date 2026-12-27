@@ -8,20 +8,37 @@ publish.workspace = true
 name = "rapp-cli"
 path = "src/main.rs"
 
+[features]
+# Everything but the JetKVM build (rapp-edge design §3.1). Off (`--no-default-features --features edge`): only the
+# commands the edge service answers (share, connect, password, relay, term, pipe, hosts).
+default = ["full"]
+full = [
+    "dep:rapp-docs",
+    "dep:rapp-patrol",
+    "dep:rapp-applock",
+    "dep:rapp-gather",
+    "dep:rapp-ctx",
+    "dep:rapp-canvas",
+    "dep:rapp-update",
+    "dep:rapp-who",
+]
+# The JetKVM build (rapp-edge design §3). Only scripts/package-edge.sh turns it on, always without `full`.
+edge = []
+
 [dependencies]
 anyhow.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 rapp-conn.workspace = true
 rapp-net.workspace = true
-rapp-docs.workspace = true
-rapp-patrol.workspace = true
-rapp-applock.workspace = true
-rapp-gather.workspace = true
-rapp-ctx.workspace = true
-rapp-canvas.workspace = true
-rapp-update.workspace = true
-rapp-who.workspace = true
+rapp-docs = { workspace = true, optional = true }
+rapp-patrol = { workspace = true, optional = true }
+rapp-applock = { workspace = true, optional = true }
+rapp-gather = { workspace = true, optional = true }
+rapp-ctx = { workspace = true, optional = true }
+rapp-canvas = { workspace = true, optional = true }
+rapp-update = { workspace = true, optional = true }
+rapp-who = { workspace = true, optional = true }
 rpassword = "7"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 

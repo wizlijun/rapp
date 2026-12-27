@@ -5,9 +5,11 @@
 //! caller is called now, and whether the terminal that opened another is gone. Which device that is, only its hello says.
 
 use super::{caller, is_id, outcome, request, risk_named, term_id, trace, Verb, LOOK_WAIT, NO_ID, OFFLINE, OLD_DEVICE, OPEN_WAIT, UNKNOWN_DEVICE, VERBS};
+#[cfg(feature = "full")]
 use crate::host::plan::NO_HOST;
 use crate::peer::log_request;
 use crate::pipe::PipeErr;
+#[cfg(feature = "full")]
 use crate::res::serve::taken;
 use crate::state::{Peer, State};
 use crate::term::{finish, Within};
@@ -168,6 +170,7 @@ async fn done_there(
 /// `queue`: it waits for the turn the Host is at; the answer says how it went (`how`), and `old_device` when that one
 /// says not.
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "full")]
 pub async fn host_send(
     state: &Arc<State>,
     id: &str,
@@ -229,6 +232,7 @@ pub async fn host_send(
 
 /// `rapp host queue --on`: what waits in the queue of the Host of the device `id`, and what left it lately. One that does
 /// not know it (an older version, which takes it as a line with no words) is `OLD_DEVICE`.
+#[cfg(feature = "full")]
 pub async fn host_look(state: &Arc<State>, id: &str) -> Value {
     let op = Op::TermCmd { cmd: HOST_SEND.into(), caller: None, args: json!({"look": true}) };
     let sent = AtomicBool::new(false);
@@ -252,6 +256,7 @@ pub async fn host_look(state: &Arc<State>, id: &str) -> Value {
 
 /// `rapp chat unsay` for the Host of device `id`: the line `n` of its queue taken back there; `OLD_DEVICE` for one that
 /// does not know how.
+#[cfg(feature = "full")]
 pub async fn host_unqueue(state: &Arc<State>, id: &str, n: u64) -> Value {
     let op = Op::TermCmd { cmd: HOST_SEND.into(), caller: None, args: json!({"unqueue": n}) };
     let sent = AtomicBool::new(false);
@@ -271,6 +276,7 @@ pub async fn host_unqueue(state: &Arc<State>, id: &str, n: u64) -> Value {
 }
 
 /// [`host_send`]'s `op`, however long it takes; the error is why the other device gave no answer, or was not asked.
+#[cfg(feature = "full")]
 async fn host_sent(state: &Arc<State>, id: &str, op: &Op, sent: &AtomicBool) -> Result<Value, String> {
     // It goes out once, so the way is found first.
     let pong = timeout(PING_WAIT, crate::pipe::request(state, id, &Op::Ping)).await;
@@ -320,8 +326,18 @@ async fn send(state: &State, id: &str, op: &Op, sent: &AtomicBool) -> Result<Val
 fn unasked(e: PipeErr) -> String {
     match e {
         PipeErr::UnknownName => UNKNOWN_DEVICE.into(),
+        #[cfg(feature = "full")]
         e => crate::res::fetch::unasked(e),
+        // The JetKVM build has no resource pages (rapp-edge design §3.1): the error's own words.
+        #[cfg(not(feature = "full"))]
+        e => e.as_str().into(),
     }
+}
+
+/// The JetKVM build has no resource pages (rapp-edge design §3.1): `res::serve::taken`'s wait, until the other side closes.
+#[cfg(not(feature = "full"))]
+async fn taken(s: &mut Pipe, wait: Duration) {
+    let _ = timeout(wait, tokio::io::copy(s, &mut tokio::io::sink())).await;
 }
 
 /// The error of `r`, a reply of another device that is not `ok`.
@@ -385,6 +401,7 @@ fn time_here(op: &Op) -> Duration {
 pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
     let within = Within::All(time_here(&op));
     let Op::TermCmd { cmd, caller, args } = op else { return finish(&mut s, &err("unknown op")).await };
+    #[cfg(feature = "full")]
     if cmd == HOST_SEND {
         return host_send_here(state, s, peer, caller, &args).await;
     }
@@ -452,6 +469,7 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
 /// A line from another device to the Host of this one (host-send spec §3): its source has the name this device has for that
 /// one, and the terminal there it was run in, if any. Behind the gate of the terminal requests, and no other: nobody here
 /// is asked. The audit record has the device it came from; the access record what came of it, without the words.
+#[cfg(feature = "full")]
 async fn host_send_here(state: &Arc<State>, mut s: Pipe, peer: &Peer, caller: Option<FarCaller>, args: &Value) -> anyhow::Result<()> {
     use crate::host::send::{here_unless, refuse, From};
     let own = state.cfg.lock().unwrap().id.clone();

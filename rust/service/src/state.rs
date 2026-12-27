@@ -101,19 +101,25 @@ pub struct State {
     /// 不锁屏: whether its child holds A awake right now.
     pub no_lock: crate::no_lock::NoLock,
     /// 有活在跑时不睡 (awake spec §2).
+    #[cfg(feature = "full")]
     pub awake: crate::awake::Awake,
     pub cm: Mutex<Option<std::process::Child>>,
     pub log: Log,
     pub log_dir: PathBuf,
+    #[cfg(feature = "full")]
     /// Every external program the updater runs (a FakeRunner in tests).
     pub runner: Arc<dyn rapp_update::Runner>,
+    #[cfg(feature = "full")]
     pub update: Mutex<crate::update::UpdState>,
+    #[cfg(feature = "full")]
     /// None: not running from a `.app`, so the updater is off.
     pub update_opts: Option<crate::UpdateOpts>,
     /// Set to true once a new version is in place; `main` then stops and exits 0.
     pub restart: watch::Sender<bool>,
+    #[cfg(feature = "full")]
     /// The app lock's places (`Opts::applock`); None: never public, `wipe` is refused.
     pub applock: Option<rapp_applock::wipe::Places>,
+    #[cfg(feature = "full")]
     /// Set by the IPC `wipe`; `main` then stops, wipes and exits.
     pub wipe: watch::Sender<bool>,
     /// This device's certificate and key (`device.crt` / `device.key`).
@@ -138,14 +144,19 @@ pub struct State {
     pub maps: crate::maps::Maps,
     /// The share numbers other devices are seen to use.
     pub numbers: crate::numbers::Numbers,
+    #[cfg(feature = "full")]
     /// Where the state services are (`state-sinks.json`, and this device's own).
     pub sinks: crate::sink::Sinks,
+    #[cfg(feature = "full")]
     /// Sends this device's session states to the chosen state service.
     pub outbox: crate::outbox::Outbox,
+    #[cfg(feature = "full")]
     /// The project records this device holds, sends to the chosen center service and pulled from it (`<local>/gather/`).
     pub gather: crate::gather::Gather,
+    #[cfg(feature = "full")]
     /// The programs run beside this service (`services.json`): the state service.
     pub companions: crate::companion::Companions,
+    #[cfg(feature = "full")]
     /// The copies of the center service's data this device takes (reliability spec §9).
     pub backups: crate::center_backup::Backups,
     /// This device's own shares, served on their numbers.
@@ -166,12 +177,16 @@ pub struct State {
     pub own_name: crate::own_name::OwnName,
     /// The last remote use and the GUI's remote windows (what the auto-update waits out).
     pub activity: crate::activity::Activity,
+    #[cfg(feature = "full")]
     /// The phones registered for push here, and which of them watch now (push spec).
     pub push: crate::push::Push,
+    #[cfg(feature = "full")]
     /// The device-load history; None: sampling is off (see `Opts::load`).
     pub load: Option<Arc<crate::load::Load>>,
+    #[cfg(feature = "full")]
     /// The components (components spec): 系统资源 and the ones after it, each switched on or off on this device.
     pub components: crate::components::Components<State>,
+    #[cfg(feature = "full")]
     /// What the AI usage component shares with its requests; None: there is none (pre-login, most tests).
     pub ai_usage: Option<Arc<crate::ai_usage::Shared>>,
     /// Resident mode (`--resident system|user`, Windows and macOS system mode), omitted when unset.
@@ -184,34 +199,52 @@ pub struct State {
     pub prelogin_spawner: Option<crate::prelogin::SharedHostSpawner>,
     /// macOS system mode: the last [`crate::system_checks`] result, `None` until the first.
     pub system_checks: Mutex<Option<Value>>,
+    #[cfg(feature = "full")]
     /// The files programs in each terminal session handed over (`res-lists.json`).
     pub res: crate::res::Grants,
+    #[cfg(feature = "full")]
     /// The previews of pictures and videos handed over here, made for other devices (`local/previews/`).
     pub previews: crate::res::preview::Previews,
+    #[cfg(feature = "full")]
     /// The passes to the key vault given to other devices, and the one this device has (`auth/`).
     pub auth: crate::auth::Auth,
     /// The owner's `desktop:` follows the Mac's screen (macOS, `Service::start_with_screen`); None: it never does.
     pub screen: Option<Arc<crate::screen::Follow>>,
+    #[cfg(feature = "full")]
     /// The documents that are looked at for other devices (实时文档).
     pub docs: Arc<crate::docs::Docs>,
+    #[cfg(feature = "full")]
     /// The Host, while the Host component runs one (set by it, read by the AI usage component).
     pub host_now: Mutex<Option<crate::host::HostNow>>,
+    #[cfg(feature = "full")]
     /// Whether the Host's program is down as `rapp host send` would say (reliability step 1 §7.7): the component writes it at
     /// every look, `host_health` reads it.
     pub host_down: std::sync::atomic::AtomicBool,
+    #[cfg(feature = "full")]
     /// The way in to the Host component's run, for `host_act` (Host apply-now spec).
     pub host_ctl: crate::host::Ctl,
+    #[cfg(feature = "full")]
     /// The last refusal of each that sends lines to the Host (`rapp host send --wait` asks again and again).
     pub host_tries: crate::host::send::Tries,
+    #[cfg(feature = "full")]
     /// `rapp host send`'s lines that wait while somebody types in the Host's terminal (SF-261217-03); memory only.
     pub host_queue: crate::host::send::Queue,
+    #[cfg(feature = "full")]
     /// The Host component's last maze view and when it was made, for `host_get` (host roles and maze, review 8).
     pub maze_view: Mutex<Option<(u64, serde_json::Value)>>,
+    #[cfg(feature = "full")]
     /// What this device last wrote of its two bars to the center service, and its part in the 「有人在看」 signal
     /// (metric::now); memory only.
     pub metric_now: Mutex<crate::metric::now::Local>,
     /// When this service started, in Unix seconds.
     pub started_at: u64,
+}
+
+/// A watch that never changes, for what the JetKVM build does not have (rapp-edge design §3.1): its sender lives on.
+#[cfg(not(feature = "full"))]
+pub(crate) fn never_changes() -> watch::Receiver<u64> {
+    static NEVER: std::sync::OnceLock<watch::Sender<u64>> = std::sync::OnceLock::new();
+    NEVER.get_or_init(|| watch::channel(0).0).subscribe()
 }
 
 /// Now, in Unix seconds.
@@ -374,6 +407,10 @@ impl State {
 
     /// This computer is marked public: no session from another device is let in. Read each time, never cached.
     pub fn is_public(&self) -> bool {
+        // The JetKVM build has no app lock (rapp-edge design §3.1): never public.
+        #[cfg(not(feature = "full"))]
+        return false;
+        #[cfg(feature = "full")]
         self.applock.as_ref().is_some_and(|p| rapp_applock::wipe::is_public(&p.marker_dir))
     }
 
@@ -388,25 +425,34 @@ impl State {
         let has_key = cfg.key.as_deref().is_some_and(|k| k.parse::<Key>().is_ok());
         let lan_ids: Vec<String> =
             rapp_net::addr::local_ipv4s().into_iter().map(|ip| rapp_net::addr::at_address(&id, ip, self.port)).collect();
+        // The JetKVM build never updates itself (rapp-edge design §3.1).
+        #[cfg(feature = "full")]
+        let (update, awake, components_unreadable) = (
+            crate::update::status_json(self),
+            json!({"held": self.awake.held(), "busy": self.awake.busy(), "failing": self.awake.failing()}),
+            self.components.unreadable(),
+        );
+        #[cfg(not(feature = "full"))]
+        let (update, awake, components_unreadable) = (Value::Null, json!({"held": false, "busy": 0, "failing": false}), json!(false));
         let mut out = json!({
             "ok": true, "id": cfg.id, "name": cfg.name, "password": cfg.password, "lan_ids": lan_ids,
             "port": self.port,
             "permissions": self.permissions.lock().unwrap().clone(),
             "capabilities": crate::workers::capabilities(self),
             "permissions_lost_after_update": *self.perms_lost.lock().unwrap(), "sessions": sessions,
-            "log_dir": self.log_dir, "update": crate::update::status_json(self),
+            "log_dir": self.log_dir, "update": update,
             "relay_addr": cfg.relay, "has_key": has_key, "relay": relay, "relay_error": relay_error,
             "relay_out": relay_out, "relay_out_error": relay_out_error,
             "fp": self.identity.fp.to_string(), "auto_lock": cfg.auto_lock(),
             "no_lock": cfg.no_lock(), "no_lock_held": self.no_lock.held(),
-            "awake": cfg.awake(), "awake_held": self.awake.held(), "awake_busy": self.awake.busy(),
-            "awake_failing": self.awake.failing(),
+            "awake": cfg.awake(), "awake_held": awake["held"], "awake_busy": awake["busy"],
+            "awake_failing": awake["failing"],
             "paired_unreadable": self.paired.is_broken(),
             // 「需要你」: who came in on the device password lately (SF-261213-31 ①).
             "paired_new": self.paired.new_by_password(now_secs().saturating_sub(PAIRED_NEW_SECS)).iter()
                 .map(|n| json!({"fp": n.fp.to_string(), "name": n.name, "id": n.id, "since": n.since}))
                 .collect::<Vec<_>>(),
-            "components_unreadable": self.components.unreadable(),
+            "components_unreadable": components_unreadable,
             "public": self.is_public(),
         });
         if let Some(resident) = self.resident {
@@ -415,6 +461,7 @@ impl State {
         if self.prelogin {
             out["prelogin"] = json!(true);
         }
+        #[cfg(feature = "full")]
         crate::system_checks::insert(&mut out, self.resident, self.system_checks.lock().unwrap().as_ref());
         out
     }

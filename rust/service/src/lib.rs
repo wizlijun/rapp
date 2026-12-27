@@ -1,46 +1,69 @@
 //! rapp-service (spec §3): A side. Authenticates B, runs `rapp-host` workers, serves local IPC.
 
+// The JetKVM build (`--no-default-features --features edge`, rapp-edge design §3.1) leaves out whole modules; what only
+// they used is left over there, on purpose.
+#![cfg_attr(not(feature = "full"), allow(dead_code, unused_imports, unused_variables, unused_mut, unused_assignments))]
+
 mod activity;
+#[cfg(feature = "full")]
 pub mod ai_usage;
+#[cfg(feature = "full")]
 mod app_cmd;
 mod app_left;
+#[cfg(feature = "full")]
 mod auth;
 pub mod autolock;
+#[cfg(feature = "full")]
 mod awake;
+#[cfg(feature = "full")]
 pub mod canvas;
+#[cfg(feature = "full")]
 mod chat;
+#[cfg(feature = "full")]
 mod center_doc;
 mod channel;
 mod cm;
+#[cfg(feature = "full")]
 mod companion;
+#[cfg(feature = "full")]
 pub mod components;
 pub mod config;
 mod conns;
 mod data;
+#[cfg(feature = "full")]
 mod diag;
+#[cfg(feature = "full")]
 #[doc(hidden)]
 pub mod docs;
 #[cfg(target_os = "macos")]
 pub mod daemon_link;
 mod forward;
+#[cfg(feature = "full")]
 pub mod gather;
+#[cfg(feature = "full")]
 mod center_backup;
+#[cfg(feature = "full")]
 mod host;
 mod id_change;
 pub mod forward_log;
 mod ipc;
 mod labels;
+#[cfg(feature = "full")]
 mod push;
+#[cfg(feature = "full")]
 pub mod load;
 mod maps;
+#[cfg(feature = "full")]
 mod metric;
 mod no_lock;
 mod numbers;
 mod origin;
+#[cfg(feature = "full")]
 mod outbox;
 mod own;
 mod own_name;
 mod pace;
+#[cfg(feature = "full")]
 mod peek;
 mod peer;
 mod pipe;
@@ -51,22 +74,29 @@ mod probe;
 mod public_watch;
 mod relay_link;
 mod relay_out;
+#[cfg(feature = "full")]
 mod res;
 pub mod screen;
 mod share_cmds;
+mod said;
 mod sharing;
 mod shares;
+#[cfg(feature = "full")]
 mod sink;
 mod state;
 pub mod supervise;
+#[cfg(feature = "full")]
 pub mod system_checks;
 mod term;
 mod term_cmd;
 mod trust_cmd;
+#[cfg(feature = "full")]
 mod update;
+#[cfg(feature = "full")]
 mod who;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "full"))]
 pub mod update_mac;
+#[cfg(feature = "full")]
 pub mod update_win;
 mod workers;
 
@@ -85,19 +115,26 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::JoinHandle;
 
+#[cfg(feature = "full")]
 pub use ai_usage::AiUsageOpts;
+#[cfg(feature = "full")]
 pub use host::{HostOpts, Waits};
+#[cfg(feature = "full")]
 pub use load::LoadOpts;
 pub use prelogin::{HostSpawner, Prelogin, SharedHostSpawner, SpawnedHost, REASON_OCCUPIED};
 pub use screen::ScreenOpts;
+#[cfg(feature = "full")]
 pub use rapp_update::{Runner, SystemRunner};
+#[cfg(feature = "full")]
 #[doc(hidden)]
 pub use res::link::fake as link_fake;
 pub use supervise::Resident;
+#[cfg(feature = "full")]
 pub use update::Procs;
 
 /// Bridge between `rapp-service`'s updater and the process that swaps the app: `rapp-svc` on
 /// Windows (Plan G Task 6), `rapp-daemon` in macOS system mode (`update_mac`).
+#[cfg(feature = "full")]
 pub trait Switcher: Send + Sync {
     fn status(&self) -> Option<SvcUpdate>;
     fn fetch(&self, version: &str) -> Result<(), String>;
@@ -167,21 +204,22 @@ pub trait Switcher: Send + Sync {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "full"))]
 fn daemon_switcher(resident: Option<Resident>) -> Option<Arc<dyn Switcher>> {
     (resident == Some(Resident::System))
         .then(|| Arc::new(update_mac::SocketSwitcher::new()) as Arc<dyn Switcher>)
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(target_os = "macos"), feature = "full"))]
 fn daemon_switcher(_resident: Option<Resident>) -> Option<Arc<dyn Switcher>> {
     None
 }
 
-#[cfg(all(target_os = "linux", feature = "headless"))]
+#[cfg(all(target_os = "linux", feature = "headless", feature = "full"))]
 pub mod update_linux;
 
 /// Snapshot of `rapp-svc`'s upgrade state returned by [`Switcher::status`].
+#[cfg(feature = "full")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SvcUpdate {
     pub update: Option<(String, &'static str, u8, Option<String>, bool)>,
@@ -201,6 +239,10 @@ pub const WIPED_EXIT: i32 = 75;
 /// The start of a service that is not prelogin: finish a wipe that was cut short, then prepare the data dir.
 /// An unfinished wipe is an error and nothing else is touched: no half-wiped device goes on with its old identity.
 pub fn startup_prelude(marker_dir: &Path, root: &Path, legacy: &Path) -> Result<()> {
+    // The JetKVM build has no app lock, so no wipe to finish (rapp-edge design §3.1).
+    #[cfg(not(feature = "full"))]
+    let _ = marker_dir;
+    #[cfg(feature = "full")]
     if let Some(left) = rapp_applock::wipe::resume_if_marked(marker_dir).filter(|l| !l.is_empty()) {
         anyhow::bail!("清除没做完：\n  {}", left.join("\n  "));
     }
@@ -225,8 +267,10 @@ pub struct Opts {
     /// Where `service.log` goes (`rapp_net::log::log_dir()` in the real service).
     pub log_dir: PathBuf,
     /// Runs every external program of the updater (`SystemRunner` in the real service).
+    #[cfg(feature = "full")]
     pub runner: Arc<dyn Runner>,
     /// None turns the updater off (not running from a `.app`).
+    #[cfg(feature = "full")]
     pub update: Option<UpdateOpts>,
     /// The data root, for `devices/<id>/device.json`; None: none is written (the testkit).
     pub data_root: Option<PathBuf>,
@@ -249,10 +293,13 @@ pub struct Opts {
     /// visitor can take a number only when the sharer is not listening on it.
     pub own_ports: bool,
     /// None: no load sampling (`LoadOpts::system()` in the real service).
+    #[cfg(feature = "full")]
     pub load: Option<LoadOpts>,
     /// None: no AI usage component (`AiUsageOpts::system()` in the real service).
+    #[cfg(feature = "full")]
     pub ai_usage: Option<AiUsageOpts>,
     /// None: no Host component (`HostOpts::system()` in the real service). It needs `data_root`.
+    #[cfg(feature = "full")]
     pub host: Option<HostOpts>,
     /// Resident mode (`--resident <system|user>`): Windows and macOS system mode; None on Linux,
     /// the macOS user mode and manual runs.
@@ -262,10 +309,12 @@ pub struct Opts {
     /// Where the app lock's wipe works and where its public-computer marker is (None: no gate, no wipe; the testkit
     /// unless a test sets it). With the `public` marker there, nobody may connect in, and those already in are shown
     /// out. `--prelogin` sets it for the gate only: it has no IPC, so it never wipes.
+    #[cfg(feature = "full")]
     pub applock: Option<rapp_applock::wipe::Places>,
 }
 
 /// Where the running app is and the updater's timings (online-update plan Task 4).
+#[cfg(feature = "full")]
 #[derive(Clone)]
 pub struct UpdateOpts {
     /// The `.app` this service runs from (macOS) or `app-<version>` dir (Windows).
@@ -292,6 +341,7 @@ pub struct UpdateOpts {
     pub switcher: Option<Arc<dyn Switcher>>,
 }
 
+#[cfg(feature = "full")]
 impl std::fmt::Debug for UpdateOpts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("UpdateOpts")
@@ -303,6 +353,7 @@ impl std::fmt::Debug for UpdateOpts {
     }
 }
 
+#[cfg(feature = "full")]
 impl UpdateOpts {
     /// macOS system mode (`resident == Some(System)`) swaps through `rapp-daemon`; otherwise the
     /// service swaps its own bundle.
@@ -425,7 +476,11 @@ impl Service {
         let launchd = opts.log_dir.join("launchd.log");
         empty_if_over(&launchd, LAUNCHD_LOG_MAX);
         make_private(&launchd);
+        #[cfg(feature = "full")]
         let log = Log::file(&opts.log_dir, LOG_FILE);
+        // The JetKVM build keeps its log small (rapp-edge design §3.4): 1 MB, and the one old file.
+        #[cfg(not(feature = "full"))]
+        let log = Log::file_with_limit(&opts.log_dir, LOG_FILE, 1 << 20);
         let cfg = Config::load_or_init(&opts.home)?;
         // What a Host may do from the start (exec-permission spec §4.3, defaults): once, kept closed once closed.
         // Into the data root's file, the one the gate reads (`opts.home` is its `local/`); none before login.
@@ -459,12 +514,17 @@ impl Service {
         if let Some(why) = unreadable {
             log.event(Lvl::Warn, "maps_unreadable", json!({"err": why}));
         }
+        #[cfg(feature = "full")]
         let (sinks, unreadable) = sink::Sinks::load(&opts.home);
+        #[cfg(feature = "full")]
         if let Some(why) = unreadable {
             log.event(Lvl::Warn, "state_sinks_unreadable", json!({"err": why}));
         }
+        #[cfg(feature = "full")]
         sinks.set_log(log.clone());
+        #[cfg(feature = "full")]
         let (res, unreadable) = res::Grants::load(&opts.home);
+        #[cfg(feature = "full")]
         if let Some(why) = unreadable {
             log.event(Lvl::Warn, "res_lists_unreadable", json!({"err": why}));
         }
@@ -539,30 +599,36 @@ impl Service {
         let client_ep = rapp_net::quic::client_endpoint(([0, 0, 0, 0], 0).into())?;
         let name = cfg.name.clone();
         // 系统资源 is a component (components spec §9); `opts.load` is its sampler.
-        let mut list: Vec<Arc<dyn components::Component<State>>> = Vec::new();
-        if let Some(l) = opts.load.clone() {
-            list.push(Arc::new(load::component::LoadComponent(l)));
-        }
-        if opts.ai_usage.is_some() {
-            list.push(Arc::new(ai_usage::AiUsageComponent));
-        }
-        if let (Some(h), Some(root)) = (opts.host, &opts.data_root) {
-            // What an earlier run left of the Host's terminal: the component marks it again once it runs one.
-            host::skills::mark_host_now(&opts.home, None);
-            // A device that gets another id restarts its service (`id_change`).
-            list.push(Arc::new(host::HostComponent::new(h, root, cfg.id.as_deref())));
-        }
-        // Files are handed over only where there is a data root.
-        if opts.data_root.is_some() {
-            list.push(Arc::new(docs::component::DocsComponent));
-        }
-        let components = components::Components::new(&opts.home, list, log.clone(), components::Timing::default());
+        #[cfg(feature = "full")]
+        let components = {
+            let mut list: Vec<Arc<dyn components::Component<State>>> = Vec::new();
+            if let Some(l) = opts.load.clone() {
+                list.push(Arc::new(load::component::LoadComponent(l)));
+            }
+            if opts.ai_usage.is_some() {
+                list.push(Arc::new(ai_usage::AiUsageComponent));
+            }
+            if let (Some(h), Some(root)) = (opts.host, &opts.data_root) {
+                // What an earlier run left of the Host's terminal: the component marks it again once it runs one.
+                host::skills::mark_host_now(&opts.home, None);
+                // A device that gets another id restarts its service (`id_change`).
+                list.push(Arc::new(host::HostComponent::new(h, root, cfg.id.as_deref())));
+            }
+            // Files are handed over only where there is a data root.
+            if opts.data_root.is_some() {
+                list.push(Arc::new(docs::component::DocsComponent));
+            }
+            components::Components::new(&opts.home, list, log.clone(), components::Timing::default())
+        };
         let own_id = cfg.id.clone().unwrap_or_default();
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
+            #[cfg(feature = "full")]
             gather: gather::Gather::new(opts.home.join("gather")),
+            #[cfg(feature = "full")]
             backups: Default::default(),
+            #[cfg(feature = "full")]
             docs: Arc::new(docs::Docs::new(&opts.home)),
             home: opts.home,
             bin_dir: opts.bin_dir,
@@ -577,15 +643,21 @@ impl Service {
             workers: workers::Workers::new(opts.worker_idle),
             changed: tokio::sync::watch::channel(0).0,
             no_lock: no_lock::NoLock::default(),
+            #[cfg(feature = "full")]
             awake: awake::Awake::default(),
             cm: Mutex::new(None),
             log: log.clone(),
             log_dir: opts.log_dir,
+            #[cfg(feature = "full")]
             runner: opts.runner,
+            #[cfg(feature = "full")]
             update: Mutex::default(),
+            #[cfg(feature = "full")]
             update_opts: opts.update,
             restart: tokio::sync::watch::channel(false).0,
+            #[cfg(feature = "full")]
             applock: opts.applock,
+            #[cfg(feature = "full")]
             wipe: tokio::sync::watch::channel(false).0,
             identity: identity.clone(),
             paired,
@@ -596,8 +668,11 @@ impl Service {
             labels,
             maps,
             numbers: numbers::Numbers::new(),
+            #[cfg(feature = "full")]
             sinks,
+            #[cfg(feature = "full")]
             outbox: outbox::Outbox::new(),
+            #[cfg(feature = "full")]
             companions: companion::Companions::new(),
             own: own::Own::new(opts.own_ports),
             probed: probe::Probed::default(),
@@ -608,25 +683,39 @@ impl Service {
             own_name: own_name::OwnName::new(&name, opts.data_root.clone()),
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id).with_rebind(),
             activity: Default::default(),
+            #[cfg(feature = "full")]
             push: Default::default(),
+            #[cfg(feature = "full")]
             load: opts.load.is_some().then(|| Arc::new(load::Load::new())),
+            #[cfg(feature = "full")]
             ai_usage: opts.ai_usage.clone().map(|o| Arc::new(ai_usage::Shared::new(o))),
+            #[cfg(feature = "full")]
             components,
             resident: opts.resident,
             prelogin: false,
             prelogin_mode: None,
             prelogin_spawner: None,
             system_checks: Default::default(),
+            #[cfg(feature = "full")]
             res,
+            #[cfg(feature = "full")]
             previews: Default::default(),
+            #[cfg(feature = "full")]
             auth: Default::default(),
             screen: screen.map(|o| Arc::new(screen::Follow::new(o))),
+            #[cfg(feature = "full")]
             host_now: Mutex::default(),
+            #[cfg(feature = "full")]
             host_down: Default::default(),
+            #[cfg(feature = "full")]
             host_ctl: crate::host::Ctl::default(),
+            #[cfg(feature = "full")]
             host_tries: Default::default(),
+            #[cfg(feature = "full")]
             host_queue: Default::default(),
+            #[cfg(feature = "full")]
             maze_view: Default::default(),
+            #[cfg(feature = "full")]
             metric_now: Default::default(),
             started_at: crate::state::unix_now(),
         };
@@ -643,7 +732,9 @@ impl Service {
         state.set_permissions(checked);
         let state = Arc::new(state);
         // A device whose center service is known keeps its maps too: it need not be on the host list (center spec §11).
+        #[cfg_attr(not(feature = "full"), allow(unused_mut))]
         let known = pipe::known_ids(&state.home).map(|mut ids| {
+            #[cfg(feature = "full")]
             ids.extend(state.sinks.remote().into_iter().map(|(id, _)| id));
             ids
         });
@@ -652,21 +743,26 @@ impl Service {
         }
         // Numbered shares listen at once; the ones that still lack a number are numbered after.
         sharing::sync_own(&state);
+        #[cfg(feature = "full")]
         update::on_start(&state).await;
         // Not in `tasks`: `stop` lets it close the child's stdin instead of aborting it; it ends by itself then.
         drop(no_lock::spawn(state.clone()));
         // Same: `stop` makes it let go of the hold and end by itself.
+        #[cfg(feature = "full")]
         drop(awake::spawn(state.clone()));
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut tasks = vec![
             tokio::spawn(numbers::on_start(state.clone())),
             tokio::spawn(peer::accept_loop(state.clone(), endpoint)),
             tokio::spawn(ipc::serve(state.clone(), listener, ipc_token.clone())),
-            update::spawn(state.clone()),
             autolock::spawn(state.clone(), opts.lock_grace),
             relay_link::spawn(state.clone(), opts.advertise_lan),
             relay_out::spawn(state.clone()),
             spawn_forward_sums(state.clone(), opts.forward_sum_every),
+        ];
+        #[cfg(feature = "full")]
+        tasks.extend([
+            update::spawn(state.clone()),
             sink::spawn(state.clone()),
             // Center services the relay no longer lists are tried before they are dropped (reliability spec §4.1).
             sink::spawn_probe(state.clone()),
@@ -682,7 +778,7 @@ impl Service {
             own_name::spawn(state.clone()),
             companion::spawn(state.clone()),
             auth::spawn(state.clone()),
-        ];
+        ]);
         // `rapp-host screen`, while this service follows the screen.
         tasks.extend(screen::spawn(state.clone()));
         tasks.extend(public_watch::spawn(state.clone(), public_watch::EVERY));
@@ -697,10 +793,12 @@ impl Service {
             }
         }
         // Lines held for the Host's turn by the run before go nowhere now; they are told of (round-table spec §9).
+        #[cfg(feature = "full")]
         host::send::void_after_restart(&state);
         // The components that are on (系统资源 by default); `stop` cuts them off.
+        #[cfg(feature = "full")]
         state.components.start_all(&state);
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "full"))]
         if opts.resident == Some(Resident::System) {
             tasks.push(system_checks::spawn(state.clone()));
         }
@@ -748,6 +846,7 @@ impl Service {
         let (shares, _) = shares::Shares::load_readonly(&opts.home);
         let (labels, _) = labels::Labels::load_readonly(&opts.home);
         let (maps, _) = maps::Maps::load_readonly(&opts.home, opts.map_ports.0, opts.map_ports.1);
+        #[cfg(feature = "full")]
         let (sinks, _) = sink::Sinks::load_readonly(&opts.home);
 
         let server = device_server_config(&identity, &[ALPN_DEVICE, ALPN_PEER])?;
@@ -772,12 +871,16 @@ impl Service {
         #[cfg(not(windows))]
         let effective_spawner = spawner;
 
+        #[cfg(feature = "full")]
         let components = components::Components::none(log.clone());
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
+            #[cfg(feature = "full")]
             gather: gather::Gather::new(opts.home.join("gather")),
+            #[cfg(feature = "full")]
             backups: Default::default(),
+            #[cfg(feature = "full")]
             docs: Arc::new(docs::Docs::new(&opts.home)),
             home: opts.home,
             // Prelogin ignores `RAPP_BIN_DIR` and config paths (Plan F Task 7).
@@ -793,15 +896,21 @@ impl Service {
             workers: workers::Workers::new(opts.worker_idle),
             changed: tokio::sync::watch::channel(0).0,
             no_lock: no_lock::NoLock::default(),
+            #[cfg(feature = "full")]
             awake: awake::Awake::default(),
             cm: Mutex::new(None),
             log: log.clone(),
             log_dir: opts.log_dir,
+            #[cfg(feature = "full")]
             runner: opts.runner,
+            #[cfg(feature = "full")]
             update: Mutex::default(),
+            #[cfg(feature = "full")]
             update_opts: None,
             restart: tokio::sync::watch::channel(false).0,
+            #[cfg(feature = "full")]
             applock: opts.applock,
+            #[cfg(feature = "full")]
             wipe: tokio::sync::watch::channel(false).0,
             identity: identity.clone(),
             paired,
@@ -812,8 +921,11 @@ impl Service {
             labels,
             maps,
             numbers: numbers::Numbers::new(),
+            #[cfg(feature = "full")]
             sinks,
+            #[cfg(feature = "full")]
             outbox: outbox::Outbox::new(),
+            #[cfg(feature = "full")]
             companions: companion::Companions::new(),
             own: own::Own::new(false),
             probed: probe::Probed::default(),
@@ -824,25 +936,39 @@ impl Service {
             own_name: own_name::OwnName::new(&name, None),
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id).with_rebind(),
             activity: Default::default(),
+            #[cfg(feature = "full")]
             push: Default::default(),
+            #[cfg(feature = "full")]
             load: None,
+            #[cfg(feature = "full")]
             ai_usage: None,
+            #[cfg(feature = "full")]
             components,
             resident: opts.resident.or(Some(Resident::System)),
             prelogin: true,
             prelogin_mode: Some(pre),
             prelogin_spawner: effective_spawner,
             system_checks: Default::default(),
+            #[cfg(feature = "full")]
             res: Default::default(),
+            #[cfg(feature = "full")]
             previews: Default::default(),
+            #[cfg(feature = "full")]
             auth: Default::default(),
             screen: None,
+            #[cfg(feature = "full")]
             host_now: Mutex::default(),
+            #[cfg(feature = "full")]
             host_down: Default::default(),
+            #[cfg(feature = "full")]
             host_ctl: crate::host::Ctl::default(),
+            #[cfg(feature = "full")]
             host_tries: Default::default(),
+            #[cfg(feature = "full")]
             host_queue: Default::default(),
+            #[cfg(feature = "full")]
             maze_view: Default::default(),
+            #[cfg(feature = "full")]
             metric_now: Default::default(),
             started_at: crate::state::unix_now(),
         };
@@ -873,18 +999,21 @@ impl Service {
 
     /// What 「实时文档」 is looking at (tests).
     #[doc(hidden)]
+    #[cfg(feature = "full")]
     /// How long a smaller center service must be known before this device switches to it (`sink::SWITCH_AFTER` in the
     /// real service); only the testkit sets less.
     pub fn set_sink_switch_after(&self, after: Duration) {
         self.state.sinks.set_switch_after(after);
     }
 
+    #[cfg(feature = "full")]
     pub fn docs(&self) -> &docs::Docs {
         &self.state.docs
     }
 
     /// Resolves once a new version has been put in place and this service should exit.
     /// Completes once the IPC `wipe` was asked for.
+    #[cfg(feature = "full")]
     pub fn wipe_wanted(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
         let mut rx = self.state.wipe.subscribe();
         async move {
@@ -895,6 +1024,7 @@ impl Service {
     }
 
     /// The places a wipe works on (`Opts::applock`).
+    #[cfg(feature = "full")]
     pub fn applock_places(&self) -> Option<rapp_applock::wipe::Places> {
         self.state.applock.clone()
     }
@@ -923,14 +1053,18 @@ impl Service {
         self.state.log.event(Lvl::Info, "service_stop", json!({}));
         self.state.log.flush();
         self.state.no_lock.stop();
+        #[cfg(feature = "full")]
         self.state.awake.stop();
+        #[cfg(feature = "full")]
         self.state.components.stop_all();
         self.state.notify();
         for t in &self.tasks {
             t.abort();
         }
+        #[cfg(feature = "full")]
         self.state.companions.stop_all();
         // Its own state service is gone with it (in memory only: the tell loop is stopped).
+        #[cfg(feature = "full")]
         crate::sink::set_local(&self.state, None);
         self.state.maps.stop();
         self.state.own.stop();

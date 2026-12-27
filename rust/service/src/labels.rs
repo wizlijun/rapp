@@ -3,7 +3,7 @@
 //! or a terminal id). Asked for by B with `watch_labels` / `set_label` / `reset_label`, and by the local GUI over IPC
 //! (`labels` / `set_label` / `reset_label`). Nothing of a label is ever logged.
 
-use crate::host::settings::Said;
+use crate::said::Said;
 use crate::peer::log_request;
 use crate::state::{Peer, State};
 use anyhow::Result;

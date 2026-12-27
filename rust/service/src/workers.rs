@@ -339,7 +339,9 @@ pub async fn reset_permissions(state: &State) -> Value {
         let perms = refresh_permissions(state, false).await;
         return json!({"screen_recording_reset": false, "accessibility_reset": false, "permissions": perms});
     }
+    #[cfg_attr(not(feature = "full"), allow(unused_mut))]
     let mut ran = [false; 2];
+    #[cfg(feature = "full")]
     for (i, service) in ["ScreenCapture", "Accessibility"].into_iter().enumerate() {
         let args = ["reset", service, rapp_update::BUNDLE_ID].map(String::from);
         let runner = state.runner.clone();
@@ -801,6 +803,7 @@ async fn run_spawned(
                     tell_others(&state, &key);
                 }
                 Some("activity") => state.activity.touch(),
+                #[cfg(feature = "full")]
                 Some("probing") => crate::peek::marked(&app, v["port"].as_u64()),
                 Some("input_blocked") => log_blocked(&state, &key, &v, &mut blocked_logged),
                 Some("session") if v["state"] == "ended" => {
