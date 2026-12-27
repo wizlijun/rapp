@@ -114,6 +114,26 @@ void main() {
     expect(find.text('不要'), findsOneWidget);
   });
 
+  testWidgets('the tiers go under the yes, and send their own keys (approve-tier spec §3.9)', (tester) async {
+    const c = CardReply(ReplyKind.approve, target: _target, seq: 3, allow: ['1'], deny: ['Esc'], quote: 'cargo test', tiers: [
+      ReplyButton('这个会话都允许', ['Rapp-Allow-Session'], '这个会话都允许了'),
+      ReplyButton('在 rapp 里都允许', ['Rapp-Allow-Project'], '在 rapp 里都允许了'),
+    ]);
+    await tester.pumpWidget(host(RappTheme.matrix, actions(item(seq: 3), c)));
+    final allow = tester.getRect(find.widgetWithText(PhoneHoldButton, '允许'));
+    final session = tester.getRect(find.widgetWithText(PhoneHoldButton, '这个会话都允许'));
+    final project = tester.getRect(find.widgetWithText(PhoneHoldButton, '在 rapp 里都允许'));
+    expect(session.top, greaterThan(allow.bottom));
+    expect(project.top, greaterThan(session.bottom));
+    await tester.tap(find.text('这个会话都允许'));
+    await tester.tap(find.text('在 rapp 里都允许'));
+    expect(r.calls.map((c) => '${c.keys.join()}/${c.word}/${c.seq}').toList(),
+        ['Rapp-Allow-Session/这个会话都允许了/3', 'Rapp-Allow-Project/在 rapp 里都允许了/3']);
+    // None given: none shown.
+    await tester.pumpWidget(host(RappTheme.matrix, actions(item(), approve())));
+    expect(find.text('这个会话都允许'), findsNothing);
+  });
+
   for (final th in RappTheme.values) {
     group(th.name, () {
       testWidgets('approve card has deny left allow right at 64', (tester) async {

@@ -308,4 +308,56 @@ void main() {
     expect(replyOf(_item(HomeKind.done), row: null, deviceReply: true).voice, isFalse);
     expect(replyOf(_item(HomeKind.done, id: 'x'), row: row, deviceReply: true).kind, ReplyKind.none);
   });
+
+  group('approve tiers (approve-tier spec §3.9)', () {
+    TermRow tiered(String app, String msg, {TermTier? tier = const TermTier(project: 'rapp'), TermAsk? ask}) => TermRow(
+        'd\nt', 'n', 'zsh', null, 1, 0, 100, false, false,
+        ps: TermPs('blocked', app: app, kind: 'permission', msg: msg, seq: 7, ask: ask), reply: true, tier: tier);
+    CardReply of(TermRow row) => replyOf(_item(HomeKind.waiting), row: row, deviceReply: true);
+    List<String> labels(CardReply r) => [for (final b in r.tiers) b.label];
+    List<List<String>> keys(CardReply r) => [for (final b in r.tiers) b.keys];
+
+    test('a row the device says may be let through gets both, beside 允许', () {
+      final r = of(tiered('claude-code', 'approve Bash: cargo test'));
+      expect(r.allow, ['1']);
+      expect(labels(r), ['这个会话都允许', '在 rapp 里都允许']);
+      expect(keys(r), [['Rapp-Allow-Session'], ['Rapp-Allow-Project']]);
+      expect([for (final b in r.tiers) b.word], ['这个会话都允许了', '在 rapp 里都允许了']);
+      expect(r.tiers.every((b) => !b.primary && !b.risky), isTrue);
+      expect(r.withNotes(['x']).tiers.length, 2, reason: 'kept with notes');
+    });
+
+    test('the session only where the row names no project (the Host)', () {
+      final r = of(tiered('claude-code', 'approve Bash: cargo test', tier: const TermTier()));
+      expect(labels(r), ['这个会话都允许']);
+    });
+
+    test('none from an old device, or for what cannot be undone', () {
+      expect(of(tiered('claude-code', 'approve Bash: cargo test', tier: null)).tiers, isEmpty);
+      // The device gives none for it; were it to, the phone still holds back.
+      expect(of(tiered('claude-code', 'approve Bash: git push origin main')).tiers, isEmpty);
+    });
+
+    test('the other tools that allow once get them too', () {
+      const cmd = TermAsk('command', 'cargo test', whole: true, buttons: ['Allow once', 'Always allow', 'Reject']);
+      expect(labels(of(tiered('codex', '', ask: const TermAsk('command', 'cargo test', whole: true)))), hasLength(2));
+      expect(labels(of(tiered('dsh', '', ask: const TermAsk('command', 'cargo test', whole: true)))), hasLength(2));
+      expect(labels(of(tiered('opencode', 'Permission needs input', ask: cmd))), hasLength(2));
+      // What is maybe cut takes no 允许, nor any tier.
+      expect(of(tiered('codex', '', ask: const TermAsk('command', 'cargo test', whole: false))).tiers, isEmpty);
+    });
+
+    test('the device row parses its tier', () {
+      final l = termListFromJson({
+        'id': 'd',
+        'terms': [
+          {'id': 'term:pty:a', 'tier': {'project': 'rapp'}},
+          {'id': 'term:pty:b', 'tier': {}},
+          {'id': 'term:pty:c'},
+        ]
+      }, 'd');
+      expect([for (final r in l.terms) r.tier?.project], ['rapp', null, null]);
+      expect([for (final r in l.terms) r.tier != null], [true, true, false]);
+    });
+  });
 }

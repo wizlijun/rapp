@@ -292,12 +292,39 @@ class _TrustPageState extends State<TrustPage> {
               subtitle: o.device == trustDefaultDevice ? Text(w.trustDefaultOpen, style: muted) : null,
               trailing: TextButton(onPressed: _busy ? null : () => _set(o.kind, open: false), child: Text(w.trustRevoke)),
             ),
+          if (v.approve.isNotEmpty || v.approveWhy != null) ..._approve(v, t),
           _heading(w.trustRecentHeading, t),
           if (v.recent.isEmpty) Text(w.trustNoRecent, style: muted),
           for (final (i, l) in v.recent.indexed) _line(i, l, v, t),
         ],
       ]),
     );
+  }
+
+  /// 「审批放行」 (approve-tier spec §3.8): what a person let AI tools' questions through for beyond once, each with 「撤掉」.
+  List<Widget> _approve(TrustView v, RappTokens t) {
+    final w = context.pagesWords;
+    final muted = TextStyle(color: t.muted);
+    return [
+      _heading(w.trustApproveHeading, t),
+      Text(w.trustApproveNote, style: muted),
+      if (v.approveWhy != null) alertText(context, v.approveWhy!),
+      for (final r in v.approve)
+        ListTile(
+          key: Key('trust-approve-${r.id}'),
+          title: Text(_label(r.kind), style: TextStyle(color: t.text)),
+          subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+                '${r.session ? w.trustApproveSession(r.termName ?? r.term ?? '') : w.trustApproveProject(r.projectName)} · ${_when(r.since * 1000, w)}',
+                style: muted),
+            if (r.text != null) Text(r.text!, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.monoOf(muted)),
+          ]),
+          trailing: TextButton(
+              key: Key('trust-approve-revoke-${r.id}'),
+              onPressed: _busy ? null : () => _run(() => revokeApprove(widget.source, r.id)),
+              child: Text(w.trustRevoke)),
+        ),
+    ];
   }
 
   List<Widget> _proposals(TrustView v, RappTokens t) {
@@ -347,19 +374,22 @@ class _TrustPageState extends State<TrustPage> {
         'answered' => w.trustDecisionAnswered,
         'opened' => w.trustDecisionOpened,
         'closed' => w.trustDecisionClosed,
+        'allowed_session' => w.trustDecisionAllowedSession,
+        'allowed_project' => w.trustDecisionAllowedProject,
+        'allowed_by_rule' => w.trustDecisionAllowedByRule,
         _ => null,
       };
 
   Widget _line(int i, AuditLine l, TrustView v, RappTokens t) {
     final style = Theme.of(context).textTheme.bodySmall ?? const TextStyle(fontSize: 12);
     final w = context.pagesWords;
-    final who = l.who == 'person' ? w.trustWhoYou : (l.caller ?? w.trustWhoTerminal);
+    final who = switch (l.who) { 'person' => w.trustWhoYou, 'rule' => w.trustWhoRule, _ => l.caller ?? w.trustWhoTerminal };
     final where = l.target == null ? '' : ' → ${l.target}';
     final kind = l.never != null
         ? w.trustAlwaysAsk
         : l.kinds.map((k) => k.startsWith('lit:') ? w.trustUnknownCommand : _label(k)).join(w.trustListSeparator);
     // A literal kind is its line; one with none (a question that says nothing of itself) is every such one: not opened.
-    final openable = l.never == null && l.via != 'trust'
+    final openable = l.never == null && l.via != 'trust' && l.via != 'approve'
         ? l.kinds.where((k) => !v.has(k) && (!k.startsWith('lit:') || (l.text?.trim().isNotEmpty ?? false))).toList()
         : const <String>[];
     final regretted = [...?v.seen, ...v.recent].any((x) => x.decision == 'regretted' && x.of == l.ts);

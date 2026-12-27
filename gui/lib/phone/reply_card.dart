@@ -189,6 +189,13 @@ class ReplyActions extends StatelessWidget {
       case ReplyKind.none:
         break;
     }
+    // Under the yes: the same, and this kind from then on, for the session or the project (approve-tier spec §3.9).
+    if (reply.kind == ReplyKind.approve) {
+      for (final b in reply.tiers) {
+        children.add(const SizedBox(height: 12));
+        children.add(PhoneHoldButton(key: ValueKey(('tier', b.keys.first)), label: b.label, armKey: _arm, onSend: () => _keys(b.keys, b.word)));
+      }
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: children);
   }
 

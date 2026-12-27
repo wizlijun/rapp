@@ -9,6 +9,7 @@
 pub mod commands;
 pub mod gate;
 pub mod adopt;
+pub mod approve;
 pub mod kept;
 pub mod risk;
 
@@ -543,6 +544,8 @@ pub struct Worker {
     here: Mutex<Option<String>>,
     /// The gates' cards and notes (exec-permission spec §4.4–§4.8).
     pub(crate) gate: Arc<gate::Gate>,
+    /// The questions the rules of `approve.json` answered (approve-tier spec §3.7).
+    approved: approve::Answered,
 }
 
 /// The id of the Host Agent terminal, when there is one.
@@ -665,10 +668,14 @@ pub async fn serve(
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
-                // And until every window sent a card was sent none.
-                if w.gate.any_waiting() || w.gate.any_lit() {
+                // And until every window sent a card was sent none; and while there are rules of `approve.json` to answer by.
+                let rules = w.approve_rules();
+                if w.gate.any_waiting() || w.gate.any_lit() || !rules.is_empty() {
                     let (live, partial) = w.pty_scan().await;
                     w.sweep_cards(&live, partial).await;
+                    if !rules.is_empty() {
+                        w.approve_round(&live, partial, rules).await;
+                    }
                 }
             }
         })
@@ -748,6 +755,7 @@ impl Worker {
             rounds: Default::default(),
             here: Default::default(),
             gate: Arc::new(gate::Gate::new(opts_root)),
+            approved: Default::default(),
         };
         // Tabs whose holder ended while no worker ran.
         if w.sweeps() {
@@ -864,6 +872,8 @@ impl Worker {
             Req::Reply { term, seq, text, enter, keys, when, by } => {
                 let what = json!({ "seq": seq, "text": text, "enter": enter, "keys": keys, "when": when });
                 let v = match cfg {
+                    // A person lets the question through beyond once (approve-tier spec §3.6): nothing of the keys reaches the terminal.
+                    Ok(_) if approve::is_tier_key(&keys) => self.allow_tier(&term, seq, &keys, by).await,
                     // A card of rapp: a person answers it, and nothing reaches the terminal.
                     Ok(_) if self.gate.waiting(&term).is_some() || gate::is_card_key(&keys) => {
                         self.answer_card(&term, seq, &keys, text.as_deref(), by).await
@@ -1227,6 +1237,9 @@ impl Worker {
         mark_risk(&mut terms, &self.risk, &self.rounds);
         mark_projects(&mut terms, &statuses, self.opts.data_root.as_deref());
         self.gate.apply(&mut terms);
+        if self.opts.gates {
+            approve::mark_tiers(&mut terms, &statuses, &self.gate);
+        }
         TermList { terms, hosts: self.hosts(&statuses).await }
     }
 
@@ -2414,6 +2427,7 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             risk: false,
             external_round: false,
             card: None,
+            tier: None,
             notes: vec![],
             first: s.first().map(|f| mask::outward(&plain(f.to_string()))),
             started: s.started(),
@@ -2464,6 +2478,7 @@ async fn ask_pty(
         risk::look(&rounds, &statuses, !busy, pty_id);
         mark_risk(&mut got, &risks, &rounds);
         gate.apply(&mut got);
+        approve::mark_tiers(&mut got, &statuses, &gate);
         {
             let mut last = lock(&rows);
             if last.as_ref() != Some(&got) {
@@ -2994,6 +3009,7 @@ mod tests {
             risk: false,
             external_round: false,
             card: None,
+            tier: None,
             notes: vec![],
             first: None,
             started: 0,

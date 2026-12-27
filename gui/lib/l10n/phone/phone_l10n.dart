@@ -3552,6 +3552,30 @@ abstract class PhoneL10n {
   /// In en, this message translates to:
   /// **'What you say now goes to Everyone: hold to talk on the home page. Notes kept on this phone before stay here.'**
   String get assistantMoved;
+
+  /// 卡片按钮（审批分档）：这个会话里同一类请求以后都自动放行，会话结束失效
+  ///
+  /// In en, this message translates to:
+  /// **'Allow for this session'**
+  String get replyAllowSession;
+
+  /// 卡片按钮（审批分档）：这个项目里同一类请求以后都自动放行；project 是项目目录名
+  ///
+  /// In en, this message translates to:
+  /// **'Allow in {project}'**
+  String replyAllowProject(String project);
+
+  /// 卡片：按了「这个会话都允许」以后
+  ///
+  /// In en, this message translates to:
+  /// **'Allowed for this session'**
+  String get replyAllowedSession;
+
+  /// 卡片：按了「在某项目里都允许」以后
+  ///
+  /// In en, this message translates to:
+  /// **'Allowed in {project}'**
+  String replyAllowedProject(String project);
 }
 
 class _PhoneL10nDelegate extends LocalizationsDelegate<PhoneL10n> {

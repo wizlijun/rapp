@@ -2396,5 +2396,33 @@
   "assistantMoved": "What you say now goes to Everyone: hold to talk on the home page. Notes kept on this phone before stay here.",
   "@assistantMoved": {
     "description": "「助理」页最上面：这页只读了，以后的话在大群里说"
+  },
+  "replyAllowSession": "Allow for this session",
+  "@replyAllowSession": {
+    "description": "卡片按钮（审批分档）：这个会话里同一类请求以后都自动放行，会话结束失效"
+  },
+  "replyAllowProject": "Allow in {project}",
+  "@replyAllowProject": {
+    "description": "卡片按钮（审批分档）：这个项目里同一类请求以后都自动放行；project 是项目目录名",
+    "placeholders": {
+      "project": {
+        "type": "String",
+        "example": "rapp"
+      }
+    }
+  },
+  "replyAllowedSession": "Allowed for this session",
+  "@replyAllowedSession": {
+    "description": "卡片：按了「这个会话都允许」以后"
+  },
+  "replyAllowedProject": "Allowed in {project}",
+  "@replyAllowedProject": {
+    "description": "卡片：按了「在某项目里都允许」以后",
+    "placeholders": {
+      "project": {
+        "type": "String",
+        "example": "rapp"
+      }
+    }
   }
 }

@@ -39,6 +39,37 @@ class TrustOpen {
   Map<String, Object?> toJson() => {'kind': kind, 'since': since, 'device': device, 'text': ?text};
 }
 
+/// A rule of approve-tier (approve-tier spec §3.5, §3.8): a person let an AI tool's questions of [kind] through beyond once,
+/// in one session ([session], of the terminal [term] called [termName]) or in the project at [project].
+class ApproveRule {
+  const ApproveRule(this.id, this.scope, this.kind, {this.project = '', this.term, this.termName, this.since = 0, this.device = '', this.text});
+  final String id, scope, kind, project, device;
+  final String? term, termName, text;
+
+  /// Unix seconds.
+  final int since;
+
+  bool get session => scope == 'session';
+
+  /// The project's directory name, as the card says it.
+  String get projectName {
+    final parts = project.split(RegExp(r'[/\\]')).where((p) => p.isNotEmpty);
+    return parts.isEmpty ? project : parts.last;
+  }
+
+  static ApproveRule? parse(Object? v) {
+    if (v is! Map || v['id'] is! String || v['kind'] is! String || !const {'session', 'project'}.contains(v['scope'])) return null;
+    String? s(Object? x) => x is String && x.isNotEmpty ? x : null;
+    return ApproveRule(v['id'] as String, v['scope'] as String, v['kind'] as String,
+        project: s(v['project']) ?? '',
+        term: s(v['term']),
+        termName: s(v['term_name']),
+        since: v['since'] is int ? v['since'] as int : 0,
+        device: s(v['device']) ?? '',
+        text: s(v['text']));
+  }
+}
+
 /// One line of the audit record.
 class AuditLine {
   const AuditLine(this.ts, this.via, this.who, this.decision,
@@ -162,8 +193,22 @@ String? hostComponentName(List<Map<String, dynamic>>? components) {
 /// The page as a device gave it.
 class TrustView {
   const TrustView(
-      {this.open = const [], this.recent = const [], this.seen, this.hostName, this.why, this.unsupported = false, this.failed});
+      {this.open = const [],
+      this.recent = const [],
+      this.seen,
+      this.hostName,
+      this.why,
+      this.unsupported = false,
+      this.failed,
+      this.approve = const [],
+      this.approveWhy});
   final List<TrustOpen> open;
+
+  /// What a person let AI tools' questions through for beyond once (approve-tier spec §3.8); empty from an old device.
+  final List<ApproveRule> approve;
+
+  /// Why there are none: `approve.json` could not be read.
+  final String? approveWhy;
 
   /// Newest first.
   final List<AuditLine> recent;
@@ -194,6 +239,8 @@ class TrustView {
         seen: page['seen'] is List ? [for (final l in page['seen'] as List) ?AuditLine.parse(l)] : null,
         hostName: page['host_name'] is String ? page['host_name'] as String : null,
         why: page['why'] is String ? page['why'] as String : null,
+        approve: [for (final r in (page['approve'] as List? ?? const [])) ?ApproveRule.parse(r)],
+        approveWhy: page['approve_why'] is String ? page['approve_why'] as String : null,
       );
 }
 
@@ -214,6 +261,16 @@ abstract class TrustSource {
   Future<TrustView> regret(AuditLine line);
 }
 
+/// A source that can take a rule of approve-tier away (approve-tier spec §3.8).
+abstract interface class ApproveRevoker {
+  /// Takes the rule [id] away; the page as it is then.
+  Future<TrustView> revokeApprove(String id);
+}
+
+/// Takes the rule [id] of [source] away, where the source can; else the page as it is.
+Future<TrustView> revokeApprove(TrustSource source, String id) =>
+    switch (source) { ApproveRevoker r => r.revokeApprove(id), _ => source.load() };
+
 /// Whether [line] was let through by what is open: an `open` line, or the Host's answer to a question (`term`,
 /// `allowed_once`), which it may give only when the kind is open.
 bool _letThrough(AuditLine line) => line.decision == 'open' || (line.who == 'term' && line.decision == 'allowed_once');
@@ -232,7 +289,7 @@ bool mayOpen(String kind, List<AuditLine> seen, {String? text}) =>
         l.never == null && l.kinds.contains(kind) && (!kind.startsWith('lit:') || (text != null && text.trim().isNotEmpty && l.text == text)));
 
 /// This machine's: its `local/trust.json` and `local/audit/`, as rapp-service and rapp-term write them.
-class LocalTrustSource implements TrustSource {
+class LocalTrustSource implements TrustSource, ApproveRevoker {
   LocalTrustSource(this.localDir, {required this.deviceName, required this.deviceId, this._hostName, DateTime Function()? now})
       : _now = now ?? DateTime.now;
   final String localDir, deviceId;
@@ -244,6 +301,62 @@ class LocalTrustSource implements TrustSource {
   final String? Function()? _hostName;
 
   String get _trust => '$localDir/trust.json';
+  String get _approve => '$localDir/approve.json';
+
+  /// The rules of `approve.json`, as rapp-term and rapp-service write it; and why there are none when it cannot be used.
+  (List<ApproveRule>, String?) _rules() {
+    final f = File(_approve);
+    if (!f.existsSync()) return (const [], null);
+    try {
+      final v = jsonDecode(f.readAsStringSync());
+      if (v is! Map || (v['rules'] != null && v['rules'] is! List)) return (const [], rootNow.trustBadFormat);
+      return ([for (final r in (v['rules'] as List? ?? const [])) ?ApproveRule.parse(r)], null);
+    } catch (_) {
+      return (const [], rootNow.trustUnreadable);
+    }
+  }
+
+  /// Takes the rule [id] away from `approve.json`, with a line, as rapp-service does (approve-tier spec §3.8). Only what
+  /// this app reads as rules is written back: a rule of a scope it does not know is left out, as the device reads it.
+  @override
+  Future<TrustView> revokeApprove(String id) async {
+    final f = File(_approve);
+    List<Object?> all;
+    try {
+      final v = jsonDecode(f.readAsStringSync());
+      all = v is Map && v['rules'] is List ? List<Object?>.from(v['rules'] as List) : const [];
+    } catch (_) {
+      return load();
+    }
+    final gone = [for (final r in all) if (r is Map && r['id'] == id) ApproveRule.parse(r)].nonNulls.firstOrNull;
+    if (gone == null) return load();
+    final keep = [for (final r in all) if (!(r is Map && r['id'] == id)) r];
+    writePrivate(_approve, utf8.encode(const JsonEncoder.withIndent('  ').convert({'version': 1, 'rules': keep})));
+    final t = _now();
+    _append(t, {
+      'ts': t.millisecondsSinceEpoch,
+      'via': 'approve',
+      'who': 'person',
+      'device': deviceId,
+      if (gone.term != null) 'target': {'id': gone.term, 'name': ?gone.termName, 'cwd': gone.project},
+      'kind': [gone.kind],
+      'text': ?gone.text,
+      'decision': 'closed',
+      'by': [gone.id],
+    });
+    return load();
+  }
+
+  /// Adds [line] to the day's audit file of [t].
+  void _append(DateTime t, Map<String, Object?> line) {
+    final s = jsonEncode(line);
+    final f = File(_day(t));
+    if (f.existsSync()) {
+      f.writeAsStringSync('$s\n', mode: FileMode.append, flush: true);
+    } else {
+      writePrivate(f.path, utf8.encode('$s\n'));
+    }
+  }
   String _day(DateTime d) =>
       '$localDir/audit/${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}.jsonl';
 
@@ -289,12 +402,15 @@ class LocalTrustSource implements TrustSource {
   @override
   Future<TrustView> load() async {
     final (open, why) = _open();
+    final (rules, approveWhy) = _rules();
     return TrustView(
         open: open,
         recent: _lines(7).take(200).toList(),
         seen: _lines(30).where((l) => trustSeen.contains(l.decision)).take(2000).toList(),
         hostName: _hostName?.call(),
-        why: why);
+        why: why,
+        approve: rules,
+        approveWhy: approveWhy);
   }
 
   @override
@@ -359,7 +475,7 @@ class LocalTrustSource implements TrustSource {
 }
 
 /// Another device's, through the hub.
-class HubTrustSource implements TrustSource {
+class HubTrustSource implements TrustSource, ApproveRevoker {
   HubTrustSource(this.hub, this.id, {required this.deviceName});
   final HubClient hub;
   final String id;
@@ -377,6 +493,9 @@ class HubTrustSource implements TrustSource {
 
   @override
   Future<TrustView> set(String kind, {required bool open, String? text}) => hub.setTrust(id, kind, open: open, text: text);
+
+  @override
+  Future<TrustView> revokeApprove(String rule) => hub.setApprove(id, rule);
 
   // A mark always goes with open:false: a device too old for marks then at most closes the kind, never opens it.
   @override

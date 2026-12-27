@@ -7,6 +7,7 @@ pub mod kind;
 pub mod never;
 pub mod prompt;
 pub mod split;
+pub mod tier;
 pub mod words;
 
 use std::path::{Component, Path, PathBuf};
