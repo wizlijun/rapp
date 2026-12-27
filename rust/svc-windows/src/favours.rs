@@ -826,7 +826,41 @@ mod win_impl {
     }
 }
 
-#[cfg(all(windows, test))]
+#[cfg(windows)]
+pub use win_impl::{
+    helper, is_spawned_host_pid, live_spawned_host_count, reap_helpers, reattach, sas,
+    sas_with_prelogin, spawn_host, spawn_term, stop_all_helpers, stop_all_spawned_hosts,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_spawn_term_allows_owner_run_only() {
+        let owner = "S-1-5-21-100";
+        let owner_peer = PeerFacts {
+            sid: owner.into(),
+            session: 1,
+            pid: 42,
+            is_system: false,
+        };
+        let other_peer = PeerFacts {
+            sid: "S-1-5-21-999".into(),
+            session: 1,
+            pid: 43,
+            is_system: false,
+        };
+        assert_eq!(check_spawn_term(&owner_peer, owner, &["run".into(), "--ticket".into(), "t".into()]), Ok(()));
+        assert_eq!(check_spawn_term(&other_peer, owner, &["run".into()]), Err("access denied"));
+        assert_eq!(check_spawn_term(&owner_peer, owner, &[]), Err("forbidden args"));
+        assert_eq!(check_spawn_term(&owner_peer, owner, &["serve".into()]), Err("forbidden args"));
+        assert_eq!(check_spawn_term(&owner_peer, owner, &["run".into(), "a\0b".into()]), Err("forbidden args"));
+    }
+}
+
+#[cfg(test)]
+#[cfg(windows)]
 mod win_tests {
     //! Windows-only: the real handle checks behind `check_helper` and `reap_helpers`.
     use super::win_impl::{process_created, process_running};
@@ -886,38 +920,5 @@ mod win_tests {
         }
         let _ = live.kill();
         let _ = live.wait();
-    }
-}
-
-#[cfg(windows)]
-pub use win_impl::{
-    helper, is_spawned_host_pid, live_spawned_host_count, reap_helpers, reattach, sas,
-    sas_with_prelogin, spawn_host, spawn_term, stop_all_helpers, stop_all_spawned_hosts,
-};
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn check_spawn_term_allows_owner_run_only() {
-        let owner = "S-1-5-21-100";
-        let owner_peer = PeerFacts {
-            sid: owner.into(),
-            session: 1,
-            pid: 42,
-            is_system: false,
-        };
-        let other_peer = PeerFacts {
-            sid: "S-1-5-21-999".into(),
-            session: 1,
-            pid: 43,
-            is_system: false,
-        };
-        assert_eq!(check_spawn_term(&owner_peer, owner, &["run".into(), "--ticket".into(), "t".into()]), Ok(()));
-        assert_eq!(check_spawn_term(&other_peer, owner, &["run".into()]), Err("access denied"));
-        assert_eq!(check_spawn_term(&owner_peer, owner, &[]), Err("forbidden args"));
-        assert_eq!(check_spawn_term(&owner_peer, owner, &["serve".into()]), Err("forbidden args"));
-        assert_eq!(check_spawn_term(&owner_peer, owner, &["run".into(), "a\0b".into()]), Err("forbidden args"));
     }
 }
