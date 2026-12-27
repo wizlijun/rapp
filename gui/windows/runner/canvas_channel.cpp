@@ -547,16 +547,6 @@ void CanvasChannel::StartWebView(const std::shared_ptr<Page>& page) {
     return;
   }
 
-  // Media plays as the page asks, sound too, without a click first. WebView2
-  // lets a muted video play on its own already (Chromium's autoplay policy);
-  // this makes it the same as the other platforms. Every page of the canvas
-  // takes the same options, as WebView2 wants for one user data folder.
-  if (FAILED(options->put_AdditionalBrowserArguments(
-          L"--autoplay-policy=no-user-gesture-required"))) {
-    Tell(page->id, "failed");
-    return;
-  }
-
   ComPtr<ICoreWebView2EnvironmentOptions4> options4;
   if (FAILED(options.As(&options4)) || !options4) {
     Tell(page->id, "failed");
