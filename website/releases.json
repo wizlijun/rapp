@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.290",
+    "name": "rApp 0.15.290",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-27T16:17:36Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.290",
+    "body": "One-click cleanup for idle empty terminals on desktop, mobile, and CLI.\n\n- Clean idle shells in one click: click Clean in the terminal list on desktop or phone to close unused empty terminals that have no running programs or unsent drafts.\n- Undo right away: restore just-cleaned terminals with one tap or `rapp term clean --undo`.\n- CLI and preview support: run `rapp term clean` or `--dry-run` from the terminal; your local Host can also clean up idle terminals you opened locally, with every cleanup recorded in the audit log.\n- Compatible with 0.15.35 and later.\n\n电脑、手机和命令行一键清理空闲的空终端。\n\n- 一键清理空终端：在电脑和手机的终端列表里点击「清理」，批量关闭没有在跑程序、也没有未发出草稿的空闲终端。\n- 支持立即撤销：清理后可一键撤销，或运行 `rapp term clean --undo` 恢复刚刚关闭的终端。\n- 支持命令行与预览：可在终端运行 `rapp term clean` 或 `--dry-run` 查看将要清理的项；本机 Host 也可代为清理你在本机开的空终端，所有清理都会记入审计日志。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "One-click cleanup for idle empty terminals on desktop, mobile, and CLI.\n\n- Clean idle shells in one click: click Clean in the terminal list on desktop or phone to close unused empty terminals that have no running programs or unsent drafts.\n- Undo right away: restore just-cleaned terminals with one tap or `rapp term clean --undo`.\n- CLI and preview support: run `rapp term clean` or `--dry-run` from the terminal; your local Host can also clean up idle terminals you opened locally, with every cleanup recorded in the audit log.\n- Compatible with 0.15.35 and later.",
+      "zh": "电脑、手机和命令行一键清理空闲的空终端。\n\n- 一键清理空终端：在电脑和手机的终端列表里点击「清理」，批量关闭没有在跑程序、也没有未发出草稿的空闲终端。\n- 支持立即撤销：清理后可一键撤销，或运行 `rapp term clean --undo` 恢复刚刚关闭的终端。\n- 支持命令行与预览：可在终端运行 `rapp term clean` 或 `--dry-run` 查看将要清理的项；本机 Host 也可代为清理你在本机开的空终端，所有清理都会记入审计日志。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1999,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.290/latest.json"
+      },
+      {
+        "name": "rapp-0.15.290-android-arm64.apk",
+        "size": 90730177,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.290/rapp-0.15.290-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.290-macos-arm64.pkg",
+        "size": 57443499,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.290/rapp-0.15.290-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.290-macos-arm64.zip",
+        "size": 57494769,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.290/rapp-0.15.290-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.290-macos-x86_64.pkg",
+        "size": 53385209,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.290/rapp-0.15.290-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.290-macos-x86_64.zip",
+        "size": 53439043,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.290/rapp-0.15.290-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.289",
     "name": "rApp 0.15.289",
     "draft": false,
