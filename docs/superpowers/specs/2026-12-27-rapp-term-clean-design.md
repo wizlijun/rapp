@@ -70,6 +70,7 @@
 | 谁 | `--dry-run`（只列） | 真关 |
 |---|---|---|
 | 东家在 app 里按（已配对、不是访客） | 能 | 能，本机和别的设备都行 |
+| 本机 app 经服务 IPC 按（`term_clean_app`，发命令的进程不在 rApp 终端里） | 能 | 能，只清本机 |
 | 本机的 Host 终端 | 能 | 能，只清本机 |
 | 东家开的终端里运行的命令（开它的是人） | 能 | 能，只清本机 |
 | rApp 终端以外的进程（普通终端窗口里的人） | 能 | 能，只清本机 |
@@ -111,6 +112,7 @@ rapp term clean --undo <编号>… [--json]
 - **电脑，别的设备**：设备那一列标题的「⋯」菜单里加「清理空终端」(Clean up empty terminals)。
 - **手机**：设备列表里每台设备那一行的右边加「清理」。
 - 只在这台设备的 rApp 认得清理时显示（终端列表里带 `clean: true`）；老版本不显示。
+- 本机那一组走服务 IPC（`term_clean_app`、`term_clean_undo_app`，和「退出」本机终端走的 `term_close` 一样）；别的设备走 hub（`clean_terms`、`clean_undo`）。IPC 这两条只认 rApp 终端以外的进程，在 rApp 终端里跑的命令发来就回 `only person`，免得小弟冒充 app。【小弟定】
 
 ### 7.2 按下以后
 
