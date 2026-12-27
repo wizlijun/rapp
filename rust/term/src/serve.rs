@@ -9,6 +9,7 @@
 pub mod commands;
 pub mod gate;
 pub mod adopt;
+pub mod boot;
 pub mod kept;
 pub mod risk;
 
