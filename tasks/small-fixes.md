@@ -11,6 +11,15 @@
 
 ## 待办
 
+- [ ] SF-261228-01 | 2026-12-28 | 电脑上看 Markdown · mermaid 图不渲染，只显示成一段代码（iOS 上是好的） | 已转交 Host（2026-12-28）；细节 Host 自定，不用再问。
+  - 现象（用户 2026-12-28）：PC 上 rApp 内置的 Markdown 查看 / 编辑里，mermaid 那些图没有渲染；iOS 上看着是好的。
+  - 原因（我读代码看到的，只读，接手的人核实）：电脑和手机走的不是同一套。`gui/lib/view/reader.dart` 45 行 `readerHere = Platform.isIOS || Platform.isAndroid`：只有手机、平板用网页阅读页（`gui/assets/pages/reader/reader.js`，里面带了画 mermaid 的库，把 ```mermaid 代码块换成 `figure.diagram` 画出来）；电脑（Mac、Windows、Linux）走 Flutter 自己的查看器（`gui/lib/view/md_blocks.dart`，用 `package:markdown` 解析），`pre` 一律变成普通代码块（321、345 行 `_code`），没有 mermaid 这一步。所以不是坏了，是电脑上从来没做。Mac 和 Windows 都一样。
+  - 要求：电脑上的 Markdown 查看 / 编辑也把 mermaid 图画出来，和 iOS 上的效果一致（同一个画图的库、同一套颜色跟主题走）；画不出来的（语法错、不支持的图）照 iOS 那边的样子说一句原因，下面留原文。
+    - 做法 Host 定，写进报告。可选的方向：① 电脑也用同一个阅读页：Mac 用 WKWebView，Windows 用已经给项目画布接好的 WebView2（`gui/windows/runner/canvas_channel.cpp`、`webview2.cmake`），缺 WebView2 时照画布那样提示；② Flutter 查看器里只把 mermaid 块交给一个看不见的网页画成图片再贴回来；③ 别的办法。要考虑编辑时边改边看、选中复制、大纲、卡片这些电脑上现有功能别丢。
+    - Linux 先不管也行，写清楚。
+    - 加测试：电脑上打开带 flowchart、sequenceDiagram 的 Markdown，看到的是图不是代码；写错的 mermaid 有原因、有原文。Windows 上要实测过门禁。
+  - 线索：阅读页的规格（built-in browser spec §5.1、§10，reader-toolbar spec §4.3）写的是「电脑没有 app 自己的网页视图」，改了要跟着改规格；示例文档 `gui/lib/dev/reader_demo.dart` 19 行有 mermaid。
+
 - [x] SF-261224-01 | 2026-12-24 | 总览 · 切到项目视图时，Host 名下的卡片（小弟、交给 Host 接管的终端）没按项目过滤 | 已完成：合并提交 ff0ee3c56（功能提交 d7fa2ccb4；2026-12-24，本机 main，未推送、未发版）。现在：项目、自由区里 Host 卡下只出属于这个范围的小弟和接管的终端，别的折进这一列的「其他 N」；本机终端行和别的设备会话卡用同一个函数（`overview.dart` `crewFrom`）；多层链只看这一张在不在项目里，中间层省掉、不留占位，深度按显示的层算，父卡没出来时卡上写「由 〈父卡〉 开的」；Host 卡照旧一直出，「全部」不变，计数和看到的卡对得上。规格 card-groups 加了 2026-12-24 决策记录；真机步骤在 tasks/todo.md。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-host-scope-report.md`。
   - 现象（用户 2026-12-24）：切换到项目视图时，总览里由 Host 持有的卡片没有按项目过滤，别的项目的也都挂在 Host 卡下面。
   - 原因（我读代码看到的，只读，接手的人核实）：当初卡片分组规格就是这么定的。`gui/lib/ui/overview.dart` 约 1432–1456 行注释写着 Host 的小弟「under its card, whatever project they are in」：`crewOut`（不在这个项目里的小弟，`hostOut.rest`）和 `crewIn` 一起放进 Host 那一组（约 1602–1608 行 `items: [...crewIn, ...crewOut]`，只用 `outside:` 标一下样子）；本机那一列的 `localCrew` 也把 `localHost.inside` 和 `localHost.outside` 都收进来（约 1455 行）。所以别的项目的小弟、交给 Host 接管的终端（SF-261218-03）在项目视图里照样出卡。
