@@ -65,6 +65,8 @@ bool FlutterWindow::OnCreate() {
   if (!is_cm_) {
     canvas_channel_ =
         std::make_unique<rapp::CanvasChannel>(messenger, GetHandle());
+    reader_channel_ =
+        std::make_unique<rapp::ReaderChannel>(messenger, GetHandle());
   }
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -86,6 +88,7 @@ void FlutterWindow::OnDestroy() {
   if (!is_cm_) {
     ::WTSUnRegisterSessionNotification(GetHandle());
   }
+  reader_channel_.reset();
   canvas_channel_.reset();
   sumi_candidates_channel_.reset();
   local_ime_channel_.reset();
@@ -141,12 +144,20 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     canvas_channel_->OnRestoreTimer();
     return 0;
   }
+  if (message == WM_TIMER && wparam == rapp::kReaderRestoreTimerId &&
+      reader_channel_) {
+    reader_channel_->OnRestoreTimer();
+    return 0;
+  }
 
   switch (message) {
     case WM_CLOSE:
       if (!is_cm_) {
         if (canvas_channel_) {
           canvas_channel_->SetMainHidden(true);
+        }
+        if (reader_channel_) {
+          reader_channel_->SetMainHidden(true);
         }
         ::ShowWindow(hwnd, SW_HIDE);
         if (system_channel_) {
@@ -165,10 +176,16 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       if (canvas_channel_) {
         canvas_channel_->ParentMoved();
       }
+      if (reader_channel_) {
+        reader_channel_->ParentMoved();
+      }
       break;
     case WM_SHOWWINDOW:
       if (canvas_channel_) {
         canvas_channel_->SetMainHidden(wparam == FALSE || ::IsIconic(hwnd));
+      }
+      if (reader_channel_) {
+        reader_channel_->SetMainHidden(wparam == FALSE || ::IsIconic(hwnd));
       }
       if (system_channel_) {
         system_channel_->NotifyVisibility();
@@ -183,6 +200,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_SIZE:
       if (canvas_channel_) {
         canvas_channel_->SetMainHidden(wparam == SIZE_MINIMIZED ||
+                                       !::IsWindowVisible(hwnd));
+      }
+      if (reader_channel_) {
+        reader_channel_->SetMainHidden(wparam == SIZE_MINIMIZED ||
                                        !::IsWindowVisible(hwnd));
       }
       if (system_channel_) {

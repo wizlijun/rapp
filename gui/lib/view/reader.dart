@@ -1,5 +1,6 @@
-// The reader on a phone or tablet (built-in browser spec §5.1, §6; reader-toolbar spec §4.3): a Flutter page with the app's
-// bar (DocBar) over the app's own web page in a platform view (`rapp/reader`). Dart reads the document, gives it and the
+// The reader (built-in browser spec §5.1, §6; reader-toolbar spec §4.3): a Flutter page with the app's bar (DocBar) over the
+// app's own web page: a platform view (`rapp/reader`) on a phone or tablet, the same page in macOS's or Windows' web view
+// on a computer (desk_reader.dart, SF-261228-01). Dart reads the document, gives it and the
 // app's colours to the view when it is made, and opens the page's outline and card panels; the view tells only what the
 // person tapped (a file of the directory) or that it cannot be. The card and the outline are DocCompanions', as on the
 // Flutter viewer.
@@ -7,7 +8,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
 import 'package:flutter/material.dart';
 
 import '../files/came.dart';
@@ -30,8 +31,9 @@ import 'doc_switch.dart';
 import 'doc_versions.dart';
 import 'doc_work.dart';
 import 'live_doc.dart';
+import 'desk_reader.dart';
 import 'md_view.dart' show copyAt, leadsOut;
-import 'share_link.dart' show shareMenu;
+import 'share_link.dart' show shareAsLink, shareMenu;
 import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys, ViewerPage, openViewer;
 import 'web_page.dart';
@@ -40,14 +42,33 @@ import '../ui/say_bar.dart';
 
 export 'doc_companions.dart' show readCopy;
 
-/// Whether this platform has the reader view; elsewhere the Flutter viewer shows Markdown and text.
+/// Whether this platform has the reader view; elsewhere the Flutter viewer shows Markdown and text. A computer's is set at
+/// start ([startDeskReader]): macOS has it, Windows when WebView2 is there, Linux not.
 @visibleForTesting
 bool readerHere = Platform.isIOS || Platform.isAndroid;
 
+/// Windows without WebView2: the Flutter viewer shows Markdown, and says what it would take to see it all. Tests put their
+/// own in.
+bool readerNoWebView2 = false;
+
+/// Where a computer's reader is ([DeskReaderHost]); none on a phone or tablet, whose reader is a platform view.
+@visibleForTesting
+DeskReaderHost readerDesk = DeskReaderHost.none;
+
+/// Has a computer find out whether it has the reader (SF-261228-01). Once, at start.
+Future<void> startDeskReader() async {
+  if (Platform.isIOS || Platform.isAndroid) return;
+  final windows = Platform.isWindows && await webView2There();
+  readerDesk = deskReaderHost(defaultTargetPlatform, windows: windows);
+  readerHere = readerDesk != DeskReaderHost.none;
+  readerNoWebView2 = Platform.isWindows && !windows;
+}
+
 /// Makes the reader's platform view with its creation [params]; [created] once it is there. Tests put their own in.
 @visibleForTesting
-Widget Function(Map<String, Object?> params, VoidCallback created) readerView =
-    (params, created) => platformPane('rapp/reader', params, created: created);
+Widget Function(Map<String, Object?> params, VoidCallback created) readerView = (params, created) => readerDesk == DeskReaderHost.none
+    ? platformPane('rapp/reader', params, created: created)
+    : DeskReaderView(key: ValueKey(params['id']), params: params, created: created, host: readerDesk);
 
 var _made = 0;
 
@@ -63,8 +84,9 @@ String _extOf(String name) {
 Future<void> openView(BuildContext context, ViewFile f, {MobileChannel? channel}) async {
   final kind = shownKindOf(f.path);
   if (kind == ViewKind.html) {
-    if (!readerHere) {
-      // A computer has no web view of the app's: its browser has it.
+    if (!readerHere || !browserHere) {
+      // A computer's browser has it: a web page that came from another device runs its scripts, and the system's browser,
+      // with its own tabs and downloads, is the one a person uses there (SF-261228-01, the table in its report).
       if (caps.systemOpen) return openBySystem(f.path, channel: channel);
       await openOutside(f.path);
       return;
@@ -85,7 +107,8 @@ Future<void> openView(BuildContext context, ViewFile f, {MobileChannel? channel}
 /// FileSystemException when it cannot be read.
 Future<void> openReader(BuildContext context, ViewFile f, ViewKind kind, {MobileChannel? channel}) {
   final text = readCopy(f.path);
-  return openInBrowser(context, (_) => ReaderPage(f, kind: kind, text: text, channel: channel ?? mobileChannel));
+  final shell = channel ?? (readerDesk == DeskReaderHost.none ? mobileChannel : deskReaderChannel);
+  return openInBrowser(context, (_) => ReaderPage(f, kind: kind, text: text, channel: shell));
 }
 
 /// Whether [text], Markdown, has at least two headings: an outline worth showing. ATX and setext headings outside fenced
@@ -116,6 +139,8 @@ Map<String, String> pageTheme(RappTokens t) {
   return {
     'bg': hex(t.bg), 'text': hex(t.text), 'muted': hex(t.muted), 'line': hex(t.line),
     'raise': hex(t.float.first), 'link': hex(t.accent), 'warn': hex(t.warn),
+    // Diagrams are drawn for a light page or a dark one (gui/pages/src/theme.ts appearance), as the canvas's are.
+    'scheme': t.bg.computeLuminance() > 0.5 ? 'light' : 'dark',
   };
 }
 
@@ -432,7 +457,8 @@ class _ReaderPageState extends State<ReaderPage> {
         RappMenuItem(value: _versions, label: w.docVersions, key: const Key('doc-menu-versions')),
         if (_companions.canAsk)
           RappMenuItem(value: _companions.ask, label: w.viewDocAskCard, enabled: !_companions.asking, key: const Key('doc-menu-ask-card')),
-        RappMenuItem(value: () => unawaited(_share()), label: w.viewDocShare, key: const Key('doc-menu-share')),
+        if (caps.systemOpen || widget.file.link != null)
+          RappMenuItem(value: () => unawaited(_share()), label: w.viewDocShare, key: const Key('doc-menu-share')),
       ],
     );
     if (mounted) pick?.call();
@@ -539,7 +565,17 @@ class _ReaderPageState extends State<ReaderPage> {
         path: f.path, source: f.source, device: f.device, deviceName: f.deviceName, staleLine: note, beside: f.beside, link: f.link);
   }
 
-  Future<void> _share() => shareMenu(context, file: _shareFile, link: widget.file.link);
+  /// A computer has no share sheet: 分享 is 分享外链's alone there (desk-reader).
+  Future<void> _share() async {
+    if (caps.systemOpen) return shareMenu(context, file: _shareFile, link: widget.file.link);
+    if (widget.file.link case final link?) await shareAsLink(context, link);
+  }
+
+  /// Has this computer's app for it open the file (desk-reader).
+  Future<void> _openOutside() async {
+    final told = await openOutside(widget.file.path, words: context.phoneWords);
+    if (told != null) _tell(told);
+  }
 
   Future<void> _shareFile() async {
     try {
@@ -606,8 +642,10 @@ class _ReaderPageState extends State<ReaderPage> {
               if (more) ...[
                 DocBarItem(DocAction.notes, _openNotes, count: work.openNotes),
                 DocBarItem(DocAction.more, _openMenu),
-              ] else
+              ] else if (caps.systemOpen || widget.file.link != null)
                 DocBarItem(DocAction.share, _share),
+              // A computer: its own app for the file, as on the Flutter viewer (desk-reader).
+              if (!caps.systemOpen) DocBarItem(DocAction.outside, _openOutside),
             ], onDone: () => closeBrowser(context)),
             if (how != null)
               Padding(

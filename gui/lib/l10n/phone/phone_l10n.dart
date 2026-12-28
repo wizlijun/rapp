@@ -565,6 +565,12 @@ abstract class PhoneL10n {
   /// **'Download from Microsoft ›'**
   String get canvasWebView2Get;
 
+  /// Windows 上缺 WebView2 时，Markdown 查看页顶上的一句
+  ///
+  /// In en, this message translates to:
+  /// **'Diagrams, math and code colors need Microsoft\'s WebView2. This is the plain view for now. Windows 11 has it built in. Some Windows 10 PCs don\'t.'**
+  String get viewNeedsWebView2;
+
   /// Linux 上缺 WebKitGTK 时的标题
   ///
   /// In en, this message translates to:

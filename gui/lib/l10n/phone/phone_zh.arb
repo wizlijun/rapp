@@ -78,6 +78,7 @@
   "canvasNoWebView2": "这台电脑缺少 WebView2",
   "canvasWebView2About": "画布要用微软的 WebView2 来显示。Windows 11 自带，有的 Windows 10 没有。",
   "canvasWebView2Get": "去微软网站下载 ›",
+  "viewNeedsWebView2": "图、公式和代码颜色要用微软的 WebView2 才显示，现在是简单版。Windows 11 自带，有的 Windows 10 没有。",
   "canvasNoWebKitGtk": "这台电脑缺少 WebKitGTK",
   "canvasWebKitGtkAbout": "画布要用 WebKitGTK 来显示。在终端运行：",
   "canvasKindDelivery": "交付",

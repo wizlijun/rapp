@@ -21,8 +21,8 @@ import 'doc_actions.dart';
 import 'viewer_page.dart' show KeepKeys;
 import '../ui/say_bar.dart';
 
-/// Whether this platform has the browser; elsewhere addresses go to the system's.
-@visibleForTesting
+/// Whether this platform has the browser; elsewhere addresses go to the system's (and web pages that are files: the reader
+/// asks it too). Tests put their own in.
 bool browserHere = Platform.isIOS || Platform.isAndroid;
 
 /// Makes a web page's platform view with its creation [params] (`id`, `url`). Tests put their own in.

@@ -70,6 +70,7 @@ import 'term/lease.dart' show leaseApiFor;
 import 'view/web_page.dart' show linkLeases, thisDeviceId;
 import 'voice_ime.dart';
 import 'ui/popup_motion.dart';
+import 'view/reader.dart' show startDeskReader;
 
 /// Builds the platform's embedded session port and terminal port for [platformCaps].
 ({SessionPort? port, TermSessionPort? termPort}) buildSessionPorts({
@@ -167,6 +168,8 @@ Future<void> main(List<String> args) async {
   final built = buildSessionPorts(platformCaps: caps, bin: bin, os: os, data: () => mainState?.data ?? data);
   built.termPort?.emptySending();
   if (Platform.isMacOS || Platform.isLinux || Platform.isWindows) FileDrops().listen();
+  // Markdown in the reader page on a computer that has a web view for it (SF-261228-01).
+  unawaited(startDeskReader());
   SessionPort? port;
   var doubleClick = const Duration(milliseconds: 500);
   if (built.port != null) {

@@ -1,0 +1,273 @@
+// The reader page on a computer (SF-261228-01): macOS and Windows show Markdown in the same page as a phone (an AppKitView,
+// or WebView2 over Flutter placed by readerFrame), told over `rapp/reader`; Windows without WebView2 and Linux keep the
+// Flutter viewer, Windows saying what it would take. What the page itself draws is gui/pages' (and the Mac harness's).
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_runtime.dart' show webView2Url;
+import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/platform_caps.dart';
+import 'package:rapp/state/share_link_doc.dart';
+import 'package:rapp/term/link_api.dart';
+import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/view/desk_reader.dart';
+import 'package:rapp/view/doc_actions.dart';
+import 'package:rapp/view/reader.dart';
+import 'package:rapp/view/show_copy.dart';
+import 'package:rapp/view/viewer_page.dart';
+import 'package:rapp/view/web_page.dart';
+
+class _Links implements LinkApi {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory tmp;
+  late String dir;
+
+  /// What went over `rapp/reader`, in order.
+  late List<MethodCall> calls;
+  final saved = (readerHere, readerDesk, readerView, readerNoWebView2, browserHere, caps, systemBrowser, systemApp);
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('deskreader');
+    dir = tmp.resolveSymbolicLinksSync();
+    calls = [];
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(deskReaderMethods, (c) async {
+      calls.add(c);
+      return c.method == 'readerAvailable' ? true : null;
+    });
+    caps = PlatformCaps.forOs('macos');
+    browserHere = false;
+    readerNoWebView2 = false;
+  });
+  tearDown(() {
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(deskReaderMethods, null);
+    readerHere = saved.$1;
+    readerDesk = saved.$2;
+    readerView = saved.$3;
+    readerNoWebView2 = saved.$4;
+    browserHere = saved.$5;
+    caps = saved.$6;
+    systemBrowser = saved.$7;
+    systemApp = saved.$8;
+    tmp.deleteSync(recursive: true);
+  });
+
+  String put(String name, [String text = '# 标题\n\n## 第二节\n\n```mermaid\nflowchart LR\n A --> B\n```\n']) {
+    File('$dir/$name').writeAsStringSync(text);
+    return '$dir/$name';
+  }
+
+  Future<void> show(WidgetTester t, String path, {ShareLinkTarget? link}) async {
+    await t.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      home: Builder(
+        builder: (c) => TextButton(
+          onPressed: () => openView(c, ViewFile(path: path, source: '/w/${nameOf(path)}', device: '1', link: link)),
+          child: const Text('go'),
+        ),
+      ),
+    ));
+    await t.tap(find.text('go'));
+    for (var i = 0; i < 10; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  group('where the reader is', () {
+    test('macOS has it in its view tree, Windows over it when WebView2 is there, Linux not', () {
+      expect(deskReaderHost(TargetPlatform.macOS), DeskReaderHost.embedded);
+      expect(deskReaderHost(TargetPlatform.windows, windows: true), DeskReaderHost.child);
+      expect(deskReaderHost(TargetPlatform.windows), DeskReaderHost.none);
+      expect(deskReaderHost(TargetPlatform.linux), DeskReaderHost.none);
+      expect(deskReaderHost(TargetPlatform.iOS), DeskReaderHost.none, reason: 'a phone\'s is a platform view of its own');
+    });
+
+    test('Windows is asked whether WebView2 is there; no answer is no', () async {
+      expect(await webView2There(), isTrue);
+      expect(calls.single.method, 'readerAvailable');
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(deskReaderMethods, (c) async => false);
+      expect(await webView2There(), isFalse);
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(deskReaderMethods, (c) async => throw PlatformException(code: 'x'));
+      expect(await webView2There(), isFalse);
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(deskReaderMethods, null);
+      expect(await webView2There(), isFalse, reason: 'no native side');
+    });
+  });
+
+  group('the web view on a computer', () {
+    testWidgets('Windows: made with the phone\'s parameters, placed after each frame, dropped with the page', (t) async {
+      var created = 0;
+      final params = {'id': 'r1', 'path': '$dir/a.md', 'doc': '{}', 'theme': '{}'};
+      await t.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: Padding(
+          padding: const EdgeInsets.only(top: 40),
+          child: DeskReaderView(params: params, created: () => created++, host: DeskReaderHost.child),
+        ),
+      ));
+      await t.pump();
+      await t.pump();
+      expect(calls.first.method, 'readerCreate');
+      expect(calls.first.arguments, params);
+      expect(created, 1);
+      final frame = calls.lastWhere((c) => c.method == 'readerFrame').arguments as Map;
+      expect(frame['id'], 'r1');
+      expect(frame['y'], greaterThanOrEqualTo(40));
+      expect(frame['shown'], isTrue);
+      await t.pumpWidget(const SizedBox());
+      expect(calls.last.method, 'readerClose');
+      expect(calls.last.arguments, {'id': 'r1'});
+    });
+
+    testWidgets('macOS: an AppKitView of the phone\'s type and parameters, closed with the page', (t) async {
+      final params = {'id': 'r2', 'path': '$dir/a.md', 'doc': '{}', 'theme': '{}'};
+      await t.pumpWidget(MaterialApp(home: DeskReaderView(params: params, created: () {}, host: DeskReaderHost.embedded)));
+      final view = t.widget<AppKitView>(find.byType(AppKitView));
+      expect(view.viewType, 'rapp/reader');
+      expect(view.creationParams, params);
+      expect(calls.where((c) => c.method == 'readerCreate'), isEmpty, reason: 'the platform view makes it');
+      await t.pumpWidget(const SizedBox());
+      expect(calls.last.method, 'readerClose');
+    });
+  });
+
+  group('a document on a computer with the reader', () {
+    late List<Map<String, Object?>> made;
+    setUp(() {
+      made = [];
+      readerHere = true;
+      readerDesk = DeskReaderHost.embedded;
+      readerView = (params, created) {
+        made.add(params);
+        WidgetsBinding.instance.addPostFrameCallback((_) => created());
+        return const SizedBox.expand(key: Key('web'));
+      };
+    });
+
+    testWidgets('Markdown opens in the reader, which is told over rapp/reader', (t) async {
+      await show(t, put('a.md'));
+      expect(find.byType(ReaderPage), findsOneWidget);
+      expect(find.byType(ViewerPage), findsNothing);
+      final doc = jsonDecode(made.single['doc']! as String) as Map;
+      expect(doc['text'], contains('```mermaid'), reason: 'the page draws the diagram itself');
+      await t.tap(find.byKey(DocAction.outline.key));
+      await t.pump();
+      expect(calls.map((c) => c.method), containsAll(['readerBeside', 'readerPanel']));
+      final panel = calls.lastWhere((c) => c.method == 'readerPanel').arguments as Map;
+      expect(panel, {'id': made.single['id'], 'panel': 'outline'});
+    });
+
+    testWidgets('text is the reader\'s too', (t) async {
+      await show(t, put('a.txt', 'plain text'));
+      expect(find.byType(ReaderPage), findsOneWidget);
+      expect((jsonDecode(made.single['doc']! as String) as Map)['kind'], 'text');
+    });
+
+    testWidgets('the page says it cannot be: the Flutter viewer takes its place', (t) async {
+      await show(t, put('a.md'));
+      final id = made.single['id']! as String;
+      await binding.defaultBinaryMessenger.handlePlatformMessage(
+          'rapp/reader', const StandardMethodCodec().encodeMethodCall(MethodCall('readerFailed', {'id': id})), (_) {});
+      await t.pumpAndSettle();
+      expect(find.byType(ViewerPage), findsOneWidget);
+      expect(find.byType(ReaderPage), findsNothing);
+    });
+
+    testWidgets('a link the person clicks is the system browser\'s', (t) async {
+      final opened = <String>[];
+      systemBrowser = (url) async => opened.add(url);
+      await show(t, put('a.md'));
+      final id = made.single['id']! as String;
+      await binding.defaultBinaryMessenger.handlePlatformMessage('rapp/reader',
+          const StandardMethodCodec().encodeMethodCall(MethodCall('pageUrl', {'id': id, 'url': 'https://example.com/x'})), (_) {});
+      await t.pumpAndSettle();
+      expect(opened, ['https://example.com/x']);
+    });
+
+    testWidgets('the bar is a computer\'s: 用外部程序打开, and 分享 only for 分享外链', (t) async {
+      final apps = <String>[];
+      systemApp = (p) async {
+        apps.add(p);
+        return true;
+      };
+      final p = put('a.md');
+      await show(t, p);
+      expect(find.byKey(DocAction.share.key), findsNothing, reason: 'a computer has no share sheet');
+      await t.tap(find.byKey(DocAction.outside.key));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump();
+      expect(apps, [p]);
+      await t.pumpWidget(const SizedBox());
+      await show(t, put('b.md'), link: ShareLinkTarget(api: _Links(), doc: ShareLinkDoc(localDir: () => dir), device: '1', path: '/w/b.md'));
+      expect(find.byKey(DocAction.share.key), findsOneWidget);
+    });
+
+    testWidgets('a web page that is a file still goes to the system: the browser is the system\'s on a computer', (t) async {
+      final apps = <String>[];
+      systemApp = (p) async {
+        apps.add(p);
+        return true;
+      };
+      final p = put('a.html', '<p>x</p>');
+      await show(t, p);
+      expect(find.byType(ReaderPage), findsNothing);
+      expect(made, isEmpty);
+      expect(apps, [p]);
+    });
+  });
+
+  group('Windows without WebView2', () {
+    setUp(() {
+      readerHere = false;
+      readerDesk = DeskReaderHost.none;
+      readerNoWebView2 = true;
+    });
+
+    testWidgets('Markdown is the Flutter viewer\'s, which says one sentence and where to get WebView2', (t) async {
+      final opened = <String>[];
+      systemBrowser = (url) async => opened.add(url);
+      await show(t, put('a.md'));
+      expect(find.byType(ViewerPage), findsOneWidget);
+      expect(find.byKey(const Key('viewer-webview2')), findsOneWidget);
+      expect(find.textContaining('WebView2'), findsWidgets);
+      await t.tap(find.byKey(const Key('viewer-get-webview2')));
+      await t.pump();
+      expect(opened, [webView2Url]);
+      expect(find.text('flowchart LR\n A --> B'), findsOneWidget, reason: 'the code, as before');
+    });
+
+    testWidgets('text says nothing of it: it loses nothing', (t) async {
+      await show(t, put('a.txt', 'plain'));
+      expect(find.byKey(const Key('viewer-webview2')), findsNothing);
+    });
+
+    testWidgets('Linux says nothing either', (t) async {
+      readerNoWebView2 = false;
+      await show(t, put('a.md'));
+      expect(find.byType(ViewerPage), findsOneWidget);
+      expect(find.byKey(const Key('viewer-webview2')), findsNothing);
+    });
+  });
+
+  test('the page\'s colours say whether it is light or dark, for its diagrams', () {
+    expect(pageTheme(tokensFor(RappTheme.matrix))['scheme'], 'dark');
+    final light = RappTheme.values.where((r) => tokensFor(r).bg.computeLuminance() > 0.5);
+    expect(light, isNotEmpty);
+    for (final r in light) {
+      expect(pageTheme(tokensFor(r))['scheme'], 'light', reason: '$r');
+    }
+  });
+
+  test('the computer\'s reader shell is IosChannel over rapp/reader', () {
+    expect(deskReaderChannel, isA<MobileChannel>());
+    expect(deskReaderMethods.name, 'rapp/reader');
+  });
+}

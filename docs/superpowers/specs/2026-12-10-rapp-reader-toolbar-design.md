@@ -129,7 +129,7 @@ enum DocAction { back, outline, card, askCard, original, share }
 
 **主题**：Dart 从 `RappTokens` 取 `bg、text、muted、line、raise(float.first)、link(accent)、warn`，加 `dark: true`，作为 `theme` 交给页面。页面把它写进 CSS 变量；`reader.css` 不再用 `prefers-color-scheme`，highlight.js 和图表按 `theme.dark` 选。默认值（没给 `theme` 时）是现在的深色一组。
 
-**Dart 页面**：`gui/lib/view/reader.dart` 的 `ReaderPage`（`StatefulWidget`）：`Scaffold(bg: t.bg)` → `SafeArea` → `DocBar`、提示行、`Expanded(平台视图)`，外面包 `KeepKeys`。`openReader` 改为 push 这个页面。`openView` 的退路：非 iOS/安卓直接查看页；读文件失败照旧查看页；收到 `readerFailed` 就把当前页换成查看页。阅读页里点同目录的 Markdown，再 push 一个 `ReaderPage`。
+**Dart 页面**：`gui/lib/view/reader.dart` 的 `ReaderPage`（`StatefulWidget`）：`Scaffold(bg: t.bg)` → `SafeArea` → `DocBar`、提示行、`Expanded(平台视图)`，外面包 `KeepKeys`。`openReader` 改为 push 这个页面。`openView` 的退路：Linux 和缺 WebView2 的 Windows 直接查看页（2026-12-28 起 Mac、有 WebView2 的 Windows 也用阅读页，浏览器规格 §17；以前是「非 iOS/安卓直接查看页」）；读文件失败照旧查看页；收到 `readerFailed` 就把当前页换成查看页。阅读页里点同目录的 Markdown，再 push 一个 `ReaderPage`。
 
 **Flutter 查看页**：顶上换成 `DocBar`，「原图」「分享」「大纲」「卡片」「生成卡片」都从操作表取，卡片逻辑用 `DocCompanions`。
 

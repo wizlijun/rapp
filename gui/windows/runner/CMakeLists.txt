@@ -13,6 +13,7 @@ add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "local_ime_channel.cpp"
   "main.cpp"
+  "reader_channel.cpp"
   "single_instance.cpp"
   "sumi_candidates_channel.cpp"
   "system_channel.cpp"

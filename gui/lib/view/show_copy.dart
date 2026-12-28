@@ -255,8 +255,9 @@ bool _readable(String path) {
 }
 
 /// Opens [f] on this device: with [showCopy] on a phone or tablet. On a computer Markdown, text and pictures with [view]
-/// too (desk-reader), whose page has 「用外部程序打开」; what could run is only shown in its folder, and the rest is the
-/// system's ([openOutside]): a computer has no web view of the app's for a web page. Gives what to tell the person about
+/// too (desk-reader), whose page has 「用外部程序打开」 (the reader page on a Mac and a Windows with WebView2, SF-261228-01);
+/// what could run is only shown in its folder, and the rest is the system's ([openOutside]): on a computer a web page is
+/// the system browser's (built-in browser spec §17.2). Gives what to tell the person about
 /// that, if anything, in [words]' language (else [phoneWordsNow]). Never throws.
 Future<String?> openCopy(ViewFile f,
     {required Future<void> Function(ViewFile f) view,
