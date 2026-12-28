@@ -143,7 +143,7 @@ impl Report {
             out.push_str(&format!("- 几次：{span} 共 {} 次\n", f.count));
             if let Some(e) = &f.effect {
                 if e.waves > 0 {
-                    let key = if e.key == "ip" { "同一个公网 IP" } else { "这台设备" };
+                    let key = if e.key == "ip" { "同一个公网 IP " } else { "这台设备" };
                     out.push_str(&format!("- 后果：{key}被锁 {} 波，最长 {} 秒，一共 {} 秒", e.waves, e.max_secs, e.total_secs));
                 } else {
                     out.push_str("- 后果：有连接被锁");

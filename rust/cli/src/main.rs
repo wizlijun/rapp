@@ -61,6 +61,7 @@ mod setup;
 mod term;
 mod trust;
 mod audit;
+mod sec;
 #[cfg(feature = "full")]
 mod update;
 #[cfg(feature = "full")]
@@ -258,6 +259,7 @@ async fn main() {
         Cmd::Metric { what, json } => metric::run(what, json).await,
         Cmd::Trust { what, json } => trust::run(what, json).await,
         Cmd::Audit { days, json } => audit::run(days, json),
+        Cmd::Sec(s) => sec::run(s).await,
         #[cfg(feature = "full")]
         Cmd::Lock { what, json } => lock::run(what, json).await,
         #[cfg(feature = "full")]

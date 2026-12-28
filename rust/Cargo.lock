@@ -2117,6 +2117,7 @@ dependencies = [
  "rapp-gather",
  "rapp-net",
  "rapp-patrol",
+ "rapp-sec",
  "rapp-svc-macos",
  "rapp-update",
  "rapp-who",

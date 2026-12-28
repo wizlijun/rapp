@@ -105,6 +105,17 @@ fn is_zero(n: &u64) -> bool {
 }
 
 impl Digest {
+    /// Drops what happened before `secs` (an export covers more than was asked for).
+    pub fn keep_since(&mut self, secs: u64) {
+        let after = |t: &str| time::parse(t).is_some_and(|t| t >= secs);
+        let slot = time::slot(secs);
+        self.groups.retain(|g| time::parse(&g.t).is_some_and(|t| t >= slot));
+        self.enrolls.retain(|e| after(&e.t));
+        self.lockouts.retain(|e| after(&e.t));
+        self.revoked.retain(|e| after(&e.t));
+        self.since = time::format(secs);
+    }
+
     /// Adds the next page's groups (the lists come with the first page only).
     pub fn extend(&mut self, next: Digest) {
         self.groups.extend(next.groups);

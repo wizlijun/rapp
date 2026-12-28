@@ -31,6 +31,7 @@ tokio.workspace = true
 serde_json.workspace = true
 rapp-conn.workspace = true
 rapp-net.workspace = true
+rapp-sec.workspace = true
 rapp-docs = { workspace = true, optional = true }
 rapp-patrol = { workspace = true, optional = true }
 rapp-applock = { workspace = true, optional = true }
@@ -53,5 +54,6 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+rapp-sec.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
