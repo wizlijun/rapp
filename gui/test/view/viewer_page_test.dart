@@ -687,6 +687,9 @@ void main() {
         copyView = savedView;
       });
       readerHere = true;
+      final savedBrowser = browserHere;
+      browserHere = true;
+      addTearDown(() => browserHere = savedBrowser);
       copyView = (params) => const SizedBox.expand();
       File('$dir/b.html').writeAsStringSync('<p>b</p>');
       await show(t, '[to b](b.html)');

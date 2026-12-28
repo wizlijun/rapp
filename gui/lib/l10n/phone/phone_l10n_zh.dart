@@ -276,6 +276,9 @@ class PhoneL10nZh extends PhoneL10n {
   String get canvasWebView2Get => '去微软网站下载 ›';
 
   @override
+  String get viewNeedsWebView2 => '图、公式和代码颜色要用微软的 WebView2 才显示，现在是简单版。Windows 11 自带，有的 Windows 10 没有。';
+
+  @override
   String get canvasNoWebKitGtk => '这台电脑缺少 WebKitGTK';
 
   @override

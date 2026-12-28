@@ -158,6 +158,7 @@ note.md 的富文本编辑器靠 `@moraya/core`，许可证是 PolyForm Internal
 - **大纲**：页面上有「大纲」。有 `.toc.md` 时显示它，没有就用正文的标题（`headings.ts` 的做法）。点一项，正文滚到那里；正文滚动时，当前的标题在大纲里标出来。手机上从下面弹出，平板和电脑上在右边。
 - **卡片**：有 `.card.md` 时正文上面有「卡片」，点了展开。没有、并且能问时是「生成卡片」。文档比卡片或大纲新时写「文档后来改过」。（资源规格 §17，行为不变，位置从 Flutter 挪到页面里）
 - **顶上的一行字**：原设备离线时写「这是某时取的」。照旧由外壳显示，不在页面里。
+- **电脑上**（2026-12-28，SF-261228-01）：Mac 和 Windows 也用这个阅读页，同一份 `gui/assets/pages/reader`，所以上面每一条电脑上都有。Mac 用 WKWebView，嵌在主窗口里 `DocBar` 下面；Windows 用 WebView2，是盖在 Flutter 上的子窗口，和画布一样。Windows 缺 WebView2、以及 Linux，退回 Flutter 查看页；Windows 那时顶上说一句缺什么、去哪下载。细节见 §17。
 
 卡片这件事的分工：
 
@@ -193,9 +194,9 @@ note.md 的富文本编辑器靠 `@moraya/core`，许可证是 PolyForm Internal
 | --- | --- | --- |
 | iOS、iPadOS | WKWebView | 从 `WebPreview.swift` 改。按目录喂文件的 `PageFiles` 不动 |
 | 安卓 | 系统 WebView | 从 `WebPreview.kt` 改 |
-| macOS | WKWebView，放在一个 `NSWindow` 里 | 和 iOS 共用 `PageFiles` 和拦截的判断；窗口外壳新写 |
-| Linux | WebKitGTK（`webkit2gtk-4.1`），独立窗口 | 只留规格。见 §8.2 |
-| Windows | WebView2，独立窗口 | 只留规格。见 §8.4 |
+| macOS | WKWebView，嵌在主窗口的页面里（`AppKitView`，2026-12-28 起，§17） | 阅读页：`gui/macos/Runner/ReaderPlugin.swift`，照 iOS 的 `ReaderPane` 搬；网址、取来的 HTML 照旧交给系统 |
+| Linux | 阅读页没做（§17）；网址、HTML 交给系统 | 以后可以接画布已有的 WebKitGTK 外壳 |
+| Windows | WebView2，盖在 Flutter 上的子窗口（2026-12-28 起，§17） | 阅读页：`gui/windows/runner/reader_channel.cpp`，规则在 `gui/desktop/reader_rules.h`；网址、HTML 照旧交给系统 |
 
 顶上一条：
 
@@ -346,7 +347,7 @@ Dart 这边只有一个入口，替掉现在的 `openViewer`、`openHtml`，以�
 6. 取来的 HTML 里脚本自己跳去一个网址：不跳。人点的链接：放一张网页。
 7. 不支持多份数据的安卓设备：网页不留登录，设置里有说明。
 
-**第 4 段：macOS。**
+**第 4 段：macOS。**（2026-12-28 改：阅读页按 §17 做，嵌在主窗口里，不开独立窗口、不加开关；网址和 HTML 照旧交给系统。下面 1 的验收照旧，2 是 DocBar 的「用外部程序打开」，3 不再有。）
 
 1. 终端里点一份 `.md`：rapp 自己的浏览器窗口里开，图表、大纲、卡片都有。
 2. 点「用默认应用打开」：默认应用开了同一份副本。
@@ -359,7 +360,7 @@ Dart 这边只有一个入口，替掉现在的 `openViewer`、`openHtml`，以�
 2. 卸掉 `webkit2gtk`：应用照常启动，开关是灰的，文件用 `xdg-open` 开。
 3. 第 1 段的 3、4、8 和第 3 段的 1、2、4 在 Linux 上重做一遍。
 
-**Windows（只留规格，不排期）。** 实现时的验收：
+**Windows**（2026-12-28：阅读页按 §17 做了；缺 WebView2 时退回 Flutter 查看页，不灰开关。下面 1、2 照这个意思验）。实现时的验收：
 
 1. 终端里点一份 `.md`：rapp 自己的浏览器窗口里开，图表、大纲、卡片都有。
 2. 没有 WebView2 运行时的机器：应用照常启动，开关是灰的，文件交给默认应用。
@@ -534,3 +535,45 @@ Dart 这边只有一个入口，替掉现在的 `openViewer`、`openHtml`，以�
 16. **图表**画不出来时，保留代码块，下面一行写「图画不出来：原因」。点图表放大属于第 2 段。
 17. **产物大小**：`reader.js` 1.27 MB（大半是 pele），KaTeX 只带 woff2 字体，整个目录 1.5 MB。页面的类型检查（TypeScript 7）只查页面代码和 jsdom 下的测试，两个只在 Node 下跑的测试不查。
 18. 文档读进内存是同步读的（不超过 2 MB，几毫秒）。
+
+## 17. 电脑上的阅读页（2026-12-28，SF-261228-01）
+
+东家：电脑上看 Markdown，mermaid 图没画出来（iOS 上好的）；「请补齐能力，再仔细检查下类似的问题」。原因是电脑一直走 Flutter 查看页（`md_blocks.dart`），阅读页只在手机、平板上。
+
+### 17.1 定了什么
+
+- **Mac、Windows 也用同一个阅读页。** 同一份 `gui/assets/pages/reader`，同一个 `window.rapp`，同一套 Dart `ReaderPage`（`DocBar`、卡片、大纲、实时文档、记一笔）。阅读页以后加什么，电脑自动有。
+- **Mac**：`AppKitView`（`rapp/reader`）里一个 WKWebView。只读文档目录里的图片（`rapp-copy://page/`），页面自己的文件走 `rapp-app://reader/`，不联网（`WebOffline`），不留数据，没有脚本消息通道。右键菜单去掉「重新载入」，加上 Dart 给的「记一笔」「高亮」「改这段」。
+- **Windows**：WebView2，盖在 Flutter 上的子窗口，`readerFrame` 摆位置，和画布同一套（`CanvasHole`）：有菜单、弹框、锁屏盖着时藏起来。和画布共用一个浏览器进程，所以环境选项只有一份（`webview2_env.h`：`rapp-app`、`rapp-do`、`rapp-copy` 三个协议）。右键菜单只留复制一类，加上 Dart 给的项。Ctrl + 滚轮可以放大字。
+- **Windows 缺 WebView2**：退回 Flutter 查看页。Markdown 顶上说一句：「图、公式和代码颜色要用微软的 WebView2 才显示，现在是简单版。…」，后面是「去微软网站下载 ›」。纯文本不说（它什么都不缺）。启动时问一次（`readerAvailable`）。
+- **Linux 这一轮不做**，退回 Flutter 查看页，什么都不说。以后可以接画布已有的 WebKitGTK 外壳（`gui/linux/runner/rapp_canvas.cc`）。
+- **开关不做**（§7.2 原来想的「用内置浏览器打开」）：阅读页是看 Markdown 的唯一一种样子，开关只会让两套都要维护。阅读页起不来（进程连死两次、读不了文件）时照旧换成 Flutter 查看页。
+- **电脑的 DocBar**：「分享」只在有分享外链时出现（电脑没有分享面板），另有「用外部程序打开」，和 Flutter 查看页一样（desk-reader）。
+- **颜色**：`pageTheme` 多给一个 `scheme`（`light` / `dark`，按底色亮度，和画布一样），图表按它选深浅。手机上浅色主题的图表也跟着对了。
+
+```mermaid
+flowchart TD
+  A[点一份 .md 或纯文本] --> B{这台设备}
+  B -->|iPhone、iPad、安卓| R[阅读页：平台视图]
+  B -->|Mac| M[阅读页：AppKitView 里的 WKWebView]
+  B -->|Windows，有 WebView2| W[阅读页：WebView2 子窗口]
+  B -->|Windows，缺 WebView2| V1[Flutter 查看页 + 一句「缺 WebView2」]
+  B -->|Linux| V2[Flutter 查看页]
+  M -->|页面起不来| V3[Flutter 查看页]
+  W -->|页面起不来| V3
+```
+
+### 17.2 按平台分开的显示和查看能力
+
+| 能力 | 手机、平板 | 电脑以前 | 现在 | 为什么 |
+| --- | --- | --- | --- | --- |
+| Markdown、纯文本（`readerHere`） | 阅读页 | Flutter 查看页 | Mac、Windows 阅读页；缺 WebView2、Linux 查看页 | 本节 |
+| 网址（`browserHere`） | 内置浏览器，一叠页 | 系统浏览器 | 不变 | 电脑的浏览器有标签、书签、登录、下载、扩展，人在电脑上就用它；内置浏览器解决的是手机上来回切 app |
+| 取来的 HTML（副本页） | 副本页，脚本受限 | 系统默认应用（多半是浏览器） | 不变 | 同上；电脑上副本是真文件，旁边的文件也在，浏览器打开就对 |
+| 图片 | Flutter 图片页；太高的交给系统 | Flutter 图片页，太高的也自己看 | 不变 | 电脑屏幕大，已经比手机好 |
+| 大文件的预览（先看缩略图、再取原图、视频预览） | 有 | 没有：直接取原文件 | 不变 | 电脑网络和硬盘不缺，原文件交给默认应用 |
+| PDF、Office、视频 | 系统预览 | 默认应用 | 不变 | 系统的就是最好的 |
+| 分享 | 系统分享面板 | 只有分享外链，加「用外部程序打开」 | 阅读页也照这样 | 东家 12-25（desk-reader） |
+| 能运行的文件 | 交给分享面板 | 只在文件夹里显示 | 不变 | 不替人运行 |
+| 画布 | 平台视图 | Mac 嵌入，Windows、Linux 子窗口 | 不变 | 已经都有 |
+

@@ -276,6 +276,9 @@ class PhoneL10nJa extends PhoneL10n {
   String get canvasWebView2Get => 'Microsoft のサイトからダウンロード ›';
 
   @override
+  String get viewNeedsWebView2 => '図・数式・コードの色分けには Microsoft の WebView2 が必要です。今は簡易表示です。Windows 11 には最初から入っています。Windows 10 では入っていないことがあります。';
+
+  @override
   String get canvasNoWebKitGtk => 'このコンピューターには WebKitGTK がありません';
 
   @override

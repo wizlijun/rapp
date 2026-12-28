@@ -20,6 +20,7 @@
 
 #include "canvas_rules.h"
 #include "resource.h"
+#include "webview2_env.h"
 
 namespace rapp {
 
@@ -79,26 +80,6 @@ std::filesystem::path ResolveCanvasRoot() {
   }
   return std::filesystem::path(exe_buf).parent_path() / L"data" /
          L"flutter_assets" / L"assets" / L"pages" / L"canvas";
-}
-
-std::wstring ResolveUserDataDir() {
-  PWSTR local_app_data = nullptr;
-  std::filesystem::path base;
-  if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr,
-                                       &local_app_data)) &&
-      local_app_data != nullptr) {
-    base = std::filesystem::path(local_app_data);
-    ::CoTaskMemFree(local_app_data);
-  } else {
-    wchar_t env_buf[MAX_PATH * 4] = {};
-    const DWORD len = ::GetEnvironmentVariableW(
-        L"LOCALAPPDATA", env_buf, static_cast<DWORD>(std::size(env_buf)));
-    if (len > 0 && len < std::size(env_buf)) {
-      base = std::filesystem::path(env_buf);
-    }
-  }
-  if (base.empty()) return {};
-  return (base / L"rapp" / L"WebView2").wstring();
 }
 
 const std::string* ArgString(const flutter::EncodableMap* args,
@@ -244,7 +225,7 @@ CanvasChannel::CanvasChannel(flutter::BinaryMessenger* messenger,
                              HWND main_hwnd)
     : main_hwnd_(main_hwnd),
       root_(ResolveCanvasRoot()),
-      user_data_dir_(ResolveUserDataDir()),
+      user_data_dir_(WebView2DataDir()),
       alive_(std::make_shared<bool>(true)),
       channel_(std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           messenger, kCanvasChannelName,
@@ -506,15 +487,7 @@ void CanvasChannel::HandleMethodCall(
 void CanvasChannel::HandleCreate(const std::string& id) {
   if (id.empty() || pages_.count(id) > 0) return;
 
-  LPWSTR version = nullptr;
-  const HRESULT ver_hr =
-      ::GetAvailableCoreWebView2BrowserVersionString(nullptr, &version);
-  const bool has_runtime =
-      SUCCEEDED(ver_hr) && version != nullptr && version[0] != L'\0';
-  if (version != nullptr) {
-    ::CoTaskMemFree(version);
-  }
-  if (!has_runtime) {
+  if (!WebView2Installed()) {
     const std::string why = "runtime";
     Tell(id, "failed", nullptr, &why);
     return;
@@ -541,35 +514,10 @@ void CanvasChannel::HandleCreate(const std::string& id) {
 }
 
 void CanvasChannel::StartWebView(const std::shared_ptr<Page>& page) {
-  auto options = Make<CoreWebView2EnvironmentOptions>();
+  // The same options as the reader's (webview2_env.h): they share the browser
+  // process, which takes one set of options.
+  const ComPtr<ICoreWebView2EnvironmentOptions> options = MakeWebView2Options();
   if (!options) {
-    Tell(page->id, "failed");
-    return;
-  }
-
-  ComPtr<ICoreWebView2EnvironmentOptions4> options4;
-  if (FAILED(options.As(&options4)) || !options4) {
-    Tell(page->id, "failed");
-    return;
-  }
-
-  auto app_scheme = Make<CoreWebView2CustomSchemeRegistration>(L"rapp-app");
-  auto do_scheme = Make<CoreWebView2CustomSchemeRegistration>(L"rapp-do");
-  if (!app_scheme || !do_scheme) {
-    Tell(page->id, "failed");
-    return;
-  }
-  app_scheme->put_TreatAsSecure(TRUE);
-  app_scheme->put_HasAuthorityComponent(TRUE);
-  const wchar_t* allowed_origins[] = {L"rapp-app://canvas"};
-  app_scheme->SetAllowedOrigins(1, allowed_origins);
-
-  do_scheme->put_TreatAsSecure(FALSE);
-  do_scheme->put_HasAuthorityComponent(FALSE);
-
-  ICoreWebView2CustomSchemeRegistration* regs[] = {app_scheme.Get(),
-                                                   do_scheme.Get()};
-  if (FAILED(options4->SetCustomSchemeRegistrations(2, regs))) {
     Tell(page->id, "failed");
     return;
   }
@@ -746,7 +694,7 @@ void CanvasChannel::StartWebView(const std::shared_ptr<Page>& page) {
                       // Restrict main-frame navigations to kPage,
                       // user-initiated rapp-do:open / rapp-do:place (DD5, Task 6)
                       // and rapp-do:hold while the left button is down on the
-                      // page (round-table spec §13). A touch (WM_POINTERDOWN)
+                      // page (round-table spec section 13). A touch (WM_POINTERDOWN)
                       // never reads as the button down, so it is over before the
                       // page asks: on Windows a hold comes from the mouse only,
                       // and a touch gets the tap (open). Narrator activates by

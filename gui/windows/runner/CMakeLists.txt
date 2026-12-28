@@ -13,6 +13,7 @@ add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "local_ime_channel.cpp"
   "main.cpp"
+  "reader_channel.cpp"
   "single_instance.cpp"
   "sumi_candidates_channel.cpp"
   "system_channel.cpp"
@@ -37,6 +38,11 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTT
 
 # Disable Windows macros that collide with C++ standard library functions.
 target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
+
+# Read the sources as UTF-8 whatever the machine's code page (936 on a Chinese Windows): else one non-ASCII character in
+# a comment is C4819, an error under /WX (SF-261228-01). Only the runner's: plugins keep theirs. The sources stay ASCII
+# all the same (gui/test/native_ascii_test.dart).
+target_compile_options(${BINARY_NAME} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
 
 # Fetch pinned WebView2 SDK (static loader; no WebView2Loader.dll shipped).
 include(webview2.cmake)

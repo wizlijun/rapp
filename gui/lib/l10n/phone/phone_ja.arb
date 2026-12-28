@@ -79,6 +79,7 @@
   "canvasNoWebView2": "このコンピューターには WebView2 がありません",
   "canvasWebView2About": "キャンバスの表示には Microsoft の WebView2 が必要です。Windows 11 には最初から入っています。Windows 10 では入っていないことがあります。",
   "canvasWebView2Get": "Microsoft のサイトからダウンロード ›",
+  "viewNeedsWebView2": "図・数式・コードの色分けには Microsoft の WebView2 が必要です。今は簡易表示です。Windows 11 には最初から入っています。Windows 10 では入っていないことがあります。",
   "canvasNoWebKitGtk": "このコンピューターには WebKitGTK がありません",
   "canvasWebKitGtkAbout": "キャンバスの表示には WebKitGTK が必要です。ターミナルで次を実行してください：",
   "canvasKindDelivery": "成果物",

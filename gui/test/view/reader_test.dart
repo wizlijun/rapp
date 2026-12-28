@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/l10n/language.dart' show l10nDelegates;
 import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/state/share_link_doc.dart';
 import 'package:rapp/term/link_api.dart';
 import 'package:rapp/term/files_api.dart';
@@ -117,6 +118,10 @@ void main() {
     };
     copyView = (params) => const SizedBox.expand(key: Key('copy'));
     browserHere = true;
+    // A phone's reader: 分享 is the share sheet's (on a computer it is 分享外链's: desk_reader_page_test.dart).
+    final savedCaps = caps;
+    caps = PlatformCaps.forOs('ios');
+    addTearDown(() => caps = savedCaps);
     webView = (params) => const SizedBox.expand(key: Key('a web page'));
     systemBrowser = (_) async => fail('not for the system browser');
   });
@@ -167,7 +172,7 @@ void main() {
     String hex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
     expect(theme, {
       'bg': hex(tokens.bg), 'text': hex(tokens.text), 'muted': hex(tokens.muted), 'line': hex(tokens.line),
-      'raise': hex(tokens.float.first), 'link': hex(tokens.accent), 'warn': hex(tokens.warn),
+      'raise': hex(tokens.float.first), 'link': hex(tokens.accent), 'warn': hex(tokens.warn), 'scheme': 'dark',
     });
   });
 

@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show ViewFocusEvent, ViewFocusState;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -22,7 +23,8 @@ import 'doc_actions.dart';
 import 'doc_companions.dart';
 import 'md_blocks.dart';
 import 'md_view.dart';
-import 'reader.dart' show openView;
+import '../canvas/canvas_runtime.dart' show webView2Url;
+import 'reader.dart' show openView, readerNoWebView2;
 import 'share_link.dart' show shareAsLink, shareMenu;
 import 'show_copy.dart';
 import 'video_page.dart';
@@ -330,6 +332,21 @@ class _ViewerPageState extends State<ViewerPage> {
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 child: Text(said, key: const Key('doc-said'), style: style?.copyWith(color: t.muted)),
               ),
+            // Windows without WebView2: this is the plain way, and the reader is a download away (SF-261228-01).
+            if (readerNoWebView2 && _kind == ViewKind.markdown)
+              Padding(
+                key: const Key('viewer-webview2'),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Text(w.viewNeedsWebView2, style: style?.copyWith(color: t.muted)),
+                  TextButton(
+                    key: const Key('viewer-get-webview2'),
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                    onPressed: () => unawaited(openLink(context, webView2Url)),
+                    child: Text(w.canvasWebView2Get, style: TextStyle(color: t.accent)),
+                  ),
+                ]),
+              ),
             Expanded(
               child: failure != null
                   ? Center(
@@ -480,14 +497,25 @@ class KeepKeys extends StatefulWidget {
   State<KeepKeys> createState() => _KeepKeysState();
 }
 
-class _KeepKeysState extends State<KeepKeys> {
+class _KeepKeysState extends State<KeepKeys> with WidgetsBindingObserver {
   final _focus = FocusNode(debugLabel: 'viewer');
   ModalRoute<Object?>? _route;
+
+  /// Flutter's view has the keyboard. Not when a native view over it has taken it (the reader's WebView2 on Windows,
+  /// SF-261228-01): Flutter parks its focus then, and to take it back would take the keyboard from that view.
+  bool _viewHasFocus = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     FocusManager.instance.addListener(_take);
+  }
+
+  @override
+  void didChangeViewFocus(ViewFocusEvent event) {
+    // Before the focus is parked: that is told to listeners in a microtask, after every observer.
+    _viewHasFocus = event.state == ViewFocusState.focused;
   }
 
   @override
@@ -498,13 +526,14 @@ class _KeepKeysState extends State<KeepKeys> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     FocusManager.instance.removeListener(_take);
     _focus.dispose();
     super.dispose();
   }
 
   void _take() {
-    if (!_focus.hasFocus && (_route?.isCurrent ?? false)) _focus.requestFocus();
+    if (_viewHasFocus && !_focus.hasFocus && (_route?.isCurrent ?? false)) _focus.requestFocus();
   }
 
   @override

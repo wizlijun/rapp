@@ -12,6 +12,7 @@ import 'package:rapp/view/copy_page.dart';
 import 'package:rapp/view/reader.dart';
 import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/viewer_page.dart';
+import 'package:rapp/view/web_page.dart' show browserHere;
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -82,6 +83,9 @@ void main() {
   });
 
   testWidgets('a web page is the browser\'s: a copy page, never the platform\'s own', (t) async {
+    final savedBrowser = browserHere;
+    browserHere = true;
+    addTearDown(() => browserHere = savedBrowser);
     File('$dir/a.html').writeAsStringSync('<p>x</p>');
     final viewed = <String>[];
     await showCopy(ViewFile(path: '$dir/a.html', source: '/w/a.html', device: '1'), view: (f) async => viewed.add(f.path));

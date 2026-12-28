@@ -379,6 +379,10 @@
   },
   "canvasWebView2About": "The canvas needs Microsoft's WebView2 to show. Windows 11 has it built in. Some Windows 10 PCs don't.",
   "canvasWebView2Get": "Download from Microsoft ›",
+  "viewNeedsWebView2": "Diagrams, math and code colors need Microsoft's WebView2. This is the plain view for now. Windows 11 has it built in. Some Windows 10 PCs don't.",
+  "@viewNeedsWebView2": {
+    "description": "Windows 上缺 WebView2 时，Markdown 查看页顶上的一句"
+  },
   "@canvasWebView2Get": {
     "description": "链接按钮"
   },
