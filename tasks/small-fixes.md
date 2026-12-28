@@ -11,7 +11,7 @@
 
 ## 待办
 
-- [ ] SF-261228-01 | 2026-12-28 | 电脑上看 Markdown · mermaid 图不渲染，只显示成一段代码（iOS 上是好的） | 已转交 Host（2026-12-28）；细节 Host 自定，不用再问。
+- [x] SF-261228-01 | 2026-12-28 | 电脑上看 Markdown · mermaid 图不渲染，只显示成一段代码（iOS 上是好的） | 已完成：合并提交 c405ad8d6（功能提交 0a8630dba、02afa5321、743ff5c2c、625b4b2c5；2026-12-29，本机 main，未推送、未发版）。现在：Mac（WKWebView）和有 WebView2 的 Windows 看 Markdown、纯文本也用阅读页，mermaid、KaTeX 公式、代码高亮、脚注、==高亮==、CriticMarkup 和 iOS 一致；缺 WebView2 时退回 Flutter 查看页并说一句缺什么、去哪下载；Linux 退回查看页；Windows 阅读页拿得到键盘。Windows 门禁第 4 包全过（`/Users/bruce/rapp/files/from/462920235/20261229/report-windows-4.md`）；Mac 截图、`flutter build macos` 待沙箱外跑。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-mermaid-pc-report.md`。
   - 现象（用户 2026-12-28）：PC 上 rApp 内置的 Markdown 查看 / 编辑里，mermaid 那些图没有渲染；iOS 上看着是好的。
   - 原因（我读代码看到的，只读，接手的人核实）：电脑和手机走的不是同一套。`gui/lib/view/reader.dart` 45 行 `readerHere = Platform.isIOS || Platform.isAndroid`：只有手机、平板用网页阅读页（`gui/assets/pages/reader/reader.js`，里面带了画 mermaid 的库，把 ```mermaid 代码块换成 `figure.diagram` 画出来）；电脑（Mac、Windows、Linux）走 Flutter 自己的查看器（`gui/lib/view/md_blocks.dart`，用 `package:markdown` 解析），`pre` 一律变成普通代码块（321、345 行 `_code`），没有 mermaid 这一步。所以不是坏了，是电脑上从来没做。Mac 和 Windows 都一样。
   - 要求：电脑上的 Markdown 查看 / 编辑也把 mermaid 图画出来，和 iOS 上的效果一致（同一个画图的库、同一套颜色跟主题走）；画不出来的（语法错、不支持的图）照 iOS 那边的样子说一句原因，下面留原文。
