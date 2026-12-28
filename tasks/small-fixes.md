@@ -18,6 +18,17 @@
     - 做法 Host 定，写进报告。可选的方向：① 电脑也用同一个阅读页：Mac 用 WKWebView，Windows 用已经给项目画布接好的 WebView2（`gui/windows/runner/canvas_channel.cpp`、`webview2.cmake`），缺 WebView2 时照画布那样提示；② Flutter 查看器里只把 mermaid 块交给一个看不见的网页画成图片再贴回来；③ 别的办法。要考虑编辑时边改边看、选中复制、大纲、卡片这些电脑上现有功能别丢。
     - Linux 先不管也行，写清楚。
     - 加测试：电脑上打开带 flowchart、sequenceDiagram 的 Markdown，看到的是图不是代码；写错的 mermaid 有原因、有原文。Windows 上要实测过门禁。
+  - 东家补充（2026-12-28）：「请补齐能力，再仔细检查下类似的问题」。所以不只补 mermaid，电脑上看 Markdown 要和手机、iPad 上的阅读页能力看齐。我读代码对过一遍，电脑的 Flutter 查看器（`md_blocks.dart`，GFM + 删除线）比阅读页（`reader.js`）少的，至少有：
+    - mermaid 图；
+    - 数学公式（`$…$`、`$$…$$`，阅读页用 KaTeX）；
+    - 代码高亮（阅读页按语言上色，含 dart、dockerfile、nginx、powershell、protobuf）；
+    - 脚注；
+    - 高亮标记 `==…==`、`^^…^^`，批注 `{==…==}{>>…<<}`；
+    - 表格：格子里有多段、或超过 `_maxColumns` 列时，电脑上整张表退成一段「a | b | c」的代码（`md_blocks.dart` 386–389 行），阅读页照常是表格；
+    - HTML 片段、远程图片的处理也要对一下。
+    - Host 再逐项对一遍，有漏的补上，写一张「阅读页有 / 电脑有没有 / 怎么补」的表进报告。
+  - 首选做法（东家要的是补齐，不是各补各的）：电脑也用同一个阅读页，一份代码两边一样，以后阅读页加什么电脑自动有。Mac 用 WKWebView，Windows 用画布已经接好的 WebView2，缺 WebView2 时照画布那样提示，并退回现在的 Flutter 查看器；Linux 先退回 Flutter 查看器。Host 如果判断这条路走不通，写清原因再换办法，但上面列的能力都要补上。
+  - 类似的问题一起查：代码里还有「只在手机 / 平板上有」的开关，比如 `gui/lib/view/web_page.dart` 26 行 `browserHere = Platform.isIOS || Platform.isAndroid`：电脑上打开 HTML 文件、网页链接，不走 app 内置的浏览页，直接交给系统浏览器。Host 把所有按平台分开的显示 / 查看能力（`readerHere`、`browserHere`，以及 `Platform.isIOS || Platform.isAndroid` 一类的判断）列一张表：哪些电脑上缺、该不该补、怎么补。该补的一并补；故意不补的（电脑交给系统浏览器更顺手之类）写明理由。
   - 线索：阅读页的规格（built-in browser spec §5.1、§10，reader-toolbar spec §4.3）写的是「电脑没有 app 自己的网页视图」，改了要跟着改规格；示例文档 `gui/lib/dev/reader_demo.dart` 19 行有 mermaid。
 
 - [x] SF-261224-01 | 2026-12-24 | 总览 · 切到项目视图时，Host 名下的卡片（小弟、交给 Host 接管的终端）没按项目过滤 | 已完成：合并提交 ff0ee3c56（功能提交 d7fa2ccb4；2026-12-24，本机 main，未推送、未发版）。现在：项目、自由区里 Host 卡下只出属于这个范围的小弟和接管的终端，别的折进这一列的「其他 N」；本机终端行和别的设备会话卡用同一个函数（`overview.dart` `crewFrom`）；多层链只看这一张在不在项目里，中间层省掉、不留占位，深度按显示的层算，父卡没出来时卡上写「由 〈父卡〉 开的」；Host 卡照旧一直出，「全部」不变，计数和看到的卡对得上。规格 card-groups 加了 2026-12-24 决策记录；真机步骤在 tasks/todo.md。报告 `/Users/bruce/rapp/agent/250068177/crew/sf-host-scope-report.md`。
