@@ -158,6 +158,17 @@ fn a3_scan_is_high() {
 }
 
 #[test]
+fn a3_counts_an_id_once_across_two_slots() {
+    // Three IDs that are gone, tried at 06:05 and again at 06:11: three IDs, not six.
+    let duo = sample::duo_fp();
+    let t = T0 - 300;
+    let ids = ["500000001", "500000002", "500000003"];
+    let mut groups: Vec<Group> = ids.iter().map(|id| fails(&duo, t, id, 1)).collect();
+    groups.extend(ids.iter().map(|id| fails(&duo, t + 360, id, 1)));
+    assert!(scan(&digest(groups), &known(), "x").findings.is_empty());
+}
+
+#[test]
 fn a3_ignores_wakeup_probes() {
     // A phone waking up asks for all six hosts of the family: offline or ok, never a finding.
     let duo = sample::duo_fp();

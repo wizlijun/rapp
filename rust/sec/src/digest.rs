@@ -149,6 +149,22 @@ pub fn ip2(ip: &str) -> String {
 
 type Key = (u64, String, String, String, String, Option<String>);
 
+/// What a device asked for, as counted: an ID, or `<bad>` for anything else (a device chooses this text, and one
+/// that sends kilobytes of made-up IDs must not grow the relay's memory or the digest by that much).
+pub fn norm_to(to: &str) -> String {
+    let ok = to.len() == 9 && to.bytes().all(|b| b.is_ascii_digit());
+    if ok { to.to_string() } else { "<bad>".to_string() }
+}
+
+/// `locked, retry in 12s` counts as `locked`: one group, whatever the seconds.
+pub fn norm_result(r: &str) -> String {
+    if r.starts_with("locked") {
+        "locked".into()
+    } else {
+        r.chars().take(32).collect()
+    }
+}
+
 /// One tenant's counts over the last 48 hours, in memory (the relay holds one per tenant).
 #[derive(Default, Debug, Clone)]
 pub struct Tally {
@@ -185,7 +201,7 @@ impl Tally {
                 };
                 // A relayed line of a splice has no result: it got through.
                 let result = line["result"].as_str().unwrap_or(if ev == "device_moved" { "moved" } else { "ok" });
-                let key = (time::slot(t), ev.to_string(), result.to_string(), s(line, "fp"), ip_of(&s(line, "from")), to.map(String::from));
+                let key = (time::slot(t), ev.to_string(), norm_result(result), s(line, "fp"), ip_of(&s(line, "from")), to.map(norm_to));
                 if !self.groups.contains_key(&key) && self.groups.len() >= MAX_GROUPS {
                     self.lost += 1;
                     return;
@@ -215,8 +231,9 @@ impl Tally {
         }
     }
 
-    /// Forgets what is older than `KEEP_SECS` before `now`.
+    /// Forgets what is older than `KEEP_SECS` before `now`, and the count of lines not kept (it said so for a while).
     pub fn prune(&mut self, now: u64) {
+        self.lost = 0;
         let cut = time::slot(now.saturating_sub(KEEP_SECS));
         self.groups.retain(|k, _| k.0 >= cut);
         let cut = now.saturating_sub(KEEP_SECS);
@@ -229,28 +246,36 @@ impl Tally {
         self.groups.is_empty() && self.enrolls.is_empty() && self.lockouts.is_empty() && self.revoked.is_empty()
     }
 
-    /// What happened from `since` on: at most `page` groups from `cursor` (what the last page gave), oldest slot
-    /// first; the lists only with the first page. `devices` is the caller's to fill.
+    /// What happened from `since` on: at most `page` groups after `cursor` (the last group the page before gave),
+    /// oldest slot first; the lists only with the first page. `devices` is the caller's to fill. A cursor that does not
+    /// read as one starts from the beginning.
     pub fn digest(&self, since: u64, cursor: Option<&str>, page: usize) -> Digest {
-        let from: usize = cursor.and_then(|c| c.strip_prefix("o:")).and_then(|n| n.parse().ok()).unwrap_or(0);
+        use std::ops::Bound;
+        let after: Option<Key> = cursor.and_then(|c| c.strip_prefix("k:")).and_then(|j| serde_json::from_str(j).ok());
         let start = time::slot(since);
-        let all = self.groups.iter().filter(|(k, _)| k.0 >= start);
+        let lower = match &after {
+            Some(k) => Bound::Excluded(k.clone()),
+            None => Bound::Included((start, String::new(), String::new(), String::new(), String::new(), None)),
+        };
         let mut groups = Vec::new();
         let mut more = false;
-        for ((t, ev, result, fp, ip, to), n) in all.skip(from) {
+        let mut last: Option<&Key> = None;
+        for (k, n) in self.groups.range((lower, Bound::Unbounded)).filter(|(k, _)| k.0 >= start) {
             if groups.len() == page {
                 more = true;
                 break;
             }
+            let (t, ev, result, fp, ip, to) = k;
             groups.push(Group { t: time::format(*t), ev: ev.clone(), result: result.clone(), fp: fp.clone(), ip: ip.clone(), to: to.clone(), n: *n });
+            last = Some(k);
         }
-        let first = from == 0;
+        let first = after.is_none();
         Digest {
             since: time::format(since),
             enrolls: if first { self.enrolls.iter().filter(|e| e.0 >= since).map(|e| e.1.clone()).collect() } else { Vec::new() },
             lockouts: if first { self.lockouts.iter().filter(|e| e.0 >= since).map(|e| e.1.clone()).collect() } else { Vec::new() },
             revoked: if first { self.revoked.iter().filter(|e| e.0 >= since).map(|e| e.1.clone()).collect() } else { Vec::new() },
-            cursor: more.then(|| format!("o:{}", from + groups.len())),
+            cursor: if more { last.and_then(|k| serde_json::to_string(k).ok()).map(|j| format!("k:{j}")) } else { None },
             truncated: more,
             groups,
             devices: Vec::new(),
@@ -306,15 +331,20 @@ pub fn from_export(lines: &[Value], tenant: Option<&str>) -> Result<(Digest, Str
         }
     }
     let fps: BTreeSet<String> = first_seen.keys().cloned().collect();
-    for (t, l) in timed.iter().filter(|(_, l)| l["tenant"].is_null() && l["ev"] == "lockout") {
+    // A relay from 2026-12-28 on writes each lock into the tenant's audit too: then its own lines are the ones to read
+    // (the relay's would count every lock twice).
+    let has_own_locks = !tally.lockouts.is_empty();
+    for (t, l) in timed.iter().filter(|(_, l)| !has_own_locks && l["tenant"].is_null() && l["ev"] == "lockout") {
         let key = s(l, "key");
         let secs = l["secs"].as_u64().unwrap_or(0);
         let lock = if let Some(fp) = key.strip_prefix("fp:") {
             fps.contains(fp).then(|| Lockout { t: time::format(*t), kind: "fp".into(), fp: Some(fp.into()), ip: None, secs })
+        } else if let Some(ip) = key.strip_prefix("ip:") {
+            let near = from_ip.iter().any(|(at, from)| from == ip && at.abs_diff(*t) <= time::SLOT);
+            near.then(|| Lockout { t: time::format(*t), kind: "ip".into(), fp: None, ip: Some(ip.to_string()), secs })
         } else {
-            let ip = key.strip_prefix("ip:").unwrap_or(&key).to_string();
-            let near = from_ip.iter().any(|(at, from)| *from == ip && at.abs_diff(*t) <= time::SLOT);
-            near.then(|| Lockout { t: time::format(*t), kind: "ip".into(), fp: None, ip: Some(ip), secs })
+            // A bare address: a wrong key on `enroll` locked it, which keeps no device from connecting.
+            None
         };
         if let Some(lock) = lock {
             tally.lockouts.push((*t, lock));
@@ -335,7 +365,8 @@ pub fn from_export(lines: &[Value], tenant: Option<&str>) -> Result<(Digest, Str
 
 /// The tenant whose lines name device `fp` (this machine's own, to pick its family out of an export of several).
 pub fn tenant_of(lines: &[Value], fp: &str) -> Option<String> {
-    lines.iter().find(|l| l["fp"].as_str() == Some(fp) && l["tenant"].is_string()).and_then(|l| l["tenant"].as_str()).map(String::from)
+    // The latest: a device that moved lives in the family it moved to.
+    lines.iter().rev().find(|l| l["fp"].as_str() == Some(fp) && l["tenant"].is_string()).and_then(|l| l["tenant"].as_str()).map(String::from)
 }
 
 /// The lines of an export file: one JSON object a line; blank lines and lines that are not one are skipped.
@@ -427,6 +458,62 @@ mod tests {
         assert!(!t.is_empty());
         t.prune(T0 + KEEP_SECS + time::SLOT);
         assert!(t.is_empty());
+    }
+
+    #[test]
+    fn made_up_ids_and_lock_seconds_do_not_grow_the_tally() {
+        let mut t = Tally::default();
+        for i in 0..50u64 {
+            let to = format!("{}{}", "9".repeat(4000), i);
+            t.add(&line(T0, "connect", json!({"fp": "aa", "from": "1.2.3.4:9", "to": to, "result": "bad id"})));
+            t.add(&line(T0, "connect", json!({"fp": "aa", "from": "1.2.3.4:9", "to": "512345678", "result": format!("locked, retry in {i}s")})));
+        }
+        let d = t.digest(T0, None, PAGE);
+        assert_eq!(d.groups.len(), 2, "{:?}", d.groups.iter().map(|g| (&g.to, &g.result)).collect::<Vec<_>>());
+        assert!(d.groups.iter().any(|g| g.to.as_deref() == Some("<bad>") && g.n == 50));
+        assert!(d.groups.iter().any(|g| g.result == "locked" && g.n == 50));
+    }
+
+    #[test]
+    fn a_page_goes_on_after_the_last_group_even_when_more_come_in() {
+        let mut t = Tally::default();
+        let c = |fp: &str| line(T0, "connect", json!({"fp": fp, "from": "1.2.3.4:9", "to": "512345678", "result": "unknown id"}));
+        for fp in ["b", "d", "f"] {
+            t.add(&c(fp));
+        }
+        let a = t.digest(T0, None, 2);
+        assert_eq!(a.groups.iter().map(|g| g.fp.as_str()).collect::<Vec<_>>(), ["b", "d"]);
+        // One that sorts first comes in between the pages: the next page neither repeats nor skips.
+        t.add(&c("a"));
+        let b = t.digest(T0, a.cursor.as_deref(), 2);
+        assert_eq!(b.groups.iter().map(|g| g.fp.as_str()).collect::<Vec<_>>(), ["f"]);
+        assert!(t.digest(T0, Some("k:junk"), 10).groups.len() == 4, "a cursor that does not read starts over");
+    }
+
+    #[test]
+    fn export_reads_a_new_relays_own_lockouts_once_and_no_bare_address() {
+        let lines = vec![
+            line(T0, "connect", json!({"tenant": "default", "fp": "f1", "from": "27.38.1.2:5", "to": "512345678", "result": "unknown id"})),
+            line(T0 + 5, "lockout", json!({"tenant": "default", "kind": "fp", "fp": "f1", "secs": 1})),
+            line(T0 + 5, "lockout", json!({"key": "fp:f1", "secs": 1})),
+            line(T0 + 6, "lockout", json!({"key": "27.38.1.2", "secs": 1})),
+        ];
+        let (d, _) = from_export(&lines, None).unwrap();
+        assert_eq!(d.lockouts.len(), 1, "{:?}", d.lockouts);
+        let old = vec![lines[0].clone(), lines[3].clone()];
+        let (d, _) = from_export(&old, None).unwrap();
+        assert!(d.lockouts.is_empty(), "a wrong key's lock on an address locks no connect: {:?}", d.lockouts);
+    }
+
+    #[test]
+    fn lost_is_said_until_the_next_prune() {
+        let mut t = Tally::default();
+        for i in 0..(MAX_LIST + 1) {
+            t.add(&line(T0, "enroll", json!({"fp": format!("{i}"), "from": "5.6.7.8:1", "result": "bad key"})));
+        }
+        assert_eq!(t.digest(T0, None, PAGE).lost, 1);
+        t.prune(T0 + 60);
+        assert_eq!(t.digest(T0, None, PAGE).lost, 0);
     }
 
     #[test]

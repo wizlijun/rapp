@@ -389,21 +389,31 @@ pub fn parse_since(s: &str, now: SystemTime) -> Result<SystemTime> {
 }
 
 /// The relay's audit directory (tenant None) and every tenant's.
-/// Every tenant's tally from its files of the last 48 hours.
+/// Every tenant's tally from its files of the last 48 hours, read a line at a time (a busy tenant's two days can be
+/// hundreds of MB: never held whole).
 fn rebuild(data: &Path, now: SystemTime) -> HashMap<String, Tally> {
+    use std::io::BufRead;
     let since = now - Duration::from_secs(KEEP_SECS);
+    let (first_day, from) = (day_of(since), timestamp(since));
     let mut out = HashMap::new();
     for (tenant, dir) in audit_dirs(data) {
         let Some(t) = tenant else { continue };
-        let Ok(lines) = read_dir(&dir, Some(since), None, None) else { continue };
-        if lines.is_empty() {
-            continue;
-        }
         let mut tally = Tally::default();
-        for l in &lines {
-            tally.add(l);
+        for (day, path, _) in day_files(&dir) {
+            if day < first_day {
+                continue;
+            }
+            let Ok(f) = fs::File::open(&path) else { continue };
+            for line in std::io::BufReader::new(f).lines().map_while(Result::ok) {
+                let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                if v["t"].as_str().is_some_and(|at| at >= from.as_str()) {
+                    tally.add(&v);
+                }
+            }
         }
-        out.insert(t, tally);
+        if !tally.is_empty() {
+            out.insert(t, tally);
+        }
     }
     out
 }

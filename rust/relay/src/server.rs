@@ -139,7 +139,8 @@ struct Shared {
     revoked_seen: Mutex<HashMap<Fp, Instant>>,
 }
 
-/// `audit_digest` requests one device may make a minute (security check spec §7.1).
+/// `audit_digest` scans (first pages; the pages after one are not counted) one device may make a minute (security
+/// check spec §7.1).
 const DIGEST_PER_MIN: u32 = 2;
 /// A revoked device that keeps coming back is audited once this often.
 const REVOKED_EVERY: Duration = Duration::from_secs(60);
@@ -613,7 +614,8 @@ impl Shared {
         if since == 0 || since > MAX_SINCE_MIN {
             return err(BAD_REQUEST);
         }
-        if !self.digest_rate.allow(&peer.fp.to_string(), Instant::now()) {
+        // A scan is one first page and the pages after it: only the first counts.
+        if cursor.is_none() && !self.digest_rate.allow(&peer.fp.to_string(), Instant::now()) {
             self.limit("digest_per_min", Some(&peer.fp), peer.from);
             return err("limit");
         }

@@ -21,6 +21,7 @@ pub const MAX_PAGES: usize = 10;
 
 pub const NO_RELAY: &str = "没有设中继，查不到中继那边";
 pub const OLD_RELAY: &str = "中继还没升级，查不到中继那边";
+pub const LIMITED: &str = "一分钟里问中继太多次了，过一分钟再查";
 
 /// What asking the relay gave.
 pub enum Got {
@@ -28,12 +29,19 @@ pub enum Got {
     NoRelay,
     /// It does not know `audit_digest` (`bad request`).
     Old,
+    /// It said `limit`: asked too often (twice a minute per device).
+    Limited,
     Failed(String),
 }
 
-/// The relay's answer for an old relay, as `RelaySaid` says it.
+/// The relay answered `text` (`RelaySaid`).
+fn said(e: &anyhow::Error, text: &str) -> bool {
+    e.chain().any(|c| c.to_string() == text)
+}
+
+/// The relay's answer for an old relay.
 fn is_old(e: &anyhow::Error) -> bool {
-    e.chain().any(|c| c.to_string() == "bad request")
+    said(e, "bad request")
 }
 
 fn road(state: &State) -> Option<(String, Key)> {
@@ -49,8 +57,16 @@ pub async fn fetch(state: &State, since_min: u32) -> Got {
     for _ in 0..MAX_PAGES {
         let v = match state.outbound.audit_digest(&addr, &key, since_min, cursor.as_deref()).await {
             Ok(v) => v,
-            Err(e) if is_old(&e) => return Got::Old,
-            Err(e) => return Got::Failed(format!("{e:#}")),
+            Err(e) => match all {
+                None if is_old(&e) => return Got::Old,
+                None if said(&e, "limit") => return Got::Limited,
+                None => return Got::Failed(format!("{e:#}")),
+                // The pages so far: the report says it is only part.
+                Some(mut a) => {
+                    a.truncated = true;
+                    return Got::Digest(a);
+                }
+            },
         };
         let page: Digest = match serde_json::from_value(v) {
             Ok(d) => d,
@@ -74,6 +90,7 @@ pub fn report_of(got: Got, known: &Known) -> Report {
         Got::Digest(d) => scan(&d, known, "中继摘要"),
         Got::NoRelay => Report { findings: Vec::new(), coverage: vec![NO_RELAY.into()] },
         Got::Old => Report { findings: Vec::new(), coverage: vec![OLD_RELAY.into()] },
+        Got::Limited => Report { findings: Vec::new(), coverage: vec![LIMITED.into()] },
         Got::Failed(e) => Report { findings: Vec::new(), coverage: vec![format!("中继没有回答（{e}），查不到中继那边")] },
     }
 }
@@ -127,6 +144,8 @@ mod tests {
         assert!(is_old(&anyhow::Error::new(rapp_conn::relay::RelaySaid("bad request".into()))));
         assert!(!is_old(&anyhow::anyhow!("relay unreachable: timed out")));
         assert_eq!(report_of(Got::NoRelay, &Known::default()).coverage, [NO_RELAY]);
+        assert_eq!(report_of(Got::Limited, &Known::default()).coverage, [LIMITED]);
+        assert!(said(&anyhow::Error::new(rapp_conn::relay::RelaySaid("limit".into())), "limit"));
         assert!(report_of(Got::Failed("x".into()), &Known::default()).coverage[0].contains("中继没有回答"));
     }
 

@@ -39,12 +39,12 @@ pub fn waves(locks: &[&Lockout]) -> Vec<Wave> {
     let mut out: Vec<Wave> = Vec::new();
     for (t, secs) in timed {
         match out.last_mut() {
-            Some(w) if t <= w.end + WAVE_GAP => {
-                w.end = w.end.max(t + secs);
+            Some(w) if t <= w.end.saturating_add(WAVE_GAP) => {
+                w.end = w.end.max(t.saturating_add(secs));
                 w.max_secs = w.max_secs.max(secs);
-                w.total_secs += secs;
+                w.total_secs = w.total_secs.saturating_add(secs);
             }
-            _ => out.push(Wave { start: t, end: t + secs, max_secs: secs, total_secs: secs }),
+            _ => out.push(Wave { start: t, end: t.saturating_add(secs), max_secs: secs, total_secs: secs }),
         }
     }
     out
@@ -62,13 +62,15 @@ fn fp8(fp: &str) -> String {
     fp.chars().take(8).collect()
 }
 
-/// Whether `counts` (per slot) reach `at_least` in one slot or two next to each other: "within 10 minutes" on
-/// 10-minute slots.
-fn within_ten<T: Copy>(slots: &BTreeMap<u64, T>, at_least: u64, size: impl Fn(&[T]) -> u64) -> bool {
-    let v: Vec<(u64, T)> = slots.iter().map(|(k, v)| (*k, *v)).collect();
-    v.iter().enumerate().any(|(i, (t, x))| {
-        size(&[*x]) >= at_least || v.get(i + 1).is_some_and(|(t2, y)| *t2 == t + SLOT && size(&[*x, *y]) >= at_least)
-    })
+/// Whether failures per slot reach `at_least` in one slot or two next to each other: "within 10 minutes" on 10-minute
+/// slots (so up to 20 minutes at worst).
+fn within_ten(slots: &BTreeMap<u64, u64>, at_least: u64) -> bool {
+    slots.iter().any(|(t, n)| *n >= at_least || slots.get(&(t + SLOT)).is_some_and(|m| n.saturating_add(*m) >= at_least))
+}
+
+/// The same for different IDs: two slots next to each other count each ID once.
+fn ids_within_ten(slots: &BTreeMap<u64, BTreeSet<&str>>, at_least: usize) -> bool {
+    slots.iter().any(|(t, ids)| ids.len() >= at_least || slots.get(&(t + SLOT)).is_some_and(|more| ids.union(more).count() >= at_least))
 }
 
 /// What the rules found of one device, before it becomes a finding.
@@ -144,8 +146,11 @@ pub fn scan(d: &Digest, k: &Known, source: &str) -> Report {
     };
     let mut cases: BTreeMap<String, Case> = BTreeMap::new();
     for ((fp, to), slots) in &per_target {
-        let locked = d.lockouts.iter().any(|l| lock_of(fp, l));
-        if !(within_ten(slots, L1_TIMES, |x| x.iter().sum()) || locked) {
+        // A lock counts for an ID this device failed on just before it.
+        let locked = d.lockouts.iter().filter(|l| lock_of(fp, l)).filter_map(|l| time::parse(&l.t)).any(|lt| {
+            slots.keys().any(|t| *t <= lt && lt < t + 2 * SLOT)
+        });
+        if !(within_ten(slots, L1_TIMES) || locked) {
             continue;
         }
         let c = cases.entry(fp.to_string()).or_default();
@@ -158,9 +163,7 @@ pub fn scan(d: &Digest, k: &Known, source: &str) -> Report {
         }
     }
     for (fp, slots) in &per_device {
-        let sizes: BTreeMap<u64, usize> = slots.iter().map(|(t, s)| (*t, s.len())).collect();
-        let reach = |pair: &[usize]| -> u64 { pair.iter().sum::<usize>() as u64 };
-        if !within_ten(&sizes, A3_IDS as u64, reach) {
+        if !ids_within_ten(slots, A3_IDS) {
             continue;
         }
         let c = cases.entry(fp.to_string()).or_default();
@@ -213,7 +216,7 @@ pub fn scan(d: &Digest, k: &Known, source: &str) -> Report {
         }
         let by = cases.iter().find(|(_, c)| {
             c.locks.iter().any(|l| {
-                l.kind == "ip" && l.ip.as_deref() == Some(g.ip.as_str()) && time::parse(&l.t).is_some_and(|lt| t + SLOT >= lt && t <= lt + l.secs + SLOT)
+                l.kind == "ip" && l.ip.as_deref() == Some(g.ip.as_str()) && time::parse(&l.t).is_some_and(|lt| t + SLOT >= lt && t <= lt.saturating_add(l.secs).saturating_add(SLOT))
             })
         });
         match by {
@@ -311,7 +314,7 @@ fn effect_of(locks: &[Lockout], hit: Vec<Subject>, other_cause: bool) -> Option<
         key: key.into(),
         waves: ws.len() as u32,
         max_secs: ws.iter().map(|w| w.max_secs).max().unwrap_or(0),
-        total_secs: ws.iter().map(|w| w.total_secs).sum(),
+        total_secs: ws.iter().fold(0u64, |a, w| a.saturating_add(w.total_secs)),
         hit,
         other_cause,
     })
@@ -453,5 +456,8 @@ mod tests {
         assert_eq!((w[1].max_secs, w[1].total_secs), (2, 3));
         let late = [lock(t0, 1), lock(t0 + 1 + 121, 1)];
         assert_eq!(waves(&late.iter().collect::<Vec<_>>()).len(), 2);
+        // Whatever an export says, no overflow.
+        let huge = [lock(t0, u64::MAX), lock(t0 + 1, u64::MAX)];
+        assert_eq!(waves(&huge.iter().collect::<Vec<_>>())[0].total_secs, u64::MAX);
     }
 }

@@ -147,6 +147,9 @@ async fn digest_is_rate_limited_and_bounded() {
     assert_eq!(digest(&d, 2880).await["ok"], true);
     assert_eq!(digest(&d, 60).await["ok"], true);
     assert_eq!(digest(&d, 60).await["error"], "limit");
+    // The pages after a first one are not counted.
+    let next = d.req(&Req::AuditDigest { since: 60, cursor: Some("k:junk".into()) }).await;
+    assert_eq!(next["ok"], true, "{next}");
     // Another device has its own budget.
     let e = FakeDevice::enrolled(&r).await;
     assert_eq!(digest(&e, 60).await["ok"], true);
