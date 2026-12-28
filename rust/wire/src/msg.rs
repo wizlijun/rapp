@@ -37,6 +37,15 @@ pub enum Req {
         #[serde(default)]
         port: Option<u16>,
     },
+    /// What this device's tenant did in the last `since` minutes (at most 2880), counted (security check spec §7.1):
+    /// `{"digest": …}` (`rapp_sec::Digest`). `cursor` asks for the next page of a reply that said `truncated`. A relay
+    /// from before this answers `bad request`.
+    AuditDigest {
+        #[serde(default)]
+        since: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<String>,
+    },
 }
 
 /// One device on the relay that serves the center service.
@@ -88,6 +97,19 @@ mod tests {
         assert!(serde_json::from_value::<Req>(json!({"op":"connect","id":"1","key":"x"})).is_err()); // extra field refused
         assert!(serde_json::from_value::<Req>(json!({"op":"open","app":"x"})).is_err());
         assert!(is_valid_id("123456789") && !is_valid_id("012345678") && !is_valid_id("12345678"));
+    }
+
+    #[test]
+    fn audit_digest_wire_format() {
+        assert_eq!(
+            serde_json::to_value(Req::AuditDigest { since: 120, cursor: None }).unwrap(),
+            json!({"op":"audit_digest","since":120})
+        );
+        assert_eq!(
+            serde_json::from_value::<Req>(json!({"op":"audit_digest","since":5,"cursor":"o:2000"})).unwrap(),
+            Req::AuditDigest { since: 5, cursor: Some("o:2000".into()) }
+        );
+        assert!(serde_json::from_value::<Req>(json!({"op":"audit_digest","since":5,"tenant":"x"})).is_err());
     }
 
     #[test]

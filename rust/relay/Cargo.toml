@@ -10,6 +10,7 @@ serde.workspace = true
 serde_json.workspace = true
 rapp-wire.workspace = true
 rapp-net.workspace = true
+rapp-sec.workspace = true
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal", "io-std"] }
 quinn.workspace = true
 data-encoding.workspace = true
@@ -23,5 +24,6 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+rapp-sec.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 libc = "0.2"
