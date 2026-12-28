@@ -6,13 +6,14 @@
 use rapp_hub::{Opts, UpgradeTimes};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
 const ID: &str = "500000001";
 const UNKNOWN: &str = "unknown id: the relay doesn't know this ID";
+const GONE: &str = "unknown id: this ID is gone (the relay knew it before)";
 
 fn opts(home: &Path, presence_every: Duration) -> Opts {
     Opts {
@@ -39,6 +40,8 @@ struct Relay {
     key: String,
     connects: Arc<AtomicUsize>,
     relays: Arc<AtomicUsize>,
+    /// While set, `connect` is answered `offline`: the relay knows the ID (its device is not there now).
+    knows: Arc<AtomicBool>,
 }
 
 impl Relay {
@@ -49,14 +52,15 @@ impl Relay {
         let ep = quinn::Endpoint::server(cfg, "127.0.0.1:0".parse().unwrap()).unwrap();
         let addr = ep.local_addr().unwrap().to_string();
         let (connects, relays) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let (c, r) = (connects.clone(), relays.clone());
+        let knows = Arc::new(AtomicBool::new(false));
+        let (c, r, k) = (connects.clone(), relays.clone(), knows.clone());
         tokio::spawn(async move {
             while let Some(inc) = ep.accept().await {
-                let (c, r) = (c.clone(), r.clone());
+                let (c, r, k) = (c.clone(), r.clone(), k.clone());
                 tokio::spawn(async move {
                     let Ok(conn) = inc.await else { return };
                     while let Ok((mut send, recv)) = conn.accept_bi().await {
-                        let (c, r) = (c.clone(), r.clone());
+                        let (c, r, k) = (c.clone(), r.clone(), k.clone());
                         tokio::spawn(async move {
                             let mut line = String::new();
                             if BufReader::new(recv).read_line(&mut line).await.is_err() {
@@ -66,7 +70,8 @@ impl Relay {
                             let reply = match req["op"].as_str() {
                                 Some("connect") => {
                                     c.fetch_add(1, Ordering::SeqCst);
-                                    json!({"ok": false, "error": "unknown id"})
+                                    let error = if k.load(Ordering::SeqCst) { "offline" } else { "unknown id" };
+                                    json!({"ok": false, "error": error})
                                 }
                                 Some("relay") => {
                                     r.fetch_add(1, Ordering::SeqCst);
@@ -83,7 +88,7 @@ impl Relay {
                 });
             }
         });
-        Relay { addr, key, connects, relays }
+        Relay { addr, key, connects, relays, knows }
     }
 
     fn connects(&self) -> usize {
@@ -228,4 +233,25 @@ async fn unknown_id_of_a_lan_host_is_said_and_probes_stop_asking_the_relay() {
     let answer = hub.answer(2, Duration::from_secs(15)).await.expect("an answer");
     assert_eq!(answer["error"], UNKNOWN, "{answer}");
     assert_eq!(relay.connects(), 3);
+}
+
+#[tokio::test]
+async fn an_id_the_relay_knew_and_then_did_not_is_said_to_be_gone() {
+    let (dir, relay_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = dir.path();
+    let relay = Relay::start(relay_dir.path()).await;
+    relay.knows.store(true, Ordering::SeqCst);
+    let lan = silent().await;
+    std::fs::write(home.join("hosts.json"), json!([{"id": ID, "name": "Old Mac", "password": "", "lan": [lan]}]).to_string()).unwrap();
+    std::fs::write(home.join("service.json"), json!({"relay": relay.addr, "key": relay.key}).to_string()).unwrap();
+    let mut hub = Run::start(opts(home, Duration::from_secs(3600)));
+    // The relay knows the ID; the host is off.
+    hub.send(json!({"cmd": "logs", "id": ID, "req": 1})).await;
+    let answer = hub.answer(1, Duration::from_secs(15)).await.expect("an answer");
+    assert_eq!(answer["error"], "offline", "{answer}");
+    // Then its ID is gone from the relay: now the hub is sure, and says so.
+    relay.knows.store(false, Ordering::SeqCst);
+    hub.send(json!({"cmd": "logs", "id": ID, "req": 2})).await;
+    let answer = hub.answer(2, Duration::from_secs(15)).await.expect("an answer");
+    assert_eq!(answer["error"], GONE, "{answer}");
 }

@@ -72,7 +72,7 @@ void main() {
     await tester.tap(find.byKey(const Key('add-button')));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pump();
-    expect(find.text('没有这个 ID'), findsOneWidget);
+    expect(find.text('连不上：对方可能关机了，也可能这个 ID 已经不在了'), findsOneWidget);
   });
   for (final entry in {
     '111@10.0.0.2': 22028,

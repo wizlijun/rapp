@@ -1199,7 +1199,10 @@ class UiAL10nJa extends UiAL10n {
   String get lifecycleDropNotTrusted => '相手はまだこのデバイスを認めていません。相手の QR コードをもう一度スキャンするか、相手のデバイスのパスワードでもう一度追加してください。';
 
   @override
-  String get lifecycleDropUnknownId => 'この ID は見つかりません';
+  String get lifecycleDropUnknownId => '接続できません：相手の電源が切れているか、この ID がもう使われていない可能性があります';
+
+  @override
+  String get lifecycleDropIdGone => 'この ID はもうありません。デバイス一覧から削除するか、そのデバイスをもう一度追加してください。';
 
   @override
   String get lifecycleDropBadAddress => 'アクセスポイントのアドレスが正しくありません';

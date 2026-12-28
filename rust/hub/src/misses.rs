@@ -7,7 +7,7 @@
 //! And what a probe writes to hub.log: only a `route` line whose answer may get this device locked out at the relay
 //! (`unknown id`, `locked…`), at most one per host per `ROUTE_GAP`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// How long a host stays left alone after its second `unknown id` in a row.
@@ -20,6 +20,9 @@ pub(crate) const ROUTE_GAP: Duration = Duration::from_secs(10 * 60);
 #[derive(Default)]
 pub(crate) struct Misses {
     by_id: HashMap<String, Miss>,
+    /// IDs the relay showed it knows in this run (found, relayed to, or said offline): one it then says `unknown id`
+    /// of was registered there and is gone, which the app may say as such. Of any other one it cannot be sure.
+    found: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -44,6 +47,12 @@ impl Misses {
     /// The relay knows `id` (it found it, relayed to it, or said it is offline): the run of `unknown id` ends.
     pub(crate) fn known(&mut self, id: &str) {
         self.by_id.remove(id);
+        self.found.insert(id.to_string());
+    }
+
+    /// Whether the relay showed it knew `id` earlier in this run.
+    pub(crate) fn was_found(&self, id: &str) -> bool {
+        self.found.contains(id)
     }
 
     /// Whether `id` is left alone at `now`.
@@ -54,10 +63,12 @@ impl Misses {
     /// A host added again starts from nothing.
     pub(crate) fn forget(&mut self, id: &str) {
         self.by_id.remove(id);
+        self.found.remove(id);
     }
 
     pub(crate) fn clear(&mut self) {
         self.by_id.clear();
+        self.found.clear();
     }
 }
 
@@ -90,6 +101,22 @@ pub(crate) fn probe_writes(why: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_relay_knew_is_kept_until_the_host_is_added_again() {
+        let mut m = Misses::default();
+        assert!(!m.was_found("a"));
+        m.known("a");
+        assert!(m.was_found("a"));
+        // An unknown id afterwards does not make it forget it knew the ID: that is how it is known to be gone.
+        m.missed("a", Instant::now());
+        assert!(m.was_found("a"));
+        m.forget("a");
+        assert!(!m.was_found("a"));
+        m.known("b");
+        m.clear();
+        assert!(!m.was_found("b"));
+    }
 
     #[test]
     fn two_unknown_ids_in_a_row_hold_a_host_for_an_hour() {

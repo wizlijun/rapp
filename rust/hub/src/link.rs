@@ -393,15 +393,20 @@ fn is_unknown_id(e: &anyhow::Error) -> bool {
 }
 
 /// What the app is told when the relay does not know a host's ID: the relay's word first, so that whatever looks for
-/// `unknown id` finds it, then what it means.
+/// `unknown id` finds it, then what it means. The host may be off, or the ID gone: the app cannot tell which.
 pub(crate) const UNKNOWN_ID: &str = "unknown id: the relay doesn't know this ID";
+/// The same when the relay knew the ID earlier in this run (`Misses::was_found`): it was registered there and is not
+/// any more, so the app may say the ID is gone.
+pub(crate) const ID_GONE: &str = "unknown id: this ID is gone (the relay knew it before)";
 
 /// Why a settled host was not reached: no saved address answered and the relay did not find it.
 /// The relay not knowing the ID says so, saved LAN addresses or not (security patrol spec §7.3: it
 /// used to read `offline` for a host with LAN addresses, which hid a device asking for an ID that is
 /// gone); any other relay failure is the relay's.
-fn unreached(host: &Host, relay_err: Option<anyhow::Error>) -> anyhow::Error {
+/// `was_found`: the relay knew the ID earlier in this run.
+fn unreached(host: &Host, relay_err: Option<anyhow::Error>, was_found: bool) -> anyhow::Error {
     match relay_err {
+        Some(e) if is_unknown_id(&e) && was_found => anyhow!(ID_GONE),
         Some(e) if is_unknown_id(&e) => anyhow!(UNKNOWN_ID),
         Some(e) => e,
         None if host.lan.is_empty() => anyhow!("no address: add the host again as id@ip"),
@@ -661,8 +666,9 @@ impl Hub {
     async fn establish_forced(&self, host: &Host) -> Result<Link> {
         // The relay counts `unknown id` against B: a probe does not ask again about a host it said it
         // does not know (as `asks_relay`); the user acting on the host asks, and its answer is stored.
+        let was_found = || self.relay_misses.lock().unwrap().was_found(&host.id);
         if (quiet() || beside()) && (self.relay_seen.lock().unwrap().get(&host.id) == Some(&false) || self.relay_held(&host.id)) {
-            return Err(SaidBefore.into());
+            return Err(unreached(host, Some(SaidBefore.into()), was_found()));
         }
         let relay = tokio::time::timeout(RELAY_WAIT, self.relay())
             .await
@@ -682,7 +688,8 @@ impl Hub {
             }
             Err(e) => {
                 self.route(&host.id, "relay", None, Err(format!("{e:#}")));
-                Err(e)
+                // The app is told what `establish` tells it of the relay not knowing the ID.
+                Err(if is_unknown_id(&e) { unreached(host, Some(e), was_found()) } else { e })
             }
         }
     }
@@ -755,7 +762,8 @@ impl Hub {
                     if let Some(e) = relay_err.as_ref().filter(|e| e.downcast_ref::<SaidBefore>().is_none()) {
                         self.route(&host.id, "relay", None, Err(format!("{e:#}")));
                     }
-                    return Err(unreached(host, relay_err));
+                    let was_found = self.relay_misses.lock().unwrap().was_found(&host.id);
+                    return Err(unreached(host, relay_err, was_found));
                 }
                 Ok(None) => {}
             }
@@ -1128,7 +1136,7 @@ impl Hub {
         match on_lan {
             Some((link, _)) => link.close(b"logged in"),
             None => {
-                let Some((relay, key)) = self.relay().await? else { return Err(unreached(&host, None)) };
+                let Some((relay, key)) = self.relay().await? else { return Err(unreached(&host, None, false)) };
                 let (_, r, _) = self.relay_hello(&relay, &key, &host, &Op::Ping, Some(password)).await?;
                 if r["ok"] != true {
                     bail!(error_of(&r));
@@ -1484,7 +1492,7 @@ fn must_forget(repeatable: bool, closed: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{answer_stands, background_ask, cacheable, finish, dial_order, is_refusal, must_forget, probe_asks_relay, repeatable, Ask, UNKNOWN_ID};
+    use super::{answer_stands, background_ask, cacheable, finish, dial_order, is_refusal, must_forget, probe_asks_relay, repeatable, Ask, ID_GONE, UNKNOWN_ID};
     use super::{reply_wait, unreached};
     use super::{OPEN_TERM_WAIT, REPLY_WAIT, RESUME_TERM_WAIT, RES_LINK_WAIT, RES_OPEN_WAIT};
     use rapp_net::msg::Op;
@@ -1661,11 +1669,16 @@ mod tests {
     fn unknown_id_of_a_lan_host_reads_unknown_id() {
         let lan = host("", &["192.168.1.5:22028"]);
         let bare = host("", &[]);
-        let says = |h: &Host, e: Option<&str>| unreached(h, e.map(|e| anyhow!(e.to_string()))).to_string();
+        let says = |h: &Host, e: Option<&str>| unreached(h, e.map(|e| anyhow!(e.to_string())), false).to_string();
         assert_eq!(UNKNOWN_ID, "unknown id: the relay doesn't know this ID");
         assert_eq!(says(&lan, Some("unknown id")), UNKNOWN_ID);
         assert!(says(&lan, Some("unknown id")).starts_with("unknown id"));
-        assert_eq!(unreached(&lan, Some(super::SaidBefore.into())).to_string(), UNKNOWN_ID, "an answer that stands");
+        assert_eq!(unreached(&lan, Some(super::SaidBefore.into()), false).to_string(), UNKNOWN_ID, "an answer that stands");
+        // Only when the relay knew the ID earlier in this run is it said to be gone.
+        assert_eq!(unreached(&lan, Some(anyhow!("unknown id")), true).to_string(), ID_GONE);
+        assert_eq!(unreached(&bare, Some(super::SaidBefore.into()), true).to_string(), ID_GONE);
+        assert!(ID_GONE.starts_with("unknown id"));
+        assert_eq!(unreached(&lan, Some(anyhow!("offline")), true).to_string(), "offline", "not an unknown id");
         assert_eq!(says(&lan, None), "offline: no LAN address answered");
         assert_eq!(says(&lan, Some("relay unreachable: timed out")), "relay unreachable: timed out");
         assert_eq!(says(&bare, Some("unknown id")), UNKNOWN_ID);

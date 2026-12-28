@@ -1199,7 +1199,10 @@ class UiAL10nZh extends UiAL10n {
   String get lifecycleDropNotTrusted => '对方还不认这台设备。重新扫它的二维码，或者用它的设备密码再加一次。';
 
   @override
-  String get lifecycleDropUnknownId => '没有这个 ID';
+  String get lifecycleDropUnknownId => '连不上：对方可能关机了，也可能这个 ID 已经不在了';
+
+  @override
+  String get lifecycleDropIdGone => '这个 ID 已经不在了。在设备列表里删掉它，或者重新添加那台设备。';
 
   @override
   String get lifecycleDropBadAddress => '接入点地址不对';
