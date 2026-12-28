@@ -7,7 +7,7 @@
 //! What it prints names full IP addresses and device names: for this machine's own terminal only.
 
 use crate::out::Out;
-use rapp_sec::digest::{from_export, parse_lines, MAX_SINCE_MIN};
+use rapp_sec::digest::{from_export, parse_lines, tenant_of, MAX_SINCE_MIN};
 use rapp_sec::{scan, time, Known, Report};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -90,9 +90,15 @@ pub fn known_here(local: &Path) -> Known {
     Known { names, mine, since: None }
 }
 
-/// The report of an export's text.
-pub fn from_file(text: &str, tenant: Option<&str>, since_min: Option<u32>, known: Known) -> Result<Report, String> {
-    let (mut d, _) = from_export(&parse_lines(text), tenant)?;
+/// The report of an export's text. Without `tenant`, an export of several families is read as the one `own_fp` (this
+/// machine) is in.
+pub fn from_file(text: &str, tenant: Option<&str>, own_fp: Option<&str>, since_min: Option<u32>, known: Known) -> Result<Report, String> {
+    let lines = parse_lines(text);
+    let mine = match (tenant, own_fp) {
+        (None, Some(fp)) => tenant_of(&lines, fp),
+        _ => None,
+    };
+    let (mut d, _) = from_export(&lines, tenant.or(mine.as_deref()))?;
     let mut known = known;
     if let Some(m) = since_min {
         let since = time::now().saturating_sub(u64::from(m) * 60);
@@ -118,7 +124,12 @@ pub async fn run(s: Scan) {
                 Ok(t) => t,
                 Err(e) => out.fail("failed", &format!("读不了 {}：{e}", path.display()), None),
             };
-            match from_file(&text, s.tenant.as_deref(), s.since_min, known_here(&crate::ipc::local_dir())) {
+            // This machine's own fingerprint, from the service when it runs: it tells which family is this one.
+            let own = match s.tenant {
+                Some(_) => None,
+                None => crate::ipc::call(json!({"cmd": "status"}), Duration::from_secs(2)).await.ok().and_then(|v| v["fp"].as_str().map(String::from)),
+            };
+            match from_file(&text, s.tenant.as_deref(), own.as_deref(), s.since_min, known_here(&crate::ipc::local_dir())) {
                 Ok(r) => r,
                 Err(e) => out.fail("failed", &e, None),
             }
@@ -187,9 +198,19 @@ mod tests {
     #[test]
     fn since_cuts_an_export() {
         // The sample is of 2026-12-28; a window of the last hour from now leaves none of it.
-        let r = from_file(&rapp_sec::sample::today_text(), None, Some(60), Known::default()).unwrap();
+        let r = from_file(&rapp_sec::sample::today_text(), None, None, Some(60), Known::default()).unwrap();
         assert!(r.findings.is_empty());
-        let r = from_file(&rapp_sec::sample::today_text(), None, None, Known::default()).unwrap();
+        let r = from_file(&rapp_sec::sample::today_text(), None, None, None, Known::default()).unwrap();
         assert_eq!(r.findings.len(), 1);
+    }
+
+    #[test]
+    fn own_fingerprint_picks_the_family() {
+        let other = r#"{"t":"2026-12-28T06:00:00Z","ev":"connect","tenant":"bbbb","fp":"x","from":"1.1.1.1:1","to":"1","result":"ok"}"#;
+        let text = format!("{}{other}\n", rapp_sec::sample::today_text());
+        assert!(from_file(&text, None, None, None, Known::default()).is_err(), "two families, none named");
+        let r = from_file(&text, None, Some(&rapp_sec::sample::duo_fp()), None, Known::default()).unwrap();
+        assert_eq!(r.findings.len(), 1);
+        assert!(from_file(&text, Some("bbbb"), None, None, Known::default()).unwrap().findings.is_empty());
     }
 }

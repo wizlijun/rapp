@@ -333,6 +333,11 @@ pub fn from_export(lines: &[Value], tenant: Option<&str>) -> Result<(Digest, Str
     Ok((d, tenant))
 }
 
+/// The tenant whose lines name device `fp` (this machine's own, to pick its family out of an export of several).
+pub fn tenant_of(lines: &[Value], fp: &str) -> Option<String> {
+    lines.iter().find(|l| l["fp"].as_str() == Some(fp) && l["tenant"].is_string()).and_then(|l| l["tenant"].as_str()).map(String::from)
+}
+
 /// The lines of an export file: one JSON object a line; blank lines and lines that are not one are skipped.
 pub fn parse_lines(text: &str) -> Vec<Value> {
     text.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok()).filter(Value::is_object).collect()
@@ -454,6 +459,9 @@ mod tests {
             line(T0 + 20, "lockout", json!({"key": "fp:x1", "secs": 1})),
         ];
         assert!(from_export(&lines, None).is_err(), "two tenants: which one is ambiguous");
+        assert_eq!(tenant_of(&lines, "x1"), Some(a.clone()));
+        assert_eq!(tenant_of(&lines, "f1").as_deref(), Some("default"));
+        assert_eq!(tenant_of(&lines, "zz"), None);
         let (d, t) = from_export(&lines, Some("default")).unwrap();
         assert_eq!(t, "default");
         assert!(d.groups.iter().all(|g| g.fp == "f1"));
