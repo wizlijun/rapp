@@ -52,6 +52,8 @@ sealed class PageEvent {
     return switch (method) {
       'readerOpen' when args['rel'] is String => ReaderOpen(id, args['rel'] as String),
       'readerFailed' => ReaderFailed(id),
+      'readerFocused' => ReaderFocused(id),
+      'readerFocusOut' => ReaderFocusOut(id, forward: args['forward'] != false),
       'readerPicked' when args['act'] is String => ReaderPicked(id, args['act'] as String, _picked(args['picked'])),
       'pageUrl' when args['url'] is String => PageUrl(id, args['url'] as String),
       'pageFailed' => PageFailed(id),
@@ -77,6 +79,18 @@ class ReaderOpen extends PageEvent {
 /// document its own way.
 class ReaderFailed extends PageEvent {
   const ReaderFailed(super.id);
+}
+
+/// The reader on Windows has the keyboard: a click in it, or Tab into it (SF-261228-01).
+class ReaderFocused extends PageEvent {
+  const ReaderFocused(super.id);
+}
+
+/// Tab went past the end of the reader on Windows ([forward]; else Shift+Tab before its start): the keyboard is Flutter's
+/// again, and the focus goes on from the reader.
+class ReaderFocusOut extends PageEvent {
+  const ReaderFocusOut(super.id, {required this.forward});
+  final bool forward;
 }
 
 /// The person tapped [act] (`note`, `mark`, `edit`) in the menu over a selection of the reader (live documents step 2 spec

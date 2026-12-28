@@ -1,12 +1,14 @@
 // The reader page on a computer (SF-261228-01): macOS and Windows show Markdown in the same page as a phone (an AppKitView,
 // or WebView2 over Flutter placed by readerFrame), told over `rapp/reader`; Windows without WebView2 and Linux keep the
 // Flutter viewer, Windows saying what it would take. What the page itself draws is gui/pages' (and the Mac harness's).
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/canvas/canvas_hole.dart';
 import 'package:rapp/canvas/canvas_runtime.dart' show webView2Url;
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/platform_caps.dart';
@@ -138,6 +140,79 @@ void main() {
       await t.pumpWidget(const SizedBox());
       expect(calls.last.method, 'readerClose');
       expect(calls.last.arguments, {'id': 'r1'});
+    });
+
+    testWidgets('Windows: Tab goes into the page and out of it again; a click in it is the reader\'s focus', (t) async {
+      final told = StreamController<PageEvent>.broadcast();
+      addTearDown(told.close);
+      final before = FocusNode(debugLabel: 'before'), after = FocusNode(debugLabel: 'after');
+      addTearDown(before.dispose);
+      addTearDown(after.dispose);
+      final params = {'id': 'r3', 'path': '$dir/a.md', 'doc': '{}', 'theme': '{}'};
+      await t.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: Column(children: [
+          TextButton(focusNode: before, onPressed: () {}, child: const Text('before')),
+          Expanded(child: DeskReaderView(params: params, created: () {}, host: DeskReaderHost.child, events: told.stream)),
+          TextButton(focusNode: after, onPressed: () {}, child: const Text('after')),
+        ]),
+      ));
+      await t.pump();
+      List<Object?> focusCalls() => [for (final c in calls) if (c.method == 'readerFocus') c.arguments];
+
+      before.requestFocus();
+      await t.pump();
+      await t.sendKeyEvent(LogicalKeyboardKey.tab);
+      await t.pump();
+      expect(focusCalls(), [
+        {'id': 'r3', 'back': false}
+      ], reason: 'Tab from the bar: the page\'s first link');
+      expect(before.hasFocus || after.hasFocus, isFalse);
+
+      told.add(const ReaderFocusOut('r3', forward: true));
+      await t.pump();
+      expect(after.hasPrimaryFocus, isTrue, reason: 'Tab past the page\'s end: on to what follows it');
+
+      await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.tab);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await t.pump();
+      expect(focusCalls().last, {'id': 'r3', 'back': true}, reason: 'Shift+Tab: the page\'s last link');
+
+      told.add(const ReaderFocusOut('r3', forward: false));
+      await t.pump();
+      expect(before.hasPrimaryFocus, isTrue, reason: 'Shift+Tab before the page\'s start: back to what is before it');
+
+      final asked = focusCalls().length;
+      told.add(const ReaderFocused('r3'));
+      await t.pump();
+      expect(before.hasFocus, isFalse, reason: 'a click in the page: the reader has the focus');
+      expect(focusCalls(), hasLength(asked), reason: 'the page has the keyboard already: it is not told again');
+      told.add(const ReaderFocusOut('r3', forward: true));
+      await t.pump();
+      expect(after.hasPrimaryFocus, isTrue, reason: 'and Tab out of it goes on from the reader');
+
+      told.add(const ReaderFocused('other'));
+      await t.pump();
+      expect(after.hasPrimaryFocus, isTrue, reason: 'another page\'s');
+
+      // As real Windows has it: the view loses the keyboard to the page (inactive), and comes back.
+      final told1 = focusCalls().length;
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pump();
+      told.add(const ReaderFocused('r3'));
+      await t.pump();
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pump();
+      expect(focusCalls(), hasLength(told1), reason: 'no Tab, nothing told: the page stays where it is');
+      told.add(const ReaderFocusOut('r3', forward: true));
+      await t.pump();
+      expect(after.hasPrimaryFocus, isTrue);
+      final reader = Focus.of(t.element(find.byType(CanvasHole)));
+      reader.requestFocus();
+      await t.pump();
+      expect(focusCalls(), hasLength(told1), reason: 'a focus that is not Tab\'s is not told');
+      await t.pumpWidget(const SizedBox());
     });
 
     testWidgets('macOS: an AppKitView of the phone\'s type and parameters, closed with the page', (t) async {

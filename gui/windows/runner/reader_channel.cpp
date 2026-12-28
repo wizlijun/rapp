@@ -122,6 +122,17 @@ bool KeptItem(const std::wstring& name) {
          name == L"copyImageLocation";
 }
 
+// Posted to a page's host window after a click in it: the keyboard goes to the page then, once the click (and the
+// main window's WM_ACTIVATE, which gives Flutter's view the focus) is through.
+constexpr UINT kReaderFocusMsg = WM_APP + 0x51;
+
+// The keyboard is in [host] or a window of it (WebView2's are another process's, but their input is attached to ours,
+// so GetFocus sees them).
+bool HasKeyboard(HWND host) {
+  const HWND focus = ::GetFocus();
+  return host != nullptr && focus != nullptr && (focus == host || ::IsChild(host, focus));
+}
+
 }  // namespace
 
 struct ReaderChannel::Page {
@@ -166,8 +177,9 @@ struct ReaderChannel::Page {
   canvas::Taps taps;
 };
 
-ReaderChannel::ReaderChannel(flutter::BinaryMessenger* messenger, HWND main_hwnd)
+ReaderChannel::ReaderChannel(flutter::BinaryMessenger* messenger, HWND main_hwnd, HWND view_hwnd)
     : main_hwnd_(main_hwnd),
+      view_hwnd_(view_hwnd),
       root_(ResolveReaderRoot()),
       user_data_dir_(WebView2DataDir()),
       alive_(std::make_shared<bool>(true)),
@@ -210,6 +222,33 @@ void ReaderChannel::OnRestoreTimer() {
   for (auto& kv : pages_) ApplyFrame(kv.second);
 }
 
+void ReaderChannel::FocusFlutter() {
+  // Flutter's view, not the main window: that does nothing with the focus but on WM_ACTIVATE.
+  if (view_hwnd_ != nullptr && ::IsWindow(view_hwnd_)) {
+    ::SetFocus(view_hwnd_);
+  } else if (main_hwnd_ != nullptr && ::IsWindow(main_hwnd_)) {
+    ::SetFocus(main_hwnd_);
+  }
+}
+
+void ReaderChannel::OnActivate(UINT state) {
+  if (state == WA_INACTIVE) {
+    // Which page had the keyboard when the window went to the back (the focus is still there now).
+    keyboard_page_.clear();
+    for (const auto& kv : pages_) {
+      if (kv.second->alive && HasKeyboard(kv.second->host_hwnd)) keyboard_page_ = kv.first;
+    }
+    return;
+  }
+  // Back by Alt+Tab or the taskbar: Win32Window gives Flutter's view the focus (WM_ACTIVATE), and the page is given
+  // it again after that. By a click (WA_CLICKACTIVE) the click says where it goes.
+  if (state != WA_ACTIVE || main_hidden_) return;
+  const auto it = pages_.find(keyboard_page_);
+  if (it != pages_.end() && it->second->alive && it->second->shown && it->second->host_hwnd != nullptr) {
+    ::PostMessageW(it->second->host_hwnd, kReaderFocusMsg, 0, 0);
+  }
+}
+
 void ReaderChannel::EnsureWindowClassRegistered() {
   static bool registered = false;
   if (registered) return;
@@ -230,7 +269,20 @@ LRESULT CALLBACK ReaderChannel::HostWndProc(HWND hwnd, UINT msg, WPARAM wparam, 
       if (page != nullptr) {
         const UINT child_msg = LOWORD(wparam);
         if (child_msg == WM_LBUTTONDOWN || child_msg == WM_POINTERDOWN) page->taps.down(NowMs());
+        // A click of any button in the page, a drag to select too: the keys are the page's now (Ctrl+C, PageDown, Tab).
+        if (child_msg == WM_LBUTTONDOWN || child_msg == WM_RBUTTONDOWN || child_msg == WM_MBUTTONDOWN ||
+            child_msg == WM_POINTERDOWN) {
+          ::PostMessageW(hwnd, kReaderFocusMsg, 0, 0);
+        }
       }
+      break;
+    case WM_SETFOCUS:
+    case kReaderFocusMsg:
+      // Not when the page has the keyboard already (the click gave it): that would undo where the click put it.
+      if (page != nullptr && page->alive && page->controller && !HasKeyboard(hwnd)) {
+        page->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+      }
+      if (msg == kReaderFocusMsg) return 0;
       break;
     case WM_ERASEBKGND:
       if (page != nullptr && page->has_bg) {
@@ -270,6 +322,17 @@ void ReaderChannel::HandleMethodCall(const flutter::MethodCall<flutter::Encodabl
   if (method == "readerFrame") {
     HandleFrame(page, args);
     result->Success();
+    return;
+  }
+  if (method == "readerFocus") {
+    // Flutter's focus came to the page by Tab (back: Shift+Tab): its first link, or its last. Only by Tab: Dart does
+    // not tell another focus (a menu closing, the app coming back), which would take the page to its first link.
+    bool back = false;
+    ArgBool(args, "back", &back);
+    const bool moved = page && page->controller &&
+                       SUCCEEDED(page->controller->MoveFocus(back ? COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS
+                                                                  : COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT));
+    result->Success(flutter::EncodableValue(moved));
     return;
   }
   if (method == "readerClose") {
@@ -573,6 +636,42 @@ void ReaderChannel::StartWebView(const std::shared_ptr<Page>& page) {
                           .Get(),
                       &accel_tok);
 
+                  // Tab past the page's last link (or Shift+Tab before its first): the keyboard goes back to Flutter's view,
+                  // and Dart moves its focus on from the reader (gui/lib/view/desk_reader.dart).
+                  EventRegistrationToken move_tok = {};
+                  controller->add_MoveFocusRequested(
+                      Callback<ICoreWebView2MoveFocusRequestedEventHandler>(
+                          [this, weak_page, alive](ICoreWebView2Controller*, ICoreWebView2MoveFocusRequestedEventArgs* args) -> HRESULT {
+                            if (!*alive || !args) return S_OK;
+                            auto p3 = weak_page.lock();
+                            if (!p3 || !p3->alive) return S_OK;
+                            COREWEBVIEW2_MOVE_FOCUS_REASON reason = COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT;
+                            if (FAILED(args->get_Reason(&reason)) || reason == COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) {
+                              return S_OK;
+                            }
+                            args->put_Handled(TRUE);
+                            FocusFlutter();
+                            Tell("readerFocusOut", p3->id,
+                                 {{flutter::EncodableValue("forward"),
+                                   flutter::EncodableValue(reason == COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT)}});
+                            return S_OK;
+                          })
+                          .Get(),
+                      &move_tok);
+
+                  // The page has the keyboard (a click in it, or Tab): Dart's focus is the reader's then, so that Tab
+                  // from the page goes on from it.
+                  EventRegistrationToken got_tok = {};
+                  controller->add_GotFocus(Callback<ICoreWebView2FocusChangedEventHandler>(
+                                               [this, weak_page, alive](ICoreWebView2Controller*, IUnknown*) -> HRESULT {
+                                                 if (!*alive) return S_OK;
+                                                 auto p3 = weak_page.lock();
+                                                 if (p3 && p3->alive) Tell("readerFocused", p3->id);
+                                                 return S_OK;
+                                               })
+                                               .Get(),
+                                           &got_tok);
+
                   // The page loads; an address goes to the system's browser and another file of the directory to the
                   // app, only right after a click (WebView2 calls a script's navigation user-initiated too, so the
                   // click is the host window's: WM_PARENTNOTIFY); anything else is cancelled (reader_rules.h).
@@ -590,6 +689,11 @@ void ReaderChannel::StartWebView(const std::shared_ptr<Page>& page) {
                             const std::string uri = Taken(uri_w);
                             const int64_t now = NowMs();
                             p3->taps.lift_if_released((::GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0, now);
+                            // Return held down now is a link followed by the keyboard, whether or not
+                            // AcceleratorKeyPressed told of it (it need not, for a key that types).
+                            if ((::GetAsyncKeyState(VK_RETURN) & 0x8000) != 0) {
+                              p3->taps.key(now);
+                            }
                             std::string rel;
                             switch (reader::decide(uri, true, p3->taps.just_now(now), &rel)) {
                               case reader::Nav::allow:
@@ -636,6 +740,11 @@ void ReaderChannel::StartWebView(const std::shared_ptr<Page>& page) {
                             const std::string uri = Taken(uri_w);
                             const int64_t now = NowMs();
                             p3->taps.lift_if_released((::GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0, now);
+                            // Return held down now is a link followed by the keyboard, whether or not
+                            // AcceleratorKeyPressed told of it (it need not, for a key that types).
+                            if ((::GetAsyncKeyState(VK_RETURN) & 0x8000) != 0) {
+                              p3->taps.key(now);
+                            }
                             if (reader::decide(uri, true, p3->taps.just_now(now)) == reader::Nav::web) {
                               Tell("pageUrl", p3->id, {{flutter::EncodableValue("url"), flutter::EncodableValue(uri)}});
                             }

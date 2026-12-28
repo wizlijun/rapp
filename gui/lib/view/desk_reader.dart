@@ -2,8 +2,9 @@
 // WKWebView (an AppKitView of type `rapp/reader`) or in Windows' WebView2 (a native child window over Flutter, which
 // [CanvasHole] keeps a place for and places by `readerFrame`, as the canvas's is). The channel `rapp/reader` carries what
 // a phone's reader calls carry over `rapp/ios` (readerBeside, readerUpdate, …) and what the page tells (readerOpen, pageUrl,
-// readerPicked, readerFailed); on Windows also readerAvailable, readerCreate, readerFrame and readerClose. Linux has no
-// reader: the Flutter viewer shows Markdown there.
+// readerPicked, readerFailed); on Windows also readerAvailable, readerCreate, readerFrame, readerFocus and readerClose, and
+// the keyboard's way in and out of the page (readerFocused, readerFocusOut): a click in the page gives it the keyboard, Tab
+// from Flutter goes into it and Tab past its end comes back. Linux has no reader: the Flutter viewer shows Markdown there.
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -44,11 +45,15 @@ Future<bool> webView2There({MethodChannel channel = deskReaderMethods}) async {
 /// The reader's web view on a computer, made with the [params] a phone's platform view takes (`id`, `path`, `doc` or
 /// `compare`, `theme`); [created] once the native side has it. Gone with this widget: `readerClose`.
 class DeskReaderView extends StatefulWidget {
-  const DeskReaderView({super.key, required this.params, required this.created, required this.host, this.channel = deskReaderMethods});
+  const DeskReaderView(
+      {super.key, required this.params, required this.created, required this.host, this.channel = deskReaderMethods, this.events});
   final Map<String, Object?> params;
   final VoidCallback created;
   final DeskReaderHost host;
   final MethodChannel channel;
+
+  /// What the pages tell; [deskReaderChannel]'s when null.
+  final Stream<PageEvent>? events;
 
   @override
   State<DeskReaderView> createState() => _DeskReaderViewState();
@@ -57,10 +62,40 @@ class DeskReaderView extends StatefulWidget {
 class _DeskReaderViewState extends State<DeskReaderView> {
   String get _id => widget.params['id']! as String;
 
+  /// The reader's place in Flutter's focus order, on Windows: the web view is no widget, so Tab is told to it.
+  final _node = FocusNode(debugLabel: 'reader');
+
+  StreamSubscription<PageEvent>? _events;
+
   @override
   void initState() {
     super.initState();
-    if (widget.host == DeskReaderHost.child) unawaited(_create());
+    if (widget.host == DeskReaderHost.child) {
+      _events = (widget.events ?? deskReaderChannel.pageEvents).where((e) => e.id == _id).listen(_on);
+      unawaited(_create());
+    }
+  }
+
+  void _on(PageEvent e) {
+    if (!mounted) return;
+    switch (e) {
+      case ReaderFocused() when !_node.hasFocus:
+        // No Tab: the page is not told again (_focused).
+        _node.requestFocus();
+      case ReaderFocusOut(:final forward):
+        forward ? _node.nextFocus() : _node.previousFocus();
+      case _:
+        break;
+    }
+  }
+
+  /// Flutter's focus came to the reader. By Tab (or Shift+Tab) the page is given the keyboard, at its first link (or
+  /// its last). Any other way (the page itself had it, a menu closed, the app came back) it is not told: that would take
+  /// it to its first link, and the top of the document. The native side gives the page the keyboard back after Alt+Tab.
+  void _focused(bool has) {
+    final keys = HardwareKeyboard.instance;
+    if (!has || !keys.isLogicalKeyPressed(LogicalKeyboardKey.tab)) return;
+    unawaited(_call('readerFocus', {'id': _id, 'back': keys.isShiftPressed}));
   }
 
   Future<void> _create() async {
@@ -81,13 +116,19 @@ class _DeskReaderViewState extends State<DeskReaderView> {
 
   @override
   void dispose() {
+    unawaited(_events?.cancel());
+    _node.dispose();
     unawaited(_call('readerClose', {'id': _id}));
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => switch (widget.host) {
-        DeskReaderHost.child => CanvasHole(onFrame: (f) => unawaited(_call('readerFrame', {'id': _id, ...f.toJson()}))),
+        DeskReaderHost.child => Focus(
+            focusNode: _node,
+            onFocusChange: _focused,
+            child: CanvasHole(onFrame: (f) => unawaited(_call('readerFrame', {'id': _id, ...f.toJson()}))),
+          ),
         DeskReaderHost.embedded => AppKitView(
             viewType: 'rapp/reader',
             creationParams: widget.params,

@@ -65,8 +65,8 @@ bool FlutterWindow::OnCreate() {
   if (!is_cm_) {
     canvas_channel_ =
         std::make_unique<rapp::CanvasChannel>(messenger, GetHandle());
-    reader_channel_ =
-        std::make_unique<rapp::ReaderChannel>(messenger, GetHandle());
+    reader_channel_ = std::make_unique<rapp::ReaderChannel>(
+        messenger, GetHandle(), flutter_controller_->view()->GetNativeWindow());
   }
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -217,6 +217,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       break;
     case WM_ACTIVATE:
+      if (reader_channel_) {
+        // Before Win32Window gives Flutter's view the focus: the reader that
+        // had the keyboard gets it back after that.
+        reader_channel_->OnActivate(LOWORD(wparam));
+      }
       if (system_channel_) {
         system_channel_->NotifyVisibility();
       }
