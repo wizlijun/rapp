@@ -46,6 +46,7 @@ rand.workspace = true
 rapp-net.workspace = true
 rapp-wire.workspace = true
 rapp-conn.workspace = true
+rapp-sec.workspace = true
 rapp-ports.workspace = true
 rapp-update = { workspace = true, optional = true }
 rapp-push = { workspace = true, optional = true }

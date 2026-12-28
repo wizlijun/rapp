@@ -286,6 +286,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "who_check" => crate::who::check_ipc(state, &cmd).await,
                     #[cfg(feature = "full")]
                     "who_scan" => crate::who::scan_ipc(state, &cmd).await,
+                    // The security check, phase 1: the relay's digest of this tenant, through the rules (spec 2026-12-28).
+                    "sec_scan" => crate::sec::scan_ipc(state, &cmd).await,
                     // The canvas file channel (canvas spec §9, D30), for this device's repos.
                     #[cfg(feature = "full")]
                     "canvas_list" | "canvas_files" | "project_file" | "canvas_place" => crate::canvas::ipc(state, &cmd).await,
