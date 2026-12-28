@@ -2131,6 +2131,12 @@ abstract class UiAL10n {
   /// **'Can\'t connect: the other device may be off, or this ID may be gone'**
   String get lifecycleDropUnknownId;
 
+  /// Adding a device by its ID: the relay says it has no device with that ID
+  ///
+  /// In en, this message translates to:
+  /// **'No such ID. Check the number'**
+  String get addDeviceNoSuchId;
+
   /// 整句，带句号。Only when the relay knew this ID earlier and now does not: the ID is gone for sure
   ///
   /// In en, this message translates to:

@@ -340,6 +340,7 @@
   "lifecycleDropHostKeyMismatch": "相手のデバイスキーが変わりました",
   "lifecycleDropNotTrusted": "相手はまだこのデバイスを認めていません。相手の QR コードをもう一度スキャンするか、相手のデバイスのパスワードでもう一度追加してください。",
   "lifecycleDropUnknownId": "接続できません：相手の電源が切れているか、この ID がもう使われていない可能性があります",
+  "addDeviceNoSuchId": "この ID は見つかりません。番号を確認してください",
   "lifecycleDropIdGone": "この ID はもうありません。デバイス一覧から削除するか、そのデバイスをもう一度追加してください。",
   "lifecycleDropBadAddress": "アクセスポイントのアドレスが正しくありません",
   "lifecycleDropLocked": "失敗が多すぎます。しばらくしてからもう一度お試しください",

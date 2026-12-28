@@ -1254,6 +1254,10 @@
   "@lifecycleDropUnknownId": {
     "description": "The relay doesn't know the ID, and nothing says whether the device is only off or its ID is gone: say both"
   },
+  "addDeviceNoSuchId": "No such ID. Check the number",
+  "@addDeviceNoSuchId": {
+    "description": "Adding a device by its ID: the relay says it has no device with that ID"
+  },
   "lifecycleDropIdGone": "This ID is gone. Remove it from the device list, or add that device again.",
   "@lifecycleDropIdGone": {
     "description": "整句，带句号。Only when the relay knew this ID earlier and now does not: the ID is gone for sure"

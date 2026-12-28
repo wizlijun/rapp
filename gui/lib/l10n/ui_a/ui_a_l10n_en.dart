@@ -1292,6 +1292,9 @@ class UiAL10nEn extends UiAL10n {
   String get lifecycleDropUnknownId => 'Can\'t connect: the other device may be off, or this ID may be gone';
 
   @override
+  String get addDeviceNoSuchId => 'No such ID. Check the number';
+
+  @override
   String get lifecycleDropIdGone => 'This ID is gone. Remove it from the device list, or add that device again.';
 
   @override

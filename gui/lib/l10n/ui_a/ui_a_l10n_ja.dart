@@ -1202,6 +1202,9 @@ class UiAL10nJa extends UiAL10n {
   String get lifecycleDropUnknownId => '接続できません：相手の電源が切れているか、この ID がもう使われていない可能性があります';
 
   @override
+  String get addDeviceNoSuchId => 'この ID は見つかりません。番号を確認してください';
+
+  @override
   String get lifecycleDropIdGone => 'この ID はもうありません。デバイス一覧から削除するか、そのデバイスをもう一度追加してください。';
 
   @override

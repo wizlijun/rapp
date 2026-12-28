@@ -1202,6 +1202,9 @@ class UiAL10nZh extends UiAL10n {
   String get lifecycleDropUnknownId => '连不上：对方可能关机了，也可能这个 ID 已经不在了';
 
   @override
+  String get addDeviceNoSuchId => '没有这个 ID，检查一下编号';
+
+  @override
   String get lifecycleDropIdGone => '这个 ID 已经不在了。在设备列表里删掉它，或者重新添加那台设备。';
 
   @override
