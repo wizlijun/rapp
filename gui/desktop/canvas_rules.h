@@ -1,4 +1,4 @@
-// The rules the Windows (WebView2) and Linux (WebKitGTK) canvas shells share (canvas plan D, Task 2; spec §10):
+// The rules the Windows (WebView2) and Linux (WebKitGTK) canvas shells share (canvas plan D, Task 2; spec section 10):
 // which navigations the canvas page may make, which files it may load, how a call from Dart becomes a script, and
 // "the person just tapped". The same rules as plan C's CanvasDecide and CanvasPages (gui/darwin). C++17 and the
 // standard library only, so it builds and is tested on the Mac too (scripts/test-canvas-rules.sh).
@@ -35,7 +35,7 @@ inline bool starts_ci(std::string_view s, std::string_view prefix) {
 
 }  // namespace detail
 
-/// `open`, `place` or `hold` for `rapp-do:open?…` / `rapp-do:place?…` / `rapp-do:hold?…` (the scheme in any case);
+/// `open`, `place` or `hold` for `rapp-do:open?...` / `rapp-do:place?...` / `rapp-do:hold?...` (the scheme in any case);
 /// anything else, `""`. What lies between the colon and the first `?` must be exactly the action:
 /// `rapp-do:open/../x`, `rapp-do://open` and `rapp-do:Hold` are not.
 inline std::string action(std::string_view url) {
@@ -57,7 +57,7 @@ inline bool is_page(std::string_view url) {
 
 /// What to do with a navigation to [url]: frames never go anywhere; the page loads; `open` and `place` are acted on
 /// (and not loaded) only right after the person tapped or dragged ([tapped]); `hold` only while a press is going on
-/// that began a moment ago ([holding], round-table spec §13: `Taps::holding`); everything else, the web included, is
+/// that began a moment ago ([holding], round-table spec section 13: `Taps::holding`); everything else, the web included, is
 /// cancelled.
 inline Nav decide(std::string_view url, bool main_frame, bool tapped, bool holding) {
   if (!main_frame) return Nav::cancel;
@@ -68,7 +68,7 @@ inline Nav decide(std::string_view url, bool main_frame, bool tapped, bool holdi
   return Nav::cancel;
 }
 
-/// The path under the page folder that [url] asks for (`rapp-app://canvas/…`, scheme and host in any case, a query
+/// The path under the page folder that [url] asks for (`rapp-app://canvas/...`, scheme and host in any case, a query
 /// or fragment dropped): never empty, with no `%`, backslash or NUL, and no empty, `.` or `..` segment. Anything else
 /// is nullopt.
 inline std::optional<std::string> asset(std::string_view url) {
@@ -117,7 +117,7 @@ inline const char *mime(const std::filesystem::path &p) {
 }
 
 /// [utf8] as a JavaScript string literal in double quotes: `"` and `\` escaped, bytes below 0x20 as `\u00XX`,
-/// U+2028 and U+2029 as ` ` and ` ` (they end a line in older JavaScript); every other byte as it is.
+/// U+2028 and U+2029 as `\u2028` and `\u2029` (they end a line in older JavaScript); every other byte as it is.
 inline std::string js_string(std::string_view utf8) {
   static constexpr char hex[] = "0123456789abcdef";
   std::string out;
@@ -174,7 +174,7 @@ inline std::string script(std::string_view method, const std::map<std::string, s
 }
 
 /// "The person just tapped or dragged" (C18, DD5): the last time a press ended, kept for one second; and "a press is
-/// going on" for `hold` (round-table spec §13): one that began less than [kHoldMs] ago and has not ended. Times are
+/// going on" for `hold` (round-table spec section 13): one that began less than [kHoldMs] ago and has not ended. Times are
 /// in milliseconds on any steady clock.
 ///
 /// A hold taken from a press ([took_hold]) is told to Dart when that press ends: [up] or [lift_if_released] return

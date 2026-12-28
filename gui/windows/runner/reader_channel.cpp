@@ -498,7 +498,7 @@ void ReaderChannel::StartWebView(const std::shared_ptr<Page>& page) {
                     settings->put_IsWebMessageEnabled(FALSE);
                     settings->put_AreHostObjectsAllowed(FALSE);
                     settings->put_AreDevToolsEnabled(FALSE);
-                    // The menu of a right click is there for 复制 (and the app's items); the rest is taken out below.
+                    // The menu of a right click is there for Copy (and the app's items); the rest is taken out below.
                     settings->put_AreDefaultContextMenusEnabled(TRUE);
                     settings->put_IsStatusBarEnabled(FALSE);
                     // Ctrl and the wheel make the words bigger, as in a browser.
@@ -694,7 +694,7 @@ void ReaderChannel::StartWebView(const std::shared_ptr<Page>& page) {
                           .Get(),
                       &fail_tok);
 
-                  // The menu of a right click: what copies, and the app's items (记一笔, 高亮, 改这段) over a selection.
+                  // The menu of a right click: what copies, and the app's items (note, highlight, rewrite this paragraph; their words are Dart's) over a selection.
                   ComPtr<ICoreWebView2_11> webview11;
                   if (SUCCEEDED(webview.As(&webview11)) && webview11) {
                     EventRegistrationToken menu_tok = {};

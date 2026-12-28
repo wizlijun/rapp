@@ -21,7 +21,7 @@ static void require(bool ok, const std::string &what) {
 static void the_page_loads_and_links_wait_for_a_click() {
   require(decide(kPage, true, false) == Nav::allow, "the page");
   require(decide("RAPP-APP://reader/index.html", true, false) == Nav::allow, "the scheme in another case");
-  require(decide("rapp-app://reader/index.html#4-数学公式", true, false) == Nav::allow, "the page at a heading");
+  require(decide("rapp-app://reader/index.html#4-\xe6\x95\xb0\xe5\xad\xa6\xe5\x85\xac\xe5\xbc\x8f", true, false) == Nav::allow, "the page at a heading");
   require(decide(kPage, false, true) == Nav::cancel, "not in a frame");
   require(decide("https://example.com/a", true, true) == Nav::web, "an address after a click");
   require(decide("http://example.com/a", true, false) == Nav::cancel, "an address by a script");

@@ -19,7 +19,7 @@ constexpr UINT_PTR kCanvasRestoreTimerId = 0x534F;
 constexpr UINT_PTR kCanvasHoldTimerId = 0x5350;
 
 // Implements the `rapp/canvas` MethodChannel on Windows using WebView2
-// (canvas plan D, Tasks 5-6; spec §10, U18, D34).
+// (canvas plan D, Tasks 5-6; spec section 10, U18, D34).
 //
 // Each canvas id owns a child host HWND placed above Flutter inside the main
 // window, which can detach into a top-level window and re-attach without
@@ -70,7 +70,7 @@ class CanvasChannel {
   void Tell(const std::string& id, const std::string& what,
             const std::string* url = nullptr,
             const std::string* why = nullptr);
-  // The end of a press a hold was taken from (round-table spec §13):
+  // The end of a press a hold was taken from (round-table spec section 13):
   // `{"what":"up","x","y"}` in logical pixels from the web view's top left
   // (no x, y when not known), or `{"what":"up","cancel":true}`.
   void TellUp(const std::string& id, bool cancelled, bool has_xy, double x,

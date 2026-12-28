@@ -80,7 +80,7 @@ inline std::optional<std::string_view> after(std::string_view url, std::string_v
   return rest.substr(0, std::min(rest.find('?'), rest.find('#')));
 }
 
-/// The path under the reader's folder that [url] asks for (`rapp-app://reader/…`), as it is written; nullopt for
+/// The path under the reader's folder that [url] asks for (`rapp-app://reader/...`), as it is written; nullopt for
 /// anything else, or one with an escape, `.` or `..`.
 inline std::optional<std::string> asset(std::string_view url) {
   const auto rest = after(url, "rapp-app://reader/");
@@ -88,7 +88,7 @@ inline std::optional<std::string> asset(std::string_view url) {
   return std::string(*rest);
 }
 
-/// The path in the document's directory that [url] means (`rapp-copy://page/…`), escapes undone: UTF-8, from the
+/// The path in the document's directory that [url] means (`rapp-copy://page/...`), escapes undone: UTF-8, from the
 /// directory down; nullopt for anything else, or one that goes up (`..`, also when hidden in an escape).
 inline std::optional<std::string> copy_path(std::string_view url) {
   const auto rest = after(url, kBase);
@@ -130,7 +130,7 @@ inline bool is_picture(const std::filesystem::path &p) {
   return kinds.count(lower) > 0;
 }
 
-/// The picture [url] (`rapp-copy://page/…`) means in the document's directory [dir] or below it: nothing else of it is read.
+/// The picture [url] (`rapp-copy://page/...`) means in the document's directory [dir] or below it: nothing else of it is read.
 inline std::optional<std::filesystem::path> picture(std::string_view url, const std::filesystem::path &dir) {
   const auto rel = copy_path(url);
   if (!rel) return std::nullopt;

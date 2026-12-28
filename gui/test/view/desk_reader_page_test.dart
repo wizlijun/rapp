@@ -81,6 +81,19 @@ void main() {
     }
   }
 
+  /// Lets what the pages still read from the disk come in (a read in the test's fake time waits for real time, and holds
+  /// its file open meanwhile: on Windows the folder cannot be deleted then), and takes the pages down, so that nothing of
+  /// [tmp] is open when tearDown deletes it.
+  Future<void> leave(WidgetTester t) async {
+    for (var i = 0; i < 3; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    await t.pumpWidget(const SizedBox());
+    await t.pumpAndSettle();
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+  }
+
   group('where the reader is', () {
     test('macOS has it in its view tree, Windows over it when WebView2 is there, Linux not', () {
       expect(deskReaderHost(TargetPlatform.macOS), DeskReaderHost.embedded);
@@ -163,12 +176,14 @@ void main() {
       expect(calls.map((c) => c.method), containsAll(['readerBeside', 'readerPanel']));
       final panel = calls.lastWhere((c) => c.method == 'readerPanel').arguments as Map;
       expect(panel, {'id': made.single['id'], 'panel': 'outline'});
+      await leave(t);
     });
 
     testWidgets('text is the reader\'s too', (t) async {
       await show(t, put('a.txt', 'plain text'));
       expect(find.byType(ReaderPage), findsOneWidget);
       expect((jsonDecode(made.single['doc']! as String) as Map)['kind'], 'text');
+      await leave(t);
     });
 
     testWidgets('the page says it cannot be: the Flutter viewer takes its place', (t) async {
@@ -179,6 +194,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byType(ViewerPage), findsOneWidget);
       expect(find.byType(ReaderPage), findsNothing);
+      await leave(t);
     });
 
     testWidgets('a link the person clicks is the system browser\'s', (t) async {
@@ -190,6 +206,7 @@ void main() {
           const StandardMethodCodec().encodeMethodCall(MethodCall('pageUrl', {'id': id, 'url': 'https://example.com/x'})), (_) {});
       await t.pumpAndSettle();
       expect(opened, ['https://example.com/x']);
+      await leave(t);
     });
 
     testWidgets('the bar is a computer\'s: 用外部程序打开, and 分享 only for 分享外链', (t) async {
@@ -208,6 +225,7 @@ void main() {
       await t.pumpWidget(const SizedBox());
       await show(t, put('b.md'), link: ShareLinkTarget(api: _Links(), doc: ShareLinkDoc(localDir: () => dir), device: '1', path: '/w/b.md'));
       expect(find.byKey(DocAction.share.key), findsOneWidget);
+      await leave(t);
     });
 
     testWidgets('a web page that is a file still goes to the system: the browser is the system\'s on a computer', (t) async {
@@ -221,6 +239,7 @@ void main() {
       expect(find.byType(ReaderPage), findsNothing);
       expect(made, isEmpty);
       expect(apps, [p]);
+      await leave(t);
     });
   });
 
@@ -242,11 +261,13 @@ void main() {
       await t.pump();
       expect(opened, [webView2Url]);
       expect(find.text('flowchart LR\n A --> B'), findsOneWidget, reason: 'the code, as before');
+      await leave(t);
     });
 
     testWidgets('text says nothing of it: it loses nothing', (t) async {
       await show(t, put('a.txt', 'plain'));
       expect(find.byKey(const Key('viewer-webview2')), findsNothing);
+      await leave(t);
     });
 
     testWidgets('Linux says nothing either', (t) async {
@@ -254,6 +275,7 @@ void main() {
       await show(t, put('a.md'));
       expect(find.byType(ViewerPage), findsOneWidget);
       expect(find.byKey(const Key('viewer-webview2')), findsNothing);
+      await leave(t);
     });
   });
 

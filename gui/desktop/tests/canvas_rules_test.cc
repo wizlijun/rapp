@@ -83,7 +83,7 @@ static void asset_paths_never_leave_the_folder() {
 }
 
 static void script_strings_survive_quotes_line_separators_and_emoji() {
-  // {"t":"a"b\c<newline></script><U+2028>😀中"}
+  // {"t":"a"b\c<newline></script><U+2028><U+1F600><U+4E2D>"}
   const std::string in = "{\"t\":\"a\"b\\c\n</script>\xE2\x80\xA8\xF0\x9F\x98\x80\xE4\xB8\xAD\"}";
   const std::string out = js_string(in);
   require(out.front() == '"' && out.back() == '"', "quoted");

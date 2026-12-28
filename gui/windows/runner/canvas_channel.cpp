@@ -694,7 +694,7 @@ void CanvasChannel::StartWebView(const std::shared_ptr<Page>& page) {
                       // Restrict main-frame navigations to kPage,
                       // user-initiated rapp-do:open / rapp-do:place (DD5, Task 6)
                       // and rapp-do:hold while the left button is down on the
-                      // page (round-table spec §13). A touch (WM_POINTERDOWN)
+                      // page (round-table spec section 13). A touch (WM_POINTERDOWN)
                       // never reads as the button down, so it is over before the
                       // page asks: on Windows a hold comes from the mouse only,
                       // and a touch gets the tap (open). Narrator activates by
