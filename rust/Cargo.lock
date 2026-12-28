@@ -2370,6 +2370,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rapp-sec"
+version = "0.15.293"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "rapp-service"
 version = "0.15.293"
 dependencies = [

@@ -1,0 +1,14 @@
+[package]
+name = "rapp-sec"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The security check (spec 2026-12-28-rapp-security-patrol-design): the relay's audit lines counted into a tenant's
+# digest (the relay uses this part), and the rules that turn a digest into findings (the service and the CLI).
+# Pure code: no I/O, no clock of its own beyond `time::now`.
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
