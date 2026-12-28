@@ -12,6 +12,7 @@ use rapp_svc_windows::proto::Request;
 use windows::Win32::System::Shutdown::LockWorkStation;
 
 use crate::helper::client::HelperSlot;
+use crate::helper::policy::wants_helper;
 use crate::win::apps::{
     ensure_app_running, ensure_app_running_quiet, list_applications, AppTargetOps, DesktopTargetOps,
 };
@@ -39,9 +40,11 @@ pub struct WindowsPlatform {
 
 impl WindowsPlatform {
     pub fn new() -> Self {
-        // When supervised by the system service as the owner user, route privileged operations
-        // through `secure-helper`. A prelogin worker already runs as SYSTEM directly (spec §7.6).
-        let helper = if svc::resident() == Resident::System && !running_as_system() {
+        // Under the system service, route capture, input and unlock through `secure-helper`:
+        // the owner's worker and the prelogin worker (SYSTEM) alike. The lock and login screens
+        // are on the secure `Winlogon` desktop, which a process on `winsta0\default` cannot see or
+        // type into, SYSTEM or not; the helper follows the input desktop (spec §7.6).
+        let helper = if wants_helper(svc::resident(), running_as_system()) {
             Some(Arc::new(HelperSlot::system()))
         } else {
             None

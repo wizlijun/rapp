@@ -7,13 +7,7 @@ use rapp_svc_windows::client::{self, ClientError};
 use rapp_svc_windows::layout::pipe_name;
 use rapp_svc_windows::proto::{Mode, Request, Response};
 
-/// Resident supervisor mode discovered by querying `\\.\pipe\rapp-svc` (cached for worker's life).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Resident {
-    System,
-    User,
-    None,
-}
+pub use crate::helper::policy::Resident;
 
 const SYSTEM_PIPE: &str = r"\\.\pipe\rapp-svc";
 
