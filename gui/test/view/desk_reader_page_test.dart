@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show ViewFocusDirection, ViewFocusEvent, ViewFocusState;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -117,6 +118,55 @@ void main() {
     });
   });
 
+  void viewFocus(WidgetTester t, ViewFocusState state) => t.binding.handleViewFocusChanged(
+      ViewFocusEvent(viewId: t.view.viewId, state: state, direction: ViewFocusDirection.undefined));
+
+  group('Flutter\'s view without the keyboard (the page has it): nothing asks for the focus', () {
+    testWidgets('KeepKeys leaves the focus parked, and takes it again when the view has the keyboard', (t) async {
+      await t.pumpWidget(MaterialApp(home: KeepKeys(child: TextButton(onPressed: () {}, child: const Text('x')))));
+      await t.pump();
+      final root = FocusManager.instance.rootScope;
+      expect(FocusManager.instance.primaryFocus, isNot(root));
+      viewFocus(t, ViewFocusState.unfocused);
+      await t.pump();
+      await t.pump();
+      expect(FocusManager.instance.primaryFocus, root, reason: 'a focus asked for now takes the keyboard from the page');
+      viewFocus(t, ViewFocusState.focused);
+      await t.pump();
+      expect(FocusManager.instance.primaryFocus, isNot(root));
+    });
+
+    testWidgets('the reader on Windows: a click in the page asks for no focus, and Tab still goes into it', (t) async {
+      readerHere = true;
+      readerDesk = DeskReaderHost.child;
+      readerView = saved.$3;
+      await show(t, put('a.md'));
+      final made = calls.where((c) => c.method == 'readerCreate').toList();
+      expect(made, hasLength(1));
+      final id = (made.single.arguments as Map)['id'] as String;
+      Future<void> tell(String method, Map<String, Object?> args) => binding.defaultBinaryMessenger
+          .handlePlatformMessage('rapp/reader', const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)), (_) {});
+      final root = FocusManager.instance.rootScope;
+
+      // A click in the page: WebView2 takes the keyboard, Flutter's view loses it and parks its focus.
+      viewFocus(t, ViewFocusState.unfocused);
+      await t.pump();
+      await tell('readerFocused', {'id': id});
+      for (var i = 0; i < 3; i++) {
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      expect(FocusManager.instance.primaryFocus, root, reason: 'KeepKeys and the reader leave it parked');
+      expect(calls.where((c) => c.method == 'readerFocus'), isEmpty);
+
+      // Tab past the page's end: the native side gives Flutter's view the keyboard, and Flutter goes on from the reader.
+      await tell('readerFocusOut', {'id': id, 'forward': true});
+      viewFocus(t, ViewFocusState.focused);
+      await t.pump();
+      expect(FocusManager.instance.primaryFocus, isNot(root));
+      await leave(t);
+    });
+  });
+
   group('the web view on a computer', () {
     testWidgets('Windows: made with the phone\'s parameters, placed after each frame, dropped with the page', (t) async {
       var created = 0;
@@ -186,11 +236,25 @@ void main() {
       final asked = focusCalls().length;
       told.add(const ReaderFocused('r3'));
       await t.pump();
-      expect(before.hasFocus, isFalse, reason: 'a click in the page: the reader has the focus');
+      expect(before.hasPrimaryFocus, isTrue, reason: 'a click in the page: only known, no focus is asked for');
       expect(focusCalls(), hasLength(asked), reason: 'the page has the keyboard already: it is not told again');
       told.add(const ReaderFocusOut('r3', forward: true));
       await t.pump();
-      expect(after.hasPrimaryFocus, isTrue, reason: 'and Tab out of it goes on from the reader');
+      expect(after.hasPrimaryFocus, isTrue, reason: 'and Tab out of it goes on from the reader, not from where the focus was');
+
+      // A click in the page, then one in Flutter (its view has the keyboard again): Tab goes into the page again.
+      told.add(const ReaderFocused('r3'));
+      await t.pump();
+      t.binding.handleViewFocusChanged(
+          ViewFocusEvent(viewId: t.view.viewId, state: ViewFocusState.focused, direction: ViewFocusDirection.undefined));
+      before.requestFocus();
+      await t.pump();
+      final told0 = focusCalls().length;
+      await t.sendKeyEvent(LogicalKeyboardKey.tab);
+      await t.pump();
+      expect(focusCalls(), hasLength(told0 + 1), reason: 'Tab into the page after Flutter had the keyboard back');
+      told.add(const ReaderFocusOut('r3', forward: true));
+      await t.pump();
 
       told.add(const ReaderFocused('other'));
       await t.pump();

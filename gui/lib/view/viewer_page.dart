@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show ViewFocusEvent, ViewFocusState;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -496,14 +497,25 @@ class KeepKeys extends StatefulWidget {
   State<KeepKeys> createState() => _KeepKeysState();
 }
 
-class _KeepKeysState extends State<KeepKeys> {
+class _KeepKeysState extends State<KeepKeys> with WidgetsBindingObserver {
   final _focus = FocusNode(debugLabel: 'viewer');
   ModalRoute<Object?>? _route;
+
+  /// Flutter's view has the keyboard. Not when a native view over it has taken it (the reader's WebView2 on Windows,
+  /// SF-261228-01): Flutter parks its focus then, and to take it back would take the keyboard from that view.
+  bool _viewHasFocus = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     FocusManager.instance.addListener(_take);
+  }
+
+  @override
+  void didChangeViewFocus(ViewFocusEvent event) {
+    // Before the focus is parked: that is told to listeners in a microtask, after every observer.
+    _viewHasFocus = event.state == ViewFocusState.focused;
   }
 
   @override
@@ -514,13 +526,14 @@ class _KeepKeysState extends State<KeepKeys> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     FocusManager.instance.removeListener(_take);
     _focus.dispose();
     super.dispose();
   }
 
   void _take() {
-    if (!_focus.hasFocus && (_route?.isCurrent ?? false)) _focus.requestFocus();
+    if (_viewHasFocus && !_focus.hasFocus && (_route?.isCurrent ?? false)) _focus.requestFocus();
   }
 
   @override

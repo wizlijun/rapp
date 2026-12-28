@@ -6,6 +6,7 @@
 // the keyboard's way in and out of the page (readerFocused, readerFocusOut): a click in the page gives it the keyboard, Tab
 // from Flutter goes into it and Tab past its end comes back. Linux has no reader: the Flutter viewer shows Markdown there.
 import 'dart:async';
+import 'dart:ui' show ViewFocusEvent, ViewFocusState;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -59,7 +60,7 @@ class DeskReaderView extends StatefulWidget {
   State<DeskReaderView> createState() => _DeskReaderViewState();
 }
 
-class _DeskReaderViewState extends State<DeskReaderView> {
+class _DeskReaderViewState extends State<DeskReaderView> with WidgetsBindingObserver {
   String get _id => widget.params['id']! as String;
 
   /// The reader's place in Flutter's focus order, on Windows: the web view is no widget, so Tab is told to it.
@@ -67,10 +68,14 @@ class _DeskReaderViewState extends State<DeskReaderView> {
 
   StreamSubscription<PageEvent>? _events;
 
+  /// The page has the keyboard (readerFocused), till Tab leaves it (readerFocusOut).
+  bool _pageHasKeys = false;
+
   @override
   void initState() {
     super.initState();
     if (widget.host == DeskReaderHost.child) {
+      WidgetsBinding.instance.addObserver(this);
       _events = (widget.events ?? deskReaderChannel.pageEvents).where((e) => e.id == _id).listen(_on);
       unawaited(_create());
     }
@@ -79,10 +84,14 @@ class _DeskReaderViewState extends State<DeskReaderView> {
   void _on(PageEvent e) {
     if (!mounted) return;
     switch (e) {
-      case ReaderFocused() when !_node.hasFocus:
-        // No Tab: the page is not told again (_focused).
-        _node.requestFocus();
+      case ReaderFocused():
+        // Only known: the page has the keyboard. No requestFocus here: Flutter's view has lost the keyboard to the page
+        // and parked its focus, and a focus in it would make Flutter take the keyboard back (as the canvas does not).
+        _pageHasKeys = true;
       case ReaderFocusOut(:final forward):
+        // The native side gave Flutter's view the keyboard again: on from the reader, wherever Flutter's focus was.
+        _pageHasKeys = false;
+        _node.requestFocus();
         forward ? _node.nextFocus() : _node.previousFocus();
       case _:
         break;
@@ -94,7 +103,7 @@ class _DeskReaderViewState extends State<DeskReaderView> {
   /// it to its first link, and the top of the document. The native side gives the page the keyboard back after Alt+Tab.
   void _focused(bool has) {
     final keys = HardwareKeyboard.instance;
-    if (!has || !keys.isLogicalKeyPressed(LogicalKeyboardKey.tab)) return;
+    if (!has || _pageHasKeys || !keys.isLogicalKeyPressed(LogicalKeyboardKey.tab)) return;
     unawaited(_call('readerFocus', {'id': _id, 'back': keys.isShiftPressed}));
   }
 
@@ -114,8 +123,15 @@ class _DeskReaderViewState extends State<DeskReaderView> {
     }
   }
 
+  /// Flutter's view has the keyboard again (a click in Flutter, Alt+Tab): the page has not.
+  @override
+  void didChangeViewFocus(ViewFocusEvent event) {
+    if (event.state == ViewFocusState.focused) _pageHasKeys = false;
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_events?.cancel());
     _node.dispose();
     unawaited(_call('readerClose', {'id': _id}));
