@@ -62,11 +62,14 @@ final class CharTableFiles: NSObject, WKURLSchemeHandler {
   }
 
   /// Whether [url] is the page itself, which alone a navigation may go to: index.html with no query or only `lang`,
-  /// or the probe page with any query; with a #fragment or not. Not [CanvasPages.isPage], which takes no query.
+  /// or (debug builds only) the probe page with any query; with a #fragment or not. Not [CanvasPages.isPage], which takes no query.
   static func isPage(_ url: URL) -> Bool {
     guard let parts = parts(url), parts.count == 1 else { return false }
     switch parts[0] {
+    #if DEBUG
+    // The probe (spec §9.3) is for debug builds only: in a shipped build the page cannot go there.
     case "probe.html": return true
+    #endif
     case "index.html":
       guard let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return true }
       return query.count == 1 && query[0].name == "lang"
@@ -235,8 +238,11 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
   /// What Dart asks of the page (the channel's calls at the top of this file). Dropped before the table's page has loaded.
   func call(_ method: String, _ args: [String: Any]) {
     if method == "probe" {
+      #if DEBUG
       loaded = false
-      return load(CharTableFiles.probe(query: args["query"] as? String ?? ""))
+      load(CharTableFiles.probe(query: args["query"] as? String ?? ""))
+      #endif
+      return
     }
     guard loaded else { return }
     switch method {

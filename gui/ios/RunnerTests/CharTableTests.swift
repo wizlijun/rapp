@@ -149,7 +149,7 @@ final class CharTableTests: XCTestCase {
     }
     for text in [
       "rapp-chars://table/index.html", "rapp-chars://table/index.html?lang=ja", "rapp-chars://table/index.html?lang=zh#a",
-      // The probe page (debug builds open it), with any query.
+      // The probe page (debug builds open it), with any query. RunnerTests build Debug; a shipped build refuses it (#if DEBUG).
       "rapp-chars://table/probe.html", "rapp-chars://table/probe.html?gl=32&label=iphone-normal",
     ] {
       XCTAssertEqual(decide(text, tapped: false), .allow, text)
