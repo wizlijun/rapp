@@ -6,6 +6,7 @@ pub mod deliver;
 pub mod asks;
 pub mod everyone;
 pub mod fetch;
+pub mod fresh;
 pub mod notes;
 pub mod owner;
 pub mod rt_export;
@@ -19,7 +20,10 @@ use rapp_net::line::{err, ok};
 use seats::Seats;
 use serde_json::{json, Value};
 use status::{Ps, Status};
-use std::sync::Arc;
+use fresh::{Each, Fresh};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::time::Instant;
 use turns::{Row, Who};
 
 /// The most turns `chat_log` gives, and how many without `limit`.
@@ -101,12 +105,14 @@ pub async fn edit(state: &Arc<State>, change: impl Fn(Seats) -> Result<Seats, &'
             let apply = |v: Value| change(Seats::from_json(&v)).map(|s| s.to_json()).unwrap_or(v);
             crate::center_doc::edit_doc(state, seats::DOC, now() * 1000, &apply).await.map_err(String::from)?;
             save_local(state, &new);
+            state.chat_board.seats.put((new.clone(), Where::Center));
             Ok((new, Where::Center))
         }
     }
 }
 
 /// One device as `chat_ls` found it.
+#[derive(Clone)]
 struct Found {
     dev: Dev,
     /// The Host's terminal row; none: no Host. The error: the device could not be asked.
@@ -212,12 +218,12 @@ fn entry(f: &Found, seat: Option<usize>, s: &Seats, roles: &Value, events: &[Val
 
 /// The projects each device's Host is the project manager of, and whether it is the gardener, from the center service's
 /// `context` document: `{device: ["项目经理（…）", "畅想家"]}`. Empty without it.
-async fn roles(state: &Arc<State>, devs: &[Dev]) -> Value {
-    let Ok((_, context)) = crate::center_doc::get_doc(state, "context").await else { return json!({}) };
+fn roles_of(context: Option<&Value>, devs: &[Dev]) -> Value {
+    let Some(context) = context else { return json!({}) };
     let names = Default::default();
     let mut out = json!({});
     for d in devs {
-        let r = crate::host::maze::run::roles_from(&context, &names, &d.id);
+        let r = crate::host::maze::run::roles_from(context, &names, &d.id);
         let mut list: Vec<Value> = r.pm.iter().map(|p| json!({"role": "pm", "project": p})).collect();
         if r.gardener {
             list.push(json!({"role": "gardener"}));
@@ -294,61 +300,211 @@ fn learn_since(state: &Arc<State>, devs: Vec<String>) {
     });
 }
 
-async fn ls(state: &Arc<State>) -> Value {
-    let devs = fetch::devices(state);
-    // What the Hosts wait for the owner to decide, read beside the devices.
-    let events = tokio::spawn({
-        let state = state.clone();
-        async move { asks::events(&state, now()).await }
-    });
-    let asks: Vec<_> = devs.iter().cloned().map(|d| tokio::spawn({
-        let state = state.clone();
-        async move { find(&state, d).await }
-    })).collect();
+/// A piece got within this is not asked again: two windows, each asking every 2–3 s, share one ask.
+const AGAIN: Duration = Duration::from_secs(1);
+/// How long a call waits for a piece asked again when it has one from within [`LIVE`]; past it, that one is shown.
+const WAIT_NEW: Duration = Duration::from_millis(150);
+/// How long it waits when it has none: the first call, or the first in a while.
+const WAIT_FIRST: Duration = Duration::from_millis(500);
+/// How old what a device said may be and still be shown as it was. Older, and asked again with no answer yet, it is
+/// `SLOW` (取不到) until it answers: never shown as on duty on what it said long ago.
+const LIVE: Duration = Duration::from_secs(15);
+/// The context document (who is project manager of what) hardly changes.
+const CONTEXT_AGAIN: Duration = Duration::from_secs(10);
+/// The error of a device whose Host was not seen within [`LIVE`] and is being asked.
+pub const SLOW: &str = "slow";
+/// An ask of one device that took this long is logged (`chat_device_slow`), and a `chat_ls` (`chat_ls_slow`).
+const SLOW_LOG: Duration = Duration::from_secs(1);
+
+/// What one ask of a device found, and how long it took.
+#[derive(Clone)]
+struct Asked {
+    found: Found,
+    ms: u64,
+}
+
+/// What `chat_ls` keeps between calls (chat-ls-fast): each piece of it, read again in the background ([`fresh`]).
+#[derive(Default)]
+pub struct Board {
+    devices: Each<Asked>,
+    seats: Arc<Fresh<(Seats, Where)>>,
+    context: Arc<Fresh<Option<Value>>>,
+    events: Arc<Fresh<Option<Arc<Vec<Value>>>>>,
+    face: Arc<Fresh<Option<(u64, Value)>>>,
+    /// When what was kept of each device's Host (`fetch::keep`) was got: it is written once.
+    kept: Mutex<std::collections::HashMap<String, Instant>>,
+}
+
+/// Each of `devs` as last found, and when (with how long that ask took); asked again in the background. One not seen
+/// within [`LIVE`] and not answering in time is [`SLOW`].
+async fn found_all(state: &Arc<State>, devs: &[Dev]) -> Vec<(Found, Option<(Instant, u64)>)> {
+    let asks: Vec<_> = devs
+        .iter()
+        .cloned()
+        .map(|d| {
+            let state = state.clone();
+            tokio::spawn(async move {
+                let ask = {
+                    let (state, d) = (state.clone(), d.clone());
+                    move || async move {
+                        let t = Instant::now();
+                        let found = find(&state, d).await;
+                        let took = t.elapsed();
+                        if took >= SLOW_LOG {
+                            state.log.event(rapp_net::log::Lvl::Info, "chat_device_slow", json!({"device": found.dev.id, "ms": took.as_millis() as u64, "ok": found.row.is_ok()}));
+                        }
+                        Asked { found, ms: took.as_millis() as u64 }
+                    }
+                };
+                let cell = state.chat_board.devices.of(&d.id);
+                let wait = wait_for(cell.last().map(|g| g.1).as_ref());
+                let got = cell.get(|_| AGAIN, LIVE, (wait, WAIT_FIRST), ask).await;
+                shown(d, got)
+            })
+        })
+        .collect();
     let mut found = Vec::new();
     for a in asks {
         if let Ok(f) = a.await {
             found.push(f);
         }
     }
-    let on_duty: Vec<String> = found.iter().filter(|f| matches!(f.row, Ok(Some(_)))).map(|f| f.dev.id.clone()).collect();
+    found
+}
+
+/// How long a call waits for a device asked again, after `last`: none when it was offline or slower than [`WAIT_NEW`] (it
+/// would not make it), so that an offline or slow device never holds a call up.
+fn wait_for(last: Option<&Asked>) -> Duration {
+    match last {
+        Some(a) if a.found.row.is_err() || a.ms >= WAIT_NEW.as_millis() as u64 => Duration::ZERO,
+        _ => WAIT_NEW,
+    }
+}
+
+/// `dev` as `got` it: what it said within [`LIVE`], or why it could not be asked (offline stays offline however old);
+/// else [`SLOW`].
+fn shown(dev: Dev, got: Option<(Instant, Asked)>) -> (Found, Option<(Instant, u64)>) {
+    match got {
+        Some((at, a)) if at.elapsed() < LIVE || a.found.row.is_err() => (Found { dev, ..a.found }, Some((at, a.ms))),
+        _ => (Found { dev, row: Err(SLOW.into()), rows: vec![], old: false }, None),
+    }
+}
+
+/// The seats as last read, read again in the background; what [`edit`] wrote at once.
+async fn seats_now(state: &Arc<State>) -> (Seats, Where) {
+    if !crate::center_doc::has_center(state) {
+        return (local_seats(state), Where::Local);
+    }
+    let ask = {
+        let state = state.clone();
+        move || async move { load(&state).await }
+    };
+    match state.chat_board.seats.get(|_| AGAIN, LIVE, (WAIT_NEW, WAIT_FIRST), ask).await {
+        Some((at, v)) if at.elapsed() < LIVE => v,
+        // As `load` when the center service does not answer.
+        _ => (local_seats(state), Where::Center),
+    }
+}
+
+/// The center service's `context` document as last read; none without one.
+async fn context_now(state: &Arc<State>) -> Option<Value> {
+    let cell = state.chat_board.context.clone();
+    let had = cell.last().and_then(|g| g.1);
+    let ask = {
+        let state = state.clone();
+        move || async move {
+            match crate::center_doc::get_doc(&state, "context").await {
+                Ok((_, c)) => Some(c),
+                Err("no_center") => None,
+                // Not reached: what was read before.
+                Err(_) => had,
+            }
+        }
+    };
+    cell.get(|_| CONTEXT_AGAIN, Duration::MAX, (Duration::ZERO, WAIT_FIRST), ask).await.and_then(|g| g.1)
+}
+
+/// What the Hosts wait for the owner to decide ([`asks::events`]), as last read.
+async fn events_now(state: &Arc<State>) -> Arc<Vec<Value>> {
+    let ask = {
+        let state = state.clone();
+        move || async move { asks::events(&state, now()).await }
+    };
+    state.chat_board.events.get(|_| AGAIN, LIVE, (WAIT_NEW, WAIT_FIRST), ask).await.and_then(|g| g.1).unwrap_or_default()
+}
+
+/// The owner's picture ([`owner::face`]): this device's copy read now, the center service's as last read.
+async fn face_now(state: &Arc<State>) -> Option<Value> {
+    let ask = {
+        let state = state.clone();
+        move || async move { owner::center_face(&state, now()).await }
+    };
+    let center = state.chat_board.face.get(|_| AGAIN, LIVE, (WAIT_NEW, WAIT_FIRST), ask).await.and_then(|g| g.1);
+    owner::face_with(state, center)
+}
+
+/// The seats with the Hosts on duty seated and the names of each kept; whether that changed anything.
+fn with_duty(s: Seats, on_duty: &[String], named: &[(String, String, String, Option<String>)]) -> (Seats, bool) {
+    let (s, a) = s.with_hosts(on_duty);
+    let (s, b) = s.with_known(named);
+    (s, a || b)
+}
+
+async fn ls(state: &Arc<State>) -> Value {
+    let started = Instant::now();
+    let devs = fetch::devices(state);
+    // Every piece at once, none waited for long (chat-ls-fast).
+    let (found, (s, at), context, events, face) =
+        tokio::join!(found_all(state, &devs), seats_now(state), context_now(state), events_now(state), face_now(state));
+    let on_duty: Vec<String> = found.iter().filter(|f| matches!(f.0.row, Ok(Some(_)))).map(|f| f.0.dev.id.clone()).collect();
     // What the seats keep of each Host on duty here, for the devices that do not know it: its name and its device's.
     let named: Vec<(String, String, String, Option<String>)> = found
         .iter()
-        .filter_map(|f| match &f.row {
+        .filter_map(|(f, _)| match &f.row {
             Ok(Some(row)) => Some((f.dev.id.clone(), row["name"].as_str().unwrap_or(&f.dev.name).to_string(), f.dev.name.clone(), None)),
             _ => None,
         })
         .collect();
-    let change = |s: Seats| {
-        let (s, a) = s.with_hosts(&on_duty);
-        let (s, b) = s.with_known(&named);
-        (s, a || b)
-    };
-    let (s, at) = load(state).await;
-    let (s, at) = match change(s.clone()) {
+    let (s, at) = match with_duty(s.clone(), &on_duty, &named) {
         (_, false) => (s, at),
-        (_, true) => match edit(state, |s| Ok(change(s).0)).await {
+        (new, true) if at == Where::Center => {
+            // Written to the center service beside the answer, which shows the seats as they are to be.
+            let state = state.clone();
+            tokio::spawn(async move {
+                let _ = edit(&state, |s| Ok(with_duty(s, &on_duty, &named).0)).await;
+            });
+            (new, at)
+        }
+        (new, true) => match edit(state, |s| Ok(with_duty(s, &on_duty, &named).0)).await {
             Ok(x) => x,
-            Err(_) => (change(s).0, at),
+            Err(_) => (new, at),
         },
     };
+    let on_duty: Vec<String> = found.iter().filter(|f| matches!(f.0.row, Ok(Some(_)))).map(|f| f.0.dev.id.clone()).collect();
     learn_since(state, to_ask(&on_duty, &s, now()));
     // The order as it is to be, even when the document was last written by an older version.
     let (s, _) = s.ordered();
-    let roles = roles(state, &devs).await;
-    let events = events.await.ok().flatten().unwrap_or_default();
+    let roles = roles_of(context.as_ref(), &devs);
     let t = now();
+    let asked = |v: &mut Value, a: &Option<(Instant, u64)>| {
+        v["fetched_at"] = json!(a.map(|(at, _)| fresh::unix_at(at)));
+        v["ask_ms"] = json!(a.map(|(_, ms)| ms));
+    };
     let mut hosts = Vec::new();
     // Seated, nearest first; then a Host with no seat (taken away by hand).
     for (n, id) in s.seats.iter().enumerate() {
-        let Some(f) = found.iter().find(|f| &f.dev.id == id) else {
+        let Some((f, a)) = found.iter().find(|f| &f.0.dev.id == id) else {
             hosts.push(unknown_entry(state, id, n, &s));
             continue;
         };
         let mut v = entry(f, Some(n), &s, &roles, &events, &devs);
+        asked(&mut v, a);
         if matches!(f.row, Ok(Some(_))) {
-            fetch::keep(&state.home, id, v["name"].as_str().unwrap_or(&f.dev.name), &f.rows.iter().map(Row::to_json).collect::<Vec<_>>(), t);
+            let got = a.map(|(at, _)| at);
+            let new = got.is_some_and(|at| state.chat_board.kept.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), at) != Some(at));
+            if new {
+                fetch::keep(&state.home, id, v["name"].as_str().unwrap_or(&f.dev.name), &f.rows.iter().map(Row::to_json).collect::<Vec<_>>(), t);
+            }
         } else if let Some(c) = fetch::cached(&state.home, id) {
             v["name"] = json!(c.name);
             v["stale_at"] = json!(c.at);
@@ -361,17 +517,22 @@ async fn ls(state: &Arc<State>) -> Value {
         }
         hosts.push(v);
     }
-    for f in found.iter().filter(|f| matches!(f.row, Ok(Some(_))) && !s.seats.contains(&f.dev.id)) {
-        hosts.push(entry(f, None, &s, &roles, &events, &devs));
+    for (f, a) in found.iter().filter(|f| matches!(f.0.row, Ok(Some(_))) && !s.seats.contains(&f.0.dev.id)) {
+        let mut v = entry(f, None, &s, &roles, &events, &devs);
+        asked(&mut v, a);
+        hosts.push(v);
     }
     let mut r = json!({"hosts": hosts, "honor": s.honor(), "lead": s.lead(), "first": s.first(), "where": at.as_str()});
     // The owner's seat (owner-face spec): what it says and the picture in it; neither when there is none.
-    let (call, face) = tokio::join!(owner::call(state, &s.seats, s.honor(), t), owner::face(state, t));
-    if let Some(c) = call {
+    if let Some(c) = owner::call(state, &s.seats, s.honor(), t).await {
         r["call"] = json!(c);
     }
     if let Some(f) = face {
         r["owner_avatar"] = f;
+    }
+    let took = started.elapsed();
+    if took >= SLOW_LOG {
+        state.log.event(rapp_net::log::Lvl::Info, "chat_ls_slow", json!({"ms": took.as_millis() as u64}));
     }
     ok(r)
 }
@@ -815,6 +976,31 @@ mod tests {
     fn found(rows: Vec<Row>) -> Found {
         let row = json!({"id": "term:pty:h", "name": "森·太一", "ps": {"state": "idle", "seq": 1}});
         Found { dev: Dev { id: "d1".into(), name: "Taichi".into(), local: true }, row: Ok(Some(row)), rows, old: false }
+    }
+
+    #[test]
+    fn an_offline_or_slow_device_is_not_waited_for() {
+        let asked = |row: Result<Option<Value>, String>, ms| Asked { found: Found { row, ..found(vec![]) }, ms };
+        assert_eq!(wait_for(None), WAIT_NEW, "never asked: the first wait is the longer one");
+        assert_eq!(wait_for(Some(&asked(Ok(Some(json!({}))), 20))), WAIT_NEW);
+        assert_eq!(wait_for(Some(&asked(Ok(None), 20))), WAIT_NEW, "no Host there is an answer");
+        assert_eq!(wait_for(Some(&asked(Ok(Some(json!({}))), 900))), Duration::ZERO, "too slow to make it");
+        assert_eq!(wait_for(Some(&asked(Err("offline".into()), 5))), Duration::ZERO);
+    }
+
+    #[test]
+    fn what_was_said_long_ago_is_not_shown_as_on_duty() {
+        let dev = Dev { id: "d1".into(), name: "Taichi".into(), local: false };
+        let on = Asked { found: found(vec![]), ms: 30 };
+        let (f, at) = shown(dev.clone(), Some((Instant::now(), on.clone())));
+        assert!(matches!(f.row, Ok(Some(_))) && at.is_some_and(|a| a.1 == 30));
+        let (f, at) = shown(dev.clone(), Some((Instant::now() - LIVE, on)));
+        assert_eq!((f.row, at), (Err(SLOW.to_string()), None));
+        let off = Asked { found: Found { row: Err("offline".into()), ..found(vec![]) }, ms: 5 };
+        let (f, at) = shown(dev.clone(), Some((Instant::now() - LIVE * 4, off)));
+        assert_eq!(f.row, Err("offline".to_string()), "offline stays offline however old");
+        assert!(at.is_some());
+        assert_eq!(shown(dev, None).0.row, Err(SLOW.to_string()));
     }
 
     #[test]

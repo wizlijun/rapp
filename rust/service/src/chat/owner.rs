@@ -6,7 +6,6 @@
 use crate::state::State;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -44,42 +43,47 @@ pub fn call_for(seats: &[String], honor: Option<&str>, call_of: impl Fn(&str) ->
     clean(first.and_then(&call_of)).or_else(|| clean(other.and_then(&call_of)))
 }
 
-/// What is known of each device's Host's call: the call, when it was read, the tag of its picture (so its bytes do not
-/// come again).
+/// What is known of each device's Host's call: the call, the tag of its picture (so its bytes do not come again), and how
+/// long it is used before its profile is asked again.
 #[derive(Clone, Default)]
 struct Known {
     call: Option<String>,
-    at: u64,
     tag: Option<String>,
+    every: Duration,
 }
 
-fn known() -> &'static Mutex<HashMap<String, Known>> {
-    static M: OnceLock<Mutex<HashMap<String, Known>>> = OnceLock::new();
+fn known() -> &'static super::fresh::Each<Known> {
+    static M: OnceLock<super::fresh::Each<Known>> = OnceLock::new();
     M.get_or_init(Default::default)
 }
 
+/// How long `chat_ls` waits for a profile asked for the first time; past it, the next call has it (chat-ls-fast). One known
+/// is given at once and asked again beside.
+const CALL_FIRST: Duration = Duration::from_millis(150);
+
 /// `device`'s Host's call (`profile.call` in its `host_profile`), read again when older than [`CALL_EVERY`].
-async fn call_of(state: &Arc<State>, device: &str, now: u64) -> Option<String> {
-    let had = known().lock().unwrap_or_else(|e| e.into_inner()).get(device).cloned();
-    if let Some(k) = had.as_ref().filter(|k| now.saturating_sub(k.at) < CALL_EVERY) {
-        return k.call.clone();
-    }
-    let ask = json!({"device": device, "avatar": had.as_ref().and_then(|k| k.tag.clone())});
-    let r = tokio::time::timeout(CALL_WAIT, crate::ipc::host_profile_at(state, &ask)).await.ok();
-    let mut m = known().lock().unwrap_or_else(|e| e.into_inner());
-    let k = match r {
-        Some(r) if r["ok"] == true => Known {
-            call: r["call"].as_str().map(str::trim).filter(|c| !c.is_empty()).map(String::from),
-            at: now,
-            tag: r["avatar"]["tag"].as_str().map(String::from),
-        },
-        // No Host there, an older one, offline: what was known, asked again soon.
-        Some(r) if r["error"].is_string() && r["error"] != "timeout" => Known { call: None, at: now.saturating_sub(CALL_EVERY - CALL_RETRY), tag: None },
-        _ => Known { at: now.saturating_sub(CALL_EVERY - CALL_RETRY), ..had.unwrap_or_default() },
+async fn call_of(state: &Arc<State>, device: &str, _now: u64) -> Option<String> {
+    let cell = known().of(device);
+    let had = cell.last().map(|g| g.1);
+    let ask = {
+        let (state, device) = (state.clone(), device.to_string());
+        move || async move {
+            let ask = json!({"device": device, "avatar": had.as_ref().and_then(|k| k.tag.clone())});
+            let r = tokio::time::timeout(CALL_WAIT, crate::ipc::host_profile_at(&state, &ask)).await.ok();
+            let retry = Duration::from_secs(CALL_RETRY);
+            match r {
+                Some(r) if r["ok"] == true => Known {
+                    call: r["call"].as_str().map(str::trim).filter(|c| !c.is_empty()).map(String::from),
+                    tag: r["avatar"]["tag"].as_str().map(String::from),
+                    every: Duration::from_secs(CALL_EVERY),
+                },
+                // No Host there, an older one, offline: what was known, asked again soon.
+                Some(r) if r["error"].is_string() && r["error"] != "timeout" => Known { call: None, tag: None, every: retry },
+                _ => Known { every: retry, ..had.unwrap_or_default() },
+            }
+        }
     };
-    let call = k.call.clone();
-    m.insert(device.to_string(), k);
-    call
+    cell.get(|k| k.every, Duration::MAX, (Duration::ZERO, CALL_FIRST), ask).await.and_then(|g| g.1.call)
 }
 
 /// [`call_for`] with the Hosts' profiles read (at most two, at once).
@@ -137,7 +141,7 @@ fn local_face(state: &State) -> Option<(u64, Value)> {
 }
 
 /// The center service's copy, read again at most every [`FACE_EVERY`]: (at, doc). None without one.
-async fn center_face(state: &Arc<State>, now: u64) -> Option<(u64, Value)> {
+pub(crate) async fn center_face(state: &Arc<State>, now: u64) -> Option<(u64, Value)> {
     type Held = Option<(u64, Option<(u64, Value)>)>;
     static HELD: OnceLock<Mutex<Held>> = OnceLock::new();
     let held = HELD.get_or_init(Default::default);
@@ -169,11 +173,10 @@ pub fn newer(local: Option<(u64, Value)>, center: Option<(u64, Value)>) -> Optio
     }
 }
 
-/// `owner_avatar` for `chat_ls`: the owner's picture as last set on any of their devices; none when there is none.
-pub async fn face(state: &Arc<State>, now: u64) -> Option<Value> {
-    let local = local_face(state);
-    let center = center_face(state, now).await;
-    newer(local, center).as_ref().and_then(face_of)
+/// `owner_avatar` for `chat_ls`: the owner's picture as last set on any of their devices, none when there is none. The
+/// center service's copy ([`center_face`]) as given: `chat_ls` reads it beside (chat-ls-fast); this device's is read now.
+pub fn face_with(state: &State, center: Option<(u64, Value)>) -> Option<Value> {
+    newer(local_face(state), center).as_ref().and_then(face_of)
 }
 
 #[cfg(test)]

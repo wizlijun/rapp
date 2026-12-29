@@ -733,6 +733,8 @@ impl Service {
             // Never in unit tests: they set their own, so none reads the owner's real export.
             rt_home: Mutex::new(if cfg!(test) { None } else { chat::rt_export::own_home() }),
             voice: Default::default(),
+            #[cfg(feature = "full")]
+            chat_board: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
@@ -1001,6 +1003,8 @@ impl Service {
             #[cfg(feature = "full")]
             rt_home: Mutex::new(None),
             voice: Default::default(),
+            #[cfg(feature = "full")]
+            chat_board: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();

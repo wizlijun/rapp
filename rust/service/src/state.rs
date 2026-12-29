@@ -253,6 +253,9 @@ pub struct State {
     #[cfg(feature = "full")]
     /// `rapp voice` (rapp-voice spec): the app that records, and the one recording now; memory only.
     pub voice: crate::voice::Hub,
+    #[cfg(feature = "full")]
+    /// What `chat_ls` keeps between calls, each piece read again in the background (chat-ls-fast); memory only.
+    pub chat_board: crate::chat::Board,
     /// When this service started, in Unix seconds.
     pub started_at: u64,
 }
