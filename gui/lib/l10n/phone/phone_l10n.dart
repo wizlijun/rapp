@@ -2419,6 +2419,12 @@ abstract class PhoneL10n {
   /// **'Shows once connected.'**
   String get homeAfterConnect;
 
+  /// 重连后中心服务的消息往前补到 1000 条或 7 天还没补齐：还有更早的
+  ///
+  /// In en, this message translates to:
+  /// **'There are older messages from while you were away. Too many to catch up here.'**
+  String get homeEarlier;
+
   /// No description provided for @widgetsBack.
   ///
   /// In en, this message translates to:

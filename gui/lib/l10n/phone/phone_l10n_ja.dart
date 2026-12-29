@@ -1353,6 +1353,9 @@ class PhoneL10nJa extends PhoneL10n {
   String get homeAfterConnect => 'つながると表示します。';
 
   @override
+  String get homeEarlier => '離れていた間のもっと前のメッセージがあります。多すぎてここでは取り込めませんでした。';
+
+  @override
   String get widgetsBack => '戻る';
 
   @override

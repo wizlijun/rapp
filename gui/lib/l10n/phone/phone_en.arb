@@ -1660,6 +1660,10 @@
   "@homeAfterConnect": {
     "description": "没有网络时主界面卡片区空着，说连上后才有"
   },
+  "homeEarlier": "There are older messages from while you were away. Too many to catch up here.",
+  "@homeEarlier": {
+    "description": "重连后中心服务的消息往前补到 1000 条或 7 天还没补齐：还有更早的"
+  },
   "widgetsBack": "Back",
   "widgetsYesterday": "Yesterday {time}",
   "@widgetsYesterday": {

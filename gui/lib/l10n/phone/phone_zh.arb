@@ -387,6 +387,7 @@
   "widgetsOffline": "连不上，通了自动恢复",
   "homeNoNetwork": "没有网络，通了自动恢复。Wi‑Fi 或蜂窝数据开着的话，到「设置」里看看是否允许 rApp 使用网络。",
   "homeAfterConnect": "连上后显示。",
+  "homeEarlier": "还有更早的消息，断开太久，这里没补上。",
   "widgetsBack": "返回",
   "widgetsYesterday": "昨天 {time}",
   "widgetsDate": "{month}月{day}日 {time}",

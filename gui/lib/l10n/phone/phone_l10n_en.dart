@@ -1360,6 +1360,9 @@ class PhoneL10nEn extends PhoneL10n {
   String get homeAfterConnect => 'Shows once connected.';
 
   @override
+  String get homeEarlier => 'There are older messages from while you were away. Too many to catch up here.';
+
+  @override
   String get widgetsBack => 'Back';
 
   @override

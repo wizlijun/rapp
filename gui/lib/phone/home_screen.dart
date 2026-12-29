@@ -391,6 +391,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Text(w.homeMoreItems(more), style: style.copyWith(color: t.muted)),
                   ),
                 ),
+              // A reconnect paged back 1000 rows or 7 days and did not reach the last one it had (phone-offline spec).
+              if (_s.stateSync?.earlier ?? false)
+                Padding(
+                  key: const Key('home-earlier'),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(w.homeEarlier, style: style.copyWith(color: t.muted)),
+                ),
               if (listOn)
                 Column(
                   key: _workKey,

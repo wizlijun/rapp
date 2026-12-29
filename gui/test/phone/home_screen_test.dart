@@ -543,6 +543,16 @@ void main() {
     expect(find.text('hi'), findsNothing);
   });
 
+  testWidgets('a catch-up that stopped short says there are earlier messages (phone-offline spec)', (tester) async {
+    final sync = _Sync(tmp.path)..status = StateStatus.connected;
+    await boot(tester, sync: sync);
+    expect(find.text('还有更早的消息，断开太久，这里没补上。'), findsNothing);
+    sync.earlier = true;
+    sync.push();
+    await tester.pump();
+    expect(find.text('还有更早的消息，断开太久，这里没补上。'), findsOneWidget);
+  });
+
   testWidgets('a new message does not take the place of the one being read; after 知道了 the newest is next', (tester) async {
     final sync = _Sync(tmp.path)..status = StateStatus.connected;
     await boot(tester, sync: sync);
