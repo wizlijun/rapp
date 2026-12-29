@@ -14,6 +14,7 @@ import WebKit
 //     focus   {id, device: String?}  a device, or nil for none                → rt.focus(device)
 //     power   {id, power: String}    JSON of {fps, liveMax, still}           → rt.power(JSON.parse(power))
 //     visible {id, on: Bool}                                                 → rt.visible(on)
+//     bar     {id, right, bottom}    where the title's corner reaches (CSS px) → --rapp-bar-right, --rapp-bar-bottom
 //     close   {id}                   the view goes, with its page
 //     probe   {id, query: String}    the same view loads probe.html?<query> (Dart calls it in debug builds only)
 //   Calls before the page has loaded, and while the probe page is up, are dropped: Dart sends everything again on ready.
@@ -179,6 +180,29 @@ enum CharTableDecide {
   }
 }
 
+/// What the shell lays over the page's own style (rapp-roundtable bd98f71's iOS bundle does not do these yet; take them
+/// out here once a new bundle does):
+/// - the banner clears the status bar (`env(safe-area-inset-top)`) and the title's corner Dart draws over the page
+///   (`--rapp-bar-right`, `--rapp-bar-bottom`, the `bar` call): it is a strip behind the corner, not a line through it;
+/// - the table drawn without pictures is an ellipse (`50%/38%` left its two ends straight).
+enum CharTableShell {
+  static let css = """
+    .banner{display:flex;align-items:center;justify-content:center;\
+    padding:calc(env(safe-area-inset-top) + .6em) max(1em, calc(env(safe-area-inset-right) + 1em)) .6em \
+    max(1em, calc(var(--rapp-bar-right, 0px) + 1em));min-height:calc(var(--rapp-bar-bottom, 0px) + 6px)}
+    .banner[hidden]{display:none}
+    .table:before{border-radius:50%}
+    """
+
+  /// Adds [css] as the last style of the page, so it wins over the page's own.
+  static var script: WKUserScript {
+    let text = String(data: try! JSONSerialization.data(withJSONObject: [css], options: []), encoding: .utf8)!
+    let source = "(() => { const s = document.createElement('style'); s.id = 'rapp-shell'; s.textContent = \(text)[0];"
+      + " document.head.appendChild(s); })();"
+    return WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+  }
+}
+
 /// Power and heat, as Dart is told them (spec §12).
 enum CharTablePower {
   static func thermal(_ state: ProcessInfo.ThermalState) -> String {
@@ -222,6 +246,7 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(CharTableFiles(bundle: bundle, cache: cache), forURLScheme: CharTableFiles.scheme)
+    config.userContentController.addUserScript(CharTableShell.script)
     web = WKWebView(frame: .zero, configuration: config)
     super.init()
     web.navigationDelegate = self
@@ -232,6 +257,12 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
     // The table is laid out to fit the screen: it does not scroll.
     web.scrollView.isScrollEnabled = false
     web.scrollView.bounces = false
+    // iOS 26 blurs a scroll view's content under the status bar (its edge effect), which made the banner's words a
+    // smear on an iPad. Nothing scrolls here: no edge effects.
+    if #available(iOS 26.0, *) {
+      let s = web.scrollView
+      for edge in [s.topEdgeEffect, s.leftEdgeEffect, s.bottomEdgeEffect, s.rightEdgeEffect] { edge.isHidden = true }
+    }
     load(CharTableFiles.page(lang: lang))
   }
 
@@ -251,6 +282,12 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
     case "focus": run("rt.focus(d)", ["d": args["device"] as? String ?? NSNull()])
     case "power": if let power = args["power"] as? String { run("rt.power(JSON.parse(p))", ["p": power]) }
     case "visible": if let on = args["on"] as? Bool { run("rt.visible(b)", ["b": on]) }
+    case "bar":
+      if let right = args["right"] as? Double, let bottom = args["bottom"] as? Double {
+        run(
+          "const s = document.documentElement.style; s.setProperty('--rapp-bar-right', r + 'px');"
+            + " s.setProperty('--rapp-bar-bottom', b + 'px')", ["r": right, "b": bottom])
+      }
     default: break
     }
   }
@@ -378,7 +415,7 @@ final class CharTablePlugin: NSObject, FlutterPlatformViewFactory {
     let args = call.arguments as? [String: Any] ?? [:]
     let id = args["id"] as? String ?? ""
     switch call.method {
-    case "feed", "packs", "focus", "power", "visible", "probe":
+    case "feed", "packs", "focus", "power", "visible", "bar", "probe":
       webs[id]?.table.call(call.method, args)
       result(nil)
     case "close":

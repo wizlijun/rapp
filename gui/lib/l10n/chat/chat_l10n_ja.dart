@@ -563,4 +563,7 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get charTableFailed => 'このページで問題が起きました。タップしてもう一度開きます。';
+
+  @override
+  String get charTableLaying => 'テーブルを用意しています…';
 }

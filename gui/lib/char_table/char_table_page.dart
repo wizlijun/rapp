@@ -68,6 +68,18 @@ class _CharTablePageState extends State<CharTablePage> {
   /// The chat over the table (an iPad).
   String? _chat;
 
+  final _stackKey = GlobalKey(), _barKey = GlobalKey();
+
+  /// Where the title's corner reaches in the table's view, told to the page so its banner keeps clear of it.
+  void _measure() {
+    if (!mounted) return;
+    final stack = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    final bar = _barKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stack == null || bar == null || !stack.hasSize || !bar.hasSize) return;
+    final r = bar.localToGlobal(Offset.zero, ancestor: stack) & bar.size;
+    _c.bar(r.right.roundToDouble(), r.bottom.roundToDouble());
+  }
+
   @override
   void initState() {
     super.initState();
@@ -179,8 +191,21 @@ class _CharTablePageState extends State<CharTablePage> {
       body: LayoutBuilder(builder: (context, box) {
         final width = box.maxWidth;
         final chatWidth = math.min(math.max(rtChatMinWidth, width / 2), math.max(rtChatMinWidth, width - 120));
-        return Stack(children: [
+        WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+        return Stack(key: _stackKey, children: [
           Positioned.fill(child: _c.failed ? _failedView(context) : _c.pane.view()),
+          // A table drawn here until the page has drawn its own: the page takes seconds the first time.
+          if (!_c.failed)
+            Positioned.fill(
+              child: IgnorePointer(
+                ignoring: _c.laid,
+                child: AnimatedOpacity(
+                  opacity: _c.laid ? 0 : 1,
+                  duration: const Duration(milliseconds: 280),
+                  child: const CharTableLaying(),
+                ),
+              ),
+            ),
           Positioned(top: 0, left: 0, child: SafeArea(right: false, bottom: false, child: _bar(context))),
           if (chat != null && build != null)
             Positioned(
@@ -214,6 +239,7 @@ class _CharTablePageState extends State<CharTablePage> {
     return Padding(
       padding: const EdgeInsets.all(6),
       child: DecoratedBox(
+        key: _barKey,
         decoration: BoxDecoration(color: t.bg.withValues(alpha: .72), borderRadius: BorderRadius.circular(10)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           IconButton(
@@ -260,6 +286,63 @@ class _CharTablePageState extends State<CharTablePage> {
       ),
     );
   }
+}
+
+/// The table before the page has drawn it: the hall and the table as the page draws them without pictures (its
+/// `.hall` and `.table:before`), and 「正在摆桌子…」.
+class CharTableLaying extends StatelessWidget {
+  const CharTableLaying({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.bodyLarge!;
+    return CustomPaint(
+      key: const Key('char-table-laying'),
+      painter: const _TablePainter(),
+      child: Align(
+        alignment: const Alignment(0, -.3),
+        child: Text(context.chatWords.charTableLaying,
+            style: style.copyWith(color: const Color(0xCCE8D9C2), fontSize: (style.fontSize ?? t.textSize))),
+      ),
+    );
+  }
+}
+
+class _TablePainter extends CustomPainter {
+  const _TablePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final all = Offset.zero & size;
+    canvas.drawRect(
+        all,
+        Paint()
+          ..shader = const RadialGradient(
+            center: Alignment(0, -.44),
+            radius: .9,
+            colors: [Color(0xFF3A2F24), Color(0xFF1D1812), Color(0xFF0C0B0A)],
+            stops: [0, .55, 1],
+          ).createShader(all));
+    final table = Rect.fromLTRB(size.width * .03, size.height * .5, size.width * .97, size.height * .96);
+    canvas.drawOval(
+        table,
+        Paint()
+          ..shader = const RadialGradient(
+            center: Alignment(0, -.4),
+            colors: [Color(0xFF5B4632), Color(0xFF3A2C1F), Color(0xFF2A2017)],
+            stops: [0, .6, 1],
+          ).createShader(table));
+    canvas.drawOval(
+        table,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = const Color(0xFF6E5640));
+  }
+
+  @override
+  bool shouldRepaint(_TablePainter old) => false;
 }
 
 /// The computers online now, as this phone's hub lists them: where the pictures are asked for.

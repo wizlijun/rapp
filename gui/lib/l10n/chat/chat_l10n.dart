@@ -1032,6 +1032,12 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'This page ran into a problem. Tap to open it again.'**
   String get charTableFailed;
+
+  /// 角色圆桌头一次打开、网页还没画出来时，替身桌子上的一句（「正在摆桌子…」）
+  ///
+  /// In en, this message translates to:
+  /// **'Setting the table…'**
+  String get charTableLaying;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

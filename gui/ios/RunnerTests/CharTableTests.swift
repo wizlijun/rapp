@@ -181,7 +181,9 @@ final class CharTableTests: XCTestCase {
     let config = table.web.configuration
     XCTAssertFalse(config.websiteDataStore.isPersistent)
     XCTAssertTrue(config.urlSchemeHandler(forURLScheme: CharTableFiles.scheme) is CharTableFiles)
-    XCTAssertTrue(config.userContentController.userScripts.isEmpty)
+    // One script, the shell's style (CharTableShell): no message handler comes with it.
+    XCTAssertEqual(config.userContentController.userScripts.map(\.source), [CharTableShell.script.source])
+    if #available(iOS 26.0, *) { XCTAssertTrue(table.web.scrollView.topEdgeEffect.isHidden, "no blur under the status bar") }
     XCTAssertFalse(table.web.isOpaque)
     await fulfillment(of: [ready], timeout: 10)
     func js(_ body: String) async throws -> Any? { try await table.web.callAsyncJavaScript(body, arguments: [:], contentWorld: .page) }
@@ -229,6 +231,35 @@ final class CharTableTests: XCTestCase {
     let title = try await js("return document.title") as? String
     XCTAssertEqual(title, "probe")
     XCTAssertEqual(told, ["ready"])
+  }
+
+  /// The shell's style comes last on the page; the title's corner, once told, keeps the banner clear of it.
+  @MainActor func testTheBannerClearsTheTitlesCorner() async throws {
+    let ready = expectation(description: "ready")
+    let table = CharTableWeb(id: "t", bundle: bundle, cache: cache, lang: "en", tapped: { false }) {
+      if $0["what"] as? String == "ready" { ready.fulfill() }
+    }
+    await fulfillment(of: [ready], timeout: 10)
+    func js(_ body: String) async throws -> Any? { try await table.web.callAsyncJavaScript(body, arguments: [:], contentWorld: .page) }
+    let last = try await js("return document.head.lastElementChild.id") as? String
+    XCTAssertEqual(last, "rapp-shell")
+    table.call("bar", ["id": "t", "right": 140.0, "bottom": 60.0])
+    var bar = ""
+    for _ in 0..<100 {
+      bar = (try? await js(
+        "const s = document.documentElement.style; return s.getPropertyValue('--rapp-bar-right') + ' ' + s.getPropertyValue('--rapp-bar-bottom')"
+      )) as? String ?? ""
+      if bar.hasSuffix("px") { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    XCTAssertEqual(bar, "140px 60px")
+    let banner = try await js("""
+      const b = document.createElement('div'); b.className = 'banner'; b.textContent = 'x'; document.body.append(b);
+      const c = getComputedStyle(b), shown = [c.display, c.minHeight, c.paddingLeft].join(' ');
+      b.hidden = true; return shown + ' ' + getComputedStyle(b).display
+      """) as? String
+    // The test page's text is 16 px: the words start 1em right of the corner; the strip reaches 6 px below it.
+    XCTAssertEqual(banner, "flex 66px 156px none")
   }
 
   static let calls: [(String, [String: Any])] = [

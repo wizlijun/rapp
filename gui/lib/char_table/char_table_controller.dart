@@ -31,6 +31,7 @@ class CharTableController extends ChangeNotifier {
     this.poll = const Duration(seconds: 3),
     this.syncEvery = const Duration(seconds: 60),
     this.timeout = const Duration(seconds: 10),
+    this.layWait = const Duration(seconds: 2),
     this.hubUp = _yes,
     this.hubWhy = _nothing,
   }) {
@@ -46,6 +47,9 @@ class CharTableController extends ChangeNotifier {
   final bool pad;
   final Duration poll, syncEvery, timeout;
 
+  /// How long after the page is ready the stand-in table stays at most when no feed has gone yet ([laid]).
+  final Duration layWait;
+
   /// Whether rApp reaches the hub's relay now, and why not: a round that fails says `hub` first.
   final bool Function() hubUp;
   final String Function() hubWhy;
@@ -54,8 +58,10 @@ class CharTableController extends ChangeNotifier {
   void Function(String device)? onSeat;
 
   late final StreamSubscription<CharTableEvent> _events;
-  Timer? _timer, _syncTimer;
+  Timer? _timer, _syncTimer, _layTimer;
   bool _opened = false, _disposed = false, _ready = false, _shown = true, _inRound = false, _failed = false;
+  bool _laid = false;
+  (double, double)? _bar;
   ChatBoard? _board;
   MetricBoard? _metric;
   CharTableError? _error;
@@ -80,6 +86,17 @@ class CharTableController extends ChangeNotifier {
   String? get focused => _focus;
 
   bool get isShown => _shown;
+
+  /// The page has drawn the table: it is ready and has had its first feed, or [layWait] went by since it was ready.
+  /// Until then the page shows a stand-in table, not a black screen. The probe page counts as laid.
+  bool get laid => _laid;
+
+  /// The title's corner reaches [right], [bottom] in the view: told to the page now and each time it is ready.
+  void bar(double right, double bottom) {
+    if (_disposed || _bar == (right, bottom)) return;
+    _bar = (right, bottom);
+    if (_ready) _call(() => pane.bar(right, bottom));
+  }
 
   /// Starts: the pictures asked for once, one round now, then every [poll] while shown.
   Future<void> open() async {
@@ -158,6 +175,7 @@ class CharTableController extends ChangeNotifier {
     if (_disposed) return;
     _failed = false;
     _ready = false;
+    _unlay();
     _call(pane.reopen);
     _notify();
   }
@@ -166,7 +184,10 @@ class CharTableController extends ChangeNotifier {
   void probe(String query) {
     if (_disposed) return;
     _ready = false;
+    _layTimer?.cancel();
+    _laid = true;
     _call(() => pane.probe(query));
+    _notify();
   }
 
   Future<void> _sync() async {
@@ -187,6 +208,18 @@ class CharTableController extends ChangeNotifier {
     if (b == null && _error == null) return;
     final feed = charTableFeed(board: b ?? const ChatBoard(), metric: _metric, error: _error, message: _message);
     await _callAsync(() => pane.feed(feed));
+    if (!_laid && _ready && !_disposed) _lay();
+  }
+
+  void _lay() {
+    _layTimer?.cancel();
+    _laid = true;
+    _notify();
+  }
+
+  void _unlay() {
+    _layTimer?.cancel();
+    _laid = false;
   }
 
   void _pushPower() {
@@ -201,6 +234,9 @@ class CharTableController extends ChangeNotifier {
       case CharTableReady():
         _ready = true;
         _failed = false;
+        _unlay();
+        _layTimer = Timer(layWait, _lay);
+        if (_bar case (final r, final b)) _call(() => pane.bar(r, b));
         unawaited(_feed());
         _pushPower();
         _call(() => pane.visible(_shown));
@@ -209,6 +245,7 @@ class CharTableController extends ChangeNotifier {
       case CharTableFailed():
         _ready = false;
         _failed = true;
+        _unlay();
         _notify();
       case CharTablePowerChanged(:final lowPower, :final thermal):
         _lowPower = lowPower;
@@ -254,6 +291,7 @@ class CharTableController extends ChangeNotifier {
     _disposed = true;
     _timer?.cancel();
     _syncTimer?.cancel();
+    _layTimer?.cancel();
     unawaited(_events.cancel());
     onSeat = null;
     super.dispose();

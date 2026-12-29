@@ -605,4 +605,7 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get charTableFailed => 'This page ran into a problem. Tap to open it again.';
+
+  @override
+  String get charTableLaying => 'Setting the table…';
 }

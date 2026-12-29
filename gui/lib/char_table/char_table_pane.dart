@@ -118,6 +118,10 @@ abstract class CharTablePane {
   /// `rt.visible(b)`: false stops the loop and the breathing.
   Future<void> visible(bool on);
 
+  /// The title in the top left corner reaches [right] and [bottom] (logical pixels from the view's top left, which are
+  /// the page's CSS pixels): the page's banner keeps clear of it.
+  Future<void> bar(double right, double bottom);
+
   /// The same view loads `probe.html?<query>` (debug builds, spec §9.3).
   Future<void> probe(String query);
 
@@ -198,6 +202,9 @@ class ChannelCharTablePane implements CharTablePane {
 
   @override
   Future<void> visible(bool on) => _call('visible', {'on': on});
+
+  @override
+  Future<void> bar(double right, double bottom) => _call('bar', {'right': right, 'bottom': bottom});
 
   @override
   Future<void> probe(String query) => _call('probe', {'query': query});

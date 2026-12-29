@@ -157,5 +157,6 @@
   "charTableRefuseOnly": "コマンドを読み切れなかったので、ここでは断ることしかできません。",
   "charTable": "円卓の騎士",
   "charTableFrom": "キャラクターの取得元：{device}",
-  "charTableFailed": "このページで問題が起きました。タップしてもう一度開きます。"
+  "charTableFailed": "このページで問題が起きました。タップしてもう一度開きます。",
+  "charTableLaying": "テーブルを用意しています…"
 }

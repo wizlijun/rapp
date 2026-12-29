@@ -862,5 +862,9 @@
   "charTableFailed": "This page ran into a problem. Tap to open it again.",
   "@charTableFailed": {
     "description": "角色圆桌的网页一再崩掉时整页换成这一句，点了重开"
+  },
+  "charTableLaying": "Setting the table…",
+  "@charTableLaying": {
+    "description": "角色圆桌头一次打开、网页还没画出来时，替身桌子上的一句（「正在摆桌子…」）"
   }
 }

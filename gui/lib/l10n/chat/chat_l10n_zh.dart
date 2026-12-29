@@ -563,4 +563,7 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String get charTableFailed => '这一页出了问题，点这里再开一次。';
+
+  @override
+  String get charTableLaying => '正在摆桌子…';
 }

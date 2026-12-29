@@ -25,6 +25,15 @@ class _Counted extends FakeChat {
   }
 }
 
+/// Hosts that come back only when [board] does.
+class _Slow extends FakeChat {
+  _Slow(this.board) : super(const []);
+  final Future<ChatBoard> board;
+
+  @override
+  Future<ChatBoard> ls() => board;
+}
+
 void main() {
   late FakeCharTablePane pane;
   late FakeSync sync;
@@ -72,6 +81,56 @@ void main() {
       expect(f['error'], isNull);
       expect(pane.callsOf('power'), [(fps: 30, liveMax: 6, still: false)]);
       expect(pane.callsOf('visible'), [true]);
+      c.dispose();
+    });
+  });
+
+  test('laid once the first feed has gone; the corner goes to the page each time it is ready', () {
+    fakeAsync((async) {
+      final c = make();
+      c.bar(140, 54);
+      expect(pane.callsOf('bar'), isEmpty, reason: 'not loaded yet');
+      unawaited(c.open());
+      async.flushMicrotasks();
+      expect(c.laid, isFalse);
+      pane.say(const CharTableReady());
+      async.flushMicrotasks();
+      expect(c.laid, isTrue, reason: 'fed');
+      expect(pane.callsOf('bar'), [(140.0, 54.0)]);
+      c.bar(140, 54);
+      expect(pane.callsOf('bar'), hasLength(1), reason: 'the same corner is not told again');
+      c.bar(200, 54);
+      expect(pane.callsOf('bar').last, (200.0, 54.0));
+      // Made again: the stand-in until it is ready and fed, and the corner told again.
+      c.reopen();
+      expect(c.laid, isFalse);
+      pane.say(const CharTableReady());
+      async.flushMicrotasks();
+      expect(c.laid, isTrue);
+      expect(pane.callsOf('bar').last, (200.0, 54.0));
+      expect(pane.callsOf('bar'), hasLength(3));
+      c.dispose();
+    });
+  });
+
+  test('laid 2 s after ready when nothing came to feed; the probe page counts as laid', () {
+    fakeAsync((async) {
+      final slow = Completer<ChatBoard>();
+      final c = CharTableController(
+          source: _Slow(slow.future), metrics: () async => bars, pane: pane, sync: sync, pad: true);
+      unawaited(c.open());
+      pane.say(const CharTableReady());
+      async.flushMicrotasks();
+      expect(pane.feeds, isEmpty);
+      expect(c.laid, isFalse);
+      async.elapse(const Duration(milliseconds: 1900));
+      expect(c.laid, isFalse);
+      async.elapse(const Duration(milliseconds: 200));
+      expect(c.laid, isTrue);
+      c.reopen();
+      expect(c.laid, isFalse);
+      c.probe('gl=32');
+      expect(c.laid, isTrue, reason: 'the probe page has no ready: nothing may cover it');
       c.dispose();
     });
   });

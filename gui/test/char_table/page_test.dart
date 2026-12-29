@@ -192,6 +192,52 @@ void main() {
     expect(find.byKey(const ValueKey(('fake-char-table', 1))), findsOneWidget, reason: 'the view is made again');
   });
 
+  testWidgets('a stand-in table until the page is ready and fed, then it fades out', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      home: CharTablePage(
+        pad: true,
+        make: () => CharTableController(
+            source: chat, metrics: () async => const MetricBoard(), pane: pane, sync: sync, pad: true),
+      ),
+    ));
+    await tester.pump();
+    double shown() => tester.widget<AnimatedOpacity>(
+        find.ancestor(of: find.byKey(const Key('char-table-laying')), matching: find.byType(AnimatedOpacity))).opacity;
+    expect(find.byKey(const Key('char-table-laying')), findsOneWidget);
+    expect(shown(), 1);
+    expect(find.text('正在摆桌子…'), findsOneWidget);
+    pane.say(const CharTableReady());
+    await tester.pumpAndSettle();
+    expect(pane.feeds, isNotEmpty);
+    expect(shown(), 0);
+    // It never takes a tap from the table.
+    expect(
+        tester
+            .widget<IgnorePointer>(find.ancestor(
+                of: find.byKey(const Key('char-table-laying')), matching: find.byType(IgnorePointer)).first)
+            .ignoring,
+        isTrue);
+  });
+
+  testWidgets("the title's corner goes to the page, so its banner keeps clear of it", (tester) async {
+    sync.fromIs = 'x';
+    await open(tester, pad: false);
+    await tester.pump();
+    final told = pane.callsOf('bar');
+    expect(told, isNotEmpty);
+    final (right, bottom) = told.last as (double, double);
+    final from = tester.getRect(find.byKey(const Key('char-table-from')));
+    final back = tester.getRect(find.byKey(const Key('char-table-back')));
+    expect(bottom, back.bottom, reason: 'the corner is as tall as its back button');
+    expect(bottom, 54, reason: '6 px from the top, 48 px tall');
+    expect(right, greaterThan(from.right));
+    expect(right, lessThan(from.right + 20));
+  });
+
   testWidgets('who the characters come from is said once known', (tester) async {
     sync.fromIs = 'x';
     await open(tester, pad: true);
