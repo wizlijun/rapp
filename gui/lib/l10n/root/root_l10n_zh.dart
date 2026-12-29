@@ -2334,4 +2334,33 @@ class RootL10nZh extends RootL10n {
 
   @override
   String get rtSpotsDocLabel => '圆桌上座位的摆法';
+
+  @override
+  String get ownerFaceSection => '你的头像';
+
+  @override
+  String get ownerFaceNote => '圆桌上你的座位显示它，你的几台设备都一样。';
+
+  @override
+  String get ownerFaceNone => '还没有。座位上显示你名字的第一个字。';
+
+  @override
+  String get ownerFacePick => '选一张图';
+
+  @override
+  String get ownerFaceChange => '换一张';
+
+  @override
+  String get ownerFaceClear => '清掉';
+
+  @override
+  String get ownerFaceNotPicture => '这不是图片';
+
+  @override
+  String get ownerFaceTooBig => '缩小以后还是超过 64 KB';
+
+  @override
+  String ownerFaceFailed(String why) {
+    return '这张图用不了：$why';
+  }
 }

@@ -659,5 +659,14 @@
   "componentStatusDegraded": "一部のみ動作",
   "componentStatusError": "エラー",
   "componentStatusOff": "オフ",
-  "rtSpotsDocLabel": "円卓の席の配置"
+  "rtSpotsDocLabel": "円卓の席の配置",
+  "ownerFaceSection": "あなたの写真",
+  "ownerFaceNote": "円卓のあなたの席に表示されます。どの端末でも同じです。",
+  "ownerFaceNone": "まだありません。席には名前の最初の文字が出ます。",
+  "ownerFacePick": "画像を選ぶ",
+  "ownerFaceChange": "変更",
+  "ownerFaceClear": "削除",
+  "ownerFaceNotPicture": "画像ではありません",
+  "ownerFaceTooBig": "小さくしても 64 KB を超えます",
+  "ownerFaceFailed": "この画像は使えません：{why}"
 }

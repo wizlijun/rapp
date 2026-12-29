@@ -1,4 +1,4 @@
-/// The settings page: theme, 应用锁, this device, 中心服务 (V1b Task 7), 超过多大先问, 取到本机的文件, 语音识别, 项目经理, 开源许可; on Android also 版本与升级.
+/// The settings page: theme, 你的头像, 应用锁, this device, 中心服务 (V1b Task 7), 超过多大先问, 取到本机的文件, 语音识别, 项目经理, 开源许可; on Android also 版本与升级.
 library;
 
 import 'package:flutter/material.dart';
@@ -9,6 +9,7 @@ import '../l10n/words.dart';
 import '../pages/android_update_section.dart';
 import '../pages/app_lock_section.dart';
 import '../pages/ios_local_section.dart';
+import '../pages/owner_face_section.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pos/pos_settings_row.dart';
 import '../push/push_settings_page.dart' show openPushSettingsPage;
@@ -90,6 +91,15 @@ class SettingsPage extends StatelessWidget {
                     ),
                   ),
                 ),
+              // 你的头像 (owner-face spec §3): the phone has no 全局设置, so here.
+              Padding(
+                padding: const EdgeInsets.only(top: 12, bottom: 8),
+                child: Text(context.rootWords.ownerFaceSection, style: style?.copyWith(color: t.muted)),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: OwnerFaceRow(doc: state.ownerFace, pick: state.canPickOwnerFace ? state.pickOwnerFace : null, name: state.lastCall),
+              ),
               // Q1/Q2: the shared sections' controls are 56 high and 12 apart here (the Pad keeps 48 and 8).
               ControlMetrics(
                 minHeight: phoneTap,

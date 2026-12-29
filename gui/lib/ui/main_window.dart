@@ -22,6 +22,7 @@ import '../pages/state_section.dart';
 import '../pages/sync_section.dart';
 import '../pages/global_sections.dart';
 import '../pages/local_section.dart';
+import '../pages/owner_face_section.dart';
 import '../pages/rime_settings_section.dart';
 import '../pos/pos_settings_row.dart' show PosSection;
 import '../push/push_settings_page.dart' show PushSection;
@@ -377,6 +378,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
   /// switch.
   Widget? _padSettings(BuildContext context) {
     final blocks = [
+      OwnerFaceSection(doc: state.ownerFace, pick: state.canPickOwnerFace ? state.pickOwnerFace : null, name: state.lastCall),
       if (AppLockScope.maybeOf(context) != null) const AppLockSection(),
       if (widget.androidUpdate != null) AndroidUpdateSection(update: widget.androidUpdate!),
       if (widget.rime != null && state.prefs.rimeEnabled) RimeSettingsSection(glue: widget.rime!),
@@ -564,6 +566,9 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                           stateSync: state.stateSync,
                                           shareLink: state.shareLinkDoc,
                                           pos: state.posReporter,
+                                          ownerFace: state.ownerFace,
+                                          pickOwnerFace: state.canPickOwnerFace ? state.pickOwnerFace : null,
+                                          ownerName: state.lastCall,
                                         ),
                                       ),
                                 // The shell never pops anything up for an update: just the dot (K27).

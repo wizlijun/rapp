@@ -50,6 +50,7 @@ import '../state/center_part.dart';
 import '../state/owner_seen.dart';
 import '../state/doc_sync.dart';
 import '../state/host_call_doc.dart';
+import '../state/owner_face_doc.dart';
 import '../roundtable/rt_say_log.dart' show RtSayLog;
 import '../roundtable/rt_spots.dart' show RtSpotsDoc;
 import '../state/share_link_doc.dart';
@@ -94,7 +95,7 @@ import '../embed/strip_tools.dart';
 import '../embed/composer_model.dart';
 import '../embed/inline_bar.dart';
 import '../embed/modifier_latch.dart';
-import '../term/attach_source.dart' show clipboardText;
+import '../term/attach_source.dart' show AttachKind, clipboardText;
 import '../term/open_file.dart';
 import '../term/term_files.dart';
 import '../term/term_id.dart';
@@ -581,6 +582,7 @@ class MainState extends ChangeNotifier {
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     needsQuiet = NeedsQuietDoc(deviceDir: () => data.prefsDir(), onAdopt: notifyListeners, clock: clock);
     hostCallDoc = HostCallDoc(deviceDir: () => data.prefsDir(), clock: clock);
+    ownerFace = OwnerFaceDoc(deviceDir: () => data.prefsDir(), clock: clock);
     rtSpots = RtSpotsDoc(deviceDir: () => data.prefsDir(), clock: clock);
     shareLinkDoc = ShareLinkDoc(localDir: () => data.localDir, clock: clock);
     needsLog = NeedsLog(
@@ -731,6 +733,7 @@ class MainState extends ChangeNotifier {
     workspaceDoc.reload();
     needsQuiet.reload();
     hostCallDoc.reload();
+    ownerFace.reload();
     rtSpots.reload();
     shareLinkDoc.reload();
     workspace = workspaceDoc.workspace;
@@ -2245,6 +2248,37 @@ class MainState extends ChangeNotifier {
 
   /// The owner gave [call] (the settings page or 上岗).
   void noteCall(String call) => hostCallDoc.set(call);
+
+  /// 你的头像 (owner-face spec): the owner's picture, synced like 它叫你; their seat at the round table shows it.
+  late final OwnerFaceDoc ownerFace;
+
+  /// Whether a picture file can be picked here (the same picker as a Host's avatar).
+  bool get canPickOwnerFace => termPort?.attachSource != null;
+
+  /// Lets the owner pick a picture file for 你的头像: its bytes (a HEIC made a PNG on macOS), or null when none was
+  /// picked. Throws a [FormatException] with the words to show when the file cannot be read.
+  Future<Uint8List?> pickOwnerFace() async {
+    final src = termPort?.attachSource;
+    if (src == null) return null;
+    final paths = await src.pick(src.kinds.contains(AttachKind.photos) ? AttachKind.photos : AttachKind.files);
+    if (paths.isEmpty) return null;
+    try {
+      return await ownerFaceRead(paths.first);
+    } on FileSystemException catch (e) {
+      throw FormatException(e.osError?.message ?? e.message);
+    } finally {
+      // Copies made for this: each alone in a directory of its own.
+      if (src.givesCopies) {
+        for (final p in paths) {
+          try {
+            File(p).parent.deleteSync(recursive: true);
+          } on FileSystemException {
+            // gone already
+          }
+        }
+      }
+    }
+  }
 
   /// Brings the known Hosts (`prefs.hostDevices`) up to what the lists here say: a device whose Host is on is added, one
   /// whose list says it is off is dropped, one without a list here (offline) stays. Whether that changed anything.
@@ -11742,7 +11776,7 @@ class MainState extends ChangeNotifier {
       panesDoc.saved();
       _dropStaleCellUndo();
     };
-    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet, hostCallDoc, shareLinkDoc, rtSpots], log: syncLog, clock: _now);
+    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet, hostCallDoc, shareLinkDoc, rtSpots, ownerFace], log: syncLog, clock: _now);
     rulesSync = RulesSync(
         dir: () => data.stateRulesDir, localDir: data.localDir, device: () => data.deviceId(), onApplied: _reloadStateRules, log: syncLog);
     pinsSync = PinsSync(dir: () => data.clipboardDir, localDir: data.localDir, onFiles: _onPinFiles, log: syncLog);
@@ -12065,6 +12099,7 @@ class MainState extends ChangeNotifier {
     revealing.dispose();
     _hostSuggestTimer?.cancel();
     hostProfiles.dispose();
+    ownerFace.dispose();
     for (final t in _screenWaits.values) {
       t.cancel();
     }

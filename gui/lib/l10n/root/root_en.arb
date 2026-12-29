@@ -3328,5 +3328,46 @@
   "rtSpotsDocLabel": "Where seats sit at the round table",
   "@rtSpotsDocLabel": {
     "description": "同步设置里的一项：圆桌上手动摆过的座位位置（几台设备看到一样）"
+  },
+  "ownerFaceSection": "Your picture",
+  "@ownerFaceSection": {
+    "description": "设置里的一块，也是同步的一项：东家自己的头像（圆桌上东家座位用它）"
+  },
+  "ownerFaceNote": "Your seat at the round table shows it, on all your devices.",
+  "@ownerFaceNote": {
+    "description": "「你的头像」下面的说明"
+  },
+  "ownerFaceNone": "None yet. Your seat shows the first letter of your name.",
+  "@ownerFaceNone": {
+    "description": "还没设头像时的说明"
+  },
+  "ownerFacePick": "Choose a picture",
+  "@ownerFacePick": {
+    "description": "按钮：选头像"
+  },
+  "ownerFaceChange": "Change",
+  "@ownerFaceChange": {
+    "description": "按钮：已有头像时换一张"
+  },
+  "ownerFaceClear": "Remove",
+  "@ownerFaceClear": {
+    "description": "按钮：清掉头像"
+  },
+  "ownerFaceNotPicture": "It isn't a picture",
+  "@ownerFaceNotPicture": {
+    "description": "选的文件读不出图"
+  },
+  "ownerFaceTooBig": "Still over 64 KB after making it smaller",
+  "@ownerFaceTooBig": {
+    "description": "头像缩到最小还是太大"
+  },
+  "ownerFaceFailed": "Couldn't use this picture: {why}",
+  "@ownerFaceFailed": {
+    "description": "why 是原因（不是图片、太大、读不了文件）",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
   }
 }
