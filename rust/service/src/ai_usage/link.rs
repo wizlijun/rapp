@@ -49,11 +49,37 @@ fn read_json(path: &Path) -> Result<Read, Said> {
     }
 }
 
-/// Whether `statusLine` points at the relay for `p` (`--agy` for agy, without `--agy` for Claude).
+/// The command of `p`'s `statusLine`.
+fn command(p: Provider, home: &Path) -> Option<String> {
+    let (_, m) = read_json(&settings_path(p, home)?).ok()?;
+    m.get("statusLine").and_then(|s| s["command"].as_str()).map(String::from)
+}
+
+/// Whether `statusLine` points at the relay for `p` (`--agy` for agy, without `--agy` for Claude), and its program is
+/// there.
 pub fn linked(p: Provider, home: &Path) -> bool {
-    let Some(path) = settings_path(p, home) else { return false };
-    let Ok((_, m)) = read_json(&path) else { return false };
-    m.get("statusLine").and_then(|s| s["command"].as_str()).is_some_and(|c| is_relay_for(p, c))
+    command(p, home).is_some_and(|c| is_relay_for(p, &c) && !program_gone(&c))
+}
+
+/// Whether `statusLine` points at the relay for `p` by a program that is not there any more: an update took that
+/// version away (Linux alignment check #2). It is to be linked again.
+pub fn gone(p: Provider, home: &Path) -> bool {
+    command(p, home).is_some_and(|c| is_relay_for(p, &c) && program_gone(&c))
+}
+
+/// Whether `cmd` starts with a program of one version of the headless Linux package by its whole path
+/// (`'/opt/rapp/0.15.3/rapp-cli' statusline`, quoted as [`super::relay_command`] writes it, or not) that is not there.
+/// Only that layout drops old versions; a path of any other shape is never taken for gone.
+fn program_gone(cmd: &str) -> bool {
+    let cmd = cmd.trim_start();
+    let first = match cmd.chars().next() {
+        Some(q @ ('\'' | '"')) => cmd[1..].split(q).next(),
+        _ => cmd.split_whitespace().next(),
+    };
+    let Some(f) = first.map(Path::new).filter(|f| f.is_absolute()) else { return false };
+    let version = f.parent().and_then(Path::file_name).and_then(|v| v.to_str()).unwrap_or("");
+    let versioned = version.starts_with(|c: char| c.is_ascii_digit()) && version.chars().all(|c| c.is_ascii_digit() || c == '.');
+    versioned && !f.is_file()
 }
 
 fn is_any_relay(cmd: &str) -> bool {
@@ -109,9 +135,27 @@ pub fn link(p: Provider, home: &Path, keep: &Path, relay: &str, owner: Owner) ->
     let (before, mut m) = read_json(&path)?;
     check_writable(&path)?;
     let old = m.get("statusLine").cloned();
-    if old.as_ref().and_then(|s| s["command"].as_str()).is_some_and(|c| is_relay_for(p, c)) {
+    let old_cmd = old.as_ref().and_then(|s| s["command"].as_str());
+    if old_cmd.is_some_and(|c| is_relay_for(p, c) && !program_gone(c)) {
         return Ok(());
     }
+    // Ours already, by a program that is gone: what was there before the first link stays what is kept.
+    let kept_path = keep.join(format!("{}-statusline.json", p.id()));
+    let again = old_cmd.is_some_and(is_any_relay);
+    let first: Value = if again { std::fs::read(&kept_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() } else { Value::Null };
+    let (existed, before, old) = if again {
+        let old = first.get("old").filter(|o| !o.is_null()).cloned();
+        let mut was = m.clone();
+        match &old {
+            Some(o) => was.insert("statusLine".into(), o.clone()),
+            None => was.remove("statusLine"),
+        };
+        let mut b = serde_json::to_vec_pretty(&Value::Object(was)).map_err(|e| Said::from(e.to_string()))?;
+        b.push(b'\n');
+        (first["existed"].as_bool().unwrap_or(true), Some(b), old)
+    } else {
+        (before.is_some(), before, old)
+    };
     let mut line = json!({"type": "command", "command": relay});
     if p == Provider::Agy {
         // agy can show its own status line and ours stacked.
@@ -123,9 +167,11 @@ pub fn link(p: Provider, home: &Path, keep: &Path, relay: &str, owner: Owner) ->
     // What the relay passes its input on to: the user's own status-bar command, if there was one (never our own relay).
     let orig_cmd = old.as_ref().and_then(|s| s["command"].as_str()).filter(|c| !is_any_relay(c)).map(String::from);
     let relay_keep = relay_dir(home).join(format!("{}.orig.json", p.id()));
-    write(&relay_keep, json!({"command": orig_cmd}).to_string().as_bytes(), owner, Some(0o600))?;
-    let saved = json!({"existed": before.is_some(), "before": before.as_ref().map(|b| String::from_utf8_lossy(b).into_owned()), "after": String::from_utf8_lossy(&after), "old": old});
-    rapp_net::config::write_private(&keep.join(format!("{}-statusline.json", p.id())), saved.to_string().as_bytes()).map_err(|e| Said::from(format!("{e:#}")))?;
+    if !(again && relay_keep.is_file()) {
+        write(&relay_keep, json!({"command": orig_cmd}).to_string().as_bytes(), owner, Some(0o600))?;
+    }
+    let saved = json!({"existed": existed, "before": before.as_ref().map(|b| String::from_utf8_lossy(b).into_owned()), "after": String::from_utf8_lossy(&after), "old": old});
+    rapp_net::config::write_private(&kept_path, saved.to_string().as_bytes()).map_err(|e| Said::from(format!("{e:#}")))?;
     write(&path, &after, owner, None)
 }
 
@@ -193,6 +239,40 @@ mod tests {
         unlink(Provider::Claude, home.path(), keep.path(), None).unwrap();
         assert_eq!(settings(home.path()).as_deref(), Some(text));
         assert!(!linked(Provider::Claude, home.path()));
+    }
+
+    /// Linux alignment check #2: a status bar linked to a program an update took away (`/opt/rapp/<old version>/rapp-cli`)
+    /// is not linked; linking again points it at the one that stays and keeps the user's own command and the file as it
+    /// was. A relay named without a path is never gone.
+    #[test]
+    fn a_relay_whose_program_is_gone_is_linked_again() {
+        let text = r#"{"model":"opus","statusLine":{"type":"command","command":"~/bin/mine"}}"#;
+        let (home, keep) = setup(Some(text));
+        let bin = tempfile::tempdir().unwrap();
+        let (old, new) = (bin.path().join("0.1.0/rapp-cli"), bin.path().join("current/rapp-cli"));
+        for f in [&old, &new] {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, "").unwrap();
+        }
+        let relay = |f: &Path| format!("'{}' statusline", f.display());
+        let h = home.path();
+        link(Provider::Claude, h, keep.path(), &relay(&old), None).unwrap();
+        assert!(linked(Provider::Claude, h) && !gone(Provider::Claude, h));
+        std::fs::remove_file(&old).unwrap();
+        assert!(!linked(Provider::Claude, h) && gone(Provider::Claude, h));
+        link(Provider::Claude, h, keep.path(), &relay(&new), None).unwrap();
+        assert!(linked(Provider::Claude, h) && !gone(Provider::Claude, h));
+        let now: Value = serde_json::from_str(&settings(h).unwrap()).unwrap();
+        assert_eq!(now["statusLine"]["command"], relay(&new));
+        let orig: Value = serde_json::from_slice(&std::fs::read(relay_dir(h).join("claude.orig.json")).unwrap()).unwrap();
+        assert_eq!(orig["command"], "~/bin/mine", "the user's own command is still passed on");
+        unlink(Provider::Claude, h, keep.path(), None).unwrap();
+        let back: Value = serde_json::from_str(&settings(h).unwrap()).unwrap();
+        assert_eq!(back, serde_json::from_str::<Value>(text).unwrap());
+        // Without a path there is nothing to look for.
+        let (home2, keep2) = setup(Some("{}"));
+        link(Provider::Claude, home2.path(), keep2.path(), "rapp statusline", None).unwrap();
+        assert!(linked(Provider::Claude, home2.path()) && !gone(Provider::Claude, home2.path()));
     }
 
     #[test]

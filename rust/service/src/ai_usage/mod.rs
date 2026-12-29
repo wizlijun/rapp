@@ -203,11 +203,13 @@ fn system_user() -> Result<(PathBuf, link::Owner), &'static str> {
     Err(SYSTEM_NO_USAGE)
 }
 
-/// The command a linked status bar runs: `rapp-cli statusline` beside this program (`--agy` for agy).
+/// The command a linked status bar runs: `rapp-cli statusline` beside this program (`--agy` for agy), by the path that
+/// outlives updates ([`rapp_net::bins::stable`]).
 pub fn relay_command(opts: &AiUsageOpts, p: Provider) -> String {
     let base = opts.relay.clone().unwrap_or_else(|| {
         let exe = if cfg!(windows) { "rapp-cli.exe" } else { "rapp-cli" };
-        match std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(exe))).filter(|p| p.is_file()) {
+        // Named so that it outlives updates of the headless Linux package (`<root>/current/rapp-cli`).
+        match std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(exe))).filter(|p| p.is_file()).map(|p| rapp_net::bins::stable(&p)) {
             Some(p) if cfg!(windows) => format!("\"{}\" statusline", p.display()),
             Some(p) => format!("'{}' statusline", p.display().to_string().replace('\'', "'\\''")),
             None => "rapp statusline".to_string(),
@@ -443,7 +445,7 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
     let mut last_terms: Option<std::time::Instant> = None;
     let mut passes = 0u64;
     loop {
-        let (home, _owner) = match user_home(&state, &shared.opts) {
+        let (home, owner) = match user_home(&state, &shared.opts) {
             Ok(h) => h,
             Err(why) => {
                 ctx.degraded(home_why(why));
@@ -568,6 +570,13 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
             account = claude_account(&home, &account);
         }
         let snap = snapshot(&shared, &home, &cfg, &found, &s, &account, &mut trend, backfilling, now);
+        // Linked by a program an update took away (the headless package keeps two versions): linked again, to the one that
+        // stays (Linux alignment check #2). The user said yes to the link when it was made.
+        for p in on.iter().filter(|p| p.linkable() && link::gone(**p, &home)) {
+            if let Err(e) = link::link(*p, &home, &dir, &relay_command(&shared.opts, *p), owner) {
+                state.log.event(rapp_net::log::Lvl::Warn, "ai_usage_relink", json!({"provider": p.id(), "err": e.to_string()}));
+            }
+        }
         let missing: Vec<Provider> = on.iter().filter(|p| p.linkable() && !link::linked(**p, &home)).copied().collect();
         if missing.is_empty() {
             ctx.running();
