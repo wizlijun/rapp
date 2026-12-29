@@ -74,6 +74,10 @@ class IosChannel with SystemUiScope implements MobileChannel {
   @override
   Future<void> openFile(String path) => _channel.invokeMethod<void>('openFile', {'path': path});
 
+  /// Keeps [path] (a file or a folder, and what is in it) out of iCloud and computer backups (`isExcludedFromBackup`):
+  /// what can be fetched again, such as the character round table's pictures.
+  Future<void> excludeFromBackup(String path) => _channel.invokeMethod<void>('excludeFromBackup', {'path': path});
+
   @override
   Future<void> readerBeside(String id, String state) => _channel.invokeMethod<void>('readerBeside', {'id': id, 'state': state});
 

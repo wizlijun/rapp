@@ -124,4 +124,16 @@ void main() {
     answer = null;
     expect(await ios.idiom(), '');
   });
+
+  test('excludeFromBackup sends the path', () async {
+    const channel = MethodChannel('test/ios-backup');
+    final calls = <MethodCall>[];
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    m.setMockMethodCallHandler(channel, (c) async => calls.add(c));
+    addTearDown(() => m.setMockMethodCallHandler(channel, null));
+    await IosChannel(channel).excludeFromBackup('/x/char-table');
+    expect(calls.map((c) => [c.method, c.arguments]), [
+      ['excludeFromBackup', {'path': '/x/char-table'}],
+    ]);
+  });
 }
