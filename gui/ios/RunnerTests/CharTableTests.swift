@@ -1,0 +1,269 @@
+import WebKit
+import XCTest
+
+@testable import Runner
+
+/// The character table's shell on iOS (round-table iOS spec §6, plan Task 9): what its scheme handler serves, where its
+/// navigations may go, and the web view that shows it.
+final class CharTableTests: XCTestCase {
+  private let fm = FileManager.default
+  private var bundle: URL!
+  private var cache: URL!
+  private var outside: URL!
+
+  /// A bundle like gui/assets/pages/char-table and a cache like Application Support/rapp/char-table, with a file outside
+  /// both.
+  override func setUpWithError() throws {
+    let top = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    bundle = top.appendingPathComponent("char-table")
+    cache = top.appendingPathComponent("cache")
+    outside = top.appendingPathComponent("secret.png")
+    for dir in ["assets", "p2l", "theme", "probe"] {
+      try fm.createDirectory(at: bundle.appendingPathComponent(dir), withIntermediateDirectories: true)
+    }
+    try fm.createDirectory(at: cache.appendingPathComponent("files"), withIntermediateDirectories: true)
+    let files = [
+      "index.html": Self.page, "probe.html": "<!doctype html><title>probe</title>", "assets/main.js": "1",
+      "assets/main.css": "a{}", "p2l/p2l_runtime.wasm": "\0asm", "theme/theme.json": "{}", "theme/outfits.json": "[]",
+      "theme/secret.txt": "no", "LICENSE": "MIT", "probe/model.p2lrt": "m",
+    ]
+    for (name, text) in files { try Data(text.utf8).write(to: bundle.appendingPathComponent(name)) }
+    try Data("outside".utf8).write(to: outside)
+    try Data(#"{"recruit":null,"packs":[]}"#.utf8).write(to: cache.appendingPathComponent("page-index.json"))
+    try Data([0x89, 0x50, 0x4E, 0x47]).write(to: cache.appendingPathComponent("files/aa11.png"))
+    try Data("webp".utf8).write(to: cache.appendingPathComponent("files/bb22.webp"))
+    try Data("bg".utf8).write(to: cache.appendingPathComponent("files/cc33.png"))
+    try fm.createSymbolicLink(
+      atPath: cache.appendingPathComponent("files/dd44.png").path, withDestinationPath: "../../secret.png")
+    let routes = [
+      "packs/d1/work.png": "files/aa11.png", "packs/d1/tint/work.webp": "files/bb22.webp",
+      "theme/table-bg.png": "files/cc33.png", "packs/d1/out.png": "files/dd44.png", "packs/d1/up.png": "../secret.png",
+      "packs/d1/abs.png": outside.path, "packs/d1/none.png": "files/ee55.png", "theme/secret.txt": "files/cc33.png",
+    ]
+    try JSONSerialization.data(withJSONObject: routes).write(to: cache.appendingPathComponent("routes.json"))
+  }
+
+  override func tearDownWithError() throws { try? fm.removeItem(at: bundle.deletingLastPathComponent()) }
+
+  /// A page with the page's whole window.rt, which writes down every call.
+  static let page = """
+    <!doctype html><meta charset="utf-8"><script>
+    window.calls = [];
+    window.rt = {
+      feed(s) { calls.push(['feed', s]) }, packs() { calls.push(['packs']) }, focus(d) { calls.push(['focus', d]) },
+      power(p) { calls.push(['power', p]) }, visible(b) { calls.push(['visible', b]) },
+    };
+    </script>
+    """
+
+  private func answer(_ text: String) -> CharTableFiles.Answer {
+    CharTableFiles(bundle: bundle, cache: cache).answer(URL(string: text)!)
+  }
+
+  func testBundleFilesAreServedWithTheirTypes() throws {
+    let types = [
+      "index.html": "text/html; charset=utf-8", "probe.html": "text/html; charset=utf-8",
+      "assets/main.js": "text/javascript; charset=utf-8", "assets/main.css": "text/css; charset=utf-8",
+      "p2l/p2l_runtime.wasm": "application/wasm", "theme/theme.json": "application/json",
+      "theme/outfits.json": "application/json", "probe/model.p2lrt": "application/octet-stream",
+    ]
+    for (name, type) in types {
+      let got = answer("rapp-chars://table/\(name)")
+      XCTAssertEqual(got.status, 200, name)
+      XCTAssertEqual(got.type, type, name)
+      XCTAssertEqual(got.data, try Data(contentsOf: bundle.appendingPathComponent(name)), name)
+    }
+    // A picture's version asks for a new copy; the file is the same.
+    XCTAssertEqual(answer("rapp-chars://table/index.html?lang=ja").status, 200)
+    // Only the page's own folders: not its license, not another theme file.
+    for name in ["LICENSE", "theme/secret.txt", "assets", "none.html", ""] {
+      XCTAssertEqual(answer("rapp-chars://table/\(name)").status, 404, name)
+    }
+    XCTAssertEqual(CharTableFiles(bundle: nil, cache: cache).answer(URL(string: "rapp-chars://table/index.html")!).status, 404)
+  }
+
+  func testPackFilesComeOnlyThroughRoutes() throws {
+    let work = answer("rapp-chars://table/packs/d1/work.png?v=1735380000")
+    XCTAssertEqual(work.status, 200)
+    XCTAssertEqual(work.type, "image/png")
+    XCTAssertEqual(work.data, Data([0x89, 0x50, 0x4E, 0x47]))
+    let tint = answer("rapp-chars://table/packs/d1/tint/work.webp?v=2")
+    XCTAssertEqual(tint.status, 200)
+    XCTAssertEqual(tint.type, "image/webp")
+    let bg = answer("rapp-chars://table/theme/table-bg.png")
+    XCTAssertEqual(bg.status, 200)
+    XCTAssertEqual(bg.data, Data("bg".utf8))
+    let index = answer("rapp-chars://table/packs/index.json")
+    XCTAssertEqual(index.status, 200)
+    XCTAssertEqual(index.type, "application/json")
+    XCTAssertEqual(index.data, Data(#"{"recruit":null,"packs":[]}"#.utf8))
+    for path in [
+      "packs/d/x.png", "packs/d1/none.png", "theme/table-fg.png", "files/aa11.png", "routes.json", "page-index.json",
+      "packs/index.json/x",
+    ] {
+      XCTAssertEqual(answer("rapp-chars://table/\(path)").status, 404, path)
+    }
+    // No cache yet (nothing synced): the page falls back to its placeholders.
+    try fm.removeItem(at: cache)
+    XCTAssertEqual(answer("rapp-chars://table/packs/d1/work.png").status, 404)
+    XCTAssertEqual(answer("rapp-chars://table/packs/index.json").status, 404)
+    XCTAssertEqual(answer("rapp-chars://table/index.html").status, 200)
+  }
+
+  func testNothingOutsideBundleOrCache() throws {
+    for text in [
+      "rapp-chars://table/../secret.png", "rapp-chars://table/%2e%2e/secret.png", "rapp-chars://table/assets/../../secret.png",
+      "rapp-chars://table/assets/%2E%2E/%2E%2E/secret.png", "rapp-chars://table/./index.html",
+      "rapp-chars://table//index.html", "rapp-chars://table/" + outside.path,
+      "rapp-chars://table/packs/../../secret.png", "rapp-chars://table/packs/%2e%2e/%2e%2e/cache/files/aa11.png",
+      // Routes that lead out: a link in files/, a way up, an absolute path.
+      "rapp-chars://table/packs/d1/out.png", "rapp-chars://table/packs/d1/up.png", "rapp-chars://table/packs/d1/abs.png",
+      // Another host, another scheme.
+      "rapp-chars://other/index.html", "rapp-app://table/index.html", "file://" + outside.path,
+    ] {
+      XCTAssertEqual(answer(text).status, 404, text)
+      XCTAssertTrue(answer(text).data.isEmpty, text)
+    }
+    // A link in the bundle that leads out.
+    try fm.createSymbolicLink(
+      atPath: bundle.appendingPathComponent("assets/out.png").path, withDestinationPath: "../../secret.png")
+    XCTAssertEqual(answer("rapp-chars://table/assets/out.png").status, 404)
+  }
+
+  func testOnlyOpenAndOnlyAfterATap() throws {
+    func decide(_ text: String, mainFrame: Bool = true, tapped: Bool) -> CanvasNav {
+      CharTableDecide.decide(URL(string: text)!, mainFrame: mainFrame, tapped: tapped)
+    }
+    let seat = "rapp-do:open?key=seat:d1"
+    XCTAssertEqual(decide(seat, tapped: true), .act(URL(string: seat)!))
+    XCTAssertEqual(decide("rapp-do:open?key=summary", tapped: true), .act(URL(string: "rapp-do:open?key=summary")!))
+    XCTAssertEqual(decide(seat, tapped: false), .cancel)
+    XCTAssertEqual(decide(seat, mainFrame: false, tapped: true), .cancel)
+    for text in [
+      "rapp-do:place?node=a&x=0&y=0&width=1&height=1", "rapp-do:hold?node=a", "rapp-do:openx?key=a", "rapp-do:",
+      "https://example.com", "http://127.0.0.1:5173/index.html", "file:///etc/hosts", "rapp-chars://other/index.html",
+      "rapp-app://table/index.html", "rapp-chars://table/index.html?x=1", "rapp-chars://table/index.html?lang=ja&x=1",
+      "rapp-chars://table/assets/main.js", "rapp-chars://table/packs/d1/work.png", "rapp-chars://table/../index.html",
+    ] {
+      XCTAssertEqual(decide(text, tapped: true), .cancel, text)
+    }
+    for text in [
+      "rapp-chars://table/index.html", "rapp-chars://table/index.html?lang=ja", "rapp-chars://table/index.html?lang=zh#a",
+      // The probe page (debug builds open it), with any query. RunnerTests build Debug; a shipped build refuses it (#if DEBUG).
+      "rapp-chars://table/probe.html", "rapp-chars://table/probe.html?gl=32&label=iphone-normal",
+    ] {
+      XCTAssertEqual(decide(text, tapped: false), .allow, text)
+      XCTAssertEqual(decide(text, mainFrame: false, tapped: false), .cancel, text)
+    }
+    XCTAssertEqual(CharTableFiles.page(lang: "ja").absoluteString, "rapp-chars://table/index.html?lang=ja")
+    XCTAssertEqual(CharTableFiles.page(lang: "a&b=c").absoluteString, "rapp-chars://table/index.html?lang=en")
+    XCTAssertEqual(CharTableFiles.probe(query: "gl=32&label=x").absoluteString, "rapp-chars://table/probe.html?gl=32&label=x")
+    XCTAssertEqual(CharTableFiles.probe(query: "").absoluteString, "rapp-chars://table/probe.html")
+  }
+
+  /// Power and heat as Dart hears them.
+  func testPowerIsToldInPlainNames() {
+    XCTAssertEqual(CharTablePower.thermal(.nominal), "nominal")
+    XCTAssertEqual(CharTablePower.thermal(.fair), "fair")
+    XCTAssertEqual(CharTablePower.thermal(.serious), "serious")
+    XCTAssertEqual(CharTablePower.thermal(.critical), "critical")
+    let told = CharTablePower.event(lowPower: true, thermal: .serious)
+    XCTAssertEqual(told["what"] as? String, "power")
+    XCTAssertEqual(told["lowPower"] as? Bool, true)
+    XCTAssertEqual(told["thermal"] as? String, "serious")
+  }
+
+  @MainActor func testTheWebViewHasNoHandlersAndNoStore() async throws {
+    let ready = expectation(description: "ready")
+    let table = CharTableWeb(id: "t", bundle: bundle, cache: cache, lang: "ja", tapped: { false }) {
+      if $0["what"] as? String == "ready" { ready.fulfill() }
+    }
+    let config = table.web.configuration
+    XCTAssertFalse(config.websiteDataStore.isPersistent)
+    XCTAssertTrue(config.urlSchemeHandler(forURLScheme: CharTableFiles.scheme) is CharTableFiles)
+    // One script, the shell's style (CharTableShell): no message handler comes with it.
+    XCTAssertEqual(config.userContentController.userScripts.map(\.source), [CharTableShell.script.source])
+    if #available(iOS 26.0, *) { XCTAssertTrue(table.web.scrollView.topEdgeEffect.isHidden, "no blur under the status bar") }
+    XCTAssertFalse(table.web.isOpaque)
+    await fulfillment(of: [ready], timeout: 10)
+    func js(_ body: String) async throws -> Any? { try await table.web.callAsyncJavaScript(body, arguments: [:], contentWorld: .page) }
+    XCTAssertEqual(table.web.url?.absoluteString, "rapp-chars://table/index.html?lang=ja")
+    // No message handler at all: WebKit gives the page no window.webkit then.
+    let webkit = try await js("return typeof window.webkit") as? String
+    XCTAssertEqual(webkit, "undefined")
+    let blocked = try await js("try { await fetch('https://e.test/x'); return 'fetched' } catch (e) { return 'blocked' }")
+    XCTAssertEqual(blocked as? String, "blocked", "nothing from the network")
+    let picture = try await js("const r = await fetch('packs/d1/work.png?v=9'); return r.status + ' ' + r.headers.get('content-type')")
+    XCTAssertEqual(picture as? String, "200 image/png", "pictures from the cache, the version ignored")
+  }
+
+  @MainActor func testNothingIsCalledBeforeTheFirstLoad() async throws {
+    let ready = expectation(description: "ready")
+    var told = [String]()
+    let table = CharTableWeb(id: "t", bundle: bundle, cache: cache, lang: "en", tapped: { false }) {
+      told.append($0["what"] as? String ?? "")
+      if $0["what"] as? String == "ready" { ready.fulfill() }
+    }
+    for (method, args) in Self.calls { table.call(method, args) }
+    await fulfillment(of: [ready], timeout: 10)
+    func js(_ body: String) async throws -> Any? { try await table.web.callAsyncJavaScript(body, arguments: [:], contentWorld: .page) }
+    let before = try await js("return JSON.stringify(calls)") as? String
+    XCTAssertEqual(before, "[]", "what came before the load is dropped")
+
+    for (method, args) in Self.calls { table.call(method, args) }
+    var calls = ""
+    for _ in 0..<100 {
+      calls = (try? await js("return JSON.stringify(calls)")) as? String ?? ""
+      if calls.contains("visible") { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    XCTAssertEqual(
+      calls,
+      #"[["feed",{"v":1}],["packs"],["focus","d1"],["focus",null],["power",{"fps":30,"liveMax":2,"still":false}],["visible",false]]"#)
+
+    // The probe page, in the same view: no second ready, and the page's calls are dropped there.
+    table.call("probe", ["query": "gl=32&label=t"])
+    for _ in 0..<100 {
+      if table.web.url?.path == "/probe.html", !table.web.isLoading { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    XCTAssertEqual(table.web.url?.absoluteString, "rapp-chars://table/probe.html?gl=32&label=t")
+    let title = try await js("return document.title") as? String
+    XCTAssertEqual(title, "probe")
+    XCTAssertEqual(told, ["ready"])
+  }
+
+  /// The shell's style comes last on the page; the title's corner, once told, keeps the banner clear of it.
+  @MainActor func testTheBannerClearsTheTitlesCorner() async throws {
+    let ready = expectation(description: "ready")
+    let table = CharTableWeb(id: "t", bundle: bundle, cache: cache, lang: "en", tapped: { false }) {
+      if $0["what"] as? String == "ready" { ready.fulfill() }
+    }
+    await fulfillment(of: [ready], timeout: 10)
+    func js(_ body: String) async throws -> Any? { try await table.web.callAsyncJavaScript(body, arguments: [:], contentWorld: .page) }
+    let last = try await js("return document.head.lastElementChild.id") as? String
+    XCTAssertEqual(last, "rapp-shell")
+    table.call("bar", ["id": "t", "right": 140.0, "bottom": 60.0])
+    var bar = ""
+    for _ in 0..<100 {
+      bar = (try? await js(
+        "const s = document.documentElement.style; return s.getPropertyValue('--rapp-bar-right') + ' ' + s.getPropertyValue('--rapp-bar-bottom')"
+      )) as? String ?? ""
+      if bar.hasSuffix("px") { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    XCTAssertEqual(bar, "140px 60px")
+    let banner = try await js("""
+      const b = document.createElement('div'); b.className = 'banner'; b.textContent = 'x'; document.body.append(b);
+      const c = getComputedStyle(b), shown = [c.display, c.minHeight, c.paddingLeft].join(' ');
+      b.hidden = true; return shown + ' ' + getComputedStyle(b).display
+      """) as? String
+    // The test page's text is 16 px: the words start 1em right of the corner; the strip reaches 6 px below it.
+    XCTAssertEqual(banner, "flex 66px 156px none")
+  }
+
+  static let calls: [(String, [String: Any])] = [
+    ("feed", ["feed": #"{"v":1}"#]), ("packs", [:]), ("focus", ["device": "d1"]), ("focus", ["device": NSNull()]),
+    ("power", ["power": #"{"fps":30,"liveMax":2,"still":false}"#]), ("visible", ["on": false]),
+  ]
+}

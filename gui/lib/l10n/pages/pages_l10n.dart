@@ -2671,6 +2671,12 @@ abstract class PagesL10n {
   /// **'Tokio, Quinn, rustls'**
   String get licensesNameNet;
 
+  /// Project name
+  ///
+  /// In en, this message translates to:
+  /// **'PSD2Live web player'**
+  String get licensesNameP2l;
+
   /// Licence of Nerd Fonts
   ///
   /// In en, this message translates to:
@@ -2772,6 +2778,18 @@ abstract class PagesL10n {
   /// In en, this message translates to:
   /// **'Network connections'**
   String get licensesUseNet;
+
+  /// What it does in rApp
+  ///
+  /// In en, this message translates to:
+  /// **'The Round table knights page on iPhone and iPad'**
+  String get licensesUseRoundtable;
+
+  /// What it does in rApp
+  ///
+  /// In en, this message translates to:
+  /// **'Makes the characters at Round table knights move'**
+  String get licensesUseP2l;
 
   /// What it does in rApp
   ///

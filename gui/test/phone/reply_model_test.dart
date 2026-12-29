@@ -390,4 +390,35 @@ void main() {
       expect([for (final r in l.terms) r.tier != null], [true, true, false]);
     });
   });
+
+  test('withoutWords drops the sentence and keeps every button', () {
+    const b = ReplyButton('允许一次', ['x'], '好了', primary: true);
+    const r = CardReply(ReplyKind.approve,
+        target: ReplyTarget('m', 't'),
+        seq: 9,
+        allow: ['Rapp-Allow-Once'],
+        deny: ['Rapp-Deny'],
+        buttons: [b],
+        options: ['甲', '乙'],
+        planOk: ['1'],
+        planRevise: ['3'],
+        plain: '要删文件',
+        risk: (word: '撤不回', why: '删了'),
+        quote: 'rm a',
+        quoteAll: true,
+        fold: (command: 'rm a', open: true, more: ['目录：/w']),
+        note: '注意',
+        voice: true,
+        denySays: true,
+        lasting: true,
+        allowWord: '允许使用',
+        tiers: [b]);
+    final o = r.withoutWords();
+    expect(o.denySays, isFalse);
+    expect((o.kind, o.target, o.seq, o.allow, o.deny, o.buttons, o.options, o.planOk, o.planRevise),
+        (r.kind, r.target, r.seq, r.allow, r.deny, r.buttons, r.options, r.planOk, r.planRevise));
+    expect((o.plain, o.risk, o.quote, o.quoteAll, o.fold, o.note, o.voice, o.lasting, o.allowWord, o.tiers),
+        (r.plain, r.risk, r.quote, r.quoteAll, r.fold, r.note, r.voice, r.lasting, r.allowWord, r.tiers));
+    expect(const CardReply.none().withoutWords().kind, ReplyKind.none);
+  });
 }

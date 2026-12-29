@@ -1491,6 +1491,9 @@ class PagesL10nZh extends PagesL10n {
   String get licensesNameNet => 'Tokio、Quinn、rustls';
 
   @override
+  String get licensesNameP2l => 'PSD2Live 网页播放器';
+
+  @override
   String get licensesNerdLicense => 'MIT（图标各有许可）';
 
   @override
@@ -1540,6 +1543,12 @@ class PagesL10nZh extends PagesL10n {
 
   @override
   String get licensesUseNet => '网络连接';
+
+  @override
+  String get licensesUseRoundtable => 'iPhone、iPad 上的「圆桌骑士」这一页';
+
+  @override
+  String get licensesUseP2l => '让「圆桌骑士」里的角色动起来';
 
   @override
   String get licensesUseFlutter => '界面';

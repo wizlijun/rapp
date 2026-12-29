@@ -125,6 +125,30 @@ class CardReply {
           allowWord: allowWord,
           tiers: tiers);
 
+  /// This, with no sentence on the no (the round table on a phone, iOS round-table spec §11): typed words go only
+  /// through `say`, never onto the box. Every button stays.
+  CardReply withoutWords() => !denySays
+      ? this
+      : CardReply(kind,
+          target: target,
+          seq: seq,
+          allow: allow,
+          deny: deny,
+          buttons: buttons,
+          options: options,
+          planOk: planOk,
+          planRevise: planRevise,
+          plain: plain,
+          risk: risk,
+          quote: quote,
+          quoteAll: quoteAll,
+          fold: fold,
+          note: note,
+          voice: voice,
+          lasting: lasting,
+          allowWord: allowWord,
+          tiers: tiers);
+
   /// The keys that pick option [index] (0-based): the program numbers them from 1.
   List<String> optionKeys(int index) => ['${index + 1}'];
 }

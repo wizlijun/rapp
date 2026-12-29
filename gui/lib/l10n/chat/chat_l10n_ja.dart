@@ -234,7 +234,7 @@ class ChatL10nJa extends ChatL10n {
   }
 
   @override
-  String get rtTitle => '円卓';
+  String get rtTitle => '円卓キャンバス';
 
   @override
   String rtSummaryNeeds(int n) {
@@ -543,4 +543,27 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get rtLineColon => '：';
+
+  @override
+  String get charTableAnswerElsewhere => 'ここでは答えられません。チャットで答えてください。';
+
+  @override
+  String get charTableSignInThere => 'もう一度ログインが必要です。そのターミナルでログインしてください。';
+
+  @override
+  String get charTableRefuseOnly => 'コマンドを読み切れなかったので、ここでは断ることしかできません。';
+
+  @override
+  String get charTable => '円卓の騎士';
+
+  @override
+  String charTableFrom(String device) {
+    return 'キャラクターの取得元：$device';
+  }
+
+  @override
+  String get charTableFailed => 'このページで問題が起きました。タップしてもう一度開きます。';
+
+  @override
+  String get charTableLaying => 'テーブルを用意しています…';
 }

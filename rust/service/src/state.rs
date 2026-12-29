@@ -243,6 +243,10 @@ pub struct State {
     /// What this device last wrote of its two bars to the center service, and its part in the 「有人在看」 signal
     /// (metric::now); memory only.
     pub metric_now: Mutex<crate::metric::now::Local>,
+    #[cfg(feature = "full")]
+    /// The home of the uid this service runs as, where the round table exports for phones (`chat::rt_export`); None: no
+    /// export is read (pre-login, unit tests until one sets it).
+    pub rt_home: Mutex<Option<PathBuf>>,
     /// When this service started, in Unix seconds.
     pub started_at: u64,
 }

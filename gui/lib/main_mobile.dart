@@ -9,6 +9,8 @@ import 'package:flutter/services.dart' show MethodChannel, rootBundle;
 
 import 'android_channel.dart';
 import 'android_update.dart';
+import 'char_table/cache.dart';
+import 'char_table/entry.dart';
 import 'ios_channel.dart';
 import 'l10n/pages/pages_now.dart';
 import 'push/push_coordinator.dart';
@@ -77,6 +79,8 @@ Future<void> mainMobile({
   bool chmodData = true, // Android passes false
   Future<VoiceInput?>? voice, // Android: the answer asked at launch; null keeps the platform default (iOS)
   AndroidUpdate Function(DataDir data, MobilePaths paths, void Function(String) log)? update, // Android only: 全局设置 › 版本与升级
+  CharTableCache Function(String root)? charTableCache, // iOS only: where 「圆桌骑士」 keeps its pictures
+  bool pad = false, // iOS: an iPad (the character table's chat comes over half the window)
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
   watchKeyboardAttached(channel); // 直打 only when the keyboard on screen is the soft one
@@ -252,6 +256,10 @@ Future<void> mainMobile({
     AppLifecycleListener(onResume: () => unawaited(androidUpdate.resumed().catchError((Object e) => log('更新: $e'))));
   }
   final nav = PhoneNav(state, update: androidUpdate);
+  // 「圆桌骑士」: made once; it looks for an export now and whenever a device comes online (char-table Task 16).
+  if (hubClient != null && charTableCache != null) {
+    charTableEntry.value = charTableEntryOf(state, nav, charTableCache(root), pad: pad);
+  }
   if (hubClient != null) _startPush(state: state, hub: hubClient, nav: nav, channel: channel, os: os, log: log);
   Widget mainWindow() => MainWindow(formChoice: nav.form, state: state, monitor: null, control: null, fullscreen: fullscreen, rime: rimeGlue,
       debugPanel: debugPanel?.call(state), onBack: onBack, androidUpdate: androidUpdate);

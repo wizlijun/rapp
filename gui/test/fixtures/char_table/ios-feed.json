@@ -1,0 +1,342 @@
+{
+ "v": 1,
+ "chat": {
+  "first": 6,
+  "honor": "183996212",
+  "lead": "183996212",
+  "hosts": [
+   {
+    "app": "antigravity",
+    "ask": {
+     "msg": "Merge feat/char-table into main?",
+     "kind": "question",
+     "seq": 4211
+    },
+    "asks": 0,
+    "device": "183996212",
+    "device_name": "Xiaobu",
+    "honor": true,
+    "joined": "2026-12-12",
+    "last": {
+     "at": 1798363898,
+     "text": "要把 feat/char-table 合进 main 吗？",
+     "who": "host"
+    },
+    "lead": true,
+    "local": false,
+    "name": "小布",
+    "old_device": false,
+    "seat": 0,
+    "seen_at": 1798293215,
+    "since": 1798363898,
+    "stale_at": null,
+    "status": "needs_you",
+    "term": "term:pty:1798332019T00",
+    "unseen": 0
+   },
+   {
+    "app": "claude-code",
+    "ask": null,
+    "asks": 0,
+    "device": "250068177",
+    "device_name": "Taichi Mori",
+    "honor": false,
+    "joined": "2026-12-04",
+    "last": {
+     "at": 1798364702,
+     "text": "探针页的数回来了，写进了第 16 节。",
+     "who": "host"
+    },
+    "lead": false,
+    "local": true,
+    "name": "森·太一",
+    "old_device": false,
+    "seat": 1,
+    "seen_at": 1798294261,
+    "since": 1798364702,
+    "stale_at": null,
+    "status": "news",
+    "term": "term:pty:1797519238T00",
+    "unseen": 3
+   },
+   {
+    "app": "antigravity",
+    "ask": null,
+    "asks": 1,
+    "device": "297283213",
+    "device_name": "Brece M4",
+    "honor": false,
+    "joined": "2026-12-11",
+    "last": {
+     "at": 1798365000,
+     "text": "在打 dist-ios 的包。",
+     "who": "host"
+    },
+    "lead": false,
+    "local": false,
+    "name": "老布",
+    "old_device": false,
+    "seat": 2,
+    "seen_at": 1798345844,
+    "since": 1798365000,
+    "stale_at": null,
+    "status": "working",
+    "term": "term:pty:1798097796T00",
+    "unseen": 0
+   },
+   {
+    "app": "antigravity",
+    "ask": null,
+    "asks": 2,
+    "device": "537063009",
+    "device_name": "Kenji Takahashi",
+    "honor": false,
+    "joined": "2026-12-11",
+    "last": {
+     "at": 1798365050,
+     "text": "待命。",
+     "who": "host"
+    },
+    "lead": false,
+    "local": false,
+    "name": "高桥·健二",
+    "old_device": false,
+    "seat": 3,
+    "seen_at": 1798337172,
+    "since": 1798365050,
+    "stale_at": null,
+    "status": "idle",
+    "term": "term:pty:1797406179T00",
+    "unseen": 0
+   },
+   {
+    "device": "343758121",
+    "device_name": "PodcastMan",
+    "error": "not reached",
+    "honor": false,
+    "joined": "2026-12-12",
+    "last": null,
+    "lead": false,
+    "local": false,
+    "name": "小红 B",
+    "old_device": false,
+    "seat": 4,
+    "seen_at": 1798281068,
+    "stale_at": null,
+    "status": "offline",
+    "unseen": 0,
+    "ask": null
+   }
+  ]
+ },
+ "metric": {
+  "metrics": [
+   {
+    "abbr": "HP",
+    "at": 1798364714,
+    "from": "put",
+    "level": "ok",
+    "name": "hp",
+    "note": "睡前约25% · 适合轻任务",
+    "ttl": 1800,
+    "value": 50,
+    "who": "me"
+   },
+   {
+    "abbr": "AT",
+    "at": 1798365027,
+    "from": "put",
+    "level": "ok",
+    "name": "attention",
+    "note": "上限 79",
+    "ttl": 1800,
+    "value": 75,
+    "who": "me"
+   },
+   {
+    "abbr": "LD",
+    "at": 1798365055,
+    "from": "builtin",
+    "level": "warn",
+    "name": "load",
+    "note": "内存压力高",
+    "tightest": "mem",
+    "ttl": 300,
+    "value": 49,
+    "who": "250068177"
+   },
+   {
+    "abbr": "TK",
+    "at": 1798365044,
+    "from": "builtin",
+    "level": "ok",
+    "name": "quota",
+    "resets_at": 1798718400,
+    "ttl": 3600,
+    "value": 78,
+    "who": "250068177",
+    "window": "week"
+   },
+   {
+    "abbr": "LD",
+    "at": 1798364455,
+    "from": "builtin",
+    "level": "ok",
+    "name": "load",
+    "stale": true,
+    "tightest": "mem",
+    "ttl": 300,
+    "value": 55,
+    "who": "183996212"
+   },
+   {
+    "abbr": "TK",
+    "at": 1798363898,
+    "from": "builtin",
+    "level": "ok",
+    "name": "quota",
+    "resets_at": 1798372821,
+    "ttl": 3600,
+    "value": 91,
+    "who": "183996212",
+    "window": "5h"
+   },
+   {
+    "abbr": "LD",
+    "at": 1798364459,
+    "from": "builtin",
+    "level": "ok",
+    "name": "load",
+    "stale": true,
+    "tightest": "mem",
+    "ttl": 300,
+    "value": 56,
+    "who": "297283213"
+   },
+   {
+    "abbr": "TK",
+    "at": 1798364460,
+    "from": "builtin",
+    "level": "ok",
+    "name": "quota",
+    "resets_at": 1798372821,
+    "ttl": 3600,
+    "value": 91,
+    "who": "297283213",
+    "window": "5h"
+   },
+   {
+    "abbr": "LD",
+    "at": 1798364702,
+    "from": "builtin",
+    "level": "danger",
+    "name": "load",
+    "note": "inode 只剩 0%（/Volumes/Disk）",
+    "stale": true,
+    "tightest": "mem",
+    "ttl": 300,
+    "value": 47,
+    "who": "343758121"
+   },
+   {
+    "abbr": "LD",
+    "at": 1798364980,
+    "from": "builtin",
+    "level": "ok",
+    "name": "load",
+    "tightest": "cpu",
+    "ttl": 300,
+    "value": 62,
+    "who": "462920235"
+   },
+   {
+    "abbr": "LD",
+    "at": 1798364462,
+    "from": "builtin",
+    "level": "ok",
+    "name": "load",
+    "stale": true,
+    "tightest": "mem",
+    "ttl": 300,
+    "value": 74,
+    "who": "537063009"
+   },
+   {
+    "abbr": "TK",
+    "at": 1798363853,
+    "from": "builtin",
+    "level": "ok",
+    "name": "quota",
+    "resets_at": 1798372821,
+    "ttl": 3600,
+    "value": 91,
+    "who": "537063009",
+    "window": "5h"
+   },
+   {
+    "abbr": "LD",
+    "at": 1798359328,
+    "from": "builtin",
+    "level": "warn",
+    "name": "load",
+    "note": "磁盘只剩 19.3 GB（C:\\，剩 10%，含 C:\\Users\\Bruce\\rapp\\local）",
+    "stale": true,
+    "tightest": "disk",
+    "ttl": 300,
+    "value": 49,
+    "who": "747054765"
+   },
+   {
+    "abbr": "LD",
+    "at": 1798336178,
+    "from": "builtin",
+    "level": "ok",
+    "name": "load",
+    "stale": true,
+    "tightest": "mem",
+    "ttl": 300,
+    "value": 65,
+    "who": "785642303"
+   }
+  ],
+  "pick": {
+   "183996212": [
+    "load",
+    "quota"
+   ],
+   "250068177": [
+    "load",
+    "quota"
+   ],
+   "297283213": [
+    "load",
+    "quota"
+   ],
+   "343758121": [
+    "load",
+    "quota"
+   ],
+   "462920235": [
+    "load",
+    "quota"
+   ],
+   "537063009": [
+    "load",
+    "quota"
+   ],
+   "747054765": [
+    "load",
+    "quota"
+   ],
+   "785642303": [
+    "load",
+    "quota"
+   ],
+   "me": [
+    "hp",
+    "attention"
+   ]
+  }
+ },
+ "error": null
+}

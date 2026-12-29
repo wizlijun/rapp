@@ -1412,6 +1412,10 @@
   "@licensesNameNet": {
     "description": "Project names"
   },
+  "licensesNameP2l": "PSD2Live web player",
+  "@licensesNameP2l": {
+    "description": "Project name"
+  },
   "licensesNerdLicense": "MIT (icons have their own licenses)",
   "@licensesNerdLicense": {
     "description": "Licence of Nerd Fonts"
@@ -1478,6 +1482,14 @@
   },
   "licensesUseNet": "Network connections",
   "@licensesUseNet": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseRoundtable": "The Round table knights page on iPhone and iPad",
+  "@licensesUseRoundtable": {
+    "description": "What it does in rApp"
+  },
+  "licensesUseP2l": "Makes the characters at Round table knights move",
+  "@licensesUseP2l": {
     "description": "What it does in rApp"
   },
   "licensesUseFlutter": "User interface",

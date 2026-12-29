@@ -1491,6 +1491,9 @@ class PagesL10nJa extends PagesL10n {
   String get licensesNameNet => 'Tokio、Quinn、rustls';
 
   @override
+  String get licensesNameP2l => 'PSD2Live Web プレーヤー';
+
+  @override
   String get licensesNerdLicense => 'MIT（アイコンはそれぞれのライセンス）';
 
   @override
@@ -1540,6 +1543,12 @@ class PagesL10nJa extends PagesL10n {
 
   @override
   String get licensesUseNet => 'ネットワーク接続';
+
+  @override
+  String get licensesUseRoundtable => 'iPhone・iPad の「円卓の騎士」ページ';
+
+  @override
+  String get licensesUseP2l => '「円卓の騎士」のキャラクターを動かします';
 
   @override
   String get licensesUseFlutter => 'ユーザーインターフェース';

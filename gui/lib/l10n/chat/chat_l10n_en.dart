@@ -258,7 +258,7 @@ class ChatL10nEn extends ChatL10n {
   }
 
   @override
-  String get rtTitle => 'Round table';
+  String get rtTitle => 'Round table canvas';
 
   @override
   String rtSummaryNeeds(int n) {
@@ -585,4 +585,27 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get rtLineColon => ': ';
+
+  @override
+  String get charTableAnswerElsewhere => 'Can\'t answer this here. Answer it in its chat.';
+
+  @override
+  String get charTableSignInThere => 'It needs to sign in again, in its terminal.';
+
+  @override
+  String get charTableRefuseOnly => 'The command didn\'t come through in full, so here you can only refuse it.';
+
+  @override
+  String get charTable => 'Round table knights';
+
+  @override
+  String charTableFrom(String device) {
+    return 'Characters from $device';
+  }
+
+  @override
+  String get charTableFailed => 'This page ran into a problem. Tap to open it again.';
+
+  @override
+  String get charTableLaying => 'Setting the table…';
 }

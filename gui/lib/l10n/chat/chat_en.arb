@@ -338,9 +338,9 @@
       }
     }
   },
-  "rtTitle": "Round table",
+  "rtTitle": "Round table canvas",
   "@rtTitle": {
-    "description": "侧栏里的一项、圆桌页的标题：所有 Host 围着东家坐的那张画布（圆桌规格 §5）"
+    "description": "「需要你」列表里的一项（在「圆桌骑士」下面）、圆桌页的标题：所有 Host 围着东家坐的那张画布（圆桌规格 §5）"
   },
   "rtSummaryNeeds": "{n, plural, =1{1 waiting for you} other{{n} waiting for you}}",
   "@rtSummaryNeeds": {
@@ -833,5 +833,38 @@
   "rtLineColon": ": ",
   "@rtLineColon": {
     "description": "点线弹出的卡片上，名字和那句话之间的冒号（中文、日文用全角）"
+  },
+  "charTableAnswerElsewhere": "Can't answer this here. Answer it in its chat.",
+  "@charTableAnswerElsewhere": {
+    "description": "角色圆桌（手机、平板）点座位开的聊天：它在等你，但这个问题没有按钮可按，这里也不让打字答"
+  },
+  "charTableSignInThere": "It needs to sign in again, in its terminal.",
+  "@charTableSignInThere": {
+    "description": "角色圆桌点座位开的聊天：它在等重新登录（auth），只能东家自己在它的终端里登"
+  },
+  "charTableRefuseOnly": "The command didn't come through in full, so here you can only refuse it.",
+  "@charTableRefuseOnly": {
+    "description": "角色圆桌点座位开的聊天：命令没读全，答复卡上只有「不要」，这一行说明这里只能拒绝"
+  },
+  "charTable": "Round table knights",
+  "@charTable": {
+    "description": "手机、平板上角色圆桌这一页的标题（「圆桌骑士」）"
+  },
+  "charTableFrom": "Characters from {device}",
+  "@charTableFrom": {
+    "description": "角色圆桌标题旁的小字：角色的图是从哪台电脑拿来的",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "charTableFailed": "This page ran into a problem. Tap to open it again.",
+  "@charTableFailed": {
+    "description": "角色圆桌的网页一再崩掉时整页换成这一句，点了重开"
+  },
+  "charTableLaying": "Setting the table…",
+  "@charTableLaying": {
+    "description": "角色圆桌头一次打开、网页还没画出来时，替身桌子上的一句（「正在摆桌子…」）"
   }
 }

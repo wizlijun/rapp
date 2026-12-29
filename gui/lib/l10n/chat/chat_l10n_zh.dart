@@ -234,7 +234,7 @@ class ChatL10nZh extends ChatL10n {
   }
 
   @override
-  String get rtTitle => '圆桌';
+  String get rtTitle => '圆桌画布';
 
   @override
   String rtSummaryNeeds(int n) {
@@ -543,4 +543,27 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String get rtLineColon => '：';
+
+  @override
+  String get charTableAnswerElsewhere => '在这里答不了，请在它的聊天里答。';
+
+  @override
+  String get charTableSignInThere => '它要重新登录，请在它的终端里登。';
+
+  @override
+  String get charTableRefuseOnly => '命令没读全，这里只能拒绝。';
+
+  @override
+  String get charTable => '圆桌骑士';
+
+  @override
+  String charTableFrom(String device) {
+    return '角色来自 $device';
+  }
+
+  @override
+  String get charTableFailed => '这一页出了问题，点这里再开一次。';
+
+  @override
+  String get charTableLaying => '正在摆桌子…';
 }

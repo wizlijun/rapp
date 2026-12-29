@@ -1553,6 +1553,9 @@ class PagesL10nEn extends PagesL10n {
   String get licensesNameNet => 'Tokio, Quinn, rustls';
 
   @override
+  String get licensesNameP2l => 'PSD2Live web player';
+
+  @override
   String get licensesNerdLicense => 'MIT (icons have their own licenses)';
 
   @override
@@ -1602,6 +1605,12 @@ class PagesL10nEn extends PagesL10n {
 
   @override
   String get licensesUseNet => 'Network connections';
+
+  @override
+  String get licensesUseRoundtable => 'The Round table knights page on iPhone and iPad';
+
+  @override
+  String get licensesUseP2l => 'Makes the characters at Round table knights move';
 
   @override
   String get licensesUseFlutter => 'User interface';

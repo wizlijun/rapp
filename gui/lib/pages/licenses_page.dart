@@ -15,13 +15,18 @@ import '../ui/tokens.dart';
 class OpenProject {
   const OpenProject(this.id, this.license, this.url, {this.on});
 
+  /// One with no public page to open.
+  const OpenProject.unlinked(this.id, this.license, {this.on}) : url = null;
+
   /// What the app judges it by (its licence texts, the App Store build leaving it out); never shown, never translated
   /// (i18n spec §1.4 D9).
   final String id;
 
   /// Its licence, an SPDX name (not translated); [licenseIn] says it.
   final String license;
-  final String url;
+
+  /// Its public page; null: none to open.
+  final String? url;
 
   /// The platforms whose app has it; null: all.
   final Set<TargetPlatform>? on;
@@ -38,6 +43,7 @@ class OpenProject {
       'conpty' => words.licensesNameConpty,
       'webview2' => words.licensesNameWebview2,
       'net' => words.licensesNameNet,
+      'p2l' => words.licensesNameP2l,
       _ => _names[id] ?? id,
     };
   }
@@ -62,6 +68,8 @@ class OpenProject {
         'jetbrains-mono' => w.licensesUseJetbrainsMono,
         'nerd-fonts' => w.licensesUseNerdFonts,
         'net' => w.licensesUseNet,
+        'rapp-roundtable' => w.licensesUseRoundtable,
+        'p2l' => w.licensesUseP2l,
         _ => w.licensesUseFlutter,
       };
 
@@ -81,6 +89,7 @@ const _names = {
   'webkitgtk': 'WebKitGTK',
   'jetbrains-mono': 'JetBrains Mono',
   'nerd-fonts': 'Nerd Fonts',
+  'rapp-roundtable': 'rapp-roundtable',
   'flutter': 'Flutter',
 };
 
@@ -108,6 +117,10 @@ const _projects = [
   OpenProject('nerd-fonts', 'MIT', 'https://github.com/ryanoasis/nerd-fonts'),
   // Tokio, Quinn and rustls: the network connections.
   OpenProject('net', 'MIT / Apache-2.0', 'https://github.com/quinn-rs/quinn'),
+  // The Round table knights page and its player (gui/assets/pages/char-table): in every app's assets. Their texts are the
+  // LICENSE files vendored with it. rapp-roundtable has no public page yet.
+  OpenProject.unlinked('rapp-roundtable', 'MIT'),
+  OpenProject('p2l', 'MIT', 'https://github.com/tsunehimatoi/psd2live'),
   OpenProject('flutter', 'BSD-3-Clause', 'https://github.com/flutter/flutter'),
 ];
 
@@ -119,7 +132,7 @@ List<OpenProject> openProjects(TargetPlatform platform, {bool store = storeBuild
 
 bool _registered = false;
 
-/// The texts in assets/licenses/ of a project this app has, by its [OpenProject.id].
+/// The texts in assets/licenses/ of a project this app has, by its [OpenProject.id]; one with a / is an asset path.
 const _texts = {
   'x-asr': ['apache-2.0'],
   'sherpa-onnx': ['apache-2.0'],
@@ -136,6 +149,8 @@ const _texts = {
   'jetbrains-mono': ['jetbrains-mono'],
   'nerd-fonts': ['nerd-fonts-symbols'],
   'net': ['tokio', 'quinn', 'rustls'],
+  'rapp-roundtable': ['assets/pages/char-table/LICENSE'],
+  'p2l': ['assets/pages/char-table/p2l/LICENSE'],
 };
 
 /// The licence texts of this app's projects, under their names in [words] (the app's language now if none). Flutter and its packages
@@ -143,7 +158,7 @@ const _texts = {
 Stream<LicenseEntry> projectLicenses(TargetPlatform platform, {bool store = storeBuild, PagesL10n? words}) async* {
   for (final p in openProjects(platform, store: store)) {
     for (final f in _texts[p.id] ?? const <String>[]) {
-      final text = await rootBundle.loadString('assets/licenses/$f.txt');
+      final text = await rootBundle.loadString(f.contains('/') ? f : 'assets/licenses/$f.txt');
       yield LicenseEntryWithLineBreaks([p.nameIn(words)], p.id == 'voicekey' ? 'Copyright 2026 J3n5en\n\n$text' : text);
     }
   }
@@ -179,7 +194,7 @@ class OpenLicensesPage extends StatelessWidget {
         for (final p in openProjects(defaultTargetPlatform)) ...[
           InkWell(
             key: ValueKey('license-${p.id}'),
-            onTap: () => openWithSystem(p.url, OpenKind.url),
+            onTap: p.url == null ? null : () => openWithSystem(p.url!, OpenKind.url),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Row(children: [
@@ -190,8 +205,10 @@ class OpenLicensesPage extends StatelessWidget {
                     Text(w.licensesLine(p.useIn(w), p.licenseIn(w)), style: muted),
                   ]),
                 ),
-                const SizedBox(width: 8),
-                Icon(Icons.open_in_new, size: 16, color: t.muted),
+                if (p.url != null) ...[
+                  const SizedBox(width: 8),
+                  Icon(Icons.open_in_new, size: 16, color: t.muted),
+                ],
               ]),
             ),
           ),

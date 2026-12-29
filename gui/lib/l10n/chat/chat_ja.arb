@@ -66,7 +66,7 @@
   "chatWhyOther": "問題が起きました（{code}）",
   "chatRoleGardener": "ガーデナー",
   "chatUnseen": "未読 {n} 件",
-  "rtTitle": "円卓",
+  "rtTitle": "円卓キャンバス",
   "rtSummaryNeeds": "{n} 件があなた待ち",
   "rtSummaryNews": "{n} 人から話があります",
   "rtSummaryJoin": "{a} · {b}",
@@ -151,5 +151,12 @@
   "rtLineNowhere": "ここからは確認できません",
   "rtLineAll": "すべて見る",
   "rtLineFailed": "取得できませんでした：{why}",
-  "rtLineColon": "："
+  "rtLineColon": "：",
+  "charTableAnswerElsewhere": "ここでは答えられません。チャットで答えてください。",
+  "charTableSignInThere": "もう一度ログインが必要です。そのターミナルでログインしてください。",
+  "charTableRefuseOnly": "コマンドを読み切れなかったので、ここでは断ることしかできません。",
+  "charTable": "円卓の騎士",
+  "charTableFrom": "キャラクターの取得元：{device}",
+  "charTableFailed": "このページで問題が起きました。タップしてもう一度開きます。",
+  "charTableLaying": "テーブルを用意しています…"
 }

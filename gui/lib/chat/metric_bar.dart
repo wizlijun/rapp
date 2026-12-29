@@ -87,12 +87,15 @@ class MetricSlot {
 /// `metric_ls`'s reply: every metric and what each avatar shows.
 @immutable
 class MetricBoard {
-  const MetricBoard({this.metrics = const [], this.pick = const {}});
+  const MetricBoard({this.metrics = const [], this.pick = const {}, this.raw = const {}});
 
   final List<Metric> metrics;
 
   /// The names shown over each `who`'s avatar, in order; the service fills in the defaults.
   final Map<String, List<String>> pick;
+
+  /// The map [fromJson] got, as it came: what the character round table is fed. A board made in code: none.
+  final Map<String, Object?> raw;
 
   static MetricBoard fromJson(Object? v) {
     if (v is! Map) return const MetricBoard();
@@ -104,7 +107,7 @@ class MetricBoard {
         if (e.key is String && e.value is List) p[e.key as String] = [for (final n in e.value as List) if (n is String) n];
       }
     }
-    return MetricBoard(metrics: ms, pick: p);
+    return MetricBoard(metrics: ms, pick: p, raw: v.cast<String, Object?>());
   }
 
   /// Always two places for [who]: the picked metrics, the rest 还没接入. A Host's default is `load`, `quota`.

@@ -487,10 +487,10 @@ abstract class ChatL10n {
   /// **'{n, plural, =1{1 new answer} other{{n} new answers}}'**
   String chatUnseen(int n);
 
-  /// 侧栏里的一项、圆桌页的标题：所有 Host 围着东家坐的那张画布（圆桌规格 §5）
+  /// 「需要你」列表里的一项（在「圆桌骑士」下面）、圆桌页的标题：所有 Host 围着东家坐的那张画布（圆桌规格 §5）
   ///
   /// In en, this message translates to:
-  /// **'Round table'**
+  /// **'Round table canvas'**
   String get rtTitle;
 
   /// 桌面中间的汇总按钮的前半：几位 Host 在等东家回答（规格 §5.5）
@@ -996,6 +996,48 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **': '**
   String get rtLineColon;
+
+  /// 角色圆桌（手机、平板）点座位开的聊天：它在等你，但这个问题没有按钮可按，这里也不让打字答
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t answer this here. Answer it in its chat.'**
+  String get charTableAnswerElsewhere;
+
+  /// 角色圆桌点座位开的聊天：它在等重新登录（auth），只能东家自己在它的终端里登
+  ///
+  /// In en, this message translates to:
+  /// **'It needs to sign in again, in its terminal.'**
+  String get charTableSignInThere;
+
+  /// 角色圆桌点座位开的聊天：命令没读全，答复卡上只有「不要」，这一行说明这里只能拒绝
+  ///
+  /// In en, this message translates to:
+  /// **'The command didn\'t come through in full, so here you can only refuse it.'**
+  String get charTableRefuseOnly;
+
+  /// 手机、平板上角色圆桌这一页的标题（「圆桌骑士」）
+  ///
+  /// In en, this message translates to:
+  /// **'Round table knights'**
+  String get charTable;
+
+  /// 角色圆桌标题旁的小字：角色的图是从哪台电脑拿来的
+  ///
+  /// In en, this message translates to:
+  /// **'Characters from {device}'**
+  String charTableFrom(String device);
+
+  /// 角色圆桌的网页一再崩掉时整页换成这一句，点了重开
+  ///
+  /// In en, this message translates to:
+  /// **'This page ran into a problem. Tap to open it again.'**
+  String get charTableFailed;
+
+  /// 角色圆桌头一次打开、网页还没画出来时，替身桌子上的一句（「正在摆桌子…」）
+  ///
+  /// In en, this message translates to:
+  /// **'Setting the table…'**
+  String get charTableLaying;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {
