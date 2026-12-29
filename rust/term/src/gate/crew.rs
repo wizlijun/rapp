@@ -358,6 +358,7 @@ mod tests {
 
     /// Linux (Linux alignment check #1): the usual tools keep their caches in `~/.cache` there, not `~/Library/Caches`; a
     /// Mac's list stays as it was.
+    #[cfg(not(windows))]
     #[test]
     fn a_linux_crew_may_write_its_cache() {
         assert!(writes(true).any(|p| p == "~/.cache"));
