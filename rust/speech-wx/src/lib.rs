@@ -380,6 +380,33 @@ mod tests {
     }
 
     #[test]
+    fn unpack_reads_a_complete_pack_and_keeps_entries_inside() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let t = tempfile::tempdir().unwrap();
+        // The official layout with every file the unpacker wants (deflated), plus an entry that tries to climb out.
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let mut inner = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for name in ["model/a.xnet", "model/dict.decoder.utf8.txt", "../../escape.xnet"] {
+            inner.start_file(name, opts).unwrap();
+            inner.write_all(b"not a real model").unwrap();
+        }
+        let inner = inner.finish().unwrap().into_inner();
+        let pack = t.path().join("wx-asr.part");
+        let mut outer = zip::ZipWriter::new(std::fs::File::create(&pack).unwrap());
+        outer.start_file("ime_asr_decoder_model.zip", opts).unwrap();
+        outer.write_all(&inner).unwrap();
+        outer.finish().unwrap();
+        let dir = t.path().join("wx-asr");
+        // Both zips open and every wanted file comes out; only loading the fake model fails.
+        let why = unpack_c(&pack, &dir).expect("the fake model does not load");
+        assert!(!why.contains("不完整"), "{why}");
+        assert!(!dir.exists());
+        assert!(!t.path().join("escape.xnet").exists());
+        assert!(!t.path().parent().unwrap().join("escape.xnet").exists());
+    }
+
+    #[test]
     fn unpack_keeps_an_existing_model_when_the_new_pack_is_bad() {
         let t = tempfile::tempdir().unwrap();
         let dir = t.path().join("wx-asr");

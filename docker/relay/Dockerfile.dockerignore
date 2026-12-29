@@ -1,4 +1,6 @@
 *
 !rust/
+!services/center/
+services/center/target
 rust/target
 **/*.log
