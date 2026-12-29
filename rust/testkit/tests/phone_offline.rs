@@ -233,6 +233,15 @@ async fn output_while_the_phone_is_offline_is_all_in_the_scrollback() {
     assert!(at_mend >= at_cut + 20, "too few lines while offline: {at_cut} -> {at_mend}");
 
     let mut view = View::open(&mut o, &term).await;
+    let more_end = tokio::time::Instant::now() + Duration::from_secs(10);
+    while count(&o.path("count")) <= at_mend + 2 {
+        assert!(
+            tokio::time::Instant::now() < more_end,
+            "terminal did not print 3 more lines after mend: count={} (at_mend={at_mend})",
+            count(&o.path("count"))
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     std::fs::write(o.path("stop"), "").unwrap();
     // Once the last mark has gone into the scrollback, every line before it is there too.
     let end = tokio::time::Instant::now() + WAIT;
