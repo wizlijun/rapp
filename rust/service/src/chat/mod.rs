@@ -7,6 +7,7 @@ pub mod asks;
 pub mod everyone;
 pub mod fetch;
 pub mod notes;
+pub mod owner;
 pub mod seats;
 pub mod status;
 pub mod turns;
@@ -362,7 +363,16 @@ async fn ls(state: &Arc<State>) -> Value {
     for f in found.iter().filter(|f| matches!(f.row, Ok(Some(_))) && !s.seats.contains(&f.dev.id)) {
         hosts.push(entry(f, None, &s, &roles, &events, &devs));
     }
-    ok(json!({"hosts": hosts, "honor": s.honor(), "lead": s.lead(), "first": s.first(), "where": at.as_str()}))
+    let mut r = json!({"hosts": hosts, "honor": s.honor(), "lead": s.lead(), "first": s.first(), "where": at.as_str()});
+    // The owner's seat (owner-face spec): what it says and the picture in it; neither when there is none.
+    let (call, face) = tokio::join!(owner::call(state, &s.seats, s.honor(), t), owner::face(state, t));
+    if let Some(c) = call {
+        r["call"] = json!(c);
+    }
+    if let Some(f) = face {
+        r["owner_avatar"] = f;
+    }
+    ok(r)
 }
 
 fn limit_of(cmd: &Value) -> usize {
