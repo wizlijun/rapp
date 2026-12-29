@@ -419,7 +419,7 @@ fn the_log_keeps_the_newest_hundred() {
 fn the_prompt_is_the_users_and_empty_is_the_default() {
     let t = tempfile::tempdir().unwrap();
     let v = prompt_get(t.path());
-    assert_eq!((v["text"].as_str(), v["default"].as_bool()), (Some(DEFAULT_PROMPT), Some(true)));
+    assert_eq!((v["text"].as_str(), v["default"].as_bool()), (Some(default_prompt()), Some(true)));
     assert_eq!(v["path"], json!(t.path().join(DIR).join(PROMPT_FILE)));
     assert!(!t.path().join(DIR).join(PROMPT_FILE).exists(), "reading writes nothing");
     let v = prompt_set(t.path(), "只看磁盘");
@@ -427,8 +427,8 @@ fn the_prompt_is_the_users_and_empty_is_the_default() {
     assert_eq!(prompt_get(t.path())["text"], "只看磁盘");
     assert_eq!(std::fs::read_to_string(t.path().join(DIR).join(PROMPT_FILE)).unwrap(), "只看磁盘");
     let v = prompt_set(t.path(), "  \n");
-    assert_eq!((v["text"].as_str(), v["default"].as_bool()), (Some(DEFAULT_PROMPT), Some(true)));
-    assert_eq!(std::fs::read_to_string(t.path().join(DIR).join(PROMPT_FILE)).unwrap(), DEFAULT_PROMPT);
+    assert_eq!((v["text"].as_str(), v["default"].as_bool()), (Some(default_prompt()), Some(true)));
+    assert_eq!(std::fs::read_to_string(t.path().join(DIR).join(PROMPT_FILE)).unwrap(), default_prompt());
     assert_eq!(prompt_set(t.path(), &"x".repeat(PROMPT_MAX + 1))["ok"], false);
     // An empty file is the default too.
     std::fs::write(t.path().join(DIR).join(PROMPT_FILE), "").unwrap();
@@ -443,7 +443,7 @@ fn task_has_the_prompt_and_raps_part() {
     let load = json!({"ok": true, "cpu": 97});
     let (run, dir) = prepare(t.path(), now, "claude", |d| section(d, &load, &jobs)).unwrap();
     assert_eq!(run, now.format("%Y%m%d-%H%M%S").to_string());
-    assert_eq!(std::fs::read_to_string(t.path().join(DIR).join(PROMPT_FILE)).unwrap(), DEFAULT_PROMPT, "the default, written once");
+    assert_eq!(std::fs::read_to_string(t.path().join(DIR).join(PROMPT_FILE)).unwrap(), default_prompt(), "the default, written once");
     let task = std::fs::read_to_string(dir.join(TASK_FILE)).unwrap();
     assert!(task.starts_with("# 找出这台电脑为什么忙"));
     assert!(task.contains(&dir.join(PLANS_FILE).display().to_string()), "{task}");
@@ -518,7 +518,7 @@ async fn start_opens_the_terminal_as_a_person_would() {
         json!({"op": "open_cmd", "here": ID, "caller": null, "name": name, "cwd": dir, "argv": ["claude", format!("读 {}，照它做", task.display())]})
     );
     let text = std::fs::read_to_string(&task).unwrap();
-    assert!(text.contains(DEFAULT_PROMPT.trim_end()) && text.contains(&dir.join(PLANS_FILE).display().to_string()));
+    assert!(text.contains(default_prompt().trim_end()) && text.contains(&dir.join(PLANS_FILE).display().to_string()));
     let meta: Value = serde_json::from_slice(&std::fs::read(dir.join(RUN_FILE)).unwrap()).unwrap();
     assert_eq!((meta["tool"].as_str(), meta["term"].as_str()), (Some("claude"), Some(CHILD)));
     let shown = show_at(d.dir.path(), None, None).unwrap();
@@ -546,6 +546,22 @@ async fn a_terminal_not_opened_leaves_no_run() {
     let out = start(&d.svc.state, Some("codex"), true).await;
     assert_eq!((out["ok"].as_bool(), out["error"].as_str(), out["tool"].as_str()), (Some(false), Some("no shell"), Some("codex")));
     assert!(plans::runs(&d.dir.path().join(DIR)).is_empty());
+}
+
+/// Linux alignment check #7: a Linux machine is looked at with Linux's own commands; a Mac's prompt stays as it was.
+#[test]
+fn linux_has_a_prompt_of_its_own() {
+    assert_eq!(prompt_for(false), DEFAULT_PROMPT);
+    let linux = prompt_for(true);
+    for c in ["top -bn1", "free -h", "/proc/pressure", "df -h", "du -sh"] {
+        assert!(linux.contains(c), "{c}");
+    }
+    for c in ["top -l", "vm_stat", "memory_pressure"] {
+        assert!(!linux.contains(c), "{c}");
+    }
+    assert!(linux.starts_with("# 找出这台电脑为什么忙"));
+    assert_eq!(default_prompt(), prompt_for(cfg!(target_os = "linux")));
+    assert_eq!(SUPPORTED, cfg!(any(target_os = "macos", target_os = "linux")));
 }
 
 #[tokio::test]

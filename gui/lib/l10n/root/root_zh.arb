@@ -370,7 +370,7 @@
   "logViewExitCode": "代码 {code}",
   "logViewRepeated": "（又重复 {n} 次）",
   "logViewSecs": "{n} 秒",
-  "diagModelNotSupported": "这台设备上还不能做资源诊断（现在只支持 macOS）",
+  "diagModelNotSupported": "这台设备上还不能做资源诊断（现在只支持 macOS 和 Linux）",
   "diagModelNoTool": "这台电脑上没找到 AI 工具（Claude Code、Codex、OpenCode、Antigravity）",
   "diagModelOld": "这台设备的 rApp 版本太旧，升级后才能用资源诊断",
   "diagModelNotTrusted": "资源诊断只给拿着同一把钥匙的设备用",

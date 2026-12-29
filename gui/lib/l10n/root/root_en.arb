@@ -1860,7 +1860,7 @@
       }
     }
   },
-  "diagModelNotSupported": "This device can’t run a resource check yet (macOS only for now)",
+  "diagModelNotSupported": "This device can’t run a resource check yet (macOS and Linux only for now)",
   "@diagModelNotSupported": {
     "description": "「资源诊断」要和资源诊断面板上的名字一致"
   },

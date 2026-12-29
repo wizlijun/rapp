@@ -371,7 +371,7 @@
   "logViewExitCode": "コード {code}",
   "logViewRepeated": "（さらに {n} 回）",
   "logViewSecs": "{n} 秒",
-  "diagModelNotSupported": "このデバイスではまだリソース診断ができません（今は macOS のみ）",
+  "diagModelNotSupported": "このデバイスではまだリソース診断ができません（今は macOS と Linux のみ）",
   "diagModelNoTool": "このコンピューターに AI ツールが見つかりません（Claude Code、Codex、OpenCode、Antigravity）",
   "diagModelOld": "このデバイスの rApp が古すぎます。アップデートするとリソース診断が使えます",
   "diagModelNotTrusted": "リソース診断は同じ鍵を持つデバイスだけが使えます",
