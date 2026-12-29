@@ -84,7 +84,9 @@ class _OwnerFaceRowState extends State<OwnerFaceRow> {
             height: 64,
             clipBehavior: Clip.antiAlias,
             alignment: Alignment.center,
-            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: t.line, width: 1.5)),
+            // The ring over the picture: all round alike, never half under it.
+            decoration: const BoxDecoration(shape: BoxShape.circle),
+            foregroundDecoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: t.line, width: 1.5)),
             child: png != null
                 ? Image.memory(png, key: ValueKey(widget.doc.tag), width: 64, height: 64, fit: BoxFit.cover, gaplessPlayback: true)
                 : name.isEmpty
