@@ -1,5 +1,60 @@
 [
   {
+    "tag_name": "v0.15.298",
+    "name": "rApp 0.15.298",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-29T20:28:08Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.298",
+    "body": "Linux headless improvements and round table updated to v0.3.3\n- Linux headless: sandbox tools installed, upgrades no longer break the status line, rApp has its own tmux server, waits for the clock and reads boot_id, logs visible from rApp and rapp doctor checks the system, diagnose works on Linux, the center server ships in the package, terminals get colors and UTF-8\n- Already installed on a Raspberry Pi or other Linux box? Run sudo ./install.sh once more\n- Round table knights on Mac and iPhone/iPad updated together to v0.3.3\n- Compatible with 0.15.35 and later\n\nLinux 无界面版补齐，圆桌骑士两端同步更新至 v0.3.3\n- Linux 无界面版补齐：安装沙箱依赖（bubblewrap/socat）、升级不再断状态栏、rApp 独立 tmux 服务、等待校时与读 boot_id、日志进 launchd.log 且 rapp doctor 检查系统、Linux 支持「找原因」、包内带上中心服务 rapp-center、终端默认配色与 UTF-8\n- 已经装了无界面包的树莓派或其他 Linux 机器，请重跑一次 sudo ./install.sh（装 bubblewrap/socat、校时、日志）\n- Mac 与 iPhone/iPad 上的圆桌骑士同步更新至 v0.3.3\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Linux headless improvements and round table updated to v0.3.3\n- Linux headless: sandbox tools installed, upgrades no longer break the status line, rApp has its own tmux server, waits for the clock and reads boot_id, logs visible from rApp and rapp doctor checks the system, diagnose works on Linux, the center server ships in the package, terminals get colors and UTF-8\n- Already installed on a Raspberry Pi or other Linux box? Run sudo ./install.sh once more\n- Round table knights on Mac and iPhone/iPad updated together to v0.3.3\n- Compatible with 0.15.35 and later",
+      "zh": "Linux 无界面版补齐，圆桌骑士两端同步更新至 v0.3.3\n- Linux 无界面版补齐：安装沙箱依赖（bubblewrap/socat）、升级不再断状态栏、rApp 独立 tmux 服务、等待校时与读 boot_id、日志进 launchd.log 且 rapp doctor 检查系统、Linux 支持「找原因」、包内带上中心服务 rapp-center、终端默认配色与 UTF-8\n- 已经装了无界面包的树莓派或其他 Linux 机器，请重跑一次 sudo ./install.sh（装 bubblewrap/socat、校时、日志）\n- Mac 与 iPhone/iPad 上的圆桌骑士同步更新至 v0.3.3\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2434,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.298/latest.json"
+      },
+      {
+        "name": "rapp-0.15.298-android-arm64.apk",
+        "size": 91431183,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.298/rapp-0.15.298-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.298-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.298/rapp-0.15.298-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.298-linux-arm64-headless.tar.gz",
+        "size": 19919986,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.298/rapp-0.15.298-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.298-macos-arm64.pkg",
+        "size": 65043901,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.298/rapp-0.15.298-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.298-macos-arm64.zip",
+        "size": 65112760,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.298/rapp-0.15.298-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.298-macos-x86_64.pkg",
+        "size": 61392235,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.298/rapp-0.15.298-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.298-macos-x86_64.zip",
+        "size": 61461213,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.298/rapp-0.15.298-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.297",
     "name": "rApp 0.15.297",
     "draft": false,
