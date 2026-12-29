@@ -1195,8 +1195,7 @@ void main() {
 
     await type('dir', '/Users/x/rapp/agent/new');
     await type('start', 'claude --verbose');
-    await type('name', 'boss');
-    expect(find.text('改了 4 处'), findsOneWidget);
+    expect(find.text('改了 3 处'), findsOneWidget);
     await tester.tap(find.byKey(const Key('host-write')));
     for (var i = 0; i < 6; i++) {
       await tester.pump();
@@ -1205,13 +1204,28 @@ void main() {
     expect(link.comps.config, {
       'dir': '/Users/x/rapp/agent/new',
       'start': ['claude', '--verbose'],
-      'name': 'boss',
+      'name': 'host',
       'patrol': false,
       'say': {'every_minutes': 30, 'text': '看看进度'},
     });
     expect(link.comps.on, isFalse);
     expect(find.byKey(const Key('host-changes')), findsNothing);
     expect(find.text('已生效'), findsOneWidget);
+  });
+
+  testWidgets('host-rename-fix: the terminal name is read only, and says it follows the name', (tester) async {
+    final link = FakeLink();
+    await show(tester, link);
+    await tester.tap(tab('岗位'));
+    await tester.pump();
+    expect(tester.widget<Text>(find.byKey(const Key('host-row-term-name-value'))).data, 'host');
+    expect(find.text('跟着「档案」里的名字走'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('host-row-term-name')), matching: find.byIcon(Icons.chevron_right)), findsNothing);
+    await tester.tap(find.byKey(const Key('host-row-term-name')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('host-ask-field')), findsNothing, reason: 'nothing to edit');
+    expect(find.byKey(const Key('host-changes')), findsNothing);
+    expect(link.comps.sets, isEmpty);
   });
 
   testWidgets('the last and next round, and the open asks in the warning colour', (tester) async {

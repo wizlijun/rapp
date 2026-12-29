@@ -316,6 +316,10 @@
   },
   "hostSettingsStart": "Start command",
   "hostSettingsTermName": "Terminal name",
+  "hostSettingsTermNameFollows": "Follows the Host’s name in 「Profile」",
+  "@hostSettingsTermNameFollows": {
+    "description": "Under the read-only terminal name on the Post tab: the name is changed under 「名字」 (Name) in the Profile tab."
+  },
   "hostSettingsPostNote": "Changing the folder or AI tool reopens the Host’s terminal once",
   "hostSettingsWatch": "Watched files",
   "hostSettingsWatchHint": "Path relative to the Host folder",

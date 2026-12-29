@@ -318,6 +318,9 @@ class UiAL10nJa extends UiAL10n {
   String get hostSettingsTermName => 'ターミナル名';
 
   @override
+  String get hostSettingsTermNameFollows => '「プロフィール」の名前に合わせて変わります';
+
+  @override
   String get hostSettingsPostNote => 'フォルダーや AI ツールを変えると、ホストのターミナルを一度開き直します';
 
   @override

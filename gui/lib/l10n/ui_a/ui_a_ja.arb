@@ -90,6 +90,7 @@
   "hostSettingsToolUnguarded": "{tool} では、ホストがこのコンピュータの rApp のデータを読めるため、承認では止められません。止めるには、サンドボックスをオンにした Claude Code を使ってください",
   "hostSettingsStart": "起動コマンド",
   "hostSettingsTermName": "ターミナル名",
+  "hostSettingsTermNameFollows": "「プロフィール」の名前に合わせて変わります",
   "hostSettingsPostNote": "フォルダーや AI ツールを変えると、ホストのターミナルを一度開き直します",
   "hostSettingsWatch": "監視するファイル",
   "hostSettingsWatchHint": "ホストのフォルダーからの相対パス",

@@ -318,6 +318,9 @@ class UiAL10nZh extends UiAL10n {
   String get hostSettingsTermName => '终端名';
 
   @override
+  String get hostSettingsTermNameFollows => '跟着「档案」里的名字走';
+
+  @override
   String get hostSettingsPostNote => '改了目录或 AI 工具，Host 的终端会重开一次';
 
   @override

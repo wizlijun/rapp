@@ -631,6 +631,12 @@ abstract class UiAL10n {
   /// **'Terminal name'**
   String get hostSettingsTermName;
 
+  /// Under the read-only terminal name on the Post tab: the name is changed under 「名字」 (Name) in the Profile tab.
+  ///
+  /// In en, this message translates to:
+  /// **'Follows the Host’s name in 「Profile」'**
+  String get hostSettingsTermNameFollows;
+
   /// No description provided for @hostSettingsPostNote.
   ///
   /// In en, this message translates to:
