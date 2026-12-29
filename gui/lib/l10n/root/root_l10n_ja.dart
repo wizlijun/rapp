@@ -2334,4 +2334,33 @@ class RootL10nJa extends RootL10n {
 
   @override
   String get rtSpotsDocLabel => '円卓の席の配置';
+
+  @override
+  String get ownerFaceSection => 'あなたの写真';
+
+  @override
+  String get ownerFaceNote => '円卓のあなたの席に表示されます。どの端末でも同じです。';
+
+  @override
+  String get ownerFaceNone => 'まだありません。席には名前の最初の文字が出ます。';
+
+  @override
+  String get ownerFacePick => '画像を選ぶ';
+
+  @override
+  String get ownerFaceChange => '変更';
+
+  @override
+  String get ownerFaceClear => '削除';
+
+  @override
+  String get ownerFaceNotPicture => '画像ではありません';
+
+  @override
+  String get ownerFaceTooBig => '小さくしても 64 KB を超えます';
+
+  @override
+  String ownerFaceFailed(String why) {
+    return 'この画像は使えません：$why';
+  }
 }

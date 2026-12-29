@@ -2526,4 +2526,33 @@ class RootL10nEn extends RootL10n {
 
   @override
   String get rtSpotsDocLabel => 'Where seats sit at the round table';
+
+  @override
+  String get ownerFaceSection => 'Your picture';
+
+  @override
+  String get ownerFaceNote => 'Your seat at the round table shows it, on all your devices.';
+
+  @override
+  String get ownerFaceNone => 'None yet. Your seat shows the first letter of your name.';
+
+  @override
+  String get ownerFacePick => 'Choose a picture';
+
+  @override
+  String get ownerFaceChange => 'Change';
+
+  @override
+  String get ownerFaceClear => 'Remove';
+
+  @override
+  String get ownerFaceNotPicture => 'It isn\'t a picture';
+
+  @override
+  String get ownerFaceTooBig => 'Still over 64 KB after making it smaller';
+
+  @override
+  String ownerFaceFailed(String why) {
+    return 'Couldn\'t use this picture: $why';
+  }
 }

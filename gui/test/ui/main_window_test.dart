@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:rapp/pages/owner_face_section.dart';
 import 'package:rapp/android_channel.dart';
 import 'package:rapp/android_update.dart';
 import 'package:rapp/paths.dart';
@@ -71,6 +72,13 @@ class FakeFullscreen implements FullscreenControl {
     _changes.add(v);
   }
 }
+
+/// The blocks of the side panel's 全局设置 on a device without a service (a Pad, Android): one alone, or a column's.
+List<Widget> settingsBlocks(WidgetTester tester) => switch (tester.widget<SidePanel>(find.byType(SidePanel)).settings) {
+      Column(:final children) => children,
+      null => const [],
+      final w => [w],
+    };
 
 void main() {
   late FakeTransport t;
@@ -394,7 +402,8 @@ void main() {
       s.setRimeEnabled(false);
       await settle(tester);
       expect(find.byType(RimeSettingsSection), findsNothing);
-      expect(tester.widget<SidePanel>(find.byType(SidePanel)).settings, isNull);
+      // 你的头像 alone (owner-face): one block, no column round it.
+      expect(tester.widget<SidePanel>(find.byType(SidePanel)).settings, isA<OwnerFaceSection>());
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpWidget(const SizedBox());
     });
@@ -417,7 +426,7 @@ void main() {
         disableAnimations: true,
       ));
       await settle(tester);
-      expect(tester.widget<SidePanel>(find.byType(SidePanel)).settings, isA<AppLockSection>());
+      expect(settingsBlocks(tester), [isA<OwnerFaceSection>(), isA<AppLockSection>()]);
       expect(find.text('应用锁'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpWidget(const SizedBox());
@@ -568,7 +577,7 @@ void main() {
         disableAnimations: true,
       ));
       await settle(tester);
-      expect(tester.widget<SidePanel>(find.byType(SidePanel)).settings, isA<AndroidUpdateSection>());
+      expect(settingsBlocks(tester), [isA<OwnerFaceSection>(), isA<AndroidUpdateSection>()]);
       expect(tester.getSemantics(find.byKey(const Key('device-local'))).label, contains('本机，有新版本'));
       expect(find.byKey(const Key('update-dot')), findsOneWidget);
 

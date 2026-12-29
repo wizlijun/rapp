@@ -658,5 +658,14 @@
   "componentStatusDegraded": "部分可用",
   "componentStatusError": "出错",
   "componentStatusOff": "关",
-  "rtSpotsDocLabel": "圆桌上座位的摆法"
+  "rtSpotsDocLabel": "圆桌上座位的摆法",
+  "ownerFaceSection": "你的头像",
+  "ownerFaceNote": "圆桌上你的座位显示它，你的几台设备都一样。",
+  "ownerFaceNone": "还没有。座位上显示你名字的第一个字。",
+  "ownerFacePick": "选一张图",
+  "ownerFaceChange": "换一张",
+  "ownerFaceClear": "清掉",
+  "ownerFaceNotPicture": "这不是图片",
+  "ownerFaceTooBig": "缩小以后还是超过 64 KB",
+  "ownerFaceFailed": "这张图用不了：{why}"
 }

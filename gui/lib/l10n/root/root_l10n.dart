@@ -4050,6 +4050,60 @@ abstract class RootL10n {
   /// In en, this message translates to:
   /// **'Where seats sit at the round table'**
   String get rtSpotsDocLabel;
+
+  /// 设置里的一块，也是同步的一项：东家自己的头像（圆桌上东家座位用它）
+  ///
+  /// In en, this message translates to:
+  /// **'Your picture'**
+  String get ownerFaceSection;
+
+  /// 「你的头像」下面的说明
+  ///
+  /// In en, this message translates to:
+  /// **'Your seat at the round table shows it, on all your devices.'**
+  String get ownerFaceNote;
+
+  /// 还没设头像时的说明
+  ///
+  /// In en, this message translates to:
+  /// **'None yet. Your seat shows the first letter of your name.'**
+  String get ownerFaceNone;
+
+  /// 按钮：选头像
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a picture'**
+  String get ownerFacePick;
+
+  /// 按钮：已有头像时换一张
+  ///
+  /// In en, this message translates to:
+  /// **'Change'**
+  String get ownerFaceChange;
+
+  /// 按钮：清掉头像
+  ///
+  /// In en, this message translates to:
+  /// **'Remove'**
+  String get ownerFaceClear;
+
+  /// 选的文件读不出图
+  ///
+  /// In en, this message translates to:
+  /// **'It isn\'t a picture'**
+  String get ownerFaceNotPicture;
+
+  /// 头像缩到最小还是太大
+  ///
+  /// In en, this message translates to:
+  /// **'Still over 64 KB after making it smaller'**
+  String get ownerFaceTooBig;
+
+  /// why 是原因（不是图片、太大、读不了文件）
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t use this picture: {why}'**
+  String ownerFaceFailed(String why);
 }
 
 class _RootL10nDelegate extends LocalizationsDelegate<RootL10n> {

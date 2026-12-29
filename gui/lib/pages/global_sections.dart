@@ -9,11 +9,13 @@ import '../platform_caps.dart';
 import '../pos/pos_reporter.dart';
 import '../pos/pos_settings_row.dart';
 import '../service_client.dart';
+import '../state/owner_face_doc.dart';
 import '../state/share_link_doc.dart';
 import '../state/state_sync.dart';
 import 'app_lock_section.dart';
 import 'data_section.dart';
 import 'linux_update_section.dart';
+import 'owner_face_section.dart';
 import 'local_section.dart' show UpdateHooks, openInstallerPage;
 import 'state_section.dart';
 import 'update_section.dart';
@@ -30,7 +32,16 @@ class GlobalSections extends StatelessWidget {
     this.openPage = openInstallerPage,
     this.platform,
     this.pos,
+    this.ownerFace,
+    this.pickOwnerFace,
+    this.ownerName,
   });
+
+  /// 你的头像; null (tests): no such block. [pickOwnerFace] null: no picker here (清掉 only). [ownerName]: what the
+  /// owner's seat says, whose first letter stands in for no picture.
+  final OwnerFaceDoc? ownerFace;
+  final OwnerFacePick? pickOwnerFace;
+  final String? ownerName;
 
   /// 汇报位置; null where there is none (not macOS, tests).
   final PosReporter? pos;
@@ -71,6 +82,7 @@ class GlobalSections extends StatelessWidget {
       builder: (context, _) {
         final update = m.status?.update;
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (ownerFace case final f?) OwnerFaceSection(doc: f, pick: pickOwnerFace, name: ownerName),
           const AppLockSection(),
           if (linux)
             LinuxUpdateSection(openPage: openPage)

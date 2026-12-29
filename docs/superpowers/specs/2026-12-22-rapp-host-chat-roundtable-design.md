@@ -147,6 +147,56 @@
 - 在桌子下方正中。头像和别人一样大。
 - 座位上写的是**上位那位 Host 对东家的称呼**（它档案里的 `profile.call`）。它没设，就用另一侧最近那位的；都没设，写“你”。【东家 12-22 点头】 只改这一个标签；界面上别处对东家说的话照旧用“你”。（U14）
 - 上方两条指标（第 10 节）。
+- 头像：东家在设置里放了「你的头像」，就画这张图；没放，画名字的第一个字（`rtInitial`）。见 5.2.1。（东家 12-29）
+
+#### 5.2.1 东家的名字和头像（owner-face，东家 12-29）
+
+东家要圆桌窗口（`~/git/rapp-roundtable`，它读 `rapp chat ls --json`）的东家座位和 rApp 的一样：圆形头像，里面是东家的头像，没有就写名字首字。所以名字和图都由 rapp 给，窗口不自己算。
+
+```mermaid
+flowchart LR
+  set["设置「你的头像」<br/>Mac 全局设置 · Pad · 手机设置"] -->|裁成正方形 256 px PNG，≤64 KB| doc["同步文档 owner-face<br/>本机 devices/&lt;id&gt;/owner-face.json"]
+  doc <-->|和「Host 怎么叫你」一样| center["中心服务 prefs/v1/owner-face"]
+  doc --> svc["本机服务 chat_ls"]
+  center -->|30 秒读一次| svc
+  prof["上位 Host 的 profile.call<br/>（host_profile，10 分钟一次）"] --> svc
+  svc -->|call、owner_avatar| ls["rapp chat ls --json"]
+  ls --> win["圆桌窗口（rapp-roundtable）"]
+  doc --> rt["rApp 自己的圆桌<br/>东家座位"]
+```
+
+**`rapp chat ls --json` 顶层多两个字段**，没有就不给（不给 null，也不给占位）：
+
+```json
+{
+  "ok": true, "hosts": [...], "honor": "…", "lead": "…", "first": 6, "where": "center",
+  "call": "峻哥",
+  "owner_avatar": {"mime": "image/png", "data": "<base64>", "sha256": "<64 位十六进制>"}
+}
+```
+
+- `call`：和 rApp 圆桌东家座位上写的一样（`gui/lib/roundtable/roundtable_scene.dart` 的 `rtCall`）。服务里算（`rust/service/src/chat/owner.rs` 的 `call_for`）：
+  - 坐着的 Host 按座位从近到远排；上位那位（`honor`；没定或它没坐着，就是最近那位）的 `profile.call`，去掉首尾空白；
+  - 它是空的，用另一侧最近那位的（座位 0 左、1 右、2 左……，另一侧就是奇偶不同的座位）；
+  - 都没有，或没人坐着、没有 Host 档案：**不给 `call`**。窗口用自己语言的“你”（rApp 是 `rtYou`：You / 你 / あなた）。
+  - 每位 Host 的 `call` 从它的 `host_profile` 读（本机的直接读，别的设备经连接问），记 10 分钟（和 rApp 一样）；读不到的 1 分钟后再问；`chat_ls` 最多等它 3 秒，过了用上次知道的。所以东家改了称呼，最多 10 分钟后两边一起变。
+- `owner_avatar`：东家的头像，`mime` 按图的头几个字节认（rApp 存的都是 `image/png`；也认 `image/jpeg`、`image/webp`），`data` 是图的 base64，`sha256` 是图本身（解码后的字节）的摘要，窗口拿它判断图换没换。
+  - **上限 64 KB**（base64 之前）。超过的、不是图的、清掉了的，都不给这个字段。
+  - 从哪读：本机那份（`<数据目录>/devices/<本机编号>/owner-face.json`，rApp 在这台上写的）和中心服务那份（`prefs/v1/owner-face`，30 秒读一次，读不到用上次的），取 `at` 大的那份。没有界面的设备（无界面 Linux）只有中心那份。
+
+**头像怎么来、存在哪**
+
+- 设置里一块「你的头像」(Your picture)：Mac 在「全局设置」最上面，Pad 在侧栏设置，手机在「设置」里语言下面。圆里是头像，没有就是名字首字（名字取「Host 怎么叫你」最后给的那个）；按钮「选一张图」/「换一张」和「清掉」。
+- 选图用 Host 换头像那个选择器（手机、Pad 是相册，Mac 是文件）。png、jpg 直接读；heic 在 macOS 上先用 `sips` 转成 PNG，iOS、Android 靠系统的解码器。
+- 裁成中间的正方形，缩到 256×256 存 PNG；比原图小的不放大。PNG 超过 64 KB（照片在 256 px 常常超过）就依次缩到 224、192、160、128、96，直到不超过。都超过就说「缩小以后还是超过 64 KB」。
+- 存成同步文档 `owner-face`：`{"mime": "image/png", "data": "<base64>", "set": <毫秒>}`，清掉是 `{"mime": null, "data": null, "set": …}`；本机放 `devices/<id>/owner-face.json`（`{"at", "doc"}`），经中心服务同步到东家所有的设备，和「Host 怎么叫你」(`host-call`) 一样。两边都改过时，`set` 晚的那份赢。
+- 为什么这样放：跨设备跟着走靠的是中心服务的 prefs，不是哪个目录；每台各存一份、经 prefs 同步的「Host 怎么叫你」(`host-call`) 就放在 `devices/<id>/`，照抄。本机服务从这里读得到，不用连中心。中心服务每份 prefs 上限 256 KB，64 KB 的图 base64 以后约 88 KB，放得下。
+
+**rApp 自己的圆桌**
+
+- 东家座位的 `rapp.seat` 多一个 `avatar`（图的 key：`avatar:me:<图的指纹>`，换图才变），图和 Host 的头像一起放进 patch 的 `images`，只发一次。`initial` 照旧给。
+- 画布页（`gui/pages/src/canvas/seat.ts`）：东家座位有图画图（`.pic`，和 Host 的一样 76 px 在 88 px 的圈里），不画首字；图还没到、或画不出来，画首字。东家座位没有状态标记，所以不加标记下面那个小井（`.photo`）。
+- 手机：手机没有东家座位（窄的窗口是列表，手机是聊天列表和大群）。手机上能设头像、跟着同步；大群里东家那几句旁边放头像，留第 2 期。
 
 ### 5.3 头像上的状态
 
@@ -517,7 +567,7 @@ flowchart TD
 
 | 命令 | 做什么 |
 |---|---|
-| `rapp chat ls [--json]` | 列出所有在岗的 Host：设备、名字、职责、状态（第 8 节的五种）、最近一句、没看过几句、座位 |
+| `rapp chat ls [--json]` | 列出所有在岗的 Host：设备、名字、职责、状态（第 8 节的五种）、最近一句、没看过几句、座位；`--json` 顶层还有东家座位的 `call` 和 `owner_avatar`（5.2.1） |
 | `rapp chat log <设备> [--since …] [--json]`、`rapp chat log --all` | 一位 Host 的聊天记录，一轮一条，带来源；`--all` 是大群的那一份 |
 | `rapp chat say [--on 设备] [--queue] [--owner] <一句话>` | 说，或排到后面。不写 `--on` 就送给接话的人。底下是 `rapp host send`；它在等你时照样拒。`--owner`：东家本人在自己的圆桌窗口里说（第 9 节第 6 条） |
 | `rapp chat stop --on 设备` | 停 |
@@ -536,6 +586,7 @@ flowchart TD
 | 改什么 | 在哪改 |
 |---|---|
 | Host 的名字、头像、称呼、性格刻度、职责 | Host 设置页，已有 |
+| 东家自己的头像 | 设置里「你的头像」（5.2.1） |
 | 谁坐哪、谁是上位、谁是接话的人 | 圆桌上拖；`rapp chat seat` |
 | 手机聊天列表的先后 | 列表里长按拖；和座位是同一份顺序（近的在前） |
 | 头上显示哪两条指标 | `rapp metric pick`；圆桌的设置 |

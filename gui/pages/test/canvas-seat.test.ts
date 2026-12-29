@@ -585,10 +585,24 @@ describe('avatars (U4)', () => {
     expect(q('rt/k/seat:nas1', '.mark.idle')).not.toBeNull()
   })
 
-  it('your seat keeps your initial, whatever it names', () => {
+  it('your seat draws your picture (你的头像) in place of your initial; none, or not come yet, your initial', () => {
     const { api } = mountTable()
-    api.patch({ v: 1, seq: 2, images: { 'avatar:me:x': { type: 'image/png', data: PNG } } })
-    api.patch({ v: 1, seq: 3, upsert: { nodes: [seatNode('rt/k/me', 490, 660, { ...ME, avatar: 'avatar:me:x' })] } })
+    // Named before it came: your initial.
+    api.patch({ v: 1, seq: 2, upsert: { nodes: [seatNode('rt/k/me', 490, 660, { ...ME, avatar: 'avatar:me:x', photo: true })] } })
+    expect(q('rt/k/me', '.pic')).toBeNull()
+    expect(q('rt/k/me', '.ini')!.textContent).toBe('东')
+    // It came: the picture inside the ring, no initial, no mark, no well (there is no mark to sit on it).
+    api.patch({ v: 1, seq: 3, images: { 'avatar:me:x': { type: 'image/png', data: PNG } } })
+    const me = el('rt/k/me')!
+    expect([...me.querySelector('.av')!.children].map((c) => c.className)).toEqual(['ring', 'pic'])
+    expect(me.querySelector<HTMLImageElement>('.pic')!.getAttribute('src')).toBe(`data:image/png;base64,${PNG}`)
+    expect(me.classList.contains('photo')).toBe(false)
+    // Bytes the web view cannot draw: your initial again.
+    me.querySelector('.pic')!.dispatchEvent(new Event('error'))
+    expect([...me.querySelector('.av')!.children].map((c) => c.className)).toEqual(['ring', 'ini'])
+    expect(q('rt/k/me', '.ini')!.textContent).toBe('东')
+    // Cleared: the seat names none, your initial.
+    api.patch({ v: 1, seq: 4, upsert: { nodes: [seatNode('rt/k/me', 490, 660, ME)] } })
     expect(q('rt/k/me', '.pic')).toBeNull()
     expect(q('rt/k/me', '.ini')!.textContent).toBe('东')
   })

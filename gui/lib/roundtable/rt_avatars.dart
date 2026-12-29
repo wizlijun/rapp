@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show Size;
 
 import '../host_profile_model.dart';
+import '../state/owner_face_doc.dart';
 import '../ui/host_avatar.dart' show MazePainter;
 import '../ui/tokens.dart';
 
@@ -25,6 +26,19 @@ const rtAvatarRawMax = 96 * 1024;
 /// One avatar as the page takes it: the key the seat names, and the answer (images.ts `PictureAnswer`); [photo]: the
 /// Host's own picture (the page puts a small well under the mark), not the maze.
 typedef RtPicture = ({String key, Map<String, Object?> answer, bool photo});
+
+/// The owner's picture (你的头像, owner-face spec) for the owner's seat: under a key that changes only when the picture
+/// does, made once per picture. Null without one.
+RtPicture? rtOwnerPicture(OwnerFaceDoc doc) {
+  final png = doc.bytes, tag = doc.tag;
+  if (png == null || tag == null) return null;
+  final key = 'avatar:me:$tag';
+  final had = _owner;
+  if (had != null && had.key == key) return had;
+  return _owner = (key: key, answer: {'type': rtPictureType(png) ?? 'image/png', 'data': base64.encode(png)}, photo: true);
+}
+
+RtPicture? _owner;
 
 /// The type of a PNG, JPEG or WebP by its first bytes; null for anything else.
 String? rtPictureType(Uint8List b) {
