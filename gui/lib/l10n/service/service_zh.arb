@@ -15,6 +15,8 @@
   "svcCompFixClaudeSandbox": "在 {file} 里把 sandbox.enabled 设成 true（没有就加上）",
   "svcCompFixClaudeSandboxOff": "{file} 里的 sandbox.enabled 改成 true",
   "svcCompFixClaudeSandboxInline": "启动命令的 --settings 里的 sandbox.enabled 改成 true",
+  "svcCompClaudeNoSandboxTools": "这台 Linux 没装 {tools}，Host 用的 Claude Code 进不了沙箱，它能自己批准自己的任务。装上再上岗",
+  "svcCompFixInstallSandboxTools": "在这台上运行 {cmd}",
   "svcCompFixDropFlag": "启动命令里去掉 {flag}",
   "svcCompFixClaudeBypass": "{file} 里的 permissions.defaultMode 不要用 bypassPermissions",
   "svcCompFixCodexFull": "{file} 里的 sandbox_mode 不要用 danger-full-access",

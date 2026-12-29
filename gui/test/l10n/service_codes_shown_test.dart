@@ -104,4 +104,12 @@ void main() {
     final a = HostActResult.from({'ok': false, 'error': '读 Host 目录太慢', 'code': 'hset_slow', 'args': {}});
     expect(a.error, en.svcHsetSlow);
   });
+
+  test('Linux: the Host is not started without bubblewrap and socat, and the fix says what to run', () {
+    final zh = lookupServiceL10n(AppLanguage.zh.locale);
+    expect(compWord(en, 'comp_claude_no_sandbox_tools', {'tools': 'bubblewrap socat'}), en.svcCompClaudeNoSandboxTools('bubblewrap socat'));
+    expect(compWord(zh, 'comp_claude_no_sandbox_tools', {'tools': 'bubblewrap'}),
+        '这台 Linux 没装 bubblewrap，Host 用的 Claude Code 进不了沙箱，它能自己批准自己的任务。装上再上岗', reason: 'the service\'s own words');
+    expect(compWord(en, 'comp_fix_install_sandbox_tools', {'cmd': 'sudo apt-get install -y socat'}), 'On this machine, run sudo apt-get install -y socat');
+  });
 }

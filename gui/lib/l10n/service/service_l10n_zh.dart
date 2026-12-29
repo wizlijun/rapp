@@ -60,6 +60,16 @@ class ServiceL10nZh extends ServiceL10n {
   String get svcCompFixClaudeSandboxInline => '启动命令的 --settings 里的 sandbox.enabled 改成 true';
 
   @override
+  String svcCompClaudeNoSandboxTools(String tools) {
+    return '这台 Linux 没装 $tools，Host 用的 Claude Code 进不了沙箱，它能自己批准自己的任务。装上再上岗';
+  }
+
+  @override
+  String svcCompFixInstallSandboxTools(String cmd) {
+    return '在这台上运行 $cmd';
+  }
+
+  @override
   String svcCompFixDropFlag(String flag) {
     return '启动命令里去掉 $flag';
   }

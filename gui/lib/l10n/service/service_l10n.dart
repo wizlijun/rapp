@@ -187,6 +187,18 @@ abstract class ServiceL10n {
   /// **'In the start command\'s --settings, set sandbox.enabled to true.'**
   String get svcCompFixClaudeSandboxInline;
 
+  /// code comp_claude_no_sandbox_tools (host/check.rs linux_sandbox_tools: Claude Code's sandbox on Linux needs these packages). tools: package names, like 'bubblewrap socat'
+  ///
+  /// In en, this message translates to:
+  /// **'This Linux machine does not have {tools}, so Claude Code for the Host cannot use its sandbox and could approve its own jobs. Install them, then start it.'**
+  String svcCompClaudeNoSandboxTools(String tools);
+
+  /// code comp_fix_install_sandbox_tools (host/check.rs). cmd: the command, like 'sudo apt-get install -y bubblewrap socat'
+  ///
+  /// In en, this message translates to:
+  /// **'On this machine, run {cmd}'**
+  String svcCompFixInstallSandboxTools(String cmd);
+
   /// code comp_fix_drop_flag (host/check.rs: a flag in the start command)
   ///
   /// In en, this message translates to:

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Checks of the headless Linux package's own files that need no Docker (Linux alignment check, 2026-12-29): what
+# install.sh installs and writes, what the systemd unit says, what the package holds. The real install, in containers,
+# is scripts/test-linux-headless.sh (smoke.sh) and scripts/test-linux-headless-update.sh (update-test.sh).
+#   scripts/test-linux-headless-files.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+d=scripts/linux-headless
+fails=0
+check() { # <what> <command…>
+    local what=$1
+    shift
+    if "$@" >/dev/null 2>&1; then echo "ok   $what"; else echo "FAIL $what"; fails=$((fails + 1)); fi
+}
+has() { grep -qF -- "$2" "$1"; }
+
+check "install.sh parses" sh -n "$d/install.sh"
+# 1. Claude Code's sandbox on Linux runs on bubblewrap (bwrap) and socat: installed with tmux, curl and tar.
+check "install.sh installs bubblewrap for bwrap" has "$d/install.sh" "bwrap:bubblewrap"
+check "install.sh installs socat" has "$d/install.sh" "socat:socat"
+
+echo
+if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi
+echo "all passed"

@@ -75,6 +75,24 @@
   "@svcCompFixClaudeSandboxInline": {
     "description": "code comp_fix_claude_sandbox_inline (host/check.rs)"
   },
+  "svcCompClaudeNoSandboxTools": "This Linux machine does not have {tools}, so Claude Code for the Host cannot use its sandbox and could approve its own jobs. Install them, then start it.",
+  "@svcCompClaudeNoSandboxTools": {
+    "description": "code comp_claude_no_sandbox_tools (host/check.rs linux_sandbox_tools: Claude Code's sandbox on Linux needs these packages). tools: package names, like 'bubblewrap socat'",
+    "placeholders": {
+      "tools": {
+        "type": "String"
+      }
+    }
+  },
+  "svcCompFixInstallSandboxTools": "On this machine, run {cmd}",
+  "@svcCompFixInstallSandboxTools": {
+    "description": "code comp_fix_install_sandbox_tools (host/check.rs). cmd: the command, like 'sudo apt-get install -y bubblewrap socat'",
+    "placeholders": {
+      "cmd": {
+        "type": "String"
+      }
+    }
+  },
   "svcCompFixDropFlag": "Remove {flag} from the start command.",
   "@svcCompFixDropFlag": {
     "description": "code comp_fix_drop_flag (host/check.rs: a flag in the start command)",

@@ -46,9 +46,12 @@ for p in rapp-service rapp-term rapp-cli rapp rollback.sh rapp.service rapp-roll
     [ -f "$here/$p" ] || die "$(t "$p is missing from the package" "包里少了 $p" "パッケージに $p がありません")"
 done
 
-# tmux is the terminal window here (design §3); curl and tar fetch and unpack new versions.
+# tmux is the terminal window here (design §3); curl and tar fetch and unpack new versions; Claude Code's sandbox (the
+# Host's and its crews') runs on bubblewrap and socat, and without them it runs with none. <program>:<package>.
 missing=""
-for t in tmux curl tar; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
+for t in tmux:tmux curl:curl tar:tar bwrap:bubblewrap socat:socat; do
+    command -v "${t%%:*}" >/dev/null 2>&1 || missing="$missing ${t#*:}"
+done
 if [ -n "$missing" ]; then
     command -v apt-get >/dev/null 2>&1 || die "$(t "Missing:${missing}. This machine has no apt-get, so install them yourself first" "缺${missing}，这台没有 apt-get，先自己装上" "足りないもの:${missing}。apt-get がないので、先に自分でインストールしてください")"
     echo "$(t "Installing${missing}…" "安装${missing}…" "インストール中:${missing}…")"

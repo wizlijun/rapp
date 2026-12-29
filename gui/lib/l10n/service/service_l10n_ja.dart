@@ -60,6 +60,16 @@ class ServiceL10nJa extends ServiceL10n {
   String get svcCompFixClaudeSandboxInline => '起動コマンドの --settings で sandbox.enabled を true にしてください';
 
   @override
+  String svcCompClaudeNoSandboxTools(String tools) {
+    return 'この Linux には $tools が入っていないため、ホストの Claude Code はサンドボックスを使えず、自分のタスクを自分で承認できてしまいます。インストールしてから起動してください';
+  }
+
+  @override
+  String svcCompFixInstallSandboxTools(String cmd) {
+    return 'このマシンで $cmd を実行してください';
+  }
+
+  @override
   String svcCompFixDropFlag(String flag) {
     return '起動コマンドから $flag を外してください。';
   }

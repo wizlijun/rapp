@@ -26,6 +26,8 @@ echo "没有 gtk / wayland / X11 / webkit"
 say "2. install.sh --no-systemd，不带界面起服务"
 "$d/install.sh" --user unitree --no-systemd
 ls -l /opt/rapp /usr/local/bin/rapp
+command -v bwrap >/dev/null && command -v socat >/dev/null || fail "install.sh did not install bubblewrap and socat"
+echo "bwrap、socat 装上了"
 as() { runuser -u unitree -- env HOME=/home/unitree USER=unitree LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin "$@"; }
 start_svc() {
     runuser -u unitree -- env HOME=/home/unitree USER=unitree INVOCATION_ID=smoke \
