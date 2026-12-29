@@ -1,5 +1,9 @@
 #![cfg(windows)]
-//! Tests for the Windows loopback TCP local channel (`pty::local` / `local_win`).
+//! Tests for the Windows loopback TCP local channel (`pty::local` / `local_win`), and what a real holder's status says
+//! of what its window sends (host-rename-fix).
+
+#[path = "common/win_pty.rs"]
+mod win_pty;
 
 use rapp_term::pty::local::{self, Probe, Status};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +47,7 @@ fn sample_status(name: &str, pid: u32) -> Status {
         started: 0,
         ai: None,
         need: None,
+        first_in: None,
     }
 }
 
@@ -192,4 +197,56 @@ fn name_lock_excludes_a_second_opener() {
     drop(a);
     let after = std::fs::OpenOptions::new().write(true).share_mode(0).open(&lock_path);
     assert!(after.is_ok(), "exclusive open must succeed after lock is dropped");
+}
+
+// ---- host-rename-fix: what a new window sends by itself is no typing ----
+
+const POWERSHELL: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+
+/// Waits until the run at `ep` says its prompt is `want` (empty or not); the last status.
+async fn prompt_is(ep: &std::path::Path, tok: &str, want: bool, win: &win_pty::WinWindow) -> Status {
+    let end = std::time::Instant::now() + win_pty::WAIT;
+    loop {
+        if let Ok(s) = local::status(ep, tok).await {
+            if s.prompt() == Some(want) {
+                return s;
+            }
+        }
+        assert!(std::time::Instant::now() < end, "the prompt never was {want}; output: {:?}", win.output());
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// A hooked PowerShell at its first prompt stays at an empty one when the window sends what it sends by itself: the
+/// cursor in the first row (`ESC[1;1R`), win32-input-mode events of a key let go and of Shift pressed alone, the window
+/// coming to the front. A key is typing. Its status tells, after two seconds, the kinds of what the window sent.
+#[tokio::test]
+async fn a_windows_own_reports_leave_the_powershell_prompt_empty() {
+    if !std::path::Path::new(POWERSHELL).is_file() {
+        eprintln!("note: Windows PowerShell not found at {POWERSHELL}; skipping");
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let mut win = win_pty::WinWindow::start(d.path(), &["--name", "psreports", "--", POWERSHELL]);
+    let _ = win_pty::wait_status_pid(d.path(), win.pid()).await;
+    let tok = local::token(d.path()).unwrap();
+    let ep = win_pty::endpoint_of(d.path(), win.pid());
+    prompt_is(&ep, &tok, true, &win).await;
+    for r in [&b"\x1b[1;1R"[..], b"\x1b[13;28;13;0;0;1_", b"\x1b[16;42;0;1;16;1_", b"\x1b[I"] {
+        win.type_in(r);
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let s = local::status(&ep, &tok).await.unwrap();
+        assert_eq!(s.prompt(), Some(true), "{r:?}; output: {:?}", win.output());
+    }
+    win.type_in(b"x");
+    prompt_is(&ep, &tok, false, &win).await;
+    // More than two seconds since it opened: what came in them is told by kind, never by its bytes.
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let s = local::status(&ep, &tok).await.unwrap();
+    let told = s.first_in.expect("the first seconds are told");
+    let all: Vec<&String> = told.before.keys().chain(told.after.keys()).collect();
+    assert!(all.iter().all(|k| ["report", "cursor_1_1", "w32_up", "w32_mod", "w32_key", "csi", "esc", "cut", "enter", "ctrl", "text"].contains(&k.as_str())), "{told:?}");
+    eprintln!("first_in: {}", serde_json::to_string(&told).unwrap());
+    local::end(&ep, &tok, None).await.unwrap();
+    assert_eq!(win.wait_exit(), 0);
 }

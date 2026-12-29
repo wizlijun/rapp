@@ -10,6 +10,7 @@ pub mod convo;
 pub mod fg;
 #[cfg(windows)]
 mod fg_win;
+pub mod first_in;
 pub mod fit;
 pub mod ghostty_size;
 pub mod grid;
@@ -175,6 +176,8 @@ pub struct Shared {
     /// Which conversation the program is in, as the timeline's thread found it, and as `park` tagged it (also without a timeline).
     /// Otherwise empty without a timeline, or while it is switched off.
     pub convo: Mutex<convo::Now>,
+    /// What the window sent by itself in its first seconds, by kind ([`first_in`]); for a while.
+    pub first_in: Mutex<first_in::FirstIn>,
 }
 
 /// What is sent to the program, for the timeline.
@@ -293,6 +296,12 @@ impl Shared {
         });
         #[cfg(not(unix))]
         self.secret_asked.load(Ordering::Relaxed)
+    }
+
+    /// The command line as the shell hook keeps it, locked: whoever sends bytes that are not typing (the window's own
+    /// reports) holds it as [`Shared::fill_line`]'s guard is held, but leaves the line as it is.
+    pub fn line(&self) -> MutexGuard<'_, shell::ShellState> {
+        self.shell.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Notes that `bytes` are about to be sent to `input`: the command line is not empty any more. Hold the guard
@@ -519,6 +528,12 @@ impl Shared {
             started: self.meta.started,
             ai,
             need,
+            first_in: self.first_in.lock().unwrap_or_else(|e| e.into_inner()).told(first_in_now()),
         }
     }
+}
+
+/// The Unix millisecond, for [`first_in`].
+fn first_in_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }

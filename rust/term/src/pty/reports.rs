@@ -40,6 +40,45 @@ fn string(b: &[u8], bel: bool) -> Option<usize> {
     }
 }
 
+/// A key event of Windows' win32-input-mode (`ESC [ Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`), as [`win32`] tells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Win32 {
+    /// A key let go (`Kd` 0).
+    Up,
+    /// Shift, Ctrl, Alt, the Windows key or a lock key pressed alone: no character.
+    Modifier,
+    /// Any other key pressed: typing.
+    Key,
+}
+
+/// The virtual keys that type nothing by themselves: Shift, Ctrl, Alt, Caps Lock, the Windows keys, Num Lock, Scroll Lock,
+/// and the left and right Shift, Ctrl and Alt.
+const MODIFIERS: [u32; 14] = [0x10, 0x11, 0x12, 0x14, 0x5b, 0x5c, 0x90, 0x91, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5];
+
+/// Which win32-input-mode key event the parameters `n` of a CSI ending in `_` are; none when they are not one (all six
+/// numbers are written).
+fn win32(n: &[&[u8]]) -> Option<Win32> {
+    if n.len() != 6 || n.iter().any(|p| p.is_empty()) {
+        return None;
+    }
+    let num = |p: &[u8]| std::str::from_utf8(p).ok()?.parse::<u32>().ok();
+    let (vk, uc, down) = (num(n[0])?, num(n[2])?, num(n[3])?);
+    Some(match down {
+        0 => Win32::Up,
+        _ if uc == 0 && MODIFIERS.contains(&vk) => Win32::Modifier,
+        _ => Win32::Key,
+    })
+}
+
+/// [`Win32`] of the whole `ESC [ … _` in `b`; none when `b` is not one.
+pub fn win32_of(b: &[u8]) -> Option<Win32> {
+    let body = b.strip_prefix(b"\x1b[")?.strip_suffix(b"_")?;
+    if !body.iter().all(|c| c.is_ascii_digit() || *c == b';') {
+        return None;
+    }
+    win32(&body.split(|c| *c == b';').collect::<Vec<_>>())
+}
+
 /// The length of the report after `ESC [`.
 fn csi(b: &[u8]) -> Option<usize> {
     // The oldest mouse report: the button, the column and the row, a byte each.
@@ -64,8 +103,11 @@ fn csi(b: &[u8]) -> Option<usize> {
         (None, b"", b'I' | b'O') => n.is_empty(),
         // The mouse (urxvt).
         (None, b"", b'M') => n.len() == 3,
-        // The cursor. F3 with Shift, Alt or Ctrl is `1;<which>R`, the same as a cursor in the first row.
-        (None, b"", b'R') => n.len() == 2 && !n[0].is_empty() && n[0] != b"1",
+        // The cursor. F3 with Shift, Alt or Ctrl is `1;<which>R`, the same as a cursor in the first row; F3 alone is never
+        // `1;1R`, so the first column of the first row is the cursor (a new Windows window answers so, host-rename-fix).
+        (None, b"", b'R') => n.len() == 2 && !n[0].is_empty() && (n[0] != b"1" || n[1] == b"1"),
+        // Windows' win32-input-mode: a key let go, or Shift, Ctrl, Alt and the like pressed alone, is nobody typing.
+        (None, b"", b'_') => win32(&n).is_some_and(|k| k != Win32::Key),
         // "All is well", and the size of the window.
         (None, b"", b'n') => n.len() == 1,
         (None, b"", b't') => n.len() >= 2,
@@ -80,7 +122,7 @@ fn csi(b: &[u8]) -> Option<usize> {
 mod tests {
     use super::only_reports;
 
-    const REPORTS: [&str; 27] = [
+    const REPORTS: [&str; 31] = [
         "\x1b[I",
         "\x1b[O",
         "\x1b[<0;12;3M",
@@ -93,6 +135,11 @@ mod tests {
         "\x1b[24;80R",
         "\x1b[12;1R",
         "\x1b[?1;2R",
+        // A new window's cursor; win32-input-mode: Enter let go, Shift and Ctrl pressed alone.
+        "\x1b[1;1R",
+        "\x1b[13;28;13;0;0;1_",
+        "\x1b[16;42;0;1;16;1_",
+        "\x1b[17;29;0;1;8;1_",
         "\x1b[0n",
         "\x1b[?997;1n",
         "\x1b[?2026;2$y",
@@ -132,6 +179,22 @@ mod tests {
     }
 
     #[test]
+    fn win32_input_mode_events_are_told_apart() {
+        use super::{win32_of, Win32};
+        assert_eq!(win32_of(b"\x1b[13;28;13;0;0;1_"), Some(Win32::Up));
+        assert_eq!(win32_of(b"\x1b[65;30;97;0;0;1_"), Some(Win32::Up));
+        assert_eq!(win32_of(b"\x1b[16;42;0;1;16;1_"), Some(Win32::Modifier));
+        assert_eq!(win32_of(b"\x1b[164;56;0;1;2;1_"), Some(Win32::Modifier));
+        assert_eq!(win32_of(b"\x1b[65;30;97;1;0;1_"), Some(Win32::Key));
+        // Shift with a character is a capital.
+        assert_eq!(win32_of(b"\x1b[16;42;65;1;16;1_"), Some(Win32::Key));
+        assert_eq!(win32_of(b"\x1b[38;72;0;1;0;1_"), Some(Win32::Key));
+        assert_eq!(win32_of(b"\x1b[1;2_"), None);
+        assert_eq!(win32_of(b"\x1b[?1;2;3;4;5;6_"), None);
+        assert_eq!(win32_of(b"\x1b[1;1R"), None);
+    }
+
+    #[test]
     fn keys_are_typing() {
         for k in [
             "", "a", "中", "\r", "\x03", "\x1b", "\x1b\x1b", "\x1b[", "\x1b]", "\x1bP", "\x1b_", "\x1bO", "\x1bI",
@@ -140,6 +203,8 @@ mod tests {
             "\x1b[1;5R", "\x1b[1;2P", "\x1b[3~", "\x1b[15;5~", "\x1b[13;2~", "\x1b[Z",
             // The keyboard modes of kitty, xterm and Windows.
             "\x1b[97u", "\x1b[97;5u", "\x1b[13;2u", "\x1b[97;1:3u", "\x1b[1;1:1R", "\x1b[27;5;13~", "\x1b[65;30;97;1;0;1_",
+            // win32-input-mode: a capital, Enter and an arrow pressed; one with numbers left out.
+            "\x1b[65;30;65;1;16;1_", "\x1b[13;28;13;1;0;1_", "\x1b[38;72;0;1;0;1_", "\x1b[16;;0;0;16;1_", "\x1b[1;2_",
             // xterm's modified keys with modifyCursorKeys, modifyFunctionKeys or modifyOtherKeys 3.
             "\x1b[>1;2C", "\x1b[>1;5A", "\x1b[>1;2R", "\x1b[>1;2m", "\x1b[>15;5~", "\x1b[>27;5;13~", "\x1b[>97;5u",
             // A paste.

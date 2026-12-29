@@ -1486,6 +1486,10 @@ impl Worker {
                 if s.input != 0 {
                     v["input"] = json!(s.input);
                 }
+                // For a while (host-rename-fix): what its window sent by itself at first, by kind.
+                if let Some(f) = &s.first_in {
+                    v["first_in"] = json!(f);
+                }
                 v
             })
             .collect();
@@ -2925,6 +2929,7 @@ mod tests {
             started: 0,
             ai: None,
             need: None,
+            first_in: None,
         }
     }
 

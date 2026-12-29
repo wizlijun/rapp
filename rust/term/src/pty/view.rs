@@ -457,6 +457,7 @@ mod tests {
             nested: false,
             start_dir: Default::default(),
             convo: Mutex::default(),
+            first_in: Mutex::default(),
         };
         (Arc::new(sh), rx)
     }
