@@ -25,6 +25,8 @@
 		A1000000000000000000F01D /* WebPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F01C /* WebPreview.swift */; };
 		A1000000000000000000F021 /* CanvasPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F020 /* CanvasPlugin.swift */; };
 		A1000000000000000000F023 /* CanvasWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F022 /* CanvasWeb.swift */; };
+		A1000000000000000000CA02 /* CharTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000CA01 /* CharTable.swift */; };
+		A1000000000000000000CA04 /* CharTableTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000CA03 /* CharTableTests.swift */; };
 		B1100E000000000000000015 /* RunnerL10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1100E000000000000000016 /* RunnerL10n.swift */; };
 		B1100E000000000000000017 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B1100E000000000000000018 /* Localizable.xcstrings */; };
 		A1000000000000000000F007 /* RappSession in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F006 /* RappSession */; };
@@ -89,6 +91,8 @@
 		A1000000000000000000F01A /* AttachPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachPicker.swift; sourceTree = "<group>"; };
 		A1000000000000000000F01C /* WebPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPreview.swift; sourceTree = "<group>"; };
 		A1000000000000000000F020 /* CanvasPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasPlugin.swift; sourceTree = "<group>"; };
+		A1000000000000000000CA01 /* CharTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharTable.swift; sourceTree = "<group>"; };
+		A1000000000000000000CA03 /* CharTableTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharTableTests.swift; sourceTree = "<group>"; };
 		A1000000000000000000F022 /* CanvasWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CanvasWeb.swift; path = ../darwin/CanvasWeb.swift; sourceTree = SOURCE_ROOT; };
 		B1100E000000000000000016 /* RunnerL10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RunnerL10n.swift; path = ../darwin/RunnerL10n.swift; sourceTree = SOURCE_ROOT; };
 		B1100E000000000000000018 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = Localizable.xcstrings; path = ../darwin/Localizable.xcstrings; sourceTree = SOURCE_ROOT; };
@@ -121,6 +125,7 @@
 			isa = PBXGroup;
 			children = (
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
+				A1000000000000000000CA03 /* CharTableTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -186,6 +191,7 @@
 				A1000000000000000000F01A /* AttachPicker.swift */,
 				A1000000000000000000F01C /* WebPreview.swift */,
 				A1000000000000000000F020 /* CanvasPlugin.swift */,
+				A1000000000000000000CA01 /* CharTable.swift */,
 				A1000000000000000000F00A /* SessionPlugin.swift */,
 				A1000000000000000000F00C /* UnlockPlugin.swift */,
 				A10000000000000000005A01 /* PosPlugin.swift */,
@@ -355,6 +361,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
+				A1000000000000000000CA04 /* CharTableTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -370,6 +377,7 @@
 				A1000000000000000000F01B /* AttachPicker.swift in Sources */,
 				A1000000000000000000F01D /* WebPreview.swift in Sources */,
 				A1000000000000000000F021 /* CanvasPlugin.swift in Sources */,
+				A1000000000000000000CA02 /* CharTable.swift in Sources */,
 				A1000000000000000000F023 /* CanvasWeb.swift in Sources */,
 				B1100E000000000000000015 /* RunnerL10n.swift in Sources */,
 				A1000000000000000000F00B /* SessionPlugin.swift in Sources */,

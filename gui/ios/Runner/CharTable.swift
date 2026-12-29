@@ -1,0 +1,388 @@
+import Flutter
+import UIKit
+import WebKit
+
+// The character table on iOS (round-table iOS spec §6, plan Task 9): the page from rapp-roundtable's iOS bundle
+// (gui/assets/pages/char-table) in a web view, its pictures from the cache Dart fills, and the one thing it may say: a
+// tap on a seat.
+//
+// The view `rapp/char-table`, creation params `{id: String, lang: "zh"|"en"|"ja"}`. The channel `rapp/char-table`,
+// every call with the view's `id`:
+//   Dart → native
+//     feed    {id, feed: String}     JSON of {v: 1, chat, metric, error}     → rt.feed(JSON.parse(feed))
+//     packs   {id}                                                           → rt.packs()
+//     focus   {id, device: String?}  a device, or nil for none                → rt.focus(device)
+//     power   {id, power: String}    JSON of {fps, liveMax, still}           → rt.power(JSON.parse(power))
+//     visible {id, on: Bool}                                                 → rt.visible(on)
+//     close   {id}                   the view goes, with its page
+//     probe   {id, query: String}    the same view loads probe.html?<query> (Dart calls it in debug builds only)
+//   Calls before the page has loaded, and while the probe page is up, are dropped: Dart sends everything again on ready.
+//   native → Dart: `event {id, what, …}`
+//     ready                          the page has loaded and has window.rt
+//     do      {url}                  rapp-do:open?key=…, right after a tap (or under VoiceOver)
+//     failed                         the page's process ended again too soon; it is not loaded again
+//     power   {lowPower: Bool, thermal: "nominal"|"fair"|"serious"|"critical"}  when the view is made and on every change
+//
+// <cache> is Application Support/rapp/char-table: `page-index.json` (served as packs/index.json), `routes.json`
+// (`{"packs/<device>/<rel>": "files/<sha>.<ext>", "theme/table-bg.png": "files/…"}`) and `files/`. Dart writes them.
+
+/// Answers `rapp-chars://table/<path>` by the path (a query, such as a picture's `?v=<version>`, changes nothing):
+/// the page's own files from the bundle, `packs/index.json` and the pictures from the cache, and nothing else.
+final class CharTableFiles: NSObject, WKURLSchemeHandler {
+  static let scheme = "rapp-chars"
+  private static let host = "table"
+  /// The bundle's files the page may have: these, and whatever is under [bundleFolders].
+  private static let bundleFiles: Set<String> = ["index.html", "probe.html", "theme/theme.json", "theme/outfits.json"]
+  private static let bundleFolders = ["assets/", "p2l/", "probe/"]
+  /// The theme's pictures, which come from the cache like the packs'.
+  private static let cachedTheme: Set<String> = ["theme/table-bg.png", "theme/table-fg.png"]
+
+  /// The page, in [lang] (letters, and a region after a `-` or `_`; anything else is `en`).
+  static func page(lang: String) -> URL {
+    let ok = lang.wholeMatch(of: #/[A-Za-z]{2,3}([-_][A-Za-z0-9]{1,8})?/#) != nil
+    return URL(string: "\(scheme)://\(host)/index.html?lang=\(ok ? lang : "en")")!
+  }
+
+  /// The probe page with [query] (debug builds; spec §9.3). A query that makes no address is left out.
+  static func probe(query: String) -> URL {
+    let bare = URL(string: "\(scheme)://\(host)/probe.html")!
+    guard !query.isEmpty else { return bare }
+    return URL(string: bare.absoluteString + "?" + query) ?? bare
+  }
+
+  /// The path [url] means here, as its parts. Nil for another scheme or host, an empty part (a `//`, an absolute
+  /// path), `.` or `..` (also when it came as `%2e%2e`: [URL.path] has the escapes undone).
+  static func parts(_ url: URL) -> [String]? {
+    guard url.scheme?.lowercased() == scheme, url.host == host else { return nil }
+    let path = url.path
+    guard path.hasPrefix("/") else { return nil }
+    let parts = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+    guard !parts.isEmpty, !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return nil }
+    return parts
+  }
+
+  /// Whether [url] is the page itself, which alone a navigation may go to: index.html with no query or only `lang`,
+  /// or the probe page with any query; with a #fragment or not. Not [CanvasPages.isPage], which takes no query.
+  static func isPage(_ url: URL) -> Bool {
+    guard let parts = parts(url), parts.count == 1 else { return false }
+    switch parts[0] {
+    case "probe.html": return true
+    case "index.html":
+      guard let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return true }
+      return query.count == 1 && query[0].name == "lang"
+    default: return false
+    }
+  }
+
+  /// The file [path] means in [root], links resolved, when it stays in [root] (not [root] itself, not a folder).
+  static func file(_ path: String, in root: URL) -> URL? {
+    let base = root.resolvingSymlinksInPath().path
+    let file = root.appendingPathComponent(path).resolvingSymlinksInPath()
+    var folder: ObjCBool = false
+    guard file.path.hasPrefix(base + "/"), FileManager.default.fileExists(atPath: file.path, isDirectory: &folder),
+      !folder.boolValue
+    else { return nil }
+    return file
+  }
+
+  /// The type of [file], by its extension.
+  static func type(of file: URL) -> String {
+    switch file.pathExtension.lowercased() {
+    case "html": return "text/html; charset=utf-8"
+    case "js", "mjs": return "text/javascript; charset=utf-8"
+    case "css": return "text/css; charset=utf-8"
+    case "json": return "application/json"
+    case "wasm": return "application/wasm"
+    case "png": return "image/png"
+    case "webp": return "image/webp"
+    default: return "application/octet-stream"
+    }
+  }
+
+  struct Answer {
+    var status: Int
+    var type: String?
+    var data = Data()
+
+    static let missing = Answer(status: 404)
+  }
+
+  /// Flutter's copy of the page's files; nil: the app has none, and only the cache's are served.
+  private let bundle: URL?
+  /// The pictures Dart has fetched; nil or not there yet: none.
+  private let cache: URL?
+  private let disk = DispatchQueue(label: "rapp.char-table", qos: .userInitiated)
+  /// The requests not yet answered. On the main thread only: a word to WebKit about a request it has stopped is an
+  /// exception.
+  private var open = Set<ObjectIdentifier>()
+
+  init(bundle: URL?, cache: URL?) {
+    self.bundle = bundle
+    self.cache = cache
+  }
+
+  /// The file [url] means, or nil.
+  func file(_ url: URL) -> URL? {
+    guard let parts = Self.parts(url) else { return nil }
+    let path = parts.joined(separator: "/")
+    if path == "packs/index.json" { return cache.flatMap { Self.file("page-index.json", in: $0) } }
+    if parts[0] == "packs" || Self.cachedTheme.contains(path) { return routed(path) }
+    guard Self.bundleFiles.contains(path) || Self.bundleFolders.contains(where: { path.hasPrefix($0) }) else { return nil }
+    return bundle.flatMap { Self.file(path, in: $0) }
+  }
+
+  /// A picture through routes.json: only to a file right in `<cache>/files/` that stays there once links are resolved.
+  private func routed(_ path: String) -> URL? {
+    guard let cache, let data = try? Data(contentsOf: cache.appendingPathComponent("routes.json")),
+      let routes = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let to = routes[path] as? String,
+      let name = to.wholeMatch(of: #/files\/([A-Za-z0-9_-]+\.[A-Za-z0-9]+)/#)?.1
+    else { return nil }
+    return Self.file(String(name), in: cache.appendingPathComponent("files"))
+  }
+
+  func answer(_ url: URL) -> Answer {
+    guard let file = file(url), let data = try? Data(contentsOf: file) else { return .missing }
+    return Answer(status: 200, type: Self.type(of: file), data: data)
+  }
+
+  func webView(_ web: WKWebView, start task: WKURLSchemeTask) {
+    guard let url = task.request.url else { return task.didFailWithError(URLError(.badURL)) }
+    let id = ObjectIdentifier(task)
+    open.insert(id)
+    disk.async {
+      let answer = self.answer(url)
+      var headers = ["Content-Length": "\(answer.data.count)", "Cache-Control": "no-store"]
+      headers["Content-Type"] = answer.type
+      let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: headers)!
+      DispatchQueue.main.async {
+        guard self.open.remove(id) != nil else { return }
+        task.didReceive(response)
+        if !answer.data.isEmpty { task.didReceive(answer.data) }
+        task.didFinish()
+      }
+    }
+  }
+
+  func webView(_ web: WKWebView, stop task: WKURLSchemeTask) { open.remove(ObjectIdentifier(task)) }
+}
+
+/// Where the character table's navigations may go (spec §6.3): the page itself; `rapp-do:open` right after a tap;
+/// nothing else, not the web, not the canvas's `place` or `hold`.
+enum CharTableDecide {
+  static func decide(_ url: URL, mainFrame: Bool, tapped: Bool) -> CanvasNav {
+    guard mainFrame else { return .cancel }
+    if CharTableFiles.isPage(url) { return .allow }
+    return CanvasDecide.action(url) == "open" && tapped ? .act(url) : .cancel
+  }
+}
+
+/// Power and heat, as Dart is told them (spec §12).
+enum CharTablePower {
+  static func thermal(_ state: ProcessInfo.ThermalState) -> String {
+    switch state {
+    case .nominal: return "nominal"
+    case .fair: return "fair"
+    case .serious: return "serious"
+    case .critical: return "critical"
+    @unknown default: return "serious"
+    }
+  }
+
+  static func event(lowPower: Bool, thermal state: ProcessInfo.ThermalState) -> [String: Any] {
+    ["what": "power", "lowPower": lowPower, "thermal": thermal(state)]
+  }
+
+  static var now: [String: Any] {
+    event(lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, thermal: ProcessInfo.processInfo.thermalState)
+  }
+}
+
+/// The web view of the character table, as [CanvasWeb] is the canvas's: the app's own page, nothing from the network,
+/// nothing left behind, no script message handler; the page tells a tap only by navigating.
+final class CharTableWeb: NSObject, WKNavigationDelegate {
+  let id: String
+  let web: WKWebView
+  private let tapped: () -> Bool
+  private let tell: ([String: Any]) -> Void
+  /// The table's page has loaded and has window.rt: until then what Dart says is dropped.
+  private var loaded = false
+  private var rebuild = CanvasRebuild()
+
+  /// [tapped]: whether the person tapped just now. [tell]: `ready`, `do` (url), `failed`, as `{"what": …}`.
+  init(
+    id: String, bundle: URL?, cache: URL?, lang: String, tapped: @escaping () -> Bool,
+    tell: @escaping ([String: Any]) -> Void
+  ) {
+    self.id = id
+    self.tapped = tapped
+    self.tell = tell
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.setURLSchemeHandler(CharTableFiles(bundle: bundle, cache: cache), forURLScheme: CharTableFiles.scheme)
+    web = WKWebView(frame: .zero, configuration: config)
+    super.init()
+    web.navigationDelegate = self
+    // The app's ground shows through until the page is in: no white flash.
+    web.isOpaque = false
+    web.backgroundColor = .clear
+    web.scrollView.backgroundColor = .clear
+    // The table is laid out to fit the screen: it does not scroll.
+    web.scrollView.isScrollEnabled = false
+    web.scrollView.bounces = false
+    load(CharTableFiles.page(lang: lang))
+  }
+
+  /// What Dart asks of the page (the channel's calls at the top of this file). Dropped before the table's page has loaded.
+  func call(_ method: String, _ args: [String: Any]) {
+    if method == "probe" {
+      loaded = false
+      return load(CharTableFiles.probe(query: args["query"] as? String ?? ""))
+    }
+    guard loaded else { return }
+    switch method {
+    case "feed": if let feed = args["feed"] as? String { run("rt.feed(JSON.parse(s))", ["s": feed]) }
+    case "packs": run("rt.packs()", [:])
+    case "focus": run("rt.focus(d)", ["d": args["device"] as? String ?? NSNull()])
+    case "power": if let power = args["power"] as? String { run("rt.power(JSON.parse(p))", ["p": power]) }
+    case "visible": if let on = args["on"] as? Bool { run("rt.visible(b)", ["b": on]) }
+    default: break
+    }
+  }
+
+  /// [url], once the offline rule is on (the first time it is made; after that it is on already).
+  private func load(_ url: URL) {
+    WebOffline.rules { [weak self] rules in
+      guard let self else { return }
+      let content = self.web.configuration.userContentController
+      if let rules, !self.ruled {
+        content.add(rules)
+        self.ruled = true
+      }
+      self.web.load(URLRequest(url: url))
+    }
+  }
+
+  private var ruled = false
+
+  private func run(_ body: String, _ arguments: [String: Any]) {
+    web.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { _ in }
+  }
+
+  func webView(
+    _ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    guard let url = action.request.url else { return decisionHandler(.cancel) }
+    switch CharTableDecide.decide(url, mainFrame: action.targetFrame?.isMainFrame ?? true, tapped: tapped()) {
+    // A new window is never made.
+    case .allow: decisionHandler(action.targetFrame == nil ? .cancel : .allow)
+    case .cancel: decisionHandler(.cancel)
+    case .act(let url):
+      tell(["what": "do", "url": url.absoluteString])
+      decisionHandler(.cancel)
+    }
+  }
+
+  func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) { loaded = false }
+
+  /// The page's script has run by now: Dart sends the feed and the rest. The probe page has no window.rt: no `ready`.
+  func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+    rebuild.loaded()
+    guard web.url?.path == "/index.html" else { return }
+    loaded = true
+    tell(["what": "ready"])
+  }
+
+  /// The page's process ended, for its memory maybe: loaded again while [rebuild] allows; else Dart is told.
+  func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
+    loaded = false
+    if rebuild.crashed() { web.reload() } else { tell(["what": "failed"]) }
+  }
+}
+
+/// The view and the channel `rapp/char-table` (see the top of this file). Each view holds one [CharTableWeb], known by
+/// the id Dart gave it, until Dart closes it.
+final class CharTablePlugin: NSObject, FlutterPlatformViewFactory {
+  private let channel: FlutterMethodChannel
+  private var webs = [String: (table: CharTableWeb, taps: Taps)]()
+
+  private init(channel: FlutterMethodChannel) {
+    self.channel = channel
+    super.init()
+    for name in [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(powerChanged), name: name, object: nil)
+    }
+  }
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let channel = FlutterMethodChannel(name: "rapp/char-table", binaryMessenger: registrar.messenger())
+    let plugin = CharTablePlugin(channel: channel)
+    channel.setMethodCallHandler { [weak plugin] call, result in
+      guard let plugin else { return result(nil) }
+      plugin.handle(call, result: result)
+    }
+    registrar.register(plugin, withId: "rapp/char-table")
+  }
+
+  /// Flutter's copy of gui/assets/pages/char-table in the app.
+  static var bundled: URL? {
+    let key = FlutterDartProject.lookupKey(forAsset: "assets/pages/char-table/index.html")
+    return Bundle.main.url(forResource: key, withExtension: nil)?.deletingLastPathComponent()
+  }
+
+  /// Application Support/rapp/char-table, where Dart keeps the pictures.
+  static var cache: URL? {
+    try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+      .appendingPathComponent("rapp/char-table", isDirectory: true)
+  }
+
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol { FlutterStandardMessageCodec.sharedInstance() }
+
+  /// `id`, `lang`. A view made again for the same id takes the same page, which is not loaded again.
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+    let args = args as? [String: Any] ?? [:]
+    let id = args["id"] as? String ?? ""
+    if let up = webs[id] { return CanvasView(up.table.web, up.taps) }
+    let taps = Taps()
+    let table = CharTableWeb(
+      id: id, bundle: Self.bundled, cache: Self.cache, lang: args["lang"] as? String ?? "en",
+      // VoiceOver taps without a touch.
+      tapped: { taps.justNow || UIAccessibility.isVoiceOverRunning },
+      tell: teller(id))
+    if !id.isEmpty { webs[id] = (table, taps) }
+    // Power and heat as they are, once Dart has the view.
+    let tell = teller(id)
+    DispatchQueue.main.async { tell(CharTablePower.now) }
+    return CanvasView(table.web, taps)
+  }
+
+  private func teller(_ id: String) -> ([String: Any]) -> Void {
+    { [weak self] more in self?.channel.invokeMethod("event", arguments: more.merging(["id": id]) { a, _ in a }) }
+  }
+
+  /// Heard on any thread; told on the main one, to every view that is up.
+  @objc private func powerChanged() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      let now = CharTablePower.now
+      for id in self.webs.keys { self.teller(id)(now) }
+    }
+  }
+
+  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any] ?? [:]
+    let id = args["id"] as? String ?? ""
+    switch call.method {
+    case "feed", "packs", "focus", "power", "visible", "probe":
+      webs[id]?.table.call(call.method, args)
+      result(nil)
+    case "close":
+      if let web = webs.removeValue(forKey: id)?.table.web {
+        web.stopLoading()
+        web.removeFromSuperview()
+      }
+      result(nil)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+}
