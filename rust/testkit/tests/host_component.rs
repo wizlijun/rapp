@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::window::{kill, script, Windows, ID, LONG};
+use common::window::{kill, launch_sh, script, Windows, ID, LONG};
 use common::*;
 use rapp_service::{HostOpts, Service, Waits};
 use serde_json::{json, Value};
@@ -2213,4 +2213,52 @@ async fn a_new_version_wakes_nobody_without_the_patrol() {
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert!(!a.lines("got").iter().any(|l| l.contains("新版本")), "{:?}", a.lines("got"));
     assert!(!a.root.join("agent").join(ID).join(".rapp-host/update.json").exists());
+}
+
+/// macOS's window is the one these tests were written with: only Linux's has a way of its own (linux-gate-fix).
+#[cfg(target_os = "macos")]
+#[test]
+fn the_mac_window_is_as_it_was() {
+    let at = "/tmp/rh1";
+    assert_eq!(
+        launch_sh(at),
+        format!(
+            "#!/bin/sh\necho \"${{RAPP_LAUNCH_BACKGROUND:-0}}\" >> '{at}/launches'\n[ -e '{at}/no-window' ] && exit 0\n\
+             unset ZDOTDIR RAPP_ZDOTDIR TERM_PROGRAM\nexport HOME='{at}/home'\nset -m\n\
+             {{ sleep 600 | script -q /dev/null sh \"$2\"; }} >/dev/null 2>&1 &\necho $! >> '{at}/groups'\n"
+        )
+    );
+}
+
+/// A Linux window is a process group of its own, also when `/bin/sh` has no job control without a tty: ending the group
+/// it noted ends the program in its pty.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linux_window_ends_with_its_group() {
+    let dir = tempfile::Builder::new().prefix("rh").tempdir_in("/tmp").unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let at = root.display().to_string();
+    script(&root.join("launch.sh"), &launch_sh(&at));
+    let f = root.join("it's a window.command");
+    script(&f, &format!("#!/bin/sh\necho $$ > '{at}/pid'\nexec sleep 600\n"));
+    let ok = Command::new(root.join("launch.sh")).arg("Terminal").arg(&f).stdin(std::process::Stdio::null()).status();
+    assert!(ok.unwrap().success());
+    let lines = |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
+    let end = Instant::now() + LONG;
+    while lines("pid").trim().is_empty() || lines("groups").trim().is_empty() {
+        assert!(Instant::now() < end, "no window: {:?} {:?}", lines("pid"), lines("groups"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let pid = lines("pid").trim().to_string();
+    assert!(kill("-0", &pid));
+    let groups: Vec<String> = lines("groups").lines().map(String::from).collect();
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert!(kill("-TERM", &format!("-{}", groups[0])), "{groups:?}");
+    while kill("-0", &pid) {
+        if Instant::now() > end {
+            kill("-KILL", &format!("-{}", groups[0]));
+            panic!("the window's program stays");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

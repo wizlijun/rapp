@@ -25,12 +25,39 @@ pub struct Windows {
     _dir: TempDir,
 }
 
-/// The window, in `launch.sh`: `sh <its file>` (`$2`) in a pty of its own, with this system's `script`. BSD's (macOS)
-/// takes the command after the typescript file; util-linux's (Linux) takes it as one `-c` string, run by `$SHELL`.
+/// The window, in `launch.sh`: `sh <its file>` (`$2`) in a pty of its own, with this system's `script`, in the
+/// background, as one process group whose number goes in `<at>/groups`, to be ended. `script` gives up its window when
+/// its input ends, so the input is held open.
+///
+/// macOS: `/bin/sh` is bash, whose `set -m` makes the job a group of its own also with no tty; BSD's `script` takes the
+/// command after the typescript file.
 #[cfg(target_os = "macos")]
-const PTY: &str = r#"script -q /dev/null sh "$2""#;
+fn window(at: &str) -> String {
+    format!("set -m\n{{ sleep 600 | script -q /dev/null sh \"$2\"; }} >/dev/null 2>&1 &\necho $! >> '{at}/groups'\n")
+}
+
+/// Linux: `/bin/sh` is often dash, whose `set -m` with no tty (as here) only says "job control turned off": the job
+/// would stay in the launcher's group and `$!` name no group. So `setsid` makes it a session (and group) of its own,
+/// which writes its number itself. util-linux's `script` takes the command as one `-c` string, run by `$SHELL`; `exec`
+/// leaves the window's program as `script`'s child, which it passes a SIGTERM to.
 #[cfg(target_os = "linux")]
-const PTY: &str = r#"script -q -e -c "sh '$2'" /dev/null"#;
+fn window(at: &str) -> String {
+    format!(
+        "setsid sh -c 'echo $$ >> \"$1\"; sleep 600 | script -q -e -c \"exec sh \\\"$2\\\"\" /dev/null' \
+         window '{at}/groups' \"$2\" >/dev/null 2>&1 &\n"
+    )
+}
+
+/// What runs a window: `launch.sh` in the data root `at`, run as `launch.sh <app> <file>`. It notes each launch in
+/// `launches` (`RAPP_LAUNCH_BACKGROUND`), opens none while `no-window` is there, and runs the file in a shell of a home
+/// of its own.
+pub fn launch_sh(at: &str) -> String {
+    format!(
+        "#!/bin/sh\necho \"${{RAPP_LAUNCH_BACKGROUND:-0}}\" >> '{at}/launches'\n[ -e '{at}/no-window' ] && exit 0\n\
+         unset ZDOTDIR RAPP_ZDOTDIR TERM_PROGRAM\nexport HOME='{at}/home'\n{}",
+        window(at)
+    )
+}
 
 pub fn script(path: &Path, body: &str) {
     std::fs::write(path, body).unwrap();
@@ -59,16 +86,7 @@ impl Windows {
         for f in [".zshrc", ".bash_profile"] {
             std::fs::write(root.join("home").join(f), "PS1='$ '\nHISTFILE=\n").unwrap();
         }
-        // `script` gives up its window when its input ends, so the input is held open. The whole window is one process
-        // group, noted to be ended.
-        script(
-            &root.join("launch.sh"),
-            &format!(
-                "#!/bin/sh\necho \"${{RAPP_LAUNCH_BACKGROUND:-0}}\" >> '{at}/launches'\n[ -e '{at}/no-window' ] && exit 0\n\
-                 unset ZDOTDIR RAPP_ZDOTDIR TERM_PROGRAM\nexport HOME='{at}/home'\nset -m\n\
-                 {{ sleep 600 | {PTY}; }} >/dev/null 2>&1 &\necho $! >> '{at}/groups'\n"
-            ),
-        );
+        script(&root.join("launch.sh"), &launch_sh(&at.to_string()));
         let term = bins.path().join("rapp-term");
         std::fs::remove_file(&term).unwrap();
         script(
