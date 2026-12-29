@@ -116,6 +116,14 @@ pub struct Status {
     /// [`Status::prompt`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<bool>,
+    /// The terminal's shell has no hook up: none was started with it, or it has not reported yet (its startup files still
+    /// run). Whether its line is empty is not known then, though `prompt` is false. A run without the field never says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unhooked: bool,
+    /// With `unhooked`: the cursor stands behind a yes-or-no question, as of oh-my-zsh's update
+    /// ([`start_ask`](super::start_ask)), which a no only skips (term-commands spec §15.5).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start_ask: bool,
     /// The terminal that opened this one with a command; none when a person did. Read it with [`Status::by`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<crate::by::By>,
@@ -392,6 +400,13 @@ pub async fn read(path: &Path, token: &str, lines: u32) -> Result<serde_json::Va
     ask(path, token, serde_json::json!({ "op": "read", "v": LOCAL_V, "lines": lines }), PAGE_WAIT, MAX_PAGE).await
 }
 
+/// Asks the run at `path` whether its screen shows a yes-or-no question of the shell's startup files, before the hook is up;
+/// with `go` it says no to it (term-commands spec §15.3). The answer has `asks`, and `sent` once the no went. An old run refuses
+/// with `unsupported`.
+pub async fn skip_ask(path: &Path, token: &str, go: bool) -> Result<serde_json::Value, Probe> {
+    ask(path, token, serde_json::json!({ "op": "skip_ask", "v": LOCAL_V, "go": go }), STATUS_WAIT, MAX_IN_LINE).await
+}
+
 /// The statuses of the live endpoints in `pty/`, by name. A leftover endpoint file is removed; a busy or refusing
 /// endpoint is skipped.
 pub async fn scan(term_dir: &Path, token: &str) -> Vec<Status> {
@@ -479,6 +494,8 @@ pub struct Head {
     pub card: Option<super::window_card::WindowCard>,
     /// A `park` goes on though the program works or asks.
     pub force: bool,
+    /// A `skip_ask` types its no, not only looks.
+    pub go: bool,
 }
 
 #[derive(Deserialize)]
@@ -498,6 +515,8 @@ struct Request {
     card: Option<super::window_card::WindowCard>,
     #[serde(default)]
     force: bool,
+    #[serde(default)]
+    go: bool,
 }
 
 /// Reads the request line and the token line, both within `HEAD_WAIT`. The error is what to tell the client.
@@ -513,7 +532,7 @@ pub async fn read_head<R: AsyncBufRead + Unpin>(r: &mut R, token: &str) -> Resul
         if sent.strip_suffix(b"\r").unwrap_or(&sent) != token.as_bytes() {
             return Err("bad token");
         }
-        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines, by: req.by, card: req.card, force: req.force })
+        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines, by: req.by, card: req.card, force: req.force, go: req.go })
     };
     tokio::time::timeout(HEAD_WAIT, both).await.unwrap_or(Err("timeout"))
 }
@@ -754,6 +773,8 @@ mod tests {
                     typed: None,
                     reply: false,
                     prompt: None,
+                    unhooked: false,
+                    start_ask: false,
                     by: None,
                     st: None,
                     say: false,

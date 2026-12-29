@@ -451,6 +451,10 @@ async fn run_unix(
     cmd.env("RAPP_TERM", TermId { backend: "pty".into(), host: None, name: shared.meta.key.clone() }.to_string());
     // It says who opened this terminal, not one opened from it.
     cmd.env_remove(crate::by::ENV);
+    // No startup file is to ask before the first prompt (term-commands spec §15.2).
+    for (k, v) in super::shell::quiet_start(|k| std::env::var_os(k).is_some()) {
+        cmd.env(k, v);
+    }
     // Never the token of a terminal that this one runs in: no report made with it would count here.
     let euid = unsafe { libc::geteuid() };
     match resume_token(opts.program_resume, euid) {
@@ -664,6 +668,8 @@ async fn run_win(
         TermId { backend: "pty".into(), host: None, name: shared.meta.key.clone() }.to_string(),
     ));
     env_unset.push(crate::by::ENV.into());
+    // No startup file is to ask before the first prompt (term-commands spec §15.2).
+    env_set.extend(super::shell::quiet_start(|k| std::env::var_os(k).is_some()));
     let uid = super::fg::own_uid();
     match resume_token(opts.program_resume, uid) {
         Some(token) => {
@@ -1941,6 +1947,12 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
         // The screen once: no view, so nobody counts as watching and no size changes.
         "read" => {
             let reply = read_page(&shared, head.lines);
+            let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+        }
+        // A yes-or-no question of the startup files, before the hook is up: looked at, and with `go` said no to (term-commands
+        // spec §15.3). Nothing about the question is logged.
+        "skip_ask" => {
+            let reply = super::start_ask::skip(&shared, head.go);
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
         }
         // A rApp card over the window's last row, answered with y or n typed there; none takes it away.

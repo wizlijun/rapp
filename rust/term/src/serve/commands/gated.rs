@@ -64,6 +64,11 @@ fn shell_in_front(st: &Status) -> bool {
 
 fn ahead(st: &Status, t: &Text) -> Ahead {
     let shell = shell_in_front(st);
+    // Its startup files still run, or it has no hook: what is on its line is not known (term-commands spec §15.5). A no to the
+    // yes-or-no question they ask only skips it.
+    if shell && st.unhooked && st.ps.is_none() {
+        return if st.start_ask && says_no(t) { Ahead::Pass } else { Ahead::Literal };
+    }
     if shell && st.prompt() == Some(false) {
         return Ahead::Typed;
     }
@@ -81,6 +86,11 @@ fn ahead(st: &Status, t: &Text) -> Ahead {
         Some(true) if t.keys.is_empty() && t.enter && !t.text.trim().is_empty() => Ahead::Command,
         Some(true) => Ahead::Literal,
     }
+}
+
+/// Whether `t` is a bare no: `n` or `no`, with Enter or without, and no other key.
+fn says_no(t: &Text) -> bool {
+    t.keys.is_empty() && ["n", "no"].contains(&t.text.trim().to_ascii_lowercase().as_str())
 }
 
 /// What `open` is the same as: its name, its directory and its command.
@@ -286,7 +296,10 @@ impl Worker {
             return Ok(());
         }
         if what == Ahead::Typed {
-            return Err(refused(code::TYPED, st));
+            // Not typed over a question: something is on the shell's line (the CLI says so).
+            let mut v = refused(code::TYPED, st);
+            v["why"] = json!("line");
+            return Err(v);
         }
         let (caller, here, caller_name, host) = self.asker(who).await;
         let text = if t.keys.is_empty() { t.text.clone() } else { format!("{} {}", t.text, t.keys.join(" ")).trim().to_string() };
@@ -1147,6 +1160,7 @@ impl Worker {
     async fn at_prompt(&self, st: &Status, mut gone: Pin<&mut impl Future<Output = ()>>) -> Result<Status, String> {
         let (path, token) = self.reach(st)?;
         let end = tokio::time::Instant::now() + self.opts.prompt_wait;
+        let mut skips = super::Skips::default();
         loop {
             let now = tokio::select! {
                 biased;
@@ -1156,6 +1170,7 @@ impl Worker {
             match now {
                 Ok(s) if s.prompt() == Some(true) => return Ok(s),
                 Err(Probe::Gone) => return Err(code::GONE.into()),
+                Ok(s) if s.unhooked => self.skip_ask(st, &path, &token, &mut skips).await,
                 _ => {}
             }
             if tokio::time::Instant::now() >= end {
@@ -1296,6 +1311,19 @@ mod tests {
         assert_eq!(ahead(&st(Some(true), Some(true), false), &text("ls", true, &["Tab"])), Ahead::Literal);
         assert_eq!(ahead(&st(Some(true), Some(false), false), &cmd), Ahead::Typed);
         assert_eq!(ahead(&st(Some(true), None, false), &cmd), Ahead::Literal, "no hook");
+        // Its startup files still run (term-commands spec §15.5): what is on its line is not known, but a no to their question
+        // only skips it.
+        let mut starting = st(Some(true), Some(false), false);
+        starting.unhooked = true;
+        assert_eq!(ahead(&starting, &cmd), Ahead::Literal, "not typed over");
+        assert_eq!(ahead(&starting, &text("n", true, &[])), Ahead::Literal, "no question on the screen");
+        starting.start_ask = true;
+        for no in [text("n", true, &[]), text("N", false, &[]), text(" no ", true, &[])] {
+            assert_eq!(ahead(&starting, &no), Ahead::Pass, "{no:?}");
+        }
+        for not in [text("y", true, &[]), text("n", false, &["Enter"]), text("ls", true, &[]), text("nope", true, &[])] {
+            assert_eq!(ahead(&starting, &not), Ahead::Literal, "{not:?}");
+        }
         // `rapp-term run -- claude`: the program it started is in front, and is no shell.
         let mut run = st(Some(true), None, true);
         run.fg = Some("claude".into());

@@ -321,7 +321,7 @@ impl Worker {
             Ok(true) => {
                 let gone = std::future::pending::<()>();
                 tokio::pin!(gone);
-                match self.type_first(st, &fill.text, gone).await {
+                match self.type_first(st, &fill.text, gone, &mut super::Skips::default()).await {
                     Ok(()) => {
                         note(Some(fill.how), None);
                         ran("convo")

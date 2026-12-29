@@ -30,6 +30,8 @@ fn sample_status(name: &str, pid: u32) -> Status {
         typed: None,
         reply: true,
         prompt: None,
+        unhooked: false,
+        start_ask: false,
         by: None,
         st: None,
         say: true,
