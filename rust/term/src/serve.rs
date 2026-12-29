@@ -2912,6 +2912,8 @@ mod tests {
             typed: None,
             reply: false,
             prompt: None,
+            unhooked: false,
+            start_ask: false,
             by: None,
             st: None,
             say: false,

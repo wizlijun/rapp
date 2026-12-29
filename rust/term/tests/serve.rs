@@ -2229,6 +2229,121 @@ async fn a_shell_just_opened_has_a_state() {
     w.stop().await;
 }
 
+/// Startup files that ask before the first prompt, as oh-my-zsh does when it is time to update (term-commands spec §15.3): each
+/// question is said no to, the one that reads a key with the key alone and the one that reads a line with Enter behind it, and
+/// the command runs. The switches of §2 are in the shell's environment.
+#[tokio::test]
+async fn open_cmd_says_no_to_the_questions_of_startup_files() {
+    let w = homed_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let home = w.dir.path().join("home");
+    let zsh = "PS1='$ '\nHISTFILE=\nprint -r -- \"$DISABLE_AUTO_UPDATE $POWERLEVEL9K_DISABLE_CONFIGURATION_WIZARD\" > \"$HOME/quiet\"\n\
+               printf '[oh-my-zsh] Would you like to update? [Y/n] '\nread -r -k 1 key\nprint\n\
+               print -r -- \"key=$key\" >> \"$HOME/answered\"\n\
+               printf 'Start the thing? [y/N] '\nread -r line\nprint -r -- \"line=$line\" >> \"$HOME/answered\"\n";
+    let bash = "PS1='$ '\nHISTFILE=\necho \"$DISABLE_AUTO_UPDATE $POWERLEVEL9K_DISABLE_CONFIGURATION_WIZARD\" > \"$HOME/quiet\"\n\
+                printf '[oh-my-zsh] Would you like to update? [Y/n] '\nread -r -n 1 key\necho\n\
+                echo \"key=$key\" >> \"$HOME/answered\"\n\
+                read -r -p 'Start the thing? [y/N] ' line\necho \"line=$line\" >> \"$HOME/answered\"\n";
+    std::fs::write(home.join(".zshrc"), zsh).unwrap();
+    std::fs::write(home.join(".bash_profile"), bash).unwrap();
+    let (_d, cwd) = real_dir();
+    let v = one(&w, open_cmd(None, Some("asked"), &cwd, &["/bin/sh", "-c", "echo ran > ran"])).await;
+    assert_eq!(v["ok"], true, "{v}");
+    let ran = Path::new(&cwd).join("ran");
+    let end = Instant::now() + Duration::from_secs(15);
+    while !ran.exists() {
+        assert!(Instant::now() < end, "the command never ran");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(std::fs::read_to_string(home.join("answered")).unwrap(), "key=n\nline=n\n");
+    // Unless the environment of this test has its own.
+    let own = |k: &str| std::env::var(k).unwrap_or_else(|_| "true".into());
+    let quiet = format!("{} {}\n", own("DISABLE_AUTO_UPDATE"), own("POWERLEVEL9K_DISABLE_CONFIGURATION_WIZARD"));
+    assert_eq!(std::fs::read_to_string(home.join("quiet")).unwrap(), quiet);
+    // Nothing of the question in serve's own lines, only that one was said no to.
+    end_all(&w.pty_dir()).await;
+    let (_, err, _) = w.stop().await;
+    assert_eq!(err.matches("\"ev\":\"start_ask_skipped\"").count(), 2, "{err}");
+    assert!(!err.contains("Would you like") && !err.contains("Start the thing"), "{err}");
+}
+
+/// A question that never goes away: said no to as often as it is asked, up to five times, then the open is given up, and its
+/// answer has the end of the screen for whoever opened it.
+#[tokio::test]
+async fn an_open_that_stays_asked_says_what_is_on_the_screen() {
+    use rapp_term::shells::Shell;
+    if !Path::new("/bin/zsh").exists() {
+        eprintln!("note: no zsh here; skipped");
+        return;
+    }
+    let dir = short_dir();
+    let home = dir.path().join("home");
+    // `launcher` writes them first; then they ask without end. The gates are on, and nobody is let through: the open waits for
+    // the prompt before its card, as most do.
+    let (port, stop, server) = serve_here(dir.path(), |o| {
+        o.prompt_wait = Duration::from_secs(6);
+        o.shells_with = Some(std::sync::Arc::new(|| vec![Shell { name: "zsh".into(), path: "/bin/zsh".into(), default: true }]));
+    })
+    .await;
+    std::fs::write(home.join(".zshrc"), "PS1='$ '\nHISTFILE=\nwhile true; do printf 'Again? [Y/n] '; read -r -k 1 k; print \"got $k\"; done\n").unwrap();
+    let (v, _) = one_at(port, open_cmd(None, Some("again"), "/tmp", &["echo", "hi"])).await;
+    assert_eq!(v["error"], "no prompt", "{v}");
+    assert_eq!(v["skipped"], 5, "{v}");
+    let screen: Vec<&str> = v["screen"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(!screen.is_empty() && screen.len() <= 6, "{v}");
+    assert!(screen.iter().any(|r| r.contains("got n")), "{v}");
+    let _ = stop.send(());
+    let _ = server.await;
+}
+
+/// A terminal held up by such a question takes a no sent to it, gates on: it is no line typed over (term-commands spec §15.5).
+#[tokio::test]
+async fn a_no_goes_to_a_shell_held_up_by_its_startup_files() {
+    if !Path::new("/bin/zsh").exists() {
+        eprintln!("note: no zsh here; skipped");
+        return;
+    }
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let home = w.dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join(".zshrc"),
+        "PS1='$ '\nHISTFILE=\nprintf '[oh-my-zsh] Would you like to update? [Y/n] '\nread -r -k 1 key\nprint -r -- \"key=$key\" > \"$HOME/answered\"\n",
+    )
+    .unwrap();
+    let env = [("HOME", home.display().to_string())];
+    let _win = Window::start_env(&w.pty_dir(), &["--name", "held", "--", "/bin/zsh"], &env, &["ZDOTDIR", "RAPP_ZDOTDIR"]);
+    let id = id_of(&w.pty_dir(), "held").await;
+    let term_dir = w.pty_dir();
+    let token = rapp_term::pty::local::token(&term_dir).unwrap();
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let all = rapp_term::pty::local::scan(&term_dir, &token).await;
+        if all.iter().any(|s| s.name == "held" && s.unhooked && s.start_ask && s.shell == Some(true)) {
+            break;
+        }
+        assert!(Instant::now() < end, "never held up: {all:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Anything else is not known to be safe there: refused, and told that the shell is not up yet.
+    let v = one(&w, send(None, &id, "y", 1)).await;
+    assert_eq!((&v["error"], &v["why"]), (&json!("typed"), &json!("starting")), "{v}");
+    assert!(!home.join("answered").exists());
+    let v = one(&w, send(None, &id, "n", 5)).await;
+    assert_eq!(v["ok"], true, "{v}");
+    let end = Instant::now() + Duration::from_secs(15);
+    while std::fs::read_to_string(home.join("answered")).ok().as_deref() != Some("key=n\n") {
+        assert!(Instant::now() < end, "no answer: {:?}", std::fs::read_to_string(home.join("answered")));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn open_cmd_with_a_shells_name_starts_that_shell() {
     let w = homed_worker().await;
@@ -3184,6 +3299,64 @@ fn fake_holder_with(
 }
 
 const FAKE: &str = "term:pty:0123456789abcdef";
+
+/// A send to a shell whose startup files still run, gates on (term-commands spec §15.5): a no to the question they ask goes in,
+/// through the holder's `skip_ask`; anything else is refused, and says the shell is not up yet. A holder that does not say so
+/// is as before.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_no_to_a_startup_question_goes_in_and_nothing_is_typed_over() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let said = |op: &str| match op {
+        "say" => Some("{\"ok\":true,\"seq\":null}\n".to_string()),
+        "skip_ask" => Some("{\"ok\":true,\"asks\":true,\"sent\":true,\"rev\":3}\n".to_string()),
+        _ => None,
+    };
+    let zsh = json!({"fg": "zsh", "shell": true, "prompt": false, "say": true});
+    let with = |more: Value| {
+        let mut st = zsh.clone();
+        st.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        st
+    };
+    // An older holder: its line is not empty, as far as is known.
+    let (task, mut asked) = fake_holder(&w, zsh.clone(), said);
+    let v = one(&w, send(None, FAKE, "n", 1)).await;
+    assert_eq!((&v["error"], &v["why"]), (&json!("typed"), &json!("line")), "{v}");
+    assert!(asked.try_recv().is_err());
+    task.abort();
+    let _ = task.await;
+    // Held up by the question: the no goes, with no card, as the holder's own: it looks again and types what the question takes.
+    let (task, mut asked) = fake_holder(&w, with(json!({"unhooked": true, "start_ask": true})), said);
+    for no in ["n", "N", "no"] {
+        let v = one(&w, send(None, FAKE, no, 1)).await;
+        assert_eq!(v, json!({"ok": true, "term": FAKE, "seq": null}));
+        let head = asked.recv().await.unwrap();
+        assert_eq!((head.op.as_str(), head.go, head.quiet_ms, head.say), ("skip_ask", true, Some(3000), None));
+    }
+    // A yes would update: refused, and the line says what to do.
+    for not in ["y", "echo hi"] {
+        let v = one(&w, send(None, FAKE, not, 1)).await;
+        assert_eq!((&v["error"], &v["why"]), (&json!("typed"), &json!("starting")), "{v}");
+    }
+    assert!(asked.try_recv().is_err());
+    task.abort();
+    let _ = task.await;
+    // The question went meanwhile: nothing was typed.
+    let gone = |op: &str| (op == "skip_ask").then(|| "{\"ok\":true,\"asks\":false,\"rev\":4}\n".to_string());
+    let (task, _asked) = fake_holder(&w, with(json!({"unhooked": true, "start_ask": true})), gone);
+    assert_eq!(one(&w, send(None, FAKE, "n", 1)).await, json!({"error": "changed", "term": FAKE}));
+    task.abort();
+    let _ = task.await;
+    // Still starting, no question on the screen: refused as before.
+    let (task, mut asked) = fake_holder(&w, with(json!({"unhooked": true})), said);
+    let v = one(&w, send(None, FAKE, "n", 1)).await;
+    assert_eq!((&v["error"], &v["why"]), (&json!("typed"), &json!("starting")), "{v}");
+    assert!(asked.try_recv().is_err());
+    task.abort();
+    let _ = task.await;
+    w.stop().await;
+}
 
 /// A holder from before `say`: with a status of its program it takes a reply for that status, which it checks itself.
 #[tokio::test]

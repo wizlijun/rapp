@@ -433,6 +433,12 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         "risk card" => "外部风险卡片不能做这件事",
         "only person" => "这件事只有东家能做，没有送。确认框在东家手机的「需要你」里；不要换办法绕过，可以用 --note 附一句意见",
         "changed" => "终端的状态变了，没有送；用 rapp term read 再看一遍",
+        "typed" if r["why"] == "starting" => {
+            "终端里的 shell 还没起来（启动文件还在跑，可能停在一句提问上），没有送；用 rapp term read 看它在问什么：是「是/否」提问就送 n 跳过，别的请东家在 rApp 里答"
+        }
+        "typed" if r["why"] == "line" => {
+            "终端的命令行上已经有字（有人打了一半，或者上一条还没送完），没有送；用 rapp term read 看一眼，等它回到空的提示符再送"
+        }
         "typed" => "确认框出来以后有人打过字，没有送；用 rapp term read 再看一遍",
         "too long" if verb == "open" => return (code, format!("启动命令太长，没有开终端；最多 {MAX_TEXT} 字节")),
         "too long" => return (code, format!("太长，没有送；文字最多 {MAX_TEXT} 字节，键最多 100 个")),
@@ -453,7 +459,7 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         "keep full" => "常驻最多 4 个，没有开终端；先用 rapp term keep <编号> --off 取消一个，或者 rapp term end 结束不用的常驻终端",
         "invalid name" => "名字不能用，没有开终端；不能有冒号、句点和控制字符",
         "no such directory" => "没有这个目录，没有开终端；用 --cwd 写一个有的目录",
-        "no prompt" => "新终端一直没有停在空的提示符，启动命令没有运行，终端已经关掉；没有 rApp 钩子的 shell 不能带启动命令",
+        "no prompt" => return (code, no_prompt(r)),
         "left open" => {
             return (code, format!("启动命令没有运行，新终端也没能关掉：{}/{}；看一下，不用就结束它", text("device"), text("term")));
         }
@@ -490,6 +496,24 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
     };
     // Without the device, that is the list of this one.
     (code, if far { line.replace("rapp term ls", &format!("rapp term ls {}", word(&text("device")))) } else { line.into() })
+}
+
+/// The line for a new terminal that never came to its prompt: what rApp said no to, and the last rows of its screen, which
+/// show what held it up (term-commands spec §15.4).
+fn no_prompt(r: &Value) -> String {
+    let mut line = "新终端一直没有停在空的提示符，启动命令没有运行，终端已经关掉".to_string();
+    if let Some(n) = r["skipped"].as_u64().filter(|n| *n > 0) {
+        line += &format!("；启动时的提问 rApp 替它答了 {n} 次「否」");
+    }
+    let rows: Vec<String> = r["screen"].as_array().into_iter().flatten().filter_map(Value::as_str).map(plain).collect();
+    if rows.is_empty() {
+        return line + "；没有 rApp 钩子的 shell 不能带启动命令";
+    }
+    line += "。屏幕最后几行：";
+    for row in rows {
+        line += &format!("「{}」", row.trim());
+    }
+    line + "。多半是 shell 的启动文件（~/.zshrc 之类）在等人答话：在 rApp 里开一个终端看它问什么、答一次，再重开"
 }
 
 /// The numbered lessons in the answer `r`, for the Host to pick from.
@@ -1619,6 +1643,35 @@ mod tests {
         let (code, line) = failure("end", &r);
         assert_eq!((code, exit(code)), ("bad used", 2));
         assert_eq!(line, "终端没有结束：经验文件里没有第 99、100 条这样的序号。现有的：3 小弟一直在用 Sonnet；4 测试[31m全过；9");
+    }
+
+    /// A new terminal that never came to its prompt says what held it up (term-commands spec §15.4).
+    #[test]
+    fn no_prompt_shows_the_end_of_the_screen() {
+        let r = json!({"error": "no prompt", "term": "term:pty:a", "skipped": 1,
+            "screen": ["[oh-my-zsh] Would you like to update? [Y/n] n", "Start tmux? [1/2] \u{1b}[31m"]});
+        let (code, line) = failure("open", &r);
+        assert_eq!((code, exit(code)), ("no prompt", 3));
+        assert_eq!(
+            line,
+            "新终端一直没有停在空的提示符，启动命令没有运行，终端已经关掉；启动时的提问 rApp 替它答了 1 次「否」。屏幕最后几行：\
+             「[oh-my-zsh] Would you like to update? [Y/n] n」「Start tmux? [1/2] [31m」。\
+             多半是 shell 的启动文件（~/.zshrc 之类）在等人答话：在 rApp 里开一个终端看它问什么、答一次，再重开"
+        );
+        // An older rapp-term says nothing of the screen.
+        let (_, line) = failure("open", &json!({"error": "no prompt"}));
+        assert_eq!(line, "新终端一直没有停在空的提示符，启动命令没有运行，终端已经关掉；没有 rApp 钩子的 shell 不能带启动命令");
+    }
+
+    /// A send refused because the shell's line has text says that, not that a question was typed over.
+    #[test]
+    fn typed_on_the_line_is_told_apart() {
+        let (_, line) = failure("send", &json!({"error": "typed", "why": "line", "term": "term:pty:a"}));
+        assert!(line.starts_with("终端的命令行上已经有字"), "{line}");
+        let (_, line) = failure("send", &json!({"error": "typed", "why": "starting", "term": "term:pty:a"}));
+        assert!(line.starts_with("终端里的 shell 还没起来") && line.contains("送 n 跳过"), "{line}");
+        let (_, line) = failure("send", &json!({"error": "typed", "term": "term:pty:a"}));
+        assert!(line.starts_with("确认框出来以后有人打过字"), "{line}");
     }
 
     #[test]

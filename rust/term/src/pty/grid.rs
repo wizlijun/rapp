@@ -81,6 +81,8 @@ pub struct Emu {
     /// How many bytes of `ESC [ 3 J` the last feed ended on, so one split across feeds is still seen; 1 is also a
     /// lone `ESC`, the start of `ESC c`.
     tail: u8,
+    /// How many bytes were fed, over every rebuild: what moves only with output, not with a size.
+    fed: u64,
 }
 
 /// Erase the scrollback: `CSI 3 J`. `ESC c` (RIS, full reset) erases it too, on both screens.
@@ -96,12 +98,18 @@ impl Emu {
             hgen: 0,
             clear_seen: false,
             tail: 0,
+            fed: 0,
         }
     }
 
     /// A blank emulator of `cols` × `rows` in the next history generation, to replace this one.
     pub fn reborn(&self, cols: u16, rows: u16) -> Emu {
-        Emu { hgen: self.hgen.wrapping_add(1), ..Emu::new(cols, rows) }
+        Emu { hgen: self.hgen.wrapping_add(1), fed: self.fed, ..Emu::new(cols, rows) }
+    }
+
+    /// How many bytes of output it was fed (see the field).
+    pub fn fed(&self) -> u64 {
+        self.fed
     }
 
     /// The history generation (see the field).
@@ -110,6 +118,7 @@ impl Emu {
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
+        self.fed = self.fed.wrapping_add(bytes.len() as u64);
         // `CSI 3 J` clears the shown screen's scrollback; RIS clears both, and the main screen's may be hidden
         // behind the alt screen (which has none of its own).
         let had = self.term.grid().history_size() > 0;
@@ -303,6 +312,29 @@ impl Emu {
         let row = cells(at.line.0, at.column.0 + usize::from(g.cursor.input_needs_wrap));
         let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
         asks_back(row.chain(above).filter(|c| !c.flags.intersects(spacer)).map(|c| c.c))
+    }
+
+    /// The text of the cursor's line before the cursor, with the rows it began in when it wrapped (a few at most): what a
+    /// program that waits there for an answer asked. None when something is drawn behind the cursor on its row: then nobody
+    /// waits there.
+    pub fn before_cursor(&self) -> Option<String> {
+        let g = self.term.grid();
+        let (at, cols) = (g.cursor.point, g.columns());
+        let row = at.line.0;
+        // The cursor is on the last cell, not behind it, when the row is full.
+        let end = (at.column.0 + usize::from(g.cursor.input_needs_wrap)).min(cols);
+        if (end..cols).any(|i| !matches!(g[Line(row)][Column(i)].c, ' ' | '\0')) {
+            return None;
+        }
+        let goes_on = |r: &i32| g[Line(*r)][Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+        let first = (0..row).rev().take(ASKED_ABOVE).take_while(goes_on).last().unwrap_or(row);
+        let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+        let mut s = String::new();
+        for r in first..=row {
+            let n = if r == row { end } else { cols };
+            s.extend((0..n).map(|i| &g[Line(r)][Column(i)]).filter(|c| !c.flags.intersects(spacer)).map(|c| c.c));
+        }
+        Some(s)
     }
 
     pub fn modes(&self) -> Modes {
@@ -942,6 +974,22 @@ mod tests {
         assert!(plain(20, 8, "").is_empty());
         // Nothing of the scrollback.
         assert_eq!(plain(20, 2, "a\r\nb\r\nc"), rows(&[("b", false), ("c", false)]));
+    }
+
+    #[test]
+    fn before_the_cursor_is_what_its_line_asks() {
+        let at = |cols: u16, text: &str| {
+            let mut e = Emu::new(cols, 6);
+            e.feed(text.as_bytes());
+            e.before_cursor()
+        };
+        assert_eq!(at(40, "one\r\n[oh-my-zsh] Update? [Y/n] ").as_deref(), Some("[oh-my-zsh] Update? [Y/n] "));
+        // Its line began two rows up.
+        assert_eq!(at(10, "abcdefghijklmnopqrstu [y/N]").as_deref(), Some("abcdefghijklmnopqrstu [y/N]"));
+        assert_eq!(at(10, "中文中文中文 [y/N]").as_deref(), Some("中文中文中文 [y/N]"));
+        // Text behind the cursor: nobody waits there.
+        assert_eq!(at(40, "Update? [Y/n] later\x1b[6D"), None);
+        assert_eq!(at(40, "").as_deref(), Some(""));
     }
 
     #[test]
