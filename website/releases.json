@@ -1,5 +1,60 @@
 [
   {
+    "tag_name": "v0.15.299",
+    "name": "rApp 0.15.299",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-29T23:02:45Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.299",
+    "body": "Talk, stop, open links, and use voice right inside the iPhone/iPad round table, with faster refresh\n- iPhone and iPad round table knights now support talking to Hosts, stopping a turn, opening links and files, and voice input\n- Faster round table refresh: status is cached per device so slow or offline devices no longer hold up the whole board\n- Round table knights updated to v0.3.4 on Mac and iPhone/iPad, with a more compact talk drawer in iPhone landscape\n- Compatible with 0.15.35 and later\n\niPhone/iPad 圆桌骑士支持说话、停、看链接与语音输入，圆桌刷新更快\n- iPhone/iPad 圆桌骑士支持直接向 Host 说话、停下当前回复、点开链接和文件以及语音输入\n- 圆桌刷新更快：按设备缓存状态，慢或离线的设备不再拖住整张圆桌（chat ls 不再每次挨个等）\n- Mac 与 iPhone/iPad 圆桌骑士同步更新至 v0.3.4，iPhone 横屏说话框收矮\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Talk, stop, open links, and use voice right inside the iPhone/iPad round table, with faster refresh\n- iPhone and iPad round table knights now support talking to Hosts, stopping a turn, opening links and files, and voice input\n- Faster round table refresh: status is cached per device so slow or offline devices no longer hold up the whole board\n- Round table knights updated to v0.3.4 on Mac and iPhone/iPad, with a more compact talk drawer in iPhone landscape\n- Compatible with 0.15.35 and later",
+      "zh": "iPhone/iPad 圆桌骑士支持说话、停、看链接与语音输入，圆桌刷新更快\n- iPhone/iPad 圆桌骑士支持直接向 Host 说话、停下当前回复、点开链接和文件以及语音输入\n- 圆桌刷新更快：按设备缓存状态，慢或离线的设备不再拖住整张圆桌（chat ls 不再每次挨个等）\n- Mac 与 iPhone/iPad 圆桌骑士同步更新至 v0.3.4，iPhone 横屏说话框收矮\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2065,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.299/latest.json"
+      },
+      {
+        "name": "rapp-0.15.299-android-arm64.apk",
+        "size": 91431443,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.299/rapp-0.15.299-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.299-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.299/rapp-0.15.299-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.299-linux-arm64-headless.tar.gz",
+        "size": 20025209,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.299/rapp-0.15.299-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.299-macos-arm64.pkg",
+        "size": 65221178,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.299/rapp-0.15.299-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.299-macos-arm64.zip",
+        "size": 65292338,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.299/rapp-0.15.299-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.299-macos-x86_64.pkg",
+        "size": 61657276,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.299/rapp-0.15.299-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.299-macos-x86_64.zip",
+        "size": 61731452,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.299/rapp-0.15.299-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.298",
     "name": "rApp 0.15.298",
     "draft": false,
