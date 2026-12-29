@@ -13,6 +13,8 @@ pub const DELAY: u64 = 30;
 pub const GAP: u64 = 120;
 /// Someone touched this computer this recently: they are at it (seconds).
 pub const AWAY: u64 = 120;
+/// A failed push is tried again after these waits (seconds), then given up.
+pub const RETRY: [u64; 3] = [60, 300, 900];
 /// The longest \`r\`, as the gateway takes it.
 pub const R_MAX: usize = 256;
 
@@ -119,6 +121,8 @@ pub struct Due {
     pub n: u32,
     /// The newest of them: where a tap goes.
     pub first: Need,
+    /// All of them: told once it is sent.
+    pub needs: Vec<Need>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -129,8 +133,12 @@ pub struct Need {
 
 #[derive(Default, Debug)]
 struct Told {
+    /// The last push that went.
     at: u64,
     needs: HashSet<Need>,
+    /// Failed pushes in a row, and when the next try may go.
+    tries: u8,
+    retry: u64,
 }
 
 /// Follows one computer's session lists and says who is due a push (spec §7).
@@ -176,8 +184,18 @@ impl Tracker {
         !self.waiting.is_empty()
     }
 
-    /// The pushes due at \`now\`, one at most per phone; each is then taken as sent.
+    /// The pushes due at \`now\`, one at most per phone; each is then taken as sent (a local alert cannot fail).
     pub fn due(&mut self, phones: &[Phone], here: Here, now: u64) -> Vec<Due> {
+        let out = self.pending(phones, here, now);
+        for d in &out {
+            self.sent(d, now);
+        }
+        out
+    }
+
+    /// The pushes due at \`now\`, one at most per phone; none is taken as sent until [\`Tracker::sent\`].
+    /// A failed one waits for its retry here, and goes only if it is still due then.
+    pub fn pending(&mut self, phones: &[Phone], here: Here, now: u64) -> Vec<Due> {
         let mut out = vec![];
         for p in phones {
             let mut ready: Vec<(u64, Need)> = self
@@ -189,22 +207,52 @@ impl Tracker {
             ready.sort_by(|a, b| (a.0, &a.1.term).cmp(&(b.0, &b.1.term)));
             let told = self.told.entry(p.fp.clone()).or_default();
             let Some(newest) = ready.iter().rev().find(|(_, n)| !told.needs.contains(n)).map(|(_, n)| n.clone()) else {
+                // Nothing left to tell: a retry is dropped.
+                told.tries = 0;
                 continue;
             };
             if p.watching {
                 // The app shows it: seen.
                 told.needs.extend(ready.into_iter().map(|(_, n)| n));
+                told.tries = 0;
                 continue;
             }
-            if here.busy || p.quiet.is_some_and(|q| in_quiet(&q, p.tz, now)) || (told.at > 0 && now < told.at + GAP) {
+            if (told.tries > 0 && now < told.retry)
+                || here.busy
+                || p.quiet.is_some_and(|q| in_quiet(&q, p.tz, now))
+                || (told.at > 0 && now < told.at + GAP)
+            {
                 continue;
             }
             let n = ready.len().min(99) as u32;
-            told.needs.extend(ready.into_iter().map(|(_, n)| n));
-            told.at = now;
-            out.push(Due { fp: p.fp.clone(), n, first: newest });
+            out.push(Due { fp: p.fp.clone(), n, first: newest, needs: ready.into_iter().map(|(_, n)| n).collect() });
         }
         out
+    }
+
+    /// \`due\` reached the phone: its needs are told.
+    pub fn sent(&mut self, due: &Due, now: u64) {
+        let told = self.told.entry(due.fp.clone()).or_default();
+        told.needs.extend(due.needs.iter().cloned());
+        told.at = now;
+        told.tries = 0;
+    }
+
+    /// \`due\` did not go: when it is tried again, or None once [\`RETRY\`] is used up (its needs are then given up).
+    pub fn failed(&mut self, due: &Due, now: u64) -> Option<u64> {
+        let told = self.told.entry(due.fp.clone()).or_default();
+        match RETRY.get(told.tries as usize) {
+            Some(wait) => {
+                told.tries += 1;
+                told.retry = now + wait;
+                Some(told.retry)
+            }
+            None => {
+                told.needs.extend(due.needs.iter().cloned());
+                told.tries = 0;
+                None
+            }
+        }
     }
 }
 
@@ -479,6 +527,107 @@ mod tests {
         std::fs::write(&path, "{nope").unwrap();
         assert_eq!(Regs::load(&path), Regs::default());
         assert!(dir.path().join("push.json.bad").exists());
+    }
+
+    fn sent_all(t: &mut Tracker, phones: &[Phone], now: u64) -> Vec<Due> {
+        let d = t.pending(phones, Here::default(), now);
+        for x in &d {
+            t.sent(x, now);
+        }
+        d
+    }
+
+    #[test]
+    fn a_push_counts_only_once_it_was_sent() {
+        let mut t = tracker_with(vec![blocked("t1", 1)], 100);
+        let d = t.pending(&[phone("p")], Here::default(), 130);
+        assert_eq!(d.len(), 1);
+        // Not taken as sent yet: still due.
+        assert_eq!(t.pending(&[phone("p")], Here::default(), 135), d);
+        t.sent(&d[0], 135);
+        assert!(t.pending(&[phone("p")], Here::default(), 1000).is_empty());
+        assert!(sent_all(&mut t, &[phone("p")], 2000).is_empty());
+    }
+
+    #[test]
+    fn a_failed_push_is_tried_again_after_1_5_and_15_minutes() {
+        let mut t = tracker_with(vec![blocked("t1", 1)], 100);
+        let d = t.pending(&[phone("p")], Here::default(), 130);
+        assert_eq!(t.failed(&d[0], 130), Some(130 + RETRY[0]));
+        assert!(t.pending(&[phone("p")], Here::default(), 130 + RETRY[0] - 1).is_empty());
+        let d = t.pending(&[phone("p")], Here::default(), 190);
+        assert_eq!(d.len(), 1, "first retry at 1 minute");
+        assert_eq!(t.failed(&d[0], 190), Some(190 + RETRY[1]));
+        assert!(t.pending(&[phone("p")], Here::default(), 190 + RETRY[1] - 1).is_empty());
+        let d = t.pending(&[phone("p")], Here::default(), 490);
+        assert_eq!(d.len(), 1, "second retry at 5 minutes");
+        assert_eq!(t.failed(&d[0], 490), Some(490 + RETRY[2]));
+        assert!(t.pending(&[phone("p")], Here::default(), 490 + RETRY[2] - 1).is_empty());
+        let d = t.pending(&[phone("p")], Here::default(), 1390);
+        assert_eq!(d.len(), 1, "third retry at 15 minutes");
+        // It goes through this time: done, and a later need is pushed as usual.
+        t.sent(&d[0], 1390);
+        assert!(t.pending(&[phone("p")], Here::default(), 5000).is_empty());
+        t.feed(&list(vec![blocked("t1", 2)]), 6000);
+        assert_eq!(t.pending(&[phone("p")], Here::default(), 6000 + DELAY).len(), 1);
+    }
+
+    #[test]
+    fn after_the_third_retry_fails_it_gives_up() {
+        let mut t = tracker_with(vec![blocked("t1", 1)], 100);
+        let mut now = 130;
+        for (i, wait) in RETRY.iter().enumerate() {
+            let d = t.pending(&[phone("p")], Here::default(), now);
+            assert_eq!(d.len(), 1, "try {i}");
+            assert_eq!(t.failed(&d[0], now), Some(now + wait));
+            now += wait;
+        }
+        let d = t.pending(&[phone("p")], Here::default(), now);
+        assert_eq!(d.len(), 1, "the third retry");
+        assert_eq!(t.failed(&d[0], now), None, "given up");
+        assert!(t.pending(&[phone("p")], Here::default(), now + 100_000).is_empty());
+        // A new question starts over.
+        t.feed(&list(vec![blocked("t1", 2)]), now + 10);
+        let d = t.pending(&[phone("p")], Here::default(), now + 10 + DELAY);
+        assert_eq!(t.failed(&d[0], now + 10 + DELAY), Some(now + 10 + DELAY + RETRY[0]));
+    }
+
+    #[test]
+    fn a_retry_that_is_no_longer_needed_is_not_sent() {
+        // Answered meanwhile.
+        let mut t = tracker_with(vec![blocked("t1", 1)], 100);
+        let d = t.pending(&[phone("p")], Here::default(), 130);
+        t.failed(&d[0], 130);
+        t.feed(&list(vec![idle("t1")]), 150);
+        assert!(t.pending(&[phone("p")], Here::default(), 190).is_empty());
+        assert!(t.pending(&[phone("p")], Here::default(), 5000).is_empty());
+        // The phone opened the app meanwhile: seen.
+        let mut t = tracker_with(vec![blocked("t1", 1)], 100);
+        let d = t.pending(&[phone("p")], Here::default(), 130);
+        t.failed(&d[0], 130);
+        let mut w = phone("p");
+        w.watching = true;
+        assert!(t.pending(&[w], Here::default(), 190).is_empty());
+        assert!(t.pending(&[phone("p")], Here::default(), 5000).is_empty());
+        // Someone came to this computer: held, like a first push.
+        let mut t = tracker_with(vec![blocked("t1", 1)], 100);
+        let d = t.pending(&[phone("p")], Here::default(), 130);
+        t.failed(&d[0], 130);
+        assert!(t.pending(&[phone("p")], Here { busy: true }, 190).is_empty());
+        assert_eq!(t.pending(&[phone("p")], Here::default(), 400).len(), 1);
+    }
+
+    #[test]
+    fn a_failed_push_keeps_the_gap_from_the_last_one_sent() {
+        let mut t = tracker_with(vec![blocked("t1", 1)], 100);
+        assert_eq!(sent_all(&mut t, &[phone("p")], 130).len(), 1);
+        t.feed(&list(vec![blocked("t1", 1), blocked("t2", 1)]), 300);
+        let d = t.pending(&[phone("p")], Here::default(), 330);
+        assert_eq!(d.len(), 1);
+        t.failed(&d[0], 330);
+        // The retry is not held by a gap from the push that failed.
+        let d = t.pending(&[phone("p")], Here::default(), 330 + RETRY[0]);
+        assert_eq!((d.len(), d[0].first.term.as_str()), (1, "t2"));
     }
 
     #[test]

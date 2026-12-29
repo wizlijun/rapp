@@ -1,5 +1,6 @@
 use super::*;
 use rapp_wire::Fp;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 fn peer(fp: u8) -> Peer {
@@ -58,7 +59,8 @@ async fn a_phone_registers_and_takes_itself_off_and_nothing_of_it_is_logged() {
 fn the_gateway_gets_the_ticket_the_count_the_sealed_card_and_the_collapse_id_only() {
     let key = rapp_push::new_key();
     let reg = reg_of(&on("tk", &key), "f", None, 1).unwrap().unwrap();
-    let due = Due { fp: "f".into(), n: 2, first: rapp_push::Need { term: "t-9".into(), seq: 3 } };
+    let first = rapp_push::Need { term: "t-9".into(), seq: 3 };
+    let due = Due { fp: "f".into(), n: 2, first: first.clone(), needs: vec![first] };
     let b = body(&reg, &due, "123456789").unwrap();
     let mut keys: Vec<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort();
@@ -85,12 +87,13 @@ struct Fake {
     now: AtomicU64,
     sent: Mutex<Vec<Value>>,
     calls: AtomicUsize,
-    answer: Mutex<Option<Sent>>,
+    /// What the gateway answers, in turn; then Ok.
+    answers: Mutex<VecDeque<Sent>>,
 }
 
 impl Fake {
     fn new(now: u64) -> Fake {
-        Fake { now: AtomicU64::new(now), sent: Mutex::new(vec![]), calls: AtomicUsize::new(0), answer: Mutex::new(None) }
+        Fake { now: AtomicU64::new(now), sent: Mutex::new(vec![]), calls: AtomicUsize::new(0), answers: Mutex::new(VecDeque::new()) }
     }
 }
 
@@ -104,7 +107,7 @@ impl World for Fake {
     async fn send(&self, body: Value) -> Sent {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.sent.lock().unwrap().push(body);
-        self.answer.lock().unwrap().take().unwrap_or(Sent::Ok)
+        self.answers.lock().unwrap().pop_front().unwrap_or(Sent::Ok)
     }
 }
 
@@ -147,7 +150,7 @@ async fn a_need_that_waits_is_pushed_once_and_a_gone_phone_is_forgotten() {
     tokio::time::sleep(TICK * 2).await;
     assert_eq!(world.calls.load(Ordering::SeqCst), 1, "once");
     // A new question, and the gateway says the phone is gone.
-    *world.answer.lock().unwrap() = Some(Sent::Gone);
+    world.answers.lock().unwrap().push_back(Sent::Gone);
     tx.send(json!({"terms": [{"id": "t-1", "dead": false, "ps": {"state": "blocked", "seq": 2}}]})).await.unwrap();
     tokio::time::sleep(TICK).await;
     world.now.store(1000 + rapp_push::DELAY, Ordering::SeqCst);
@@ -178,4 +181,68 @@ async fn a_phone_that_watches_gets_no_push() {
     world.now.store(900, Ordering::SeqCst);
     tokio::time::sleep(TICK * 2).await;
     assert_eq!(world.calls.load(Ordering::SeqCst), 0);
+}
+
+/// A registered phone, a need since 100, and the loop running on `world`.
+async fn failing(world: &Arc<Fake>) -> (crate::term_cmd::tests::Dev, mpsc::Sender<Value>, tokio::task::JoinHandle<()>) {
+    let d = crate::term_cmd::tests::dev(|_| None).await;
+    let state = d.svc.state.clone();
+    assert_eq!(request(&state, &peer(1), &on("tk", &rapp_push::new_key()))["ok"], true);
+    let (tx, rx) = mpsc::channel(4);
+    let run = {
+        let world = world.clone();
+        tokio::spawn(async move { drive(&state, rx, &*world).await })
+    };
+    tx.send(blocked()).await.unwrap();
+    tokio::time::sleep(TICK).await;
+    (d, tx, run)
+}
+
+fn calls_at(world: &Fake, now: u64) -> impl std::future::Future<Output = usize> + '_ {
+    world.now.store(now, Ordering::SeqCst);
+    async move {
+        tokio::time::sleep(TICK * 2).await;
+        world.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_push_is_tried_again_after_1_5_and_15_minutes_then_given_up() {
+    let world = Arc::new(Fake::new(100));
+    world.answers.lock().unwrap().extend((0..4).map(|_| Sent::Failed("http 502".into())));
+    let (_d, _tx, _run) = failing(&world).await;
+    let t0 = 100 + rapp_push::DELAY;
+    assert_eq!(calls_at(&world, t0).await, 1);
+    assert_eq!(calls_at(&world, t0 + 59).await, 1);
+    assert_eq!(calls_at(&world, t0 + 60).await, 2, "1 minute");
+    assert_eq!(calls_at(&world, t0 + 60 + 299).await, 2);
+    assert_eq!(calls_at(&world, t0 + 60 + 300).await, 3, "5 minutes");
+    assert_eq!(calls_at(&world, t0 + 360 + 899).await, 3);
+    assert_eq!(calls_at(&world, t0 + 360 + 900).await, 4, "15 minutes");
+    // The third retry failed too: given up.
+    assert_eq!(calls_at(&world, t0 + 100_000).await, 4);
+    assert!(world.sent.lock().unwrap().iter().all(|b| b["n"] == 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retry_that_goes_through_is_the_last() {
+    let world = Arc::new(Fake::new(100));
+    world.answers.lock().unwrap().push_back(Sent::Failed("curl 6".into()));
+    let (_d, _tx, _run) = failing(&world).await;
+    let t0 = 100 + rapp_push::DELAY;
+    assert_eq!(calls_at(&world, t0).await, 1);
+    assert_eq!(calls_at(&world, t0 + 60).await, 2);
+    assert_eq!(calls_at(&world, t0 + 10_000).await, 2, "sent: never again");
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_retry_once_it_was_answered() {
+    let world = Arc::new(Fake::new(100));
+    world.answers.lock().unwrap().push_back(Sent::Failed("http 503".into()));
+    let (_d, tx, _run) = failing(&world).await;
+    let t0 = 100 + rapp_push::DELAY;
+    assert_eq!(calls_at(&world, t0).await, 1);
+    tx.send(json!({"terms": [{"id": "t-1", "dead": false, "ps": {"state": "idle", "seq": 1}}]})).await.unwrap();
+    assert_eq!(calls_at(&world, t0 + 60).await, 1);
+    assert_eq!(calls_at(&world, t0 + 10_000).await, 1);
 }
