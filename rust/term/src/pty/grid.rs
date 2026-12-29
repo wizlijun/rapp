@@ -81,6 +81,8 @@ pub struct Emu {
     /// How many bytes of `ESC [ 3 J` the last feed ended on, so one split across feeds is still seen; 1 is also a
     /// lone `ESC`, the start of `ESC c`.
     tail: u8,
+    /// How many bytes were fed, over every rebuild: what moves only with output, not with a size.
+    fed: u64,
 }
 
 /// Erase the scrollback: `CSI 3 J`. `ESC c` (RIS, full reset) erases it too, on both screens.
@@ -96,12 +98,18 @@ impl Emu {
             hgen: 0,
             clear_seen: false,
             tail: 0,
+            fed: 0,
         }
     }
 
     /// A blank emulator of `cols` × `rows` in the next history generation, to replace this one.
     pub fn reborn(&self, cols: u16, rows: u16) -> Emu {
-        Emu { hgen: self.hgen.wrapping_add(1), ..Emu::new(cols, rows) }
+        Emu { hgen: self.hgen.wrapping_add(1), fed: self.fed, ..Emu::new(cols, rows) }
+    }
+
+    /// How many bytes of output it was fed (see the field).
+    pub fn fed(&self) -> u64 {
+        self.fed
     }
 
     /// The history generation (see the field).
@@ -110,6 +118,7 @@ impl Emu {
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
+        self.fed = self.fed.wrapping_add(bytes.len() as u64);
         // `CSI 3 J` clears the shown screen's scrollback; RIS clears both, and the main screen's may be hidden
         // behind the alt screen (which has none of its own).
         let had = self.term.grid().history_size() > 0;

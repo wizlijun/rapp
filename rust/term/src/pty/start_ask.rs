@@ -49,12 +49,15 @@ fn choice_no(end: &str) -> Option<char> {
 /// (readline's `read -e`, Python's `input()`): it still waits for Enter.
 fn echoed_no(before: &str) -> bool {
     let end = before.trim_end();
-    end.strip_suffix(['n', 'N', 'D']).is_some_and(|q| q.ends_with([' ', ']', ')', ':', '?', '：', '？']) && no_key(q).is_some())
+    let Some(last) = end.chars().last() else { return false };
+    let q = &end[..end.len() - last.len_utf8()];
+    q.ends_with([' ', ']', ')', ':', '?', '：', '？']) && no_key(q).is_some_and(|k| k.eq_ignore_ascii_case(&last))
 }
 
 /// What is to be typed now for the question on the screen of `shared`, which the cursor stands behind: its no, or only Enter
-/// when the no is there and its program still waits for the end of the line. None for a secret (`Password:`) and for any
-/// other screen.
+/// when the no is there and its program still waits for the end of the line in raw mode (a reader of one key that is done has
+/// given the terminal back to the driver's lines by then; on Windows the no went with its Enter). None for a secret
+/// (`Password:`) and for any other screen.
 fn now(shared: &Shared) -> Option<Vec<u8>> {
     let before = shared.settled(|e| (!e.asks()).then(|| e.before_cursor()).flatten(), |b| b.clone()).flatten()?;
     if let Some(key) = no_key(&before) {
@@ -64,7 +67,7 @@ fn now(shared: &Shared) -> Option<Vec<u8>> {
         }
         return Some(b);
     }
-    echoed_no(&before).then(|| b"\r".to_vec())
+    (!cfg!(windows) && !shared.collects_lines() && echoed_no(&before)).then(|| b"\r".to_vec())
 }
 
 /// Whether a person typed into `shared`: ever, or with `quiet_ms` less than that long ago.
@@ -80,15 +83,16 @@ pub fn asks(shared: &Shared) -> bool {
     now(shared).is_some()
 }
 
-/// The `skip_ask` op: whether the screen shows such a question now (`asks`), and with `go` its no is typed (`sent`); `rev` is the
-/// output's number at that moment, so that a question still there only because nothing came after its no is not taken for a
+/// The `skip_ask` op: whether the screen shows such a question now (`asks`), and with `go` its no is typed (`sent`); `rev` is how
+/// much output had come at that moment, so that a question still there only because nothing came after its no is not taken for a
 /// new one. Only while the hook is not up, no program reports a state and nobody typed into the terminal: ever, or with
-/// `quiet_ms` (a `rapp term send` of a no) for that long; checked again under the locks a reply takes. Enter goes behind the
+/// `quiet_ms` (a `rapp term send` of a no) for that long; checked again under the locks a reply takes. `rev` counts the bytes of
+/// output, which a new size does not move. Enter goes behind the
 /// key where the program reads a line (the terminal driver collects lines; always on Windows, whose PowerShell and `read -p`
 /// of Git Bash read lines): one that reads a key gets the key alone, so that no Enter is left over for what comes next. A
 /// line reader in raw mode shows the no and waits: it gets its Enter at the next look.
 pub fn skip(shared: &Shared, go: bool, quiet_ms: Option<u64>) -> Value {
-    let rev = *shared.rev.borrow();
+    let rev = shared.emu.lock().unwrap_or_else(|e| e.into_inner()).fed();
     let no = json!({ "ok": true, "asks": false, "rev": rev });
     if typed(shared, quiet_ms) {
         return no;
@@ -156,16 +160,18 @@ mod tests {
         let (sh, mut rx) = shared();
         sh.emu.lock().unwrap().feed(b"[oh-my-zsh] Would you like to update? [Y/n] ");
         // Looked at only: nothing goes.
-        assert_eq!(skip(&sh, false, None), json!({"ok": true, "asks": true, "rev": 0}));
+        let fed = sh.emu.lock().unwrap().fed();
+        assert!(fed > 0);
+        assert_eq!(skip(&sh, false, None), json!({"ok": true, "asks": true, "rev": fed}));
         assert!(rx.try_recv().is_err());
         assert!(asks(&sh));
         // The key alone: this pty collects no lines.
-        assert_eq!(skip(&sh, true, None), json!({"ok": true, "asks": true, "sent": true, "rev": 0}));
+        assert_eq!(skip(&sh, true, None), json!({"ok": true, "asks": true, "sent": true, "rev": fed}));
         let want: &[u8] = if cfg!(windows) { b"n\r" } else { b"n" };
         assert_eq!(rx.try_recv().unwrap(), want);
         // Once the hook is up the question is the person's.
         sh.shell.lock().unwrap().hooked = true;
-        assert_eq!(skip(&sh, true, None), json!({"ok": true, "asks": false, "rev": 0}));
+        assert_eq!(skip(&sh, true, None), json!({"ok": true, "asks": false, "rev": fed}));
         assert!(rx.try_recv().is_err());
     }
 
@@ -187,12 +193,17 @@ mod tests {
     fn a_line_reader_in_raw_mode_gets_its_enter_once_the_no_shows() {
         let (sh, mut rx) = shared();
         sh.emu.lock().unwrap().feed(b"Start tmux? [y/N] n");
-        assert_eq!(skip(&sh, true, None)["sent"], true);
-        assert_eq!(rx.try_recv().unwrap(), b"\r");
+        // This pty collects no lines: the program reads in raw mode.
+        if cfg!(windows) {
+            assert_eq!(skip(&sh, true, None)["asks"], false);
+        } else {
+            assert_eq!(skip(&sh, true, None)["sent"], true);
+            assert_eq!(rx.try_recv().unwrap(), b"\r");
+        }
         for (before, want) in [("Start? [y/N] n", true), ("Start? [y/N]n", true), ("[N] No (default is \"N\"): N", true)] {
             assert_eq!(echoed_no(before), want, "{before:?}");
         }
-        for not in ["Start? [y/N] y", "Start? [y/N] no", "Run on", "Start? [y/N] nn", "[y/n]"] {
+        for not in ["Start? [y/N] y", "Start? [y/N] no", "Run on", "Start? [y/N] nn", "[y/n]", "Start? [y/N] D", "[D] Do not run (default is \"D\"): N"] {
             assert!(!echoed_no(not), "{not:?}");
         }
     }

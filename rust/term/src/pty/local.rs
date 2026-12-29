@@ -402,7 +402,7 @@ pub async fn read(path: &Path, token: &str, lines: u32) -> Result<serde_json::Va
 
 /// Asks the run at `path` whether its screen shows a yes-or-no question of the shell's startup files, before the hook is up;
 /// with `go` it says no to it (term-commands spec §15.3); `quiet_ms` as in [`Head::quiet_ms`]. The answer has `asks`, `sent` once
-/// the no went, and `rev`, the number of the output then. An old run refuses with `unsupported`.
+/// the no went, and `rev`, how many bytes of output had come then. An old run refuses with `unsupported`.
 pub async fn skip_ask(path: &Path, token: &str, go: bool, quiet_ms: Option<u64>) -> Result<serde_json::Value, Probe> {
     let req = serde_json::json!({ "op": "skip_ask", "v": LOCAL_V, "go": go, "quiet_ms": quiet_ms });
     ask(path, token, req, STATUS_WAIT, MAX_IN_LINE).await
