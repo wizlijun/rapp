@@ -8,13 +8,17 @@ import 'dart:async';
 import 'voice_input.dart';
 
 class VoiceServe {
-  VoiceServe({required this.voice, this.log});
+  VoiceServe({required this.voice, this.log, this.background = true});
 
   /// The recogniser now: null while 「内置语音输入」 is off, or where there is none.
   final VoiceInput? Function() voice;
 
   /// A line for the app's log: the step and the number, never the words.
   final void Function(String line)? log;
+
+  /// Asked by another program (`rapp voice`): rApp need not be in front, and leaving it does not stop the recording
+  /// ([VoiceInput.start]). False for rApp's own pages (the character table's `voice`), which record as the button does.
+  final bool background;
 
   String? _id;
   VoiceInput? _v;
@@ -58,7 +62,7 @@ class VoiceServe {
     _said = '';
     _stopping = false;
     log?.call('voice: rapp voice $id start');
-    final r = await v.start(background: true);
+    final r = await v.start(background: background);
     if (_id != id) {
       // Dropped while it started: [_cancel] has told native.
       if (r == VoiceStart.ok) unawaited(v.cancel());

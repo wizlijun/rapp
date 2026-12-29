@@ -1,3 +1,4 @@
+import Flutter
 import WebKit
 import XCTest
 
@@ -51,7 +52,7 @@ final class CharTableTests: XCTestCase {
     window.calls = [];
     window.rt = {
       feed(s) { calls.push(['feed', s]) }, packs() { calls.push(['packs']) }, focus(d) { calls.push(['focus', d]) },
-      power(p) { calls.push(['power', p]) }, visible(b) { calls.push(['visible', b]) },
+      power(p) { calls.push(['power', p]) }, visible(b) { calls.push(['visible', b]) }, voice(v) { calls.push(['voice', v]) },
     };
     </script>
     """
@@ -260,6 +261,206 @@ final class CharTableTests: XCTestCase {
       """) as? String
     // The test page's text is 16 px: the words start 1em right of the corner; the strip reaches 6 px below it.
     XCTAssertEqual(banner, "flex 66px 156px none")
+  }
+
+  // MARK: the page's `rt` bridge (rt-ios-parity §2)
+
+  private static let table = URL(string: "rapp-chars://table/index.html?lang=zh")!
+
+  /// What Dart was asked through the bridge, and what the page got back.
+  private final class Bridge {
+    var asked = [(String, [String: Any])]()
+    var answer: Any? = ["ok": true]
+    var replies = [(Any?, String?)]()
+
+    lazy var ask: CharTableRt.Ask = { [unowned self] op, args, reply in
+      self.asked.append((op, args))
+      let (value, error) = CharTableRt.answer(self.answer)
+      reply(value, error)
+    }
+
+    func send(_ body: Any, from url: URL? = CharTableTests.table, mainFrame: Bool = true) {
+      CharTableRt.handle(body, from: url, mainFrame: mainFrame, ask: ask) { self.replies.append(($0, $1)) }
+    }
+
+    var lastReply: [String: Any]? { replies.last?.0 as? [String: Any] }
+    var lastError: String? { replies.last?.1 }
+  }
+
+  func testHelloListsOnlyTheOpsDartHasOfTheBridges() throws {
+    let b = Bridge()
+    b.answer = ["v": 1, "ops": ["log", "say", "stop", "view", "voice", "wardrobe", 7]]
+    b.send(["op": "hello"])
+    XCTAssertEqual(b.asked.map(\.0), ["hello"])
+    XCTAssertEqual(b.lastReply?["v"] as? Int, 1)
+    XCTAssertEqual(b.lastReply?["ops"] as? [String], ["log", "say", "stop", "view", "voice"])
+    XCTAssertEqual(CharTableRt.ops, ["log", "say", "stop", "view", "voice"])
+    // No view without a browser, no voice without a recogniser: Dart leaves them out, and so does the page.
+    b.answer = ["v": 1, "ops": ["log", "say", "stop"]]
+    b.send(["op": "hello"])
+    XCTAssertEqual(b.lastReply?["ops"] as? [String], ["log", "say", "stop"])
+    // Dart not there: none, and the page hides all that needs them.
+    b.answer = FlutterError(code: "none", message: "no bridge", details: nil)
+    b.send(["op": "hello"])
+    XCTAssertEqual(b.lastReply?["ops"] as? [String], [])
+    XCTAssertNil(b.lastError)
+  }
+
+  func testSayIsAlwaysTheOwnersAndNoDeviceIsEveryone() throws {
+    let b = Bridge()
+    b.send(["op": "say", "device": "297283213", "text": "看一下日志", "queue": true, "trace": "rt-3"])
+    var args = try XCTUnwrap(b.asked.last?.1)
+    XCTAssertEqual(b.asked.last?.0, "say")
+    XCTAssertEqual(args["device"] as? String, "297283213")
+    XCTAssertEqual(args["text"] as? String, "看一下日志")
+    XCTAssertEqual(args["queue"] as? Bool, true)
+    XCTAssertEqual(args["owner"] as? Bool, true)
+    XCTAssertEqual(args["trace"] as? String, "rt-3")
+    for body: [String: Any] in [["op": "say", "text": "大家好"], ["op": "say", "device": NSNull(), "text": "大家好"]] {
+      b.send(body)
+      args = try XCTUnwrap(b.asked.last?.1)
+      XCTAssertTrue(args["device"] is NSNull, "to everyone")
+      XCTAssertEqual(args["owner"] as? Bool, true)
+      XCTAssertEqual(args["queue"] as? Bool, false)
+      XCTAssertNil(args["trace"])
+    }
+    // A number that is not one is left out; the words are not touched.
+    b.send(["op": "say", "device": "d1", "text": " 好 ", "trace": "two words"])
+    args = try XCTUnwrap(b.asked.last?.1)
+    XCTAssertNil(args["trace"])
+    XCTAssertEqual(args["text"] as? String, " 好 ")
+  }
+
+  func testWhatDidNotGoComesBackAsItCame() throws {
+    let b = Bridge()
+    let refused: [String: Any] = ["ok": false, "error": "no lead", "message": "还没有接话的人。用 @ 点一位"]
+    b.answer = refused
+    b.send(["op": "say", "text": "大家好"])
+    XCTAssertEqual(b.lastReply as NSDictionary?, refused as NSDictionary)
+    XCTAssertNil(b.lastError)
+    let blocked: [String: Any] = ["ok": false, "error": "blocked", "message": "它在等你回答", "ask": ["msg": "要删掉吗？"]]
+    b.answer = blocked
+    b.send(["op": "say", "device": "d1", "text": "好"])
+    XCTAssertEqual(b.lastReply as NSDictionary?, blocked as NSDictionary)
+    // Dart's own failure rejects the page's call with its words; an answer that is none, too.
+    b.answer = FlutterError(code: "usage", message: "text", details: nil)
+    b.send(["op": "say", "device": "d1", "text": "好"])
+    XCTAssertNil(b.replies.last?.0)
+    XCTAssertEqual(b.lastError, "text")
+    b.answer = FlutterMethodNotImplemented
+    b.send(["op": "stop", "device": "d1"])
+    XCTAssertEqual(b.lastError, "unsupported")
+    b.answer = nil
+    b.send(["op": "stop", "device": "d1"])
+    XCTAssertEqual(b.lastError, "no answer")
+  }
+
+  func testLogReadsAtMostFiftyTurns() throws {
+    let b = Bridge()
+    for (limit, sent) in [(500, 50), (0, 1), (-3, 1), (12, 12), (50, 50)] {
+      b.send(["op": "log", "device": "d1", "limit": limit])
+      XCTAssertEqual(b.asked.last?.1["limit"] as? Int, sent, "\(limit)")
+      XCTAssertEqual(b.asked.last?.1["device"] as? String, "d1")
+    }
+    b.send(["op": "log", "device": "d1"])
+    XCTAssertEqual(b.asked.last?.1["limit"] as? Int, CharTableRt.limitMax)
+    b.send(["op": "log", "device": "d1", "limit": "9"])
+    XCTAssertEqual(b.asked.last?.1["limit"] as? Int, 50)
+    XCTAssertEqual(CharTableRt.limitMax, 50)
+    XCTAssertEqual(Set(b.asked.map(\.0)), ["log"])
+  }
+
+  func testViewOpensOnlyAPathOrAWebAddress() throws {
+    let b = Bridge()
+    let fine = ["https://e.test/a?b=1", "http://localhost:5173/", "/Users/me/notes/a.md", "~/sotvault/x.md", #"C:\Users\me\a.md"#]
+    for target in fine {
+      b.send(["op": "view", "target": target, "device": "d1"])
+      XCTAssertEqual(b.asked.last?.1["target"] as? String, target, target)
+      XCTAssertEqual(b.asked.last?.1["device"] as? String, "d1")
+    }
+    b.send(["op": "view", "target": "https://e.test"])
+    XCTAssertNil(b.asked.last?.1["device"], "a device only when the page names one")
+    let asked = b.asked.count
+    let no: [Any] = [
+      "javascript:alert(1)", "file:///etc/passwd", "rapp-do:open?key=summary", "rapp-chars://table/index.html",
+      "data:text/html,x", "notes/a.md", "//e.test/x", " /Users/me/a.md", "/Users/me/a\nb.md", "", "https://",
+      "https://e.test/a b", 7, NSNull(),
+    ]
+    for target in no {
+      b.send(["op": "view", "target": target])
+      XCTAssertEqual(b.lastError, "target", "\(target)")
+      XCTAssertNil(b.replies.last?.0)
+    }
+    b.send(["op": "view"])
+    XCTAssertEqual(b.lastError, "target")
+    b.send(["op": "view", "target": "/a.md", "device": "a b"])
+    XCTAssertEqual(b.lastError, "device")
+    XCTAssertEqual(b.asked.count, asked, "nothing refused reached Dart")
+  }
+
+  func testOnlyTheTablesOwnPageMayAsk() throws {
+    let b = Bridge()
+    b.send(["op": "hello"], mainFrame: false)
+    b.send(["op": "hello"], from: URL(string: "rapp-chars://table/probe.html?gl=32"))
+    b.send(["op": "hello"], from: URL(string: "https://e.test/index.html"))
+    b.send(["op": "hello"], from: URL(string: "rapp-chars://table/assets/index.html"))
+    b.send(["op": "hello"], from: nil)
+    XCTAssertTrue(b.asked.isEmpty)
+    XCTAssertEqual(b.replies.count, 5)
+    XCTAssertTrue(b.replies.allSatisfy { $0.0 == nil && $0.1 != nil })
+    CharTableRt.handle(["op": "hello"], from: Self.table, mainFrame: true, ask: nil) { b.replies.append(($0, $1)) }
+    XCTAssertEqual(b.lastError, "no bridge")
+  }
+
+  func testArgumentsThatAreWrongAreRefusedHere() throws {
+    let b = Bridge()
+    let wrong: [(Any, String)] = [
+      ("hello", "op"), (["op": "wardrobe"], "op"), (["text": "x"], "op"),
+      (["op": "say", "device": "d1"], "text"), (["op": "say", "device": "d1", "text": " \n "], "text"),
+      (["op": "say", "device": "a b", "text": "x"], "device"), (["op": "say", "device": 7, "text": "x"], "device"),
+      (["op": "stop"], "device"), (["op": "log", "device": ""], "device"),
+      (["op": "voice", "action": "louder"], "action"), (["op": "voice"], "action"),
+    ]
+    for (body, why) in wrong {
+      b.send(body)
+      XCTAssertEqual(b.lastError, why, "\(body)")
+    }
+    XCTAssertTrue(b.asked.isEmpty)
+    for action in ["start", "stop", "cancel"] {
+      b.send(["op": "voice", "action": action])
+      XCTAssertEqual(b.asked.last?.0, "voice")
+      XCTAssertEqual(b.asked.last?.1["action"] as? String, action)
+    }
+  }
+
+  /// In WebKit: the page has the bridge, its replies and rejections arrive, and rt.voice is pushed to it.
+  @MainActor func testThePageHasTheRtBridge() async throws {
+    let ready = expectation(description: "ready")
+    let b = Bridge()
+    b.answer = ["v": 1, "ops": ["log", "say", "stop"]]
+    let table = CharTableWeb(id: "t", bundle: bundle, cache: cache, lang: "zh", tapped: { false }, rt: b.ask) {
+      if $0["what"] as? String == "ready" { ready.fulfill() }
+    }
+    await fulfillment(of: [ready], timeout: 10)
+    func js(_ body: String) async throws -> Any? { try await table.web.callAsyncJavaScript(body, arguments: [:], contentWorld: .page) }
+    let kind = try await js("return typeof window.webkit.messageHandlers.rt.postMessage") as? String
+    XCTAssertEqual(kind, "function")
+    let hello = try await js("return JSON.stringify(await window.webkit.messageHandlers.rt.postMessage({op: 'hello'}))") as? String
+    XCTAssertEqual(hello, #"{"v":1,"ops":["log","say","stop"]}"#)
+    let refused = try await js("""
+      try { await window.webkit.messageHandlers.rt.postMessage({op: 'view', target: 'javascript:1'}); return 'went' }
+      catch (e) { return 'refused: ' + (e.message || e) }
+      """) as? String
+    XCTAssertEqual(refused, "refused: target")
+    XCTAssertEqual(b.asked.map(\.0), ["hello"])
+    table.call("voice", ["id": "t", "voice": #"{"partial":"今天"}"#])
+    var calls = ""
+    for _ in 0..<100 {
+      calls = (try? await js("return JSON.stringify(calls)")) as? String ?? ""
+      if calls.contains("voice") { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    XCTAssertEqual(calls, #"[["voice",{"partial":"今天"}]]"#)
   }
 
   static let calls: [(String, [String: Any])] = [

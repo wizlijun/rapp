@@ -1,0 +1,369 @@
+// The character table's `rt` bridge (rt-ios-parity §2): what each op the page asks for does, what it answers, and what
+// it refuses; the channel's `rt` from the native side; the page wiring it to its pane.
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/char_table/bridge.dart';
+import 'package:rapp/char_table/char_table_controller.dart';
+import 'package:rapp/char_table/char_table_page.dart';
+import 'package:rapp/char_table/char_table_pane.dart';
+import 'package:rapp/chat/chat_model.dart' show ChatBoard;
+import 'package:rapp/chat/chat_source.dart' show ChatException;
+import 'package:rapp/chat/metric_bar.dart';
+import 'package:rapp/embed/voice_input.dart';
+import 'package:rapp/hub_client.dart' show HubException;
+import 'package:rapp/l10n/chat/chat_l10n.dart';
+import 'package:rapp/l10n/embed/embed_words.dart';
+import 'package:rapp/l10n/phone/phone_now.dart';
+import 'package:rapp/ui/tokens.dart';
+
+import '../roundtable/fake_rt.dart';
+import 'fake_char_table.dart';
+
+final _zh = lookupChatL10n(const Locale('zh'));
+
+/// What the bridge's ways were asked, in order.
+class _Asked {
+  final calls = <(String, Object?)>[];
+  Map<String, dynamic> sayReply = {'ok': true, 'result': 'sent', 'when': 'now', 'name': '森·太一'};
+  Map<String, dynamic> stopReply = {'ok': true, 'name': '森·太一'};
+  Map<String, dynamic> logReply = {'ok': true, 'device': 'd1', 'rows': <Object?>[]};
+  Object? sayThrows, logThrows;
+  String? leadIs = 'd2';
+}
+
+CharTableBridge _bridge(_Asked a,
+        {bool view = true, CharTableVoice? voice, Future<CharRtAnswer> Function(String, String?)? viewWith}) =>
+    CharTableBridge(
+      log: (device, limit) async {
+        a.calls.add(('log', (device, limit)));
+        if (a.logThrows case final e?) throw e;
+        return a.logReply;
+      },
+      say: (device, text, {required queue, trace}) async {
+        a.calls.add(('say', (device, text, queue, trace)));
+        if (a.sayThrows case final e?) throw e;
+        return a.sayReply;
+      },
+      lead: () async {
+        a.calls.add(('lead', null));
+        return a.leadIs;
+      },
+      stop: (device) async {
+        a.calls.add(('stop', device));
+        return a.stopReply;
+      },
+      view: !view
+          ? null
+          : viewWith ??
+              (target, device) async {
+                a.calls.add(('view', (target, device)));
+                return {'ok': true, 'shown': 'browser'};
+              },
+      voice: voice,
+      deviceName: (d) => 'Mac $d',
+      words: () => _zh,
+    );
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late _Asked a;
+  setUp(() => a = _Asked());
+
+  group('hello', () {
+    test('lists the ops this rApp has: view only with a browser, voice only with a recogniser', () async {
+      final v = CharTableVoice(() => null);
+      expect(await _bridge(a, voice: v).call('hello', {}), {
+        'v': 1,
+        'ops': ['log', 'say', 'stop', 'view', 'voice']
+      });
+      expect(await _bridge(a, view: false).call('hello', {}), {
+        'v': 1,
+        'ops': ['log', 'say', 'stop']
+      });
+      expect(charRtOps, ['log', 'say', 'stop', 'view', 'voice']);
+    });
+
+    test('an op it does not know, or the voice it does not have, is refused', () async {
+      final b = _bridge(a);
+      await expectLater(b.call('wardrobe', {}), throwsA(isA<CharRtRefused>()));
+      await expectLater(b.call('voice', {'action': 'start'}), throwsA(isA<CharRtRefused>()));
+      expect(a.calls, isEmpty);
+    });
+  });
+
+  group('say', () {
+    test("goes to the Host's own device as the owner's, and its answer comes back as it came", () async {
+      final r = await _bridge(a).call('say', {'device': 'd1', 'text': '看一下日志', 'queue': true, 'trace': 'rt-7'});
+      expect(a.calls, [('say', ('d1', '看一下日志', true, 'rt-7'))]);
+      expect(r, a.sayReply);
+    });
+
+    test('no device: to whoever takes up what is said to everyone; nobody does: no lead, nothing sent', () async {
+      await _bridge(a).call('say', {'device': null, 'text': '大家好', 'queue': false});
+      expect(a.calls, [('lead', null), ('say', ('d2', '大家好', false, null))]);
+      a.calls.clear();
+      a.leadIs = null;
+      final r = await _bridge(a).call('say', {'text': '大家好'});
+      expect(a.calls, [('lead', null)]);
+      expect(r, {'ok': false, 'error': 'no lead', 'message': _zh.everyoneNoLead});
+    });
+
+    test('what did not go is {ok: false, error, message}, the rest of the answer kept', () async {
+      a.sayReply = {'ok': false, 'error': 'blocked', 'device': 'd1', 'ask': {'msg': '要删掉吗？'}};
+      final r = await _bridge(a).call('say', {'device': 'd1', 'text': '好'});
+      expect(r, {
+        'ok': false,
+        'error': 'blocked',
+        'message': _zh.rtAnswerFirst,
+        'device': 'd1',
+        'ask': {'msg': '要删掉吗？'}
+      });
+      a.sayReply = {'ok': false, 'error': 'working', 'no_queue': true};
+      final busy = await _bridge(a).call('say', {'device': 'd1', 'text': '好'}) as Map;
+      expect((busy['ok'], busy['error'], busy['no_queue']), (false, 'working', true));
+      expect(busy['message'], _zh.chatNotSent(_zh.chatWhyWorking));
+      a.sayThrows = HubException('offline');
+      final off = await _bridge(a).call('say', {'device': 'd1', 'text': '好'});
+      expect(off, {'ok': false, 'error': 'offline', 'message': _zh.chatWhyOffline('Mac d1')});
+    });
+
+    test('refused: no words, a device that is no id, a number that is not one is dropped', () async {
+      final b = _bridge(a);
+      await expectLater(b.call('say', {'device': 'd1', 'text': '  '}), throwsA(isA<CharRtRefused>()));
+      await expectLater(b.call('say', {'device': 'd1'}), throwsA(isA<CharRtRefused>()));
+      await expectLater(b.call('say', {'device': 'a b', 'text': 'x'}), throwsA(isA<CharRtRefused>()));
+      await expectLater(b.call('say', {'device': 7, 'text': 'x'}), throwsA(isA<CharRtRefused>()));
+      expect(a.calls, isEmpty);
+      await b.call('say', {'device': 'd1', 'text': 'x', 'trace': 'no spaces please'});
+      expect(a.calls, [('say', ('d1', 'x', false, null))]);
+    });
+  });
+
+  group('log', () {
+    test('reads at most 50 turns, read only; the answer as it came', () async {
+      final b = _bridge(a);
+      expect(await b.call('log', {'device': 'd1', 'limit': 500}), {...a.logReply, 'ok': true});
+      await b.call('log', {'device': 'd1', 'limit': 0});
+      await b.call('log', {'device': 'd1', 'limit': 12});
+      await b.call('log', {'device': 'd1'});
+      expect(a.calls, [('log', ('d1', 50)), ('log', ('d1', 1)), ('log', ('d1', 12)), ('log', ('d1', charRtLimitMax))]);
+      expect(charRtLimitMax, 50);
+    });
+
+    test('a refusal is {ok: false, error, message}', () async {
+      a.logThrows = ChatException('not reached');
+      expect(await _bridge(a).call('log', {'device': 'd1'}),
+          {'ok': false, 'error': 'not reached', 'message': _zh.chatNotReachedHere});
+      await expectLater(_bridge(a).call('log', {'limit': 3}), throwsA(isA<CharRtRefused>()));
+    });
+  });
+
+  test("stop: to the Host's own device; one that waits on the owner is said so", () async {
+    expect(await _bridge(a).call('stop', {'device': 'd1'}), a.stopReply);
+    a.stopReply = {'ok': false, 'error': 'asking'};
+    expect(await _bridge(a).call('stop', {'device': 'd1'}), {'ok': false, 'error': 'asking', 'message': _zh.chatWhyBlocked});
+    a.stopReply = {'ok': false, 'error': 'not working'};
+    expect((await _bridge(a).call('stop', {'device': 'd1'}) as Map)['message'], _zh.chatWhyNotWorking);
+    expect(a.calls, [('stop', 'd1'), ('stop', 'd1'), ('stop', 'd1')]);
+  });
+
+  group('view', () {
+    test('opens only a path or an http(s) address', () async {
+      final b = _bridge(a);
+      for (final ok in ['https://e.test/a?b=1', 'http://localhost:5173/', '/Users/me/notes/a.md', '~/sotvault/x.md', r'C:\Users\me\a.md']) {
+        expect(await b.call('view', {'target': ok, 'device': 'd1'}), {'ok': true, 'shown': 'browser'}, reason: ok);
+      }
+      for (final no in [
+        'javascript:alert(1)',
+        'file:///etc/passwd',
+        'rapp-do:open?key=summary',
+        'rapp-chars://table/index.html',
+        'data:text/html,x',
+        'notes/a.md',
+        '//e.test/x',
+        ' /Users/me/a.md',
+        '/Users/me/a\nb.md',
+        '',
+        'https://',
+      ]) {
+        await expectLater(b.call('view', {'target': no}), throwsA(isA<CharRtRefused>()), reason: no);
+      }
+      await expectLater(b.call('view', {'target': 7}), throwsA(isA<CharRtRefused>()));
+      expect(a.calls.length, 5);
+      expect(a.calls.first, ('view', ('https://e.test/a?b=1', 'd1')));
+    });
+
+    test('where nothing can be opened: {ok: false, message}', () async {
+      expect(await _bridge(a, view: false).call('view', {'target': 'https://e.test'}),
+          {'ok': false, 'error': 'unsupported', 'message': phoneWordsNow.viewLinkLeadsOut});
+    });
+
+    test('the kind of a target', () {
+      expect(charRtTargetOf('https://e.test'), CharRtTarget.url);
+      expect(charRtTargetOf('/a'), CharRtTarget.path);
+      expect(charRtTargetOf(r'D:/a'), CharRtTarget.path);
+      expect(charRtTargetOf('ftp://e.test'), isNull);
+      expect(charRtTargetOf('https://e.test/a b'), isNull);
+    });
+  });
+
+  group('voice', () {
+    const channel = MethodChannel('rapp/speech');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    late List<MethodCall> calls;
+    late String startReply;
+    setUp(() {
+      calls = [];
+      startReply = 'ok';
+      messenger.setMockMethodCallHandler(channel, (c) async {
+        calls.add(c);
+        return c.method == 'start' ? startReply : null;
+      });
+    });
+    tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    test("start, the words pushed as they come, stop gives the final; in front, as the button records", () async {
+      final v = VoiceInput(finalWait: const Duration(seconds: 5));
+      addTearDown(v.dispose);
+      final voice = CharTableVoice(() => v);
+      final pushed = <Map<String, Object?>>[];
+      voice.push = pushed.add;
+      final b = _bridge(a, voice: voice);
+      expect(await b.call('voice', {'action': 'start'}), {'ok': true});
+      expect(calls.single.method, 'start');
+      expect(calls.single.arguments, isNull, reason: 'not background: leaving rApp stops it as the button does');
+      await v.handle(const MethodCall('partial', {'text': '今天'}));
+      await v.handle(const MethodCall('partial', {'text': '今天天气'}));
+      expect(pushed, [
+        {'partial': '今天'},
+        {'partial': '今天天气'}
+      ]);
+      final stopped = b.call('voice', {'action': 'stop'});
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.map((c) => c.method), ['start', 'stop']);
+      await v.handle(const MethodCall('final', {'text': '今天天气不错'}));
+      expect(await stopped, {'ok': true, 'final': '今天天气不错'});
+      expect(voice.live, isFalse);
+      expect(await b.call('voice', {'action': 'stop'}), {'ok': true, 'final': ''});
+    });
+
+    test('a start the system refuses is {ok: false, error, message}; an error while it listens is pushed', () async {
+      final v = VoiceInput();
+      addTearDown(v.dispose);
+      final voice = CharTableVoice(() => v);
+      final pushed = <Map<String, Object?>>[];
+      voice.push = pushed.add;
+      final b = _bridge(a, voice: voice);
+      startReply = 'denied';
+      expect(await b.call('voice', {'action': 'start'}),
+          {'ok': false, 'error': 'denied', 'message': embedNow.voiceInputMicDenied});
+      startReply = 'ok';
+      expect(await b.call('voice', {'action': 'start'}), {'ok': true});
+      await v.handle(const MethodCall('error', {'code': 'audio'}));
+      expect(pushed.single['error'], 'audio');
+      expect(pushed.single['message'], embedNow.voiceInputMicUnavailable);
+      expect(voice.live, isFalse);
+    });
+
+    test('cancel drops it: nothing more is pushed; a second start while one is on is busy', () async {
+      final v = VoiceInput();
+      addTearDown(v.dispose);
+      final voice = CharTableVoice(() => v);
+      final pushed = <Map<String, Object?>>[];
+      voice.push = pushed.add;
+      final b = _bridge(a, voice: voice);
+      expect(await b.call('voice', {'action': 'start'}), {'ok': true});
+      expect((await b.call('voice', {'action': 'start'}) as Map)['error'], 'busy');
+      expect(await b.call('voice', {'action': 'cancel'}), {'ok': true});
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.map((c) => c.method), ['start', 'cancel']);
+      await v.handle(const MethodCall('partial', {'text': '晚了'}));
+      expect(pushed, isEmpty);
+      await expectLater(b.call('voice', {'action': 'louder'}), throwsA(isA<CharRtRefused>()));
+    });
+  });
+
+  group('the channel', () {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const codec = StandardMethodCodec();
+
+    Future<Object?> fromNative(String id, String op, Map<String, Object?> args) {
+      final done = Completer<Object?>();
+      messenger.handlePlatformMessage('rapp/char-table', codec.encodeMethodCall(MethodCall('rt', {'id': id, 'op': op, 'args': args})),
+          (reply) {
+        try {
+          done.complete(codec.decodeEnvelope(reply!));
+        } catch (e) {
+          done.completeError(e);
+        }
+      });
+      return done.future;
+    }
+
+    test("native's rt goes to the pane's bridge; its refusal, or no bridge, is an error the page's call rejects with", () async {
+      final p = ChannelCharTablePane();
+      addTearDown(p.close);
+      await expectLater(fromNative(p.id, 'hello', {}), throwsA(isA<PlatformException>()));
+      p.rt = _bridge(a).call;
+      expect(await fromNative(p.id, 'hello', {}), {
+        'v': 1,
+        'ops': ['log', 'say', 'stop', 'view']
+      });
+      expect(await fromNative(p.id, 'say', {'device': 'd1', 'text': '好', 'queue': false, 'owner': true}), a.sayReply);
+      await expectLater(fromNative(p.id, 'say', {'device': 'd1'}),
+          throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'usage').having((e) => e.message, 'message', 'text')));
+      await expectLater(fromNative('another', 'hello', {}), throwsA(isA<PlatformException>()));
+    });
+
+    test('rt.voice goes down as JSON', () async {
+      final p = ChannelCharTablePane();
+      addTearDown(p.close);
+      final sent = <MethodCall>[];
+      messenger.setMockMethodCallHandler(charTableChannel, (c) async {
+        sent.add(c);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(charTableChannel, null));
+      await p.voice({'partial': '今天'});
+      expect(sent.single.method, 'voice');
+      expect(sent.single.arguments, {'id': p.id, 'voice': '{"partial":"今天"}'});
+    });
+  });
+
+  testWidgets("the page hands its bridge to the pane, the voice's pushes to rt.voice, and takes both back when it goes",
+      (tester) async {
+    final pane = FakeCharTablePane();
+    final v = CharTableVoice(() => null);
+    ChatBoard? Function()? boardOf;
+    await tester.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      home: CharTablePage(
+        pad: true,
+        make: () => CharTableController(
+            source: FakeChat([hostJson('a', 0)]), metrics: () async => const MetricBoard(), pane: pane, sync: FakeSync(), pad: true),
+        bridge: (context, board) {
+          boardOf = board;
+          return _bridge(a, voice: v);
+        },
+      ),
+    ));
+    await tester.pump();
+    expect(pane.rt, isNotNull);
+    expect(await pane.rt!('hello', {}), {
+      'v': 1,
+      'ops': ['log', 'say', 'stop', 'view', 'voice']
+    });
+    expect(boardOf!()?.hosts.single.device, 'a');
+    v.push!({'partial': '今'});
+    expect(pane.callsOf('voice'), [
+      {'partial': '今'}
+    ]);
+    await tester.pumpWidget(const SizedBox());
+    expect(pane.rt, isNull);
+    expect(v.push, isNull);
+  });
+}
+

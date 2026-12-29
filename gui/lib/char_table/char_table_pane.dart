@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../l10n/language.dart';
+import 'bridge.dart' show CharRtRefused;
 import 'power.dart';
 
 /// What the shell says about the page.
@@ -95,8 +96,17 @@ CharTableEvent? charTableEventOf(Map<Object?, Object?> args) {
   return null;
 }
 
+/// The page's `rt` bridge call [op] with [args] (bridge.dart): its reply; [CharRtRefused] rejects it.
+typedef CharRtHandler = Future<Object?> Function(String op, Map<Object?, Object?> args);
+
 /// The native web view of the character table.
 abstract class CharTablePane {
+  /// Answers the page's `rt` bridge (rt-ios-parity §2); null: the page's calls are rejected.
+  abstract CharRtHandler? rt;
+
+  /// `rt.voice(v)`: what the recogniser heard on the way (`{partial}`), or what went wrong (`{error, message}`).
+  Future<void> voice(Map<String, Object?> v);
+
   /// The web view, for the place the table takes.
   Widget view();
 
@@ -155,14 +165,33 @@ class ChannelCharTablePane implements CharTablePane {
   static final _open = <String, ChannelCharTablePane>{};
 
   static Future<Object?> _heard(MethodCall call) async {
-    if (call.method != 'event') return null;
     final args = call.arguments;
     if (args is! Map) return null;
+    if (call.method == 'rt') return _rt(args);
+    if (call.method != 'event') return null;
     final pane = _open[args['id']];
     final event = charTableEventOf(args);
     if (pane != null && event != null && !pane._events.isClosed) pane._events.add(event);
     return null;
   }
+
+  /// The page's `rt` call `{id, op, args}`, checked natively already: the bridge's reply, or a [PlatformException] the page's
+  /// call rejects with.
+  static Future<Object?> _rt(Map<Object?, Object?> m) async {
+    final handler = _open[m['id']]?.rt, op = m['op'], args = m['args'];
+    if (handler == null || op is! String) throw PlatformException(code: 'none', message: 'no bridge');
+    try {
+      return await handler(op, args is Map ? args : const {});
+    } on CharRtRefused catch (e) {
+      throw PlatformException(code: 'usage', message: e.why);
+    }
+  }
+
+  @override
+  CharRtHandler? rt;
+
+  @override
+  Future<void> voice(Map<String, Object?> v) => _call('voice', {'voice': jsonEncode(v)});
 
   Future<void> _call(String method, [Map<String, Object?> more = const {}]) async {
     try {

@@ -23,6 +23,12 @@ class FakeCharTablePane implements CharTablePane {
   List<Map<String, Object?>> get feeds => [for (final f in callsOf('feed')) f as Map<String, Object?>];
 
   @override
+  CharRtHandler? rt;
+
+  @override
+  Future<void> voice(Map<String, Object?> v) async => calls.add(('voice', v));
+
+  @override
   Widget view() => SizedBox.expand(key: ValueKey(('fake-char-table', reopened)));
 
   @override
