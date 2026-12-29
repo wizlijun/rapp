@@ -1057,12 +1057,9 @@ impl Feed {
     }
 }
 
-/// `r` is an answer from the terminal's device.
-fn gone(json: bool, r: &Value, term: &str) -> ! {
-    if !json {
-        put("gone\n");
-    }
-    refuse(json, "wait", &json!({"error": "gone", "device": r["device"], "device_name": r["device_name"], "term": term}))
+/// That the terminal `term` is gone; `r` is an answer from its device.
+fn gone_of(r: &Value, term: &str) -> Value {
+    json!({"error": "gone", "device": r["device"], "device_name": r["device_name"], "term": term})
 }
 
 /// `r`, what a lookup of the terminal `found` gave, with its device when that is another one and `r` does not say: there was
@@ -1082,6 +1079,23 @@ fn from_there(found: &Value, mut r: Value) -> Value {
 }
 
 async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) -> ! {
+    match wait_until(at, after, timeout).await {
+        Ok(v) => {
+            let state = v["state"].as_str().unwrap_or_default().to_string();
+            done(json, &v, &format!("{state}\n"))
+        }
+        Err(r) => {
+            if r["error"] == "gone" && !json {
+                put("gone\n");
+            }
+            refuse(json, "wait", &r)
+        }
+    }
+}
+
+/// `rapp term wait` without printing (also `rapp mcp`'s `wait`, rapp-mcp spec §4.4): Ok with the state the terminal is in
+/// once it stopped, or still `working` when `timeout` is up; Err with the refusal (`gone` among them).
+pub(crate) async fn wait_until(at: Session, after: Option<u64>, timeout: Duration) -> Result<Value, Value> {
     let start = Instant::now();
     let left = || timeout.saturating_sub(start.elapsed());
     let find = |device: &Value, term: &str, least: Duration| ask(json!({"cmd": "term_find", "device": device, "term": term}), left().max(least));
@@ -1092,8 +1106,8 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
             None => break r,
             Some("busy") if !left().is_zero() => tokio::time::sleep(AGAIN.min(left())).await,
             // An id was a terminal's once; a name may never have been.
-            Some("not found") if at.term.starts_with("term:") => gone(json, &r, &at.term),
-            Some(_) => refuse(json, "wait", &r),
+            Some("not found") if at.term.starts_with("term:") => return Err(gone_of(&r, &at.term)),
+            Some(_) => return Err(r),
         }
     };
     // From here on the one with this id on the device with this id, whatever they are called.
@@ -1114,7 +1128,7 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
                 if far {
                     v["device_name"] = found["device_name"].clone();
                 }
-                done(json, &v, &format!("{state}\n"))
+                return Ok(v);
             }
             Step::Check => {
                 let least = if far { FAR_LOOK } else { AGAIN };
@@ -1125,13 +1139,13 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
                         row = row.filter(|l| l["st"] == r["st"]);
                         waiter.look(&r, start.elapsed())
                     }
-                    Some("not found" | "gone") => gone(json, &found, &term),
+                    Some("not found" | "gone") => return Err(gone_of(&found, &term)),
                     Some(_) if !left().is_zero() => {
                         failed += 1;
                         Step::Wait(pause(far, failed - 1).min(left()))
                     }
                     Some("busy") => Step::Done(WORKING.into(), None),
-                    Some(_) => refuse(json, "wait", &r),
+                    Some(_) => return Err(r),
                 };
                 continue;
             }
@@ -1142,7 +1156,7 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
         match (tokio::time::timeout(limit, feed.next()).await, &feed.down) {
             (Ok(list), _) => row = list["terms"].as_array().and_then(|l| l.iter().find(|t| t["id"] == *term)).cloned(),
             // What was seen last may be long past. Another device may be back since the last try.
-            (Err(_), Some(down)) if left().is_zero() && !far => refuse(json, "wait", &asked_of(&device, down.clone())),
+            (Err(_), Some(down)) if left().is_zero() && !far => return Err(asked_of(&device, down.clone())),
             (Err(_), Some(_)) => {
                 step = if left().is_zero() { Step::Check } else { Step::Wait(left()) };
                 continue;

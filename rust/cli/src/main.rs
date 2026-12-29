@@ -25,6 +25,8 @@ mod gui;
 mod host;
 #[cfg(feature = "full")]
 mod host_cron;
+#[cfg(feature = "full")]
+mod mcp;
 mod ipc;
 mod components;
 #[cfg(feature = "full")]
@@ -254,6 +256,8 @@ async fn main() {
         Cmd::Who { what, json } => std::process::exit(who::run(what, json).await),
         #[cfg(feature = "full")]
         Cmd::Chat { what, json } => chat::run(what, json).await,
+        #[cfg(feature = "full")]
+        Cmd::Mcp { config } => mcp::run(config).await,
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
         Cmd::Metric { what, json } => metric::run(what, json).await,
         Cmd::Trust { what, json } => trust::run(what, json).await,
