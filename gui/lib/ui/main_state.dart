@@ -6186,6 +6186,19 @@ class MainState extends ChangeNotifier {
   /// The link to the relay is down (the network marker's 断开).
   bool get netDown => hub?.net?.level == NetLevel.down;
 
+  /// Nothing gets out of this phone or tablet (phone-offline spec): no network, or the app not allowed to use it (iOS
+  /// cannot tell the two apart). Set by the app's start, which no longer waits for it; the home page says so.
+  bool noNetwork = false;
+
+  /// This app's page in the system settings, for the no-network line; null: no button.
+  VoidCallback? openNetSettings;
+
+  void setNoNetwork(bool v) {
+    if (noNetwork == v || _disposed) return;
+    noNetwork = v;
+    notifyListeners();
+  }
+
   /// [r] goes (or went) through the relay: its path says so, or its failure was the relay's word.
   bool relayed(SessionRecord r) {
     if (r.path == 'relay') return true;

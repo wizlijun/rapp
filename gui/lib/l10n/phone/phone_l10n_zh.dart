@@ -1347,6 +1347,12 @@ class PhoneL10nZh extends PhoneL10n {
   String get widgetsOffline => '连不上，通了自动恢复';
 
   @override
+  String get homeNoNetwork => '没有网络，通了自动恢复。Wi‑Fi 或蜂窝数据开着的话，到「设置」里看看是否允许 rApp 使用网络。';
+
+  @override
+  String get homeAfterConnect => '连上后显示。';
+
+  @override
   String get widgetsBack => '返回';
 
   @override

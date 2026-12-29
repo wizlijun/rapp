@@ -2407,6 +2407,18 @@ abstract class PhoneL10n {
   /// **'Can\'t connect. It comes back on its own once the network is back.'**
   String get widgetsOffline;
 
+  /// 手机主界面顶上一行：打开 app 时没有网络（iOS 分不清没网和没给网络权限，两种都说到）
+  ///
+  /// In en, this message translates to:
+  /// **'No network. It comes back on its own once connected. If Wi‑Fi or cellular data is on, check in Settings that rApp may use the network.'**
+  String get homeNoNetwork;
+
+  /// 没有网络时主界面卡片区空着，说连上后才有
+  ///
+  /// In en, this message translates to:
+  /// **'Shows once connected.'**
+  String get homeAfterConnect;
+
   /// No description provided for @widgetsBack.
   ///
   /// In en, this message translates to:

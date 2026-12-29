@@ -184,6 +184,27 @@ void main() {
     expect(find.byType(BottomSheet), findsOneWidget);
   });
 
+  testWidgets('no network at launch: the devices, one line that says both reasons, the cards after it connects', (tester) async {
+    await boot(tester);
+    var settings = 0;
+    s.openNetSettings = () => settings++;
+    s.setNoNetwork(true);
+    await tester.pump();
+    expect(find.text('没有网络，通了自动恢复。Wi‑Fi 或蜂窝数据开着的话，到「设置」里看看是否允许 rApp 使用网络。'), findsOneWidget);
+    // The plain offline line would say the same twice.
+    expect(find.text('连不上，通了自动恢复'), findsNothing);
+    expect(find.text('连上后显示。'), findsOneWidget);
+    expect(find.text('没有等你的。'), findsNothing);
+    expect(find.text('我的设备'), findsOneWidget);
+    expect(find.text('mini'), findsWidgets);
+    await tester.tap(find.byKey(const Key('home-net-settings')));
+    expect(settings, 1);
+    s.setNoNetwork(false);
+    await tester.pump();
+    expect(find.byKey(const Key('home-no-network')), findsNothing);
+    expect(find.text('没有等你的。'), findsOneWidget);
+  });
+
   testWidgets('count line', (tester) async {
     await boot(tester);
     expect(find.text('没有等你的。'), findsOneWidget);

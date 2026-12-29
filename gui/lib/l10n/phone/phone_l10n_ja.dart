@@ -1347,6 +1347,12 @@ class PhoneL10nJa extends PhoneL10n {
   String get widgetsOffline => '接続できません。つながると自動で戻ります。';
 
   @override
+  String get homeNoNetwork => 'ネットワークがありません。つながると自動で戻ります。Wi‑Fi かモバイル通信がオンなら、「設定」で rApp にネットワークの使用が許可されているか確かめてください。';
+
+  @override
+  String get homeAfterConnect => 'つながると表示します。';
+
+  @override
   String get widgetsBack => '戻る';
 
   @override

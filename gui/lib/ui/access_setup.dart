@@ -137,25 +137,3 @@ Future<void> openAccessPage(BuildContext context, HubClient hub, {VoidCallback? 
   ));
 }
 
-/// Before the hub starts (iOS): the system says this app has no network yet (the 无线数据 prompt). 设置 opens
-/// the app's page in Settings; the boot tries again when the network changes or the app comes back.
-class AccessNotice extends StatelessWidget {
-  const AccessNotice({super.key, required this.onSettings});
-  final VoidCallback onSettings;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    return _frame(context, [
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Flexible(child: Text(context.uiAWords.accessSetupNoNetwork, style: TextStyle(color: t.text))),
-        const SizedBox(width: 12),
-        RappButton.secondary(
-          key: const Key('access-settings'),
-          label: context.commonWords.settings,
-          onPressed: onSettings,
-        ),
-      ]),
-    ]);
-  }
-}

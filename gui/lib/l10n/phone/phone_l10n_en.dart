@@ -1354,6 +1354,12 @@ class PhoneL10nEn extends PhoneL10n {
   String get widgetsOffline => 'Can\'t connect. It comes back on its own once the network is back.';
 
   @override
+  String get homeNoNetwork => 'No network. It comes back on its own once connected. If Wi‑Fi or cellular data is on, check in Settings that rApp may use the network.';
+
+  @override
+  String get homeAfterConnect => 'Shows once connected.';
+
+  @override
   String get widgetsBack => 'Back';
 
   @override

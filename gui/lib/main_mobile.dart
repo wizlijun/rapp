@@ -42,7 +42,6 @@ import 'keyboard_attached.dart' show watchKeyboardAttached;
 import 'platform_caps.dart' show watchHardwareKeys;
 import 'term/attach_source_mobile.dart';
 import 'term/term_session_port.dart';
-import 'ui/access_setup.dart';
 import 'ui/app_profile_store.dart';
 import 'ui/background.dart';
 import 'ui/device_os.dart';
@@ -56,6 +55,7 @@ import 'ui/main_window.dart';
 import 'quick/quick_prefs.dart';
 import 'quick/quick_sync.dart';
 import 'phone/phone_shell.dart' show phoneFormSwitch;
+import 'phone/net_watch.dart';
 import 'phone/phone_nav.dart';
 import 'ui/prefs.dart';
 import 'ui/system_font.dart' show fallbackTextSize;
@@ -96,8 +96,6 @@ Future<void> mainMobile({
     log('数据目录 $root: $e');
   }
   final data = DataDir(root);
-
-  await _waitForNetwork(channel, log);
 
   var name = '';
   try {
@@ -185,6 +183,19 @@ Future<void> mainMobile({
       voice: voice == null ? null : await voice,
       log: log);
   state.overview = true;
+  // No network at launch (phone-offline spec; it used to stop on 「没有网络权限」): the home page opens anyway with the
+  // devices this phone knows and says so, both ways it may be (iOS cannot tell no network from no permission for it).
+  // China-region devices still ask 无线数据 on the first request; the line clears once something gets out.
+  state.openNetSettings = () => unawaited(channel.openSettings());
+  final netWatch = NetWatch(
+    net: channel.net,
+    events: channel.events,
+    onChange: (no) {
+      if (no) log('网络检查没通过：没有网络，或者没给 rApp 网络权限');
+      state.setNoNetwork(no);
+    },
+  )..start();
+  AppLifecycleListener(onResume: () => unawaited(netWatch.check()));
   // The app lock (app-lock spec): the hub keeps its rules; while it is locked nothing goes to a remote. Built here,
   // outside every MaterialApp, so 看演示 swapping the app keeps it. Without a hub there is nothing to check a password
   // with, and nothing to reach either.
@@ -315,40 +326,6 @@ Future<void> mainMobile({
 Size _windowSize() {
   final v = WidgetsBinding.instance.platformDispatcher.views.first;
   return v.physicalSize / v.devicePixelRatio;
-}
-
-/// China-region devices ask 无线数据 on the first request; until it is allowed nothing gets out. Shows
-/// [AccessNotice] and tries again when the network changes or the app comes back from Settings.
-Future<void> _waitForNetwork(MobileChannel channel, void Function(String) log) async {
-  Future<bool> ok() async {
-    try {
-      final n = await channel.net();
-      if (!n.ok) log('网络检查没通过：status ${n.status} ${n.error}');
-      return !n.blocked;
-    } catch (_) {
-      return true; // No answer from the runner: let the hub try for itself.
-    }
-  }
-
-  if (await ok()) return;
-  final done = Completer<void>();
-  var checking = false;
-  Future<void> retry() async {
-    if (checking || done.isCompleted) return;
-    checking = true;
-    try {
-      if (await ok() && !done.isCompleted) done.complete();
-    } finally {
-      checking = false;
-    }
-  }
-
-  final sub = channel.events.where((e) => e == 'pathChanged').listen((_) => retry());
-  final life = AppLifecycleListener(onResume: retry);
-  runApp(_MobileApp(home: Scaffold(body: AccessNotice(onSettings: () => channel.openSettings()))));
-  await done.future;
-  await sub.cancel();
-  life.dispose();
 }
 
 class _MobileApp extends StatelessWidget {

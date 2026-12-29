@@ -148,7 +148,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  bool get _offline => _s.netDown || !_s.hubUsable;
+  bool get _offline => _s.netDown || !_s.hubUsable || _s.noNetwork;
 
   /// A service-down bar or mark is up: it says why, so the plain 「连不上，通了自动恢复」 line stays away.
   bool get _barUp => _s.serviceWatch.bars.isNotEmpty || _s.serviceWatch.marks.isNotEmpty;
@@ -233,7 +233,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: Listenable.merge([_s, _nav]),
-      builder: (context, _) => PhonePage(offline: _offline && !_barUp, child: _body(context)),
+      builder: (context, _) => PhonePage(offline: _offline && !_barUp && !_s.noNetwork, child: _body(context)),
     );
   }
 
@@ -278,6 +278,7 @@ class _HomeScreenState extends State<HomeScreen> {
       children: [
         // 公共服务连不上 (spec 2026-12-18-rapp-service-down-banner): at the very top, nothing when all is well.
         ServiceBars(watch: _s.serviceWatch, padding: const EdgeInsets.fromLTRB(16, 8, 16, 0)),
+        if (_s.noNetwork) _noNetwork(context, style, t),
         Row(children: [
           Expanded(
             child: InkWell(
@@ -299,8 +300,9 @@ class _HomeScreenState extends State<HomeScreen> {
               ..._hostCards(context, m, style, t),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
+                // No network (phone-offline spec): nothing is known of what waits, so nothing says none does.
                 child: items.isEmpty
-                    ? Text(w.homeNothingWaiting, style: big)
+                    ? Text(_s.noNetwork ? w.homeAfterConnect : w.homeNothingWaiting, style: big)
                     : Text.rich(_waitingCount(w.homeWaitingCount(items.length), items.length, big, t)),
               ),
               if (_s.noDevicesYet)
@@ -560,6 +562,23 @@ class _HomeScreenState extends State<HomeScreen> {
           ]);
         },
       ),
+    );
+  }
+
+  /// Nothing gets out (phone-offline spec): one line in place of 「连不上，通了自动恢复」 that says both ways it may be (iOS
+  /// cannot tell no network from no permission to use it), and the way to this app's settings.
+  Widget _noNetwork(BuildContext context, TextStyle style, RappTokens t) {
+    final go = _s.openNetSettings;
+    return Padding(
+      key: const Key('home-no-network'),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Row(children: [
+        Expanded(child: Text(context.phoneWords.homeNoNetwork, style: style.copyWith(color: t.muted))),
+        if (go != null) ...[
+          const SizedBox(width: 8),
+          TextButton(key: const Key('home-net-settings'), onPressed: go, child: Text(context.commonWords.settings)),
+        ],
+      ]),
     );
   }
 
