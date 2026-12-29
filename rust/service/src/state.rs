@@ -250,6 +250,9 @@ pub struct State {
     /// The home of the uid this service runs as, where the round table exports for phones (`chat::rt_export`); None: no
     /// export is read (pre-login, unit tests until one sets it).
     pub rt_home: Mutex<Option<PathBuf>>,
+    #[cfg(feature = "full")]
+    /// `rapp voice` (rapp-voice spec): the app that records, and the one recording now; memory only.
+    pub voice: crate::voice::Hub,
     /// When this service started, in Unix seconds.
     pub started_at: u64,
 }

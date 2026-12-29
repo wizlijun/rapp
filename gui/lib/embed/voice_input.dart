@@ -310,7 +310,9 @@ class VoiceInput extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<VoiceStart> start() async {
+  /// [background]: asked by another program through `rapp voice` (rapp-voice spec §5): rApp's window need not be in front,
+  /// and leaving it does not stop the recording.
+  Future<VoiceStart> start({bool background = false}) async {
     if (_phase != VoicePhase.idle) return VoiceStart.unavailable;
     _aborted = false;
     _earlyFinal = false;
@@ -328,7 +330,8 @@ class VoiceInput extends ChangeNotifier {
     VoiceStart r;
     try {
       final words = hotwords?.call() ?? const <String>[];
-      r = switch (await _channel.invokeMethod<String>('start', words.isEmpty ? null : {'hotwords': words})) {
+      final args = {if (words.isNotEmpty) 'hotwords': words, if (background) 'background': true};
+      r = switch (await _channel.invokeMethod<String>('start', args.isEmpty ? null : args)) {
         'ok' => VoiceStart.ok,
         'asked' => VoiceStart.asked,
         'denied' => VoiceStart.denied,

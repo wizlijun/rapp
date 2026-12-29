@@ -19,6 +19,7 @@ import 'term/files_api.dart';
 import 'term/link_api.dart';
 import 'term/lease.dart' show LeaseApi;
 import 'update.dart';
+import 'embed/voice_serve.dart';
 
 /// The local IPC's port unless `ports.json` says another ([ipcPortReader]).
 const defaultIpcPort = 22029;
@@ -328,6 +329,12 @@ class ServiceConnection {
 
   /// Sends [cmd] and hands every reply line from then on to the stream, which ends with the connection: a stream
   /// command (`watch_load`) takes the connection for itself.
+  /// One more line on a [watch]ed connection: `voice_serve` answers on it (rapp-voice spec).
+  void send(Map<String, Object?> m) {
+    if (_closed) return;
+    _s.write('${jsonEncode(m)}\n');
+  }
+
   Stream<Map<String, dynamic>> watch(Map<String, dynamic> cmd) {
     final c = StreamController<Map<String, dynamic>>();
     _stream = c;
@@ -451,7 +458,13 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     this.readPort,
     this.retry = const Duration(seconds: 2),
     this.rewatchGap = const Duration(seconds: 5),
+    this.voiceServe,
   });
+
+  /// `rapp voice` (rapp-voice spec): the app records for other programs on this computer through it, on a connection of its
+  /// own with the owner's token. Null: this app does not (the connection window, the phone forms, tests).
+  final VoiceServe? voiceServe;
+  ServiceConnection? _voice;
 
   /// Reads `ipc.token`; null when the file is missing.
   final Future<String?> Function() readToken;
@@ -627,6 +640,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
       unawaited(_watchTerms(token));
       // The AI usage watch opens once the components list says AI 用量 is on (_aiUsageBackOn).
       unawaited(_watchComponents(token));
+      unawaited(_watchVoice(token));
       notifyListeners();
     } catch (e) {
       _closeAll();
@@ -718,6 +732,39 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
       if (localTerms == null) return;
       localTerms = null;
       if (!_disposed) notifyListeners();
+    });
+  }
+
+  /// `voice_serve` (rapp-voice spec), on a connection of its own: `{"ok":true}` first, then the service's `op` lines, which
+  /// [voiceServe] answers on it. An old service's `unknown cmd` ends it until the next connection; a recording of a
+  /// connection that ends is dropped.
+  Future<void> _watchVoice(String token) async {
+    final serve = voiceServe;
+    if (serve == null) return;
+    final gen = _gen;
+    final ServiceConnection c;
+    try {
+      c = await ServiceConnection.connect(token: token, owner: await _owner(), port: _at ?? _ipcPort());
+    } catch (_) {
+      return;
+    }
+    if (_disposed || gen != _gen) {
+      c.close();
+      return;
+    }
+    _voice = c;
+    var first = true;
+    c.watch({'cmd': 'voice_serve'}).listen((m) {
+      if (first) {
+        first = false;
+        if (m['ok'] != true) c.close();
+        return;
+      }
+      serve.op(m, c.send);
+    });
+    c.done.then((_) {
+      serve.lost(c.send);
+      if (identical(_voice, c)) _voice = null;
     });
   }
 
@@ -1088,6 +1135,9 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
 
   void _closeAll() {
     final c = _cmd, s = _sub, r = _remote, l = _load, t = _terms, cm = _components, ai = _aiUsage;
+    final vc = _voice;
+    _voice = null;
+    vc?.close();
     _gen++;
     _at = null;
     _aiUsage = null;

@@ -70,6 +70,8 @@ mod update;
 mod view;
 #[cfg(feature = "full")]
 mod who;
+#[cfg(feature = "full")]
+mod voice;
 
 use args::Cmd;
 use serde_json::{json, Value};
@@ -261,6 +263,8 @@ async fn main() {
         Cmd::Chat { what, json } => chat::run(what, json).await,
         #[cfg(feature = "full")]
         Cmd::Mcp { config } => mcp::run(config).await,
+        #[cfg(feature = "full")]
+        Cmd::Voice { what, json } => voice::run(what, json).await,
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
         Cmd::Metric { what, json } => metric::run(what, json).await,
         Cmd::Trust { what, json } => trust::run(what, json).await,

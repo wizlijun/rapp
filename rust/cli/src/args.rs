@@ -194,13 +194,19 @@ rapp chat log <设备> [--limit N] [--json]       一位 Host 的聊天记录，
 rapp chat log --all [--pair <设备> <设备>] [--limit N] [--json]   大群：所有在岗 Host 的话按时间合在一起，加建议；--pair 只看这两位之间说的
 rapp chat seen <设备>                          标成看过
 rapp chat seat [ls]|set <设备>…|rm <设备>|honor <设备>|lead <设备>|first <3-8>   看座位、由近到远摆座位、撤座位、定上位、定接话的人、第一圈坐几位（后面的按入职先后）
-rapp chat say [--on 设备] [--queue] [--owner] [--json] [--] <一句话>   说一句；它在干活时这一步做完就读到，--queue 是这一轮做完再读（工具没有这个键时 rApp 替它排着）；不写 --on 就给接话的人
+rapp chat say [--on 设备] [--queue] [--owner] [--trace 编号] [--json] [--] <一句话>   说一句；它在干活时这一步做完就读到，--queue 是这一轮做完再读（工具没有这个键时 rApp 替它排着）；不写 --on 就给接话的人；--trace 把 rapp voice 给的编号记进日志（不记话）
                                                --owner：东家本人在自己的圆桌窗口里说，句尾写「（东家在 <设备名> 的圆桌说）」，不算哪个终端说的；凭本机 rApp 的东家凭据，Host、小弟和它们开的程序用不了（退出 5）
 rapp chat unsay --on <设备> <号> [--json]        撤回排着、还没送进去的一句（号是 say --queue 给的）
 rapp chat stop --on <设备> [--json]             让它停下手上这一轮（只在它干活时）
 rapp chat note [--json] [--] <一句话>           往大群里放一条建议（只在 Host 终端里能用；不送进谁的终端）
 rapp mcp                             给 Claude 应用用的 MCP 服务（stdio）：列 Host、对 Host 说一句、读它的终端、等它停下；话尾带「来自 Claude 应用」，不能往终端送命令、不能答确认框
 rapp mcp config                      打印给 Claude 应用粘贴的配置（macOS、Windows 各一份），不替你改配置文件
+rapp voice start [--max 秒] [--json]          借 rApp 的语音识别录一句：一行一行给出听到的字，直到 stop；最长 --max 秒（默认 60，最多 300）就自己停；
+                                              只能你自己的程序用（Host 和它开的程序不行），同时只录一次，只在本机
+rapp voice stop [--id 编号] [--json]           说完了：结束这次录音，给出最后的字和编号（编号可以交给 rapp chat say --trace）
+rapp voice cancel [--id 编号] [--json]         丢掉这一次，字不要了
+                                              （退出码：0 好了，3 服务没开，5 rApp 没开始录，6 外部风险卡片，7 不是你自己的程序，10 rApp 没开，
+                                               11 没授权，12 系统正在问授权，13 识别用不了，14 已经在录，15 录到一半停了，16 现在没在录）
 rapp who ls [--device 设备] [--json]          当前整张目录
 rapp who show <id> [--json]                    一条的全部字段和状态
 rapp who log [<id>] [--since 日期] [--json]    改动历史，新的在前
@@ -314,6 +320,9 @@ pub enum Cmd {
     /// `rapp chat ls|log|seen|seat|say|stop|note` (round-table spec 2026-12-22 §11).
     #[cfg(feature = "full")]
     Chat { what: crate::chat::What, json: bool },
+    /// `rapp voice start|stop|cancel` (rapp-voice spec 2026-12-29).
+    #[cfg(feature = "full")]
+    Voice { what: crate::voice::What, json: bool },
     /// `rapp host …` (host-cli spec §6).
     #[cfg(feature = "full")]
     Host { what: crate::host::What, opts: crate::host::Opts },
@@ -479,6 +488,8 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [c] if c == "config" => Ok(Cmd::Mcp { config: true }),
             [w, ..] => Err(format!("不认识的命令：mcp {w}")),
         },
+        #[cfg(feature = "full")]
+        "voice" => crate::voice::parse(rest).map(|(what, json)| Cmd::Voice { what, json }),
         "emit" => emit(rest),
         #[cfg(feature = "full")]
         "doc" => crate::doc::parse(rest).map(|(what, json)| Cmd::Doc { what, json }),

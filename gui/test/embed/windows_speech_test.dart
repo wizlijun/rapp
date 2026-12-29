@@ -206,6 +206,37 @@ void main() {
     expect(voice.text, '大家好', reason: 'what was heard stays on show');
   });
 
+  test('rapp voice records with the window behind it, and leaving the front does not stop it (rapp-voice)', () async {
+    final proc = _FakeProcess();
+    proc.onCommand = (cmd) {
+      if (cmd['cmd'] == 'start') {
+        proc.emit({'event': 'start_reply', 'id': cmd['id'], 'result': 'ok'});
+      }
+      if (cmd['cmd'] == 'stop') proc.emit({'event': 'final', 'text': '大家好呀'});
+    };
+    final channel = WindowsSpeechChannel(
+      executable: 'rapp-speech.exe',
+      isFocused: () async => false,
+      spawn: (_, _) async => proc,
+    );
+    final voice = VoiceInput(channel: channel);
+    addTearDown(voice.dispose);
+
+    String? err;
+    voice.onError = (c) => err = c;
+    // A hold in the window, with the window behind, is not taken; another program's is.
+    expect(await voice.start(), VoiceStart.cancelled);
+    expect(await voice.start(background: true), VoiceStart.ok);
+    channel.onWindowBlur();
+    channel.didChangeAppLifecycleState(AppLifecycleState.inactive);
+    channel.didChangeAppLifecycleState(AppLifecycleState.hidden);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(err, isNull);
+    expect(voice.phase, VoicePhase.listening);
+    expect(proc.sent.any((m) => m['cmd'] == 'cancel'), isFalse);
+    expect(await voice.stop(), '大家好呀');
+  });
+
   test('window blur interrupts an active recording and sends cancel', () async {
     final proc = _FakeProcess();
     proc.onCommand = (cmd) {

@@ -49,6 +49,10 @@ class WindowsSpeechChannel extends MethodChannel
   bool _observing = false;
   bool _recording = false;
   bool _stopped = false;
+
+  /// This recording was asked for by another program (`rapp voice`, rapp-voice spec §5): rApp's window need not be in front,
+  /// and losing the focus does not stop it.
+  bool _background = false;
   String? _localDir;
   int _nextId = 1;
   int _runEpoch = 0;
@@ -87,7 +91,7 @@ class WindowsSpeechChannel extends MethodChannel
   void onWindowBlur() => _interrupt();
 
   void _interrupt() {
-    if (!_recording || _stopped) return;
+    if (!_recording || _stopped || _background) return;
     _recording = false;
     _stopped = false;
     ++_runEpoch;
@@ -312,8 +316,9 @@ class WindowsSpeechChannel extends MethodChannel
     if (_disposed) return 'cancelled';
     _ensureObserving();
     final epoch = ++_runEpoch;
+    _background = arguments is Map && arguments['background'] == true;
     try {
-      if (!await isFocused()) return 'cancelled';
+      if (!_background && !await isFocused()) return 'cancelled';
     } on PlatformException {
       // Allow tests without window_manager binding.
     } on MissingPluginException {
