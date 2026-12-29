@@ -119,6 +119,18 @@ impl Launch {
     }
 }
 
+/// What keeps the startup files of a shell framework from asking something before the first prompt (term-commands spec §15.2),
+/// in the environment of every terminal rapp-term starts, never in the person's own files. oh-my-zsh and oh-my-bash do not
+/// check for updates with `DISABLE_AUTO_UPDATE=true` (oh-my-zsh only when no `zstyle ':omz:update' mode` is set: that one
+/// comes first); Powerlevel10k does not start its configuration wizard with any `POWERLEVEL9K_` variable set, this one
+/// included. Never `DISABLE_UPDATE_PROMPT`: that updates without asking.
+pub const QUIET_START: [(&str, &str); 2] = [("DISABLE_AUTO_UPDATE", "true"), ("POWERLEVEL9K_DISABLE_CONFIGURATION_WIZARD", "true")];
+
+/// [`QUIET_START`] but those the environment has already (`has`): a value of the person's own stays.
+pub fn quiet_start(has: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    QUIET_START.iter().filter(|(k, _)| !has(k)).map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
 /// The variables the hook files act on; whichever is not set here is taken away, so a stray one from outside is
 /// never taken for ours.
 const HOOK_VARS: [&str; 4] = ["RAPP_ZDOTDIR", "RAPP_BASH_LOGIN", "RAPP_RESTORE_VENV", "RAPP_RESTORE_CONDA"];
@@ -362,6 +374,15 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn startup_questions_are_kept_quiet_but_for_the_persons_own_values() {
+        let all = quiet_start(|_| false);
+        assert_eq!(all, [pair("DISABLE_AUTO_UPDATE", "true"), pair("POWERLEVEL9K_DISABLE_CONFIGURATION_WIZARD", "true")]);
+        assert_eq!(quiet_start(|k| k == "DISABLE_AUTO_UPDATE"), [pair("POWERLEVEL9K_DISABLE_CONFIGURATION_WIZARD", "true")]);
+        // That would update without asking.
+        assert!(QUIET_START.iter().all(|(k, _)| *k != "DISABLE_UPDATE_PROMPT"));
+    }
 
     #[test]
     fn state_report_parses_fields() {

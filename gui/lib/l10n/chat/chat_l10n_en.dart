@@ -608,4 +608,12 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get charTableLaying => 'Setting the table…';
+
+  @override
+  String get charTableMissing => 'This rApp doesn\'t include Round table knights. Install the latest rApp to get it';
+
+  @override
+  String charTableOpenFailed(String why) {
+    return 'Round table knights didn\'t open: $why';
+  }
 }

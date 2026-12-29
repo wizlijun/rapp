@@ -24,7 +24,7 @@ tool = ["pack", "dep:hound"]
 anyhow.workspace = true
 memmap2 = "0.9"
 rayon = "1"
-zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 hound = { version = "3", optional = true }
 
 [dev-dependencies]

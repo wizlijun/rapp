@@ -1015,7 +1015,7 @@ abstract class ChatL10n {
   /// **'The command didn\'t come through in full, so here you can only refuse it.'**
   String get charTableRefuseOnly;
 
-  /// 手机、平板上角色圆桌这一页的标题（「圆桌骑士」）
+  /// 「圆桌骑士」：手机、平板上角色圆桌这一页的标题和入口；电脑上「需要你」里「圆桌画布」上面那一项，点了打开圆桌自己的窗口（rt-mac-pack 规格 §4）
   ///
   /// In en, this message translates to:
   /// **'Round table knights'**
@@ -1038,6 +1038,18 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'Setting the table…'**
   String get charTableLaying;
+
+  /// 电脑上点「圆桌骑士」，这台的 rApp 里没有圆桌的窗口（自己编的版本没带上），自己的电脑上也没装（rt-mac-pack 规格 §4）
+  ///
+  /// In en, this message translates to:
+  /// **'This rApp doesn\'t include Round table knights. Install the latest rApp to get it'**
+  String get charTableMissing;
+
+  /// 电脑上点「圆桌骑士」，圆桌的窗口找到了但打不开；why 是系统给的原因
+  ///
+  /// In en, this message translates to:
+  /// **'Round table knights didn\'t open: {why}'**
+  String charTableOpenFailed(String why);
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

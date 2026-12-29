@@ -157,5 +157,7 @@
   "charTable": "圆桌骑士",
   "charTableFrom": "角色来自 {device}",
   "charTableFailed": "这一页出了问题，点这里再开一次。",
-  "charTableLaying": "正在摆桌子…"
+  "charTableLaying": "正在摆桌子…",
+  "charTableMissing": "这个 rApp 里没有圆桌骑士，装上最新版的 rApp 就有了",
+  "charTableOpenFailed": "圆桌骑士没打开：{why}"
 }

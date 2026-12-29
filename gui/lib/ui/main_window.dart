@@ -24,6 +24,7 @@ import '../pages/global_sections.dart';
 import '../pages/local_section.dart';
 import '../pages/rime_settings_section.dart';
 import '../pos/pos_settings_row.dart' show PosSection;
+import '../roundtable/knights_window.dart' show openKnights;
 import '../push/push_settings_page.dart' show PushSection;
 import '../hub_client.dart';
 import '../l10n/words.dart';
@@ -430,6 +431,10 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
         if (mac)
           const SingleActivator(LogicalKeyboardKey.keyD, control: true, meta: true, includeRepeats: false):
               state.toggleDetach,
+        // ⌃⌘K: 「圆桌骑士」, the round table's own window (rt-mac-pack spec §4.3). Only on the Mac: ⌃K is a shell's.
+        if (mac)
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true, meta: true, includeRepeats: false): () =>
+              unawaited(openKnights(context)),
       },
       child: Focus(
         autofocus: true,

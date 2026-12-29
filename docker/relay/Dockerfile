@@ -1,5 +1,5 @@
 # Build from the repo root: docker build -f docker/relay/Dockerfile .   (see scripts/build-relay-image.sh)
-# Only rust/ goes into the build context (Dockerfile.dockerignore).
+# Only rust/ and services/center/ (a workspace member) go into the build context (Dockerfile.dockerignore).
 
 # The build stage runs on the build machine's own architecture and cross-compiles to the target one
 # (clang + lld, static musl), so a multi-arch build never runs rustc or cc under QEMU: emulated cc
@@ -13,6 +13,7 @@ RUN case "$TARGETARCH" in \
       *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
     esac && echo "$t" > /target && rustup target add "$t"
 COPY rust/ /src/rust/
+COPY services/center/ /src/services/center/
 WORKDIR /src/rust
 # The whole workspace has to be present for cargo to resolve it; only rapp-relay is compiled.
 RUN t=$(cat /target) && u=$(echo "$t" | tr - _) && U=$(echo "$u" | tr a-z A-Z) && \

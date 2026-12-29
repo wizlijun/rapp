@@ -32,6 +32,7 @@ pub mod reports;
 pub mod resume;
 pub mod shell;
 pub mod st;
+pub mod start_ask;
 pub mod sweep;
 pub mod sysdialog;
 pub mod title;
@@ -475,9 +476,9 @@ impl Shared {
         let s = self.emu.lock().unwrap_or_else(|e| e.into_inner()).screen();
         let held = self.ps.lock().unwrap_or_else(|e| e.into_inner());
         // Under both locks, so that `ps`, `prompt` and `st` are of one moment: the pump holds `ps` until a read is in both.
-        let (prompt, st, need) = {
+        let (prompt, st, need, unhooked) = {
             let line = self.shell.lock().unwrap_or_else(|e| e.into_inner());
-            (self.at_empty_prompt(&line), self.st_with(&held, &line), line.need.clone())
+            (self.at_empty_prompt(&line), self.st_with(&held, &line), line.need.clone(), !line.hooked)
         };
         // Only while the shell is in front: a program there has taken over.
         let need = need.filter(|_| !(fg.probed && !fg.shell));
@@ -506,6 +507,9 @@ impl Shared {
             typed: Some(self.typed_at.load(Ordering::Relaxed)),
             reply: true,
             prompt: Some(prompt),
+            unhooked,
+            // Not under the locks above: the screen is looked at on its own, as `skip` does.
+            start_ask: unhooked && start_ask::asks(self),
             by: self.meta.by.clone(),
             st,
             say: true,

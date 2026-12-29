@@ -2,7 +2,8 @@
 //! those that were. Only this machine's own service sends these, never one forwarded from a peer; for a command run on
 //! another device it makes its own, and says what that device said of the caller ([`by::Far`]). What is recorded it asks for
 //! only for itself. The terminal is found, and who opened it is checked, here and nowhere else. What is sent, shown, run or
-//! recorded is in no event and no error.
+//! recorded is in no event and no error, but for the last rows of the screen of a new terminal that never came to its prompt,
+//! for the one who opened it (`no prompt`, term-commands spec §15.4).
 
 use super::{preferred_hooked_shell, pty_id, NewTerm, Worker, ASKER_GONE, NO_LAUNCHER, NO_SHELL, PTY, REPLY_ASKER_GONE, TERM_BUSY};
 use crate::by::{self, By, Caller, Far};
@@ -99,11 +100,36 @@ const CLOSED_AGAIN: Duration = Duration::from_millis(200);
 const STATE_WAIT: Duration = Duration::from_secs(5);
 /// How often a new terminal is asked whether its shell is at the prompt.
 const PROMPT_EVERY: Duration = Duration::from_millis(100);
+/// How long a yes-or-no question of a new terminal's startup files stands on its screen before it is said no to: by then the
+/// program reads its answer, and the terminal driver is set the way it reads it (term-commands spec §15.3).
+const ASK_SETTLE: Duration = Duration::from_millis(300);
+/// How long a person typing into such a terminal keeps a `rapp term send` of a no out.
+const SEND_QUIET_MS: u64 = 3000;
+/// The most such questions said no to in one new terminal.
+const MAX_SKIPS: u32 = 5;
+/// The most rows of the screen a `no prompt` has, and the most characters of each.
+const SCREEN_ROWS: usize = 6;
+const SCREEN_COLS: usize = 200;
 /// How long a new terminal that did not answer is left alone before it is asked to end again.
 const END_AGAIN: Duration = Duration::from_secs(1);
 /// How long a `park` that was done waits for the holder to be gone, and how often it looks.
 const PARK_GONE_WAIT: Duration = Duration::from_secs(6);
 const PARK_GONE_EVERY: Duration = Duration::from_millis(50);
+
+/// The yes-or-no questions of a new terminal's startup files said no to while its first prompt is waited for (term-commands
+/// spec §15.3).
+#[derive(Default)]
+pub(super) struct Skips {
+    /// Since when a question stands there.
+    since: Option<tokio::time::Instant>,
+    /// How many were said no to.
+    pub(super) done: u32,
+    /// The number of the output when the last no went: a question still there with no output since is the same one, whose
+    /// program reads without showing what it got.
+    sent_rev: Option<u64>,
+    /// The run cannot do it (an old one).
+    off: bool,
+}
 
 /// The terminal a command was run in: one of this device's, or with `far` one on another.
 #[derive(Clone, Copy)]
@@ -807,9 +833,30 @@ impl Worker {
         } else if let Err(v) = self.gate_send(who, here, &st, t, gone).await {
             return v;
         }
+        if gated::start_no(&st, t) {
+            return self.say_no(&st).await;
+        }
         match self.say_to(&st, t).await {
             Ok(seq) => json!({ "ok": true, "term": pty_id(&st), "seq": seq }),
             Err(e) => refused(&e, &st),
+        }
+    }
+
+    /// A `rapp term send` of a no to the startup question `st` is held up by: the holder types it as it would have while an open
+    /// waited (term-commands spec §15.5), unless the question is gone by now or somebody typed in the last seconds (`changed`).
+    async fn say_no(&self, st: &Status) -> Value {
+        let (path, token) = match self.reach(st) {
+            Ok(r) => r,
+            Err(e) => return refused(e, st),
+        };
+        match local::skip_ask(&path, &token, true, Some(SEND_QUIET_MS)).await {
+            Ok(v) if v["sent"] == true => {
+                eprintln!("{}", json!({"ev": "start_ask_sent", "term": pty_id(st)}));
+                json!({ "ok": true, "term": pty_id(st), "seq": null })
+            }
+            Ok(_) => refused(code::CHANGED, st),
+            Err(Probe::Refused(e)) if e == code::UNSUPPORTED => refused(code::OLD_WINDOW, st),
+            Err(e) => refused(&sent_code(e), st),
         }
     }
 
@@ -1670,14 +1717,66 @@ impl Worker {
         line: Option<&str>,
         gone: Pin<&mut impl Future<Output = ()>>,
     ) -> Result<(), Value> {
+        let mut skips = Skips::default();
         let done = match line {
-            Some(line) => self.type_first(st, line, gone).await,
-            None => self.first_state(st, gone).await,
+            Some(line) => self.type_first(st, line, gone, &mut skips).await,
+            None => self.first_state(st, gone, &mut skips).await,
         };
         match done {
             Ok(()) => Ok(()),
-            Err(e) if e == code::UNSURE || self.end_new(st).await => Err(refused(&e, st)),
-            Err(_) => Err(refused(code::LEFT_OPEN, st)),
+            Err(e) => Err(self.given_up(st, &e, &skips).await),
+        }
+    }
+
+    /// The answer for the new terminal `st` whose first command could not be typed for `e`; it is ended, but when the command may
+    /// have gone. A `no prompt` has the last rows of its screen, read before it is ended, and how many questions were said no to
+    /// (term-commands spec §15.4).
+    pub(super) async fn given_up(&self, st: &Status, e: &str, skips: &Skips) -> Value {
+        let screen = if e == code::NO_PROMPT { self.screen_tail(st).await } else { vec![] };
+        if e != code::UNSURE && !self.end_new(st).await {
+            return refused(code::LEFT_OPEN, st);
+        }
+        let mut v = refused(e, st);
+        if e == code::NO_PROMPT {
+            v["screen"] = json!(screen);
+            v["skipped"] = json!(skips.done);
+        }
+        v
+    }
+
+    /// The last rows of the screen of `st` that have something on them, each cut short; none when it cannot be read.
+    async fn screen_tail(&self, st: &Status) -> Vec<String> {
+        let Ok((path, token)) = self.reach(st) else { return vec![] };
+        let Ok(page) = local::read(&path, &token, 0).await else { return vec![] };
+        let rows: Vec<String> = page["text"]
+            .as_str()
+            .unwrap_or_default()
+            .lines()
+            .map(|r| r.trim_end().chars().filter(|c| !c.is_control()).take(SCREEN_COLS).collect::<String>())
+            .filter(|r| !r.trim().is_empty())
+            .collect();
+        rows[rows.len().saturating_sub(SCREEN_ROWS)..].to_vec()
+    }
+
+    /// One look at the new terminal `st`, at `path`, for a yes-or-no question its startup files ask before the hook is up; said
+    /// no to once it stood there [`ASK_SETTLE`] (term-commands spec §15.3). Logged without the question.
+    pub(super) async fn skip_ask(&self, st: &Status, path: &std::path::Path, token: &str, s: &mut Skips) {
+        if s.off || s.done >= MAX_SKIPS {
+            return;
+        }
+        let go = s.since.is_some_and(|t| t.elapsed() >= ASK_SETTLE);
+        match local::skip_ask(path, token, go, None).await {
+            Ok(v) if v["sent"] == true => {
+                s.done += 1;
+                (s.since, s.sent_rev) = (None, v["rev"].as_u64());
+                eprintln!("{}", json!({"ev": "start_ask_skipped", "term": pty_id(st), "n": s.done}));
+            }
+            Ok(v) if v["asks"] == true && (s.sent_rev.is_none() || v["rev"].as_u64() != s.sent_rev) => {
+                s.since.get_or_insert_with(tokio::time::Instant::now);
+            }
+            Ok(_) => s.since = None,
+            Err(Probe::Refused(e)) if e == code::UNSUPPORTED => s.off = true,
+            Err(_) => {}
         }
     }
 
@@ -1696,7 +1795,7 @@ impl Worker {
     }
 
     /// Wait until the new terminal `st` has a state. A shell without the hook never has: running out of time is no error.
-    async fn first_state(&self, st: &Status, mut gone: Pin<&mut impl Future<Output = ()>>) -> Result<(), String> {
+    async fn first_state(&self, st: &Status, mut gone: Pin<&mut impl Future<Output = ()>>, skips: &mut Skips) -> Result<(), String> {
         let Ok((path, token)) = self.reach(st) else { return Ok(()) };
         let end = tokio::time::Instant::now() + STATE_WAIT.min(self.opts.prompt_wait);
         loop {
@@ -1709,12 +1808,22 @@ impl Worker {
                 Ok(s) if s.st().is_some() => return Ok(()),
                 Err(Probe::Gone) => return Err(code::GONE.into()),
                 _ if tokio::time::Instant::now() >= end => return Ok(()),
+                Ok(s) if s.unhooked => {
+                    self.skip_ask(st, &path, &token, skips).await;
+                    tokio::time::sleep(PROMPT_EVERY).await
+                }
                 _ => tokio::time::sleep(PROMPT_EVERY).await,
             }
         }
     }
 
-    async fn type_first(&self, st: &Status, line: &str, mut gone: Pin<&mut impl Future<Output = ()>>) -> Result<(), String> {
+    async fn type_first(
+        &self,
+        st: &Status,
+        line: &str,
+        mut gone: Pin<&mut impl Future<Output = ()>>,
+        skips: &mut Skips,
+    ) -> Result<(), String> {
         let (path, token) = self.reach(st)?;
         let end = tokio::time::Instant::now() + self.opts.prompt_wait;
         loop {
@@ -1736,6 +1845,7 @@ impl Worker {
                     }
                 }
                 Err(Probe::Gone) => return Err(code::GONE.into()),
+                Ok(s) if s.unhooked => self.skip_ask(st, &path, &token, skips).await,
                 _ => {}
             }
             if tokio::time::Instant::now() >= end {
@@ -1920,6 +2030,7 @@ mod tests {
         let (tx, ops) = tokio::sync::mpsc::unbounded_channel();
         tokio::spawn(async move {
             let mut held = Vec::new();
+            let mut revs = 0u64;
             loop {
                 let (mut s, _) = l.accept().await.unwrap();
                 let head = local::read_head(&mut tokio::io::BufReader::new(&mut s), &token).await.unwrap();
@@ -1937,6 +2048,19 @@ mod tests {
                         continue;
                     }
                     ("say", Some(a)) => a.to_string(),
+                    // A startup question that comes again each time it is said no to (term-commands spec §15.3).
+                    // Its output moves on each time, unless `x_rev` holds it still: a program that shows nothing of what it read.
+                    ("skip_ask", _) if status["unhooked"] == true => {
+                        let _ = tx.send(format!("skip_ask{}", if head.go { " go" } else { "" }));
+                        revs += 1;
+                        let rev = status.get("x_rev").cloned().unwrap_or(json!(revs));
+                        let v = json!({"ok": true, "asks": true, "sent": head.go, "rev": rev});
+                        let _ = tokio::io::AsyncWriteExt::write_all(&mut s, format!("{v}\n").as_bytes()).await;
+                        continue;
+                    }
+                    ("read", _) if status["unhooked"] == true => {
+                        json!({"ok": true, "text": format!("one\n\n{}\n\n", "x".repeat(300)) + &"Again? [Y/n] n\n".repeat(5)}).to_string()
+                    }
                     _ => json!({ "ok": true }).to_string(),
                 };
                 if head.op != "status" {
@@ -2013,8 +2137,11 @@ mod tests {
         // Never a prompt that stays: asked again until the time is up.
         for says in [r#"{"error":"not at an empty prompt"}"#, r#"{"error":"changed","seq":2}"#] {
             let (r, asked) = first(Some(says), never()).await;
-            assert_eq!(r, Err(json!({"error": code::NO_PROMPT, "term": term})));
+            assert_eq!(r, Err(json!({"error": code::NO_PROMPT, "term": term, "screen": [], "skipped": 0})));
             assert!(asked.len() > 2 && asked[0] == "say" && asked[asked.len() - 1] == "end", "{asked:?}");
+            // Its screen is read before it is ended; a holder that does not say its hook is not up is never asked to skip.
+            assert_eq!(asked[asked.len() - 2], "read", "{asked:?}");
+            assert!(!asked.iter().any(|a| a.starts_with("skip_ask")), "{asked:?}");
         }
         let (r, asked) = first(Some(r#"{"error":"unsupported"}"#), never()).await;
         assert_eq!((r, asked), (Err(json!({"error": code::OLD_WINDOW, "term": term})), words(&["say", "end"])));
@@ -2022,6 +2149,53 @@ mod tests {
         let (r, asked) = first(Some(r#"{"ok":true,"seq":1}"#), std::future::ready(())).await;
         assert!(r.is_err());
         assert_eq!(asked, ["end"]);
+    }
+
+    /// A new terminal held up by a startup question (term-commands spec §15.3): it is looked at first, said no to only once it
+    /// stood there a while, at most five times; given up, the answer has the last rows of the screen, cut short.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_startup_question_is_said_no_to_and_the_screen_told() {
+        let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();
+        let mut opts = super::super::ServeOpts::new(d.path().join("term.json"));
+        opts.launch_with = Some("/usr/bin/true".into());
+        opts.prompt_wait = Duration::from_secs(5);
+        let w = Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0);
+        let (st, mut ops) = fake(&w, json!({"prompt": false, "unhooked": true, "st": null}), None, 0);
+        let gone = std::future::pending::<()>();
+        tokio::pin!(gone);
+        let t = std::time::Instant::now();
+        let r = w.run_first(&st, Some("hush-cmd"), gone).await.unwrap_err();
+        let asked: Vec<String> = std::iter::from_fn(|| ops.try_recv().ok()).collect();
+        let first_go = asked.iter().position(|a| a == "skip_ask go").unwrap();
+        assert!(first_go >= 2 && asked[..first_go].iter().all(|a| a == "skip_ask"), "{asked:?}");
+        assert_eq!(asked.iter().filter(|a| *a == "skip_ask go").count(), MAX_SKIPS as usize, "{asked:?}");
+        assert!(t.elapsed() >= ASK_SETTLE * MAX_SKIPS, "{:?}", t.elapsed());
+        assert_eq!(&asked[asked.len() - 2..], ["read", "end"]);
+        let mut rows = vec!["x".repeat(SCREEN_COLS)];
+        rows.extend(std::iter::repeat_n("Again? [Y/n] n".to_string(), SCREEN_ROWS - 1));
+        assert_eq!(r, json!({"error": code::NO_PROMPT, "term": "term:pty:0123456789abcdef", "screen": rows, "skipped": MAX_SKIPS}));
+    }
+
+    /// A question still there with no output since its no went is the same one: not said no to again (a program that reads
+    /// without showing it, then works on in silence).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_question_answered_and_silent_is_not_answered_again() {
+        let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();
+        let mut opts = super::super::ServeOpts::new(d.path().join("term.json"));
+        opts.launch_with = Some("/usr/bin/true".into());
+        opts.prompt_wait = Duration::from_secs(2);
+        let w = Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0);
+        let (st, mut ops) = fake(&w, json!({"prompt": false, "unhooked": true, "st": null, "x_rev": 7}), None, 0);
+        let gone = std::future::pending::<()>();
+        tokio::pin!(gone);
+        let r = w.run_first(&st, Some("hush-cmd"), gone).await.unwrap_err();
+        let asked: Vec<String> = std::iter::from_fn(|| ops.try_recv().ok()).collect();
+        assert_eq!(r["skipped"], 1, "{asked:?}");
+        assert_eq!(asked.iter().filter(|a| *a == "skip_ask go").count(), 1, "{asked:?}");
+        // It is still looked at: once output comes, it may be a new question.
+        assert!(asked.iter().filter(|a| *a == "skip_ask").count() > 5, "{asked:?}");
     }
 
     /// The same with nothing to run: nobody would know of the terminal.

@@ -566,4 +566,12 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get charTableLaying => 'テーブルを用意しています…';
+
+  @override
+  String get charTableMissing => 'この rApp には円卓の騎士が入っていません。最新の rApp を入れると使えます';
+
+  @override
+  String charTableOpenFailed(String why) {
+    return '円卓の騎士を開けませんでした：$why';
+  }
 }

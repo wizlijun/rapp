@@ -35,6 +35,7 @@ fn via_word(v: &str) -> &str {
         "host_start" => "启动 Host",
         "app" => "操作 app",
         "host_send" => "给 Host 送话",
+        "mcp" => "Claude 应用给 Host 送话",
         "clean" => "清理终端",
         "clean_undo" => "撤销清理",
         o => o,
@@ -116,6 +117,7 @@ pub fn table(lines: &[Line], names: &std::collections::HashMap<String, String>) 
         let term = |t: &Option<audit::Term>| t.as_ref().map(|t| if t.name.is_empty() { t.id.clone() } else { t.name.clone() });
         let who = match l.who.as_str() {
             "person" => person(l.device.as_deref(), names),
+            "mcp" => "Claude 应用".into(),
             _ => term(&l.caller).unwrap_or_else(|| "终端".into()),
         };
         let kind = match &l.never {
@@ -162,6 +164,15 @@ mod tests {
         for bad in [&["--days", "0"][..], &["--days", "367"], &["--days"], &["--days", "x"], &["--all"]] {
             assert!(p(bad).is_err(), "{bad:?}");
         }
+    }
+
+    /// rapp-mcp spec §5.2: a line the Claude app sent reads as the Claude app's.
+    #[test]
+    fn a_line_from_the_claude_app_says_so() {
+        let l = Line { ts: 0, via: audit::via::MCP.into(), who: audit::who::MCP.into(), text: Some("看一下（来自 Claude 应用）".into()), decision: "sent".into(), ..Default::default() };
+        let t = table(&[l], &Default::default());
+        assert!(t.contains("\tClaude 应用\tClaude 应用给 Host 送话\t"), "{t}");
+        assert!(t.contains("送到了"), "{t}");
     }
 
     #[test]
