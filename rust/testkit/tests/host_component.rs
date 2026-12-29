@@ -407,6 +407,35 @@ async fn the_host_terminal_follows_the_profile_name() {
     wait_log(&a.home(), "host_term_name", |v| v["ok"] == true).await;
 }
 
+/// host-rename-fix: settings that give the Host's terminal a new name (what 「终端名」 of the app did before it followed
+/// 「名字」) open no second terminal. The new run finds none by the new name, renames the one the run before saw, and the
+/// Host goes on in it.
+#[tokio::test]
+async fn a_new_terminal_name_in_the_settings_renames_the_host_terminal() {
+    let fake = Named::start("host").await;
+    let a = Rig::start(host_opts(), |root| {
+        let says = json!({"event": "listening", "port": fake.port});
+        script(&root.join("serve.sh"), &format!("#!/bin/sh\necho '{says}'\nexec cat >/dev/null\n"));
+        std::fs::write(root.join("agent").join(ID).join("rapp-host.json"), json!({"every_minutes": 2}).to_string()).unwrap();
+        saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol": true}));
+    })
+    .await;
+    // The Host runs in its terminal: the start command went to it.
+    wait_log(&a.home(), "host_type", |v| v["ok"] == true).await;
+    let item = a.item().await;
+    let mut config = item["config"].clone();
+    config["name"] = json!("boss");
+    let r = a.set(json!({"config": config, "rev": item["rev"]})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.until("the terminal takes the new name", |_| fake.renamed() == ["boss"]).await;
+    a.until("the next looks find it by that name", |_| fake.asked.lock().unwrap().last().is_some_and(|n| n == "boss")).await;
+    wait_log(&a.home(), "host_term_adopt", |v| v["ok"] == true).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(fake.renamed(), ["boss"], "renamed once");
+    assert_eq!(*fake.name.lock().unwrap(), "boss");
+    assert!(!log_events(&a.home()).iter().any(|v| v["ev"] == "host_open"), "never a second terminal");
+}
+
 // ---- the reminder ----
 
 fn free_port() -> u16 {

@@ -124,6 +124,8 @@ fn cron_failed() -> Why {
     Why::coded(CRON_FAILED_CODE, json!({}), CRON_FAILED)
 }
 
+/// After the Return of `Action::Nudge`: when to look again, for the start command at the new prompt.
+const NUDGE_LOOK: Duration = Duration::from_secs(2);
 /// While the app waits on the component (`host_act`), it looks at least this often.
 const WAITING_LOOK: Duration = Duration::from_secs(1);
 /// While lines of `rapp host send` wait in the queue (SF-261217-03): how often the first is tried.
@@ -208,6 +210,20 @@ pub struct HostComponent {
     relogin: Told,
     /// The Host's directory of the last run that had one: where `off` marks the switch.
     last_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
+    /// The Host's terminal as the last runs saw it (`Host::last_term`).
+    last_term: LastTerm,
+}
+
+/// The terminal the Host's settings named last, kept by the component across its runs: settings that rename it start a
+/// new run, which takes it up by its id when no terminal has the new name (host-rename-fix).
+type LastTerm = Arc<std::sync::Mutex<Option<Seen>>>;
+
+/// The one terminal of the Host's name (`name`, in `dir`) at a look: its id.
+#[derive(Clone)]
+struct Seen {
+    name: String,
+    dir: PathBuf,
+    term: String,
 }
 
 impl HostComponent {
@@ -215,7 +231,15 @@ impl HostComponent {
     pub fn new(opts: HostOpts, data_root: &Path, id: Option<&str>) -> HostComponent {
         let id = id.filter(|id| !id.is_empty());
         let dir = id.map(|id| data_root.join("agent").join(id)).unwrap_or_default();
-        HostComponent { opts, dir, old_key: Arc::default(), allow_all: Arc::default(), relogin: Arc::default(), last_dir: Arc::default() }
+        HostComponent {
+            opts,
+            dir,
+            old_key: Arc::default(),
+            allow_all: Arc::default(),
+            relogin: Arc::default(),
+            last_dir: Arc::default(),
+            last_term: Arc::default(),
+        }
     }
 }
 
@@ -256,6 +280,7 @@ impl Component<State> for HostComponent {
         let allow_all = self.allow_all.clone();
         let relogin = self.relogin.clone();
         let last_dir = self.last_dir.clone();
+        let last_term = self.last_term.clone();
         Box::pin(async move {
             let Some(cfg) = cfg else {
                 ctx.degraded(Why::coded(BAD_CONFIG_CODE, json!({}), BAD_CONFIG));
@@ -305,6 +330,10 @@ impl Component<State> for HostComponent {
                 resume_lost: false,
                 round_now: false,
                 name_due: true,
+                last_term,
+                adopt_due: true,
+                held_told: Vec::new(),
+                first_in_told: Vec::new(),
                 round_end: None,
                 reread: Vec::new(),
                 no_open: false,
@@ -453,6 +482,14 @@ struct Host {
     /// Whether the next look checks the profile's name for the terminal to follow (name-line): at the start of a run,
     /// after a round, after a write that changed the name.
     name_due: bool,
+    /// The Host's terminal as this run and the ones before saw it, and whether the first look is still to take it up when
+    /// the settings gave it a new name (`adopt`).
+    last_term: LastTerm,
+    adopt_due: bool,
+    /// The codes the start command was held for (`host_type_held`): each logged once a run.
+    held_told: Vec<&'static str>,
+    /// The terminals whose first seconds were logged (`host_first_input`); for a while.
+    first_in_told: Vec<String>,
     round_end: Option<Result<Value, Why>>,
     /// The parts of the settings the Host is still to be told of (`act::line`), while their line waits; kept in
     /// `.rapp-host/reread` too, so that the next run tells it when this one ends first.
@@ -854,8 +891,13 @@ impl Host {
         if std::mem::take(&mut self.name_due) {
             self.follow_name(ctx).await?;
         }
+        if self.adopt_due {
+            self.adopt(ctx).await?;
+        }
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         self.seen.clone_from(&terms);
+        self.keep_last(&terms);
+        self.log_first_in(&terms);
         self.state.host_down.store(plan::down(&self.mem, now()), Ordering::Relaxed);
         let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
         if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref(), self.cfg.patrol && dir_ok, &self.mem) {
@@ -928,7 +970,10 @@ impl Host {
         // wake it stays in the queue) until it can.
         let signing = matches!(self.login.now(), Some(Some(_)));
         for action in plan::next(&self.cfg, &terms, &self.mem, at) {
-            if blocked && matches!(action, Action::Open | Action::Type { .. }) {
+            if let Action::Degraded(why) = &action {
+                self.note_held(why);
+            }
+            if blocked && matches!(action, Action::Open | Action::Type { .. } | Action::Nudge { .. }) {
                 continue;
             }
             if signing && matches!(action, Action::Push { .. } | Action::Wake { .. }) {
@@ -1266,9 +1311,85 @@ impl Host {
 
     /// The terminals with the Host's name, and whether there may be one more.
     async fn terms(&self) -> (Vec<TermRow>, bool) {
-        let answer = self.ask(json!({"op": "named", "name": self.cfg.name}), term::ASK_WAIT).await;
+        self.named(&self.cfg.name).await
+    }
+
+    /// The terminals called `name`, and whether there may be one more.
+    async fn named(&self, name: &str) -> (Vec<TermRow>, bool) {
+        let answer = self.ask(json!({"op": "named", "name": name}), term::ASK_WAIT).await;
         let rows = answer.ok().and_then(|v| Some((serde_json::from_value(v["terms"].clone()).ok()?, v["busy"] == true)));
         rows.unwrap_or((Vec::new(), true))
+    }
+
+    /// host-rename-fix: settings that gave the Host's terminal a new name (an app from before this fix wrote it straight
+    /// into them) start a run that finds no terminal by it. The one the runs before saw, there still with its old name and
+    /// in the same directory, takes the new name, as `follow_name` renames it, and no second one is opened; when that
+    /// fails, one is opened as before. Once a run, or again at the next look while a holder does not answer. None when
+    /// the component is to stop.
+    async fn adopt(&mut self, ctx: &Ctx) -> Option<()> {
+        let last = self.last_term.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let Some(last) = last.filter(|l| l.name != self.cfg.name && l.dir == self.cfg.dir) else {
+            self.adopt_due = false;
+            return Some(());
+        };
+        let (now, busy) = unless_stopped(ctx, self.terms()).await?;
+        let (old, old_busy) = unless_stopped(ctx, self.named(&last.name)).await?;
+        if busy || (old_busy && old.is_empty()) {
+            return Some(());
+        }
+        self.adopt_due = false;
+        if !now.is_empty() || !old.iter().any(|t| t.id == last.term) {
+            return Some(());
+        }
+        let rename = json!({"op": "rename", "term": last.term, "name": self.cfg.name});
+        let r = unless_stopped(ctx, self.ask(rename, term::ASK_WAIT)).await?;
+        if r.is_ok() {
+            *self.last_term.lock().unwrap_or_else(|e| e.into_inner()) = Some(Seen { name: self.cfg.name.clone(), ..last });
+        }
+        // Neither name goes to the log: only whether it worked.
+        self.state.log.event(if r.is_ok() { Lvl::Info } else { Lvl::Warn }, "host_term_adopt", json!({"ok": r.is_ok()}));
+        Some(())
+    }
+
+    /// The Host's terminal at this look, for the next run (`adopt`): the one of its name, or of them the one marked as
+    /// the Host's.
+    fn keep_last(&self, terms: &[TermRow]) {
+        let marked = self.marked.clone().flatten();
+        let one = match terms {
+            [t] => Some(t),
+            _ => terms.iter().find(|t| marked.as_ref() == Some(&t.id)),
+        };
+        if let Some(t) = one {
+            let seen = Seen { name: self.cfg.name.clone(), dir: self.cfg.dir.clone(), term: t.id.clone() };
+            *self.last_term.lock().unwrap_or_else(|e| e.into_inner()) = Some(seen);
+        }
+    }
+
+    /// For a while (host-rename-fix): what the window of each terminal of the Host's name sent by itself in its first
+    /// seconds, by kind, logged once (`host_first_input`).
+    fn log_first_in(&mut self, terms: &[TermRow]) {
+        for t in terms {
+            let Some(f) = &t.first_in else { continue };
+            if self.first_in_told.contains(&t.id) {
+                continue;
+            }
+            self.first_in_told.push(t.id.clone());
+            self.state.log.event(Lvl::Info, "host_first_input", json!({"before": f["before"], "after": f["after"]}));
+        }
+    }
+
+    /// The start command held for what is in the command line, or an old terminal: logged the first time in a run, by
+    /// its code only (`host_type_held`).
+    fn note_held(&mut self, why: &Why) {
+        let code = match why.say.as_str() {
+            plan::LINE_NOT_EMPTY => "comp_line_not_empty",
+            plan::OLD_TERMINAL => "comp_old_terminal",
+            _ => return,
+        };
+        if !self.held_told.contains(&code) {
+            self.held_told.push(code);
+            self.state.log.event(Lvl::Info, "host_type_held", json!({"code": code}));
+        }
     }
 
     /// None when the component is to stop and this was not done.
@@ -1299,6 +1420,22 @@ impl Host {
                     if !matches!(off_thread(move || save_convo(&dir, &c)).await, Some(Ok(()))) {
                         self.state.log.event(Lvl::Warn, "host_convo_kept", json!({}));
                     }
+                }
+            }
+            Action::Nudge { term } => {
+                self.mem.nudged();
+                let page = unless_stopped(ctx, self.ask(json!({"op": "read", "term": term}), term::ASK_WAIT)).await?;
+                let empty = page.as_ref().is_ok_and(plan::shell_line_empty);
+                let sent = match empty {
+                    true => Some(self.reply(ctx, json!({"term": term})).await?),
+                    false => None,
+                };
+                self.state.log.event(Lvl::Info, "host_nudge", json!({"empty": empty, "ok": sent.as_ref().map(Result::is_ok)}));
+                if sent.as_ref().is_some_and(Result::is_ok) {
+                    // The new prompt is there in a moment: the start command goes then, not at the next tick.
+                    let at = Instant::now() + NUDGE_LOOK;
+                    let i = self.soon.partition_point(|t| *t <= at);
+                    self.soon.insert(i, at);
                 }
             }
             Action::Push { term, seq } => {
@@ -2478,6 +2615,7 @@ mod tests {
             allow_all: Arc::default(),
             relogin: Arc::default(),
             last_dir: Arc::default(),
+            last_term: Arc::default(),
         }
     }
 

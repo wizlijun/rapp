@@ -209,6 +209,9 @@ pub struct TermRow {
     /// Whether it was opened to stay (`rapp term open --keep`, a service): the maze does not count it as at work.
     #[serde(default)]
     pub keep: bool,
+    /// For a while (host-rename-fix): what its window sent by itself in its first seconds, by kind, once they are over.
+    #[serde(default)]
+    pub first_in: Option<Value>,
 }
 
 /// The terminal to show as the Host Agent terminal, after a look at `terms` (those of the name): the one of the name,
@@ -248,6 +251,9 @@ pub enum Action {
     Open,
     /// Send the start command, if the prompt is still empty.
     Type { term: String },
+    /// A terminal it opened has a line that was never empty (what its window sent by itself, say): Return, once, if
+    /// the screen shows an empty prompt, for a new prompt to send the start command to (host-rename-fix).
+    Nudge { term: String },
     /// Send the first of `Mem::lines`, if the status is still `seq`.
     Push { term: String, seq: u64 },
     /// Send the line that wakes the Host (`Mem::wake`), if the status is still `seq`.
@@ -478,6 +484,8 @@ pub struct Mem {
     stopped: Option<u64>,
     /// Since when the command line is not empty.
     line: Option<u64>,
+    /// Whether a Return was sent for a new prompt (`Action::Nudge`): once.
+    nudged: bool,
     /// The status seen last, and since when patrols are refused for what was typed at it.
     seq: Option<u64>,
     unsent: Option<u64>,
@@ -529,6 +537,7 @@ impl Mem {
             run: None,
             stopped: None,
             line: None,
+            nudged: false,
             seq: None,
             unsent: None,
             pushed_seq: None,
@@ -642,6 +651,23 @@ impl Mem {
     /// The Host's terminal, while it runs there (`present`).
     pub fn host_term(&self) -> Option<&str> {
         self.term.as_ref().map(|t| t.0.as_str()).filter(|_| self.present() == Some(true))
+    }
+
+    /// Whether `Action::Nudge` is due for the terminal `id` at its shell: one this run opened (first seen after the open),
+    /// no start command sent to it, its line not empty since `Waits::settle` and none sent yet.
+    fn may_nudge(&self, id: &str, now: u64) -> bool {
+        let Some(opened) = self.opened else { return false };
+        !self.nudged
+            && self.dir_ok
+            && !settling(self, now)
+            && past(self.line, self.waits.settle, now)
+            && self.typed.is_none_or(|t| t < opened)
+            && self.term.as_ref().is_some_and(|(t, first)| t == id && *first >= opened)
+    }
+
+    /// The Return of `Action::Nudge` was sent, or not: either way never again in this run.
+    pub fn nudged(&mut self) {
+        self.nudged = true;
     }
 
     /// Whether input at `t` is what the component sent last.
@@ -839,6 +865,24 @@ fn is_asking(e: &str) -> bool {
 pub fn empty_box(page: &Value) -> Option<u64> {
     let at = |k: &str| page[k].as_u64().and_then(|n| u16::try_from(n).ok());
     input_box::is_empty(page["text"].as_str()?, at("cx")?, at("cy")?).then(|| page["st"]["seq"].as_u64())?
+}
+
+/// The last characters of the prompts a shell draws (PowerShell's `PS C:\x> `, zsh's `%`, bash's `$` and `#`, and the
+/// like).
+const PROMPT_ENDS: [char; 6] = ['>', '$', '#', '%', '❯', '›'];
+
+/// Whether the screen `page` (rapp-term's answer to `read`) shows a shell's prompt with nothing typed behind it: the
+/// cursor's row ends as a prompt does, with that character only once in it (`PS C:\x> a>` has something typed), the
+/// cursor behind it, and nothing under it. In doubt, not.
+pub fn shell_line_empty(page: &Value) -> bool {
+    let (Some(text), Some(cx), Some(cy)) = (page["text"].as_str(), page["cx"].as_u64(), page["cy"].as_u64()) else { return false };
+    let Ok(cy) = usize::try_from(cy) else { return false };
+    let rows: Vec<&str> = text.split('\n').map(str::trim_end).collect();
+    let Some(row) = rows.get(cy) else { return false };
+    let Some(end) = row.chars().last().filter(|c| PROMPT_ENDS.contains(c)) else { return false };
+    row.chars().filter(|c| *c == end).count() == 1
+        && usize::try_from(cx).is_ok_and(|cx| cx >= row.chars().count())
+        && rows[cy + 1..].iter().all(|r| r.is_empty())
 }
 
 /// What `Mem::pushed` is told for the error `e` of a patrol sent as a `say`.
@@ -1166,6 +1210,9 @@ fn at_shell(cfg: &HostCfg, row: &TermRow, mem: &Mem, now: u64) -> (Option<Action
         let start = mem.dir_ok && !within(mem.typed, mem.waits.typed, now);
         return (start.then(|| Action::Type { term: row.id.clone() }), None);
     }
+    if front(cfg, row) == Front::Shell && mem.may_nudge(&row.id, now) {
+        return (Some(Action::Nudge { term: row.id.clone() }), None);
+    }
     (None, (!settling(mem, now) && past(mem.line, mem.waits.line, now)).then_some(LINE_NOT_EMPTY))
 }
 
@@ -1447,6 +1494,84 @@ mod tests {
 
     fn wake(seq: u64) -> Action {
         Action::Wake { term: "term:pty:1".into(), seq }
+    }
+
+    fn nudge() -> Action {
+        Action::Nudge { term: "term:pty:1".into() }
+    }
+
+    /// host-rename-fix: a terminal this run opened, its shell in front and its line never empty since (what a new
+    /// window sent by itself kept it so): once the shell had `Waits::settle` to start, one Return for a new prompt, and the
+    /// start command goes at that prompt. Never twice; what is in the line is told as before.
+    #[test]
+    fn a_new_terminal_whose_line_was_never_empty_gets_one_return() {
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        assert_eq!(s.at(0, &[]), [Action::Open]);
+        s.open_ok(0);
+        assert_eq!(s.at(2, &[half_typed()]), []);
+        assert_eq!(s.at(31, &[half_typed()]), [], "not empty for less than the settle yet");
+        assert_eq!(s.at(32, &[half_typed()]), [nudge()]);
+        s.mem.nudged();
+        assert_eq!(s.at(34, &[prompt()]), [type_it()]);
+        // The Return brought no new prompt: once only, then the line is told as before.
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        s.at(0, &[]);
+        s.open_ok(0);
+        s.at(2, &[half_typed()]);
+        assert_eq!(s.at(40, &[half_typed()]), [nudge()]);
+        s.mem.nudged();
+        assert_eq!(s.at(41, &[half_typed()]), []);
+        assert_eq!(s.at(62, &[half_typed()]), [degraded(LINE_NOT_EMPTY)]);
+    }
+
+    /// Not for a terminal that was there before (somebody's half a command), nor once the start command went to it.
+    #[test]
+    fn no_return_for_a_terminal_it_did_not_open_or_typed_into() {
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        for t in [0, 40, 100] {
+            assert!(!s.at(t, &[half_typed()]).contains(&nudge()), "{t}");
+        }
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        s.at(0, &[]);
+        s.open_ok(0);
+        s.types(2);
+        for t in [40, 100, 200] {
+            assert!(!s.at(t, &[half_typed()]).contains(&nudge()), "{t}");
+        }
+        // Another program in front, or a holder that does not say.
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        s.at(0, &[]);
+        s.open_ok(0);
+        for t in [2, 40, 100] {
+            assert!(!s.at(t, &[vim()]).contains(&nudge()), "{t}");
+            assert!(!s.at(t, &[row(json!({"prompt": null}))]).contains(&nudge()), "{t}");
+        }
+    }
+
+    #[test]
+    fn an_empty_shell_prompt_is_told_from_the_screen() {
+        let at_end = |row: &str| row.chars().count() as u64;
+        let page = |text: String, cx: u64, cy: u64| json!({"text": text, "cx": cx, "cy": cy});
+        let ps = "PS C:\\Users\\x> ";
+        for p in [ps, "me@mac ~ % ", "me@mac:~$ ", "root@h:/# ", "~/w ❯ "] {
+            let text = format!("Windows PowerShell\n\n{p}\n\n");
+            assert!(shell_line_empty(&page(text.clone(), at_end(p), 2)), "{p:?}");
+            assert!(shell_line_empty(&page(text, at_end(p.trim_end()), 2)), "{p:?} at its last character");
+        }
+        for (row, why) in [
+            (format!("{ps}a"), "a character typed"),
+            (format!("{ps}[1;1R"), "a report the shell took for keys"),
+            (format!("{ps}a>"), "the prompt's end typed again"),
+            ("Windows PowerShell".into(), "no prompt"),
+            (String::new(), "an empty row"),
+        ] {
+            assert!(!shell_line_empty(&page(format!("x\n{row}\n"), at_end(&row), 1)), "{why}");
+        }
+        assert!(!shell_line_empty(&page(format!("{ps}\n"), 3, 0)), "the cursor in the prompt");
+        assert!(!shell_line_empty(&page(format!("{ps}\nmore"), at_end(ps), 0)), "something under it");
+        assert!(!shell_line_empty(&page(format!("{ps}\n"), at_end(ps), 5)), "the cursor under the screen");
+        assert!(!shell_line_empty(&json!({"text": ps, "cx": 3})), "no cursor row");
+        assert!(!shell_line_empty(&json!({"error": "gone"})));
     }
 
     /// 立即上岗: a terminal that is gone is opened again at once, not after the wait; a start that keeps failing is typed
