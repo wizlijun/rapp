@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show Offset, Size;
 
+import '../chat/chat_drafts.dart';
 import '../paths.dart';
 import '../platform_caps.dart';
 import 'package:flutter/foundation.dart';
@@ -6189,6 +6190,9 @@ class MainState extends ChangeNotifier {
   /// Nothing gets out of this phone or tablet (phone-offline spec): no network, or the app not allowed to use it (iOS
   /// cannot tell the two apart). Set by the app's start, which no longer waits for it; the home page says so.
   bool noNetwork = false;
+
+  /// Words in the chats' inputs, while the app lives (phone-offline spec: memory only, never on disk).
+  final chatDrafts = ChatDrafts();
 
   /// This app's page in the system settings, for the no-network line; null: no button.
   VoidCallback? openNetSettings;

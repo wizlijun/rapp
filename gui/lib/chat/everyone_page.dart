@@ -11,6 +11,7 @@ import '../l10n/chat/chat_l10n.dart';
 import '../l10n/words.dart';
 import '../ui/tokens.dart';
 import '../user_input.dart';
+import 'chat_drafts.dart';
 import 'chat_model.dart';
 import 'chat_page.dart' show chatAnswerLines, chatRefresh;
 import 'chat_pinned_ask.dart';
@@ -123,7 +124,12 @@ class EveryonePage extends StatefulWidget {
     this.refresh = chatRefresh,
     this.draft,
     this.draftWhy,
+    this.drafts,
   });
+
+  /// Where the words in the input wait while the app lives (phone-offline spec: memory only); null: they go with the
+  /// page.
+  final ChatDrafts? drafts;
 
   /// Words that did not go elsewhere, put in the input, and why ([draftWhy], shown over it until the next line is said).
   final String? draft, draftWhy;
@@ -179,7 +185,14 @@ class _EveryonePageState extends State<EveryonePage> {
   @override
   void initState() {
     super.initState();
-    if (widget.draft case final d? when d.trim().isNotEmpty) _input.text = d;
+    final drafts = widget.drafts;
+    if (drafts != null) {
+      _input.text = drafts.opening(ChatDrafts.everyone, widget.draft);
+      _input.addListener(_keepDraft);
+      _keepDraft();
+    } else if (widget.draft case final d? when d.trim().isNotEmpty) {
+      _input.text = d;
+    }
     _why = widget.draftWhy;
     unawaited(_load());
     _timer = Timer.periodic(widget.refresh, (_) => _load());
@@ -249,6 +262,7 @@ class _EveryonePageState extends State<EveryonePage> {
       if (held && typed.trim().isNotEmpty) setState(() => _keep(typed));
       return;
     }
+    _going = typed;
     setState(() {
       _failed = null;
       _failedTo = null;
@@ -260,20 +274,27 @@ class _EveryonePageState extends State<EveryonePage> {
       final go = widget.answer;
       final ok = go != null && await go(host.device, route.text);
       if (!mounted) return;
+      _going = null;
       setState(() {
         if (!ok) {
           _answerNot = true;
           _keep(typed);
         }
       });
+      _keepDraft();
       if (ok) unawaited(_load());
       return;
     }
     final cmd = route.sayCmd;
-    if (cmd == null) return;
+    if (cmd == null) {
+      _going = null;
+      _keepDraft();
+      return;
+    }
     setState(() => _saying = route.said);
     final s = await widget.say(host.device, route.said);
     if (!mounted) return;
+    _going = null;
     setState(() {
       _saying = null;
       if (s.result == ChatResult.failed) {
@@ -285,9 +306,16 @@ class _EveryonePageState extends State<EveryonePage> {
         _sends.add(_Sent(host.device, host.name, s, unnamed: !route.named));
       }
     });
+    _keepDraft();
     // Refused as it waits now (since the last ask): asked again at once, so the next line answers it.
     if (s.result != ChatResult.failed || s.reason == 'blocked') unawaited(_load());
   }
+
+  /// Words on their way: cleared from the input, kept in [EveryonePage.drafts] until they went or are back in it.
+  String? _going;
+
+  void _keepDraft() =>
+      widget.drafts?.put(ChatDrafts.everyone, [_going ?? '', _input.text].where((t) => t.trim().isNotEmpty).join('\n'));
 
   /// [typed] back in the input, before what is there now.
   void _keep(String typed) {

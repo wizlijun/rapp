@@ -15,6 +15,7 @@ import '../canvas/canvas_pane.dart';
 import '../chat/chat_honor_menu.dart';
 import 'rt_spots.dart';
 import '../chat/chat_words.dart' show chatWhyWord;
+import '../chat/chat_drafts.dart';
 import '../chat/chat_model.dart';
 import '../chat/chat_reach.dart';
 import '../chat/chat_source.dart';
@@ -266,6 +267,8 @@ class _RoundtablePageState extends State<RoundtablePage> {
       honorRight: () => _s.prefs.rtHonorRight,
       setHonorRight: _s.setRtHonorRight,
       spots: _s.rtSpots,
+      drafts: _s.chatDrafts,
+      chatPage: rtChatPageKeeping(_s.chatDrafts),
       // Hold to talk on a Host's chat page (spec §6, sketch 06): as the phone's chat has it; the words are said, or answer
       // what it waits on (the chat page decides). None without a recogniser.
       hold: _s.voice == null
@@ -346,7 +349,12 @@ class RoundtableView extends StatefulWidget {
     this.setHonorRight,
     this.spots,
     this.sayLog,
+    this.drafts,
   });
+
+  /// Where the group chat's input waits while the app lives (phone-offline spec); null: with the page. A Host's chat
+  /// has it by [chatPage] ([rtChatPageKeeping]).
+  final ChatDrafts? drafts;
 
   /// Where each line said by a hold is noted by its number (rt-voice-lost); null: nowhere.
   final RtSayLog? sayLog;
@@ -847,6 +855,7 @@ class _RoundtableViewState extends State<RoundtableView> {
         pair: _pair,
         draft: _draft,
         draftWhy: _why,
+        drafts: widget.drafts,
         onClose: _closeChat,
         // While the named Host waits, the line answers what it asks, the way its own chat does (spec §9 rule 4).
         answer: (device, text) async {

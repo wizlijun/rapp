@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/chat/chat_drafts.dart';
 import 'package:rapp/chat/chat_model.dart';
 import 'package:rapp/chat/chat_words.dart';
 import 'package:rapp/chat/everyone_model.dart';
@@ -37,6 +38,9 @@ class Rig {
   bool answerOk = true;
   Map<String, Object?> sayReply = {'ok': true, 'result': 'sent', 'when': 'now', 'sent_at': 200};
 
+  /// Where the input's words wait while the app lives; null: none.
+  ChatDrafts? drafts;
+
   /// What hold to talk was given to do with its words.
   void Function(String text)? held;
 
@@ -52,6 +56,7 @@ class Rig {
             load: load,
             pair: pair,
             refresh: const Duration(hours: 1),
+            drafts: drafts,
             say: (device, text) async {
               said.add((device, text));
               return ChatSend.fromJson(text, sayReply);
@@ -223,6 +228,31 @@ void main() {
     expect(r.said.length, 1);
     expect(tester.widget<TextField>(find.byKey(const Key('everyone-input'))).controller!.text, '@小红B 周报呢\n草稿');
     await tester.pump(const Duration(milliseconds: 500));
+  });
+
+  testWidgets('a line that did not go waits in memory: the group chat opened again has it; once it goes, nothing (phone-offline spec)', (tester) async {
+    final r = Rig()
+      ..drafts = ChatDrafts()
+      ..sayReply = {'ok': false, 'result': 'failed', 'error': 'offline'};
+    String input() => tester.widget<TextField>(find.byKey(const Key('everyone-input'))).controller!.text;
+    await r.pump(tester);
+    await type(tester, '@森 看一下日志');
+    await tester.tap(find.byKey(const Key('everyone-say')));
+    await tester.pump();
+    await tester.pump();
+    expect(r.said, [('mini', '@森 看一下日志')]);
+    expect(input(), '@森 看一下日志');
+    await tester.pumpWidget(const SizedBox());
+    await r.pump(tester);
+    expect(input(), '@森 看一下日志');
+    expect(r.said.length, 1, reason: 'never said again by itself');
+    r.sayReply = {'ok': true, 'result': 'sent', 'when': 'now', 'sent_at': 200};
+    await tester.tap(find.byKey(const Key('everyone-say')));
+    await tester.pump();
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+    await r.pump(tester);
+    expect(input(), '');
   });
 
   testWidgets('a line that went keeps 它读到了 once it is among the turns', (tester) async {
