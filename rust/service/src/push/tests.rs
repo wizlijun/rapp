@@ -243,6 +243,8 @@ async fn no_retry_once_it_was_answered() {
     let t0 = 100 + rapp_push::DELAY;
     assert_eq!(calls_at(&world, t0).await, 1);
     tx.send(json!({"terms": [{"id": "t-1", "dead": false, "ps": {"state": "idle", "seq": 1}}]})).await.unwrap();
+    // The answer is taken before the retry is due (a list and a due retry in the same tick may still push once more).
+    assert_eq!(calls_at(&world, t0 + 1).await, 1);
     assert_eq!(calls_at(&world, t0 + 60).await, 1);
     assert_eq!(calls_at(&world, t0 + 10_000).await, 1);
 }
