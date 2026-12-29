@@ -195,7 +195,8 @@ class ChatHost {
 /// `chat_ls`'s reply: the Hosts in the order they sit, and who has the seat of honour and takes up what is said to everyone.
 @immutable
 class ChatBoard {
-  const ChatBoard({this.hosts = const [], this.honor, this.lead, this.local = false, this.first = rtFirstDefault});
+  const ChatBoard(
+      {this.hosts = const [], this.honor, this.lead, this.local = false, this.first = rtFirstDefault, this.raw = const {}});
   final List<ChatHost> hosts;
   final String? honor, lead;
 
@@ -205,6 +206,10 @@ class ChatBoard {
   /// The seats are this device's own (no center service): another device may have another order.
   final bool local;
 
+  /// The map [fromJson] got, as it came (on a phone, with each seat as this one reaches it): what the character round
+  /// table is fed. A board made in code: none.
+  final Map<String, Object?> raw;
+
   static ChatBoard fromJson(Object? v) {
     if (v is! Map) return const ChatBoard();
     return ChatBoard(
@@ -213,6 +218,7 @@ class ChatBoard {
       lead: _str(v['lead']),
       local: v['where'] == 'local',
       first: (_int(v['first']) ?? rtFirstDefault).clamp(rtFirstMin, rtFirstMax),
+      raw: v.cast<String, Object?>(),
     );
   }
 }

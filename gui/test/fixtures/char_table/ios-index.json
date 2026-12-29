@@ -1,0 +1,100 @@
+{
+ "v": 1,
+ "made_at": "2026-12-28T10:02:11Z",
+ "by": "rapp-roundtable 0.1.0",
+ "recruit": {
+  "device": "@default",
+  "ok": true,
+  "problems": [],
+  "kind": "stills",
+  "name": "新人",
+  "color": "#8A6E4B",
+  "framing": [
+   0.5,
+   0.18,
+   1
+  ],
+  "states": {
+   "idle": "idle.png",
+   "report": "report.png",
+   "wait": "wait.png",
+   "work": "work.png"
+  },
+  "tint": {
+   "idle": "tint/idle.png"
+  },
+  "light": null,
+  "version": 1798380000000,
+  "model": null,
+  "clips": {},
+  "files": {
+   "idle.png": {
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bytes": 812345
+   },
+   "tint/idle.png": {
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "bytes": 40210
+   }
+  }
+ },
+ "packs": [
+  {
+   "device": "250068177",
+   "ok": true,
+   "problems": [],
+   "kind": "stills",
+   "name": "森·太一",
+   "color": "#2B8A7E",
+   "framing": [
+    0.5,
+    0.26,
+    1
+   ],
+   "states": {
+    "idle": "idle.png",
+    "report": "report.png",
+    "wait": "wait.png",
+    "work": "work.png"
+   },
+   "tint": {},
+   "light": null,
+   "version": 1798380000000,
+   "model": null,
+   "clips": {},
+   "outfit": {
+    "level": 2,
+    "kind": "smith"
+   },
+   "files": {
+    "idle.png": {
+     "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "bytes": 512345
+    }
+   }
+  },
+  {
+   "device": "250068178",
+   "ok": false,
+   "problems": [
+    {
+     "rule": "state-missing",
+     "detail": "work 的图 work.png 不在包里"
+    }
+   ],
+   "files": {}
+  }
+ ],
+ "theme": {
+  "files": {
+   "table-bg.png": {
+    "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "bytes": 1234567
+   },
+   "table-fg.png": {
+    "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "bytes": 456789
+   }
+  }
+ }
+}
