@@ -89,6 +89,7 @@
   "hostSettingsToolUnguarded": "用 {tool} 时，Host 读得到这台电脑上 rApp 的数据，批准拦不住它。要拦，就用 Claude Code 并开沙箱",
   "hostSettingsStart": "启动命令",
   "hostSettingsTermName": "终端名",
+  "hostSettingsTermNameFollows": "跟着「档案」里的名字走",
   "hostSettingsPostNote": "改了目录或 AI 工具，Host 的终端会重开一次",
   "hostSettingsWatch": "盯着的文件",
   "hostSettingsWatchHint": "相对 Host 目录的路径",

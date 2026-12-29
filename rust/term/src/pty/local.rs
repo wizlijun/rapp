@@ -171,6 +171,9 @@ pub struct Status {
     /// without the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub need: Option<String>,
+    /// What the window sent by itself in its first seconds, by kind (`super::first_in`), once they are over; for a while.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_in: Option<super::first_in::Told>,
 }
 
 impl Status {
@@ -794,6 +797,7 @@ mod tests {
                     started: 0,
                     ai: None,
                     need: None,
+                    first_in: None,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }

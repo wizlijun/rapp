@@ -366,6 +366,9 @@ class UiAL10nEn extends UiAL10n {
   String get hostSettingsTermName => 'Terminal name';
 
   @override
+  String get hostSettingsTermNameFollows => 'Follows the Host’s name in 「Profile」';
+
+  @override
   String get hostSettingsPostNote => 'Changing the folder or AI tool reopens the Host’s terminal once';
 
   @override

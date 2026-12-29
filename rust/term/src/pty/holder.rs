@@ -362,6 +362,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
             known: restoring.as_ref().and_then(|r| r.convo.clone()).filter(|_| timeline),
             no_tag: false,
         }),
+        first_in: Mutex::new(super::first_in::FirstIn::new(now_ms())),
     });
     let (listener, path) = local::listen(&opts.dir, pid).await?;
     let bound = Bound(path);
@@ -1719,7 +1720,10 @@ fn from_keyboard(input: &mpsc::UnboundedSender<Vec<u8>>, shared: &Shared, bytes:
         return true;
     }
     let typed = !super::reports::only_reports(bytes);
-    let line = shared.fill_line(bytes);
+    // What the window sends by itself is no typing: the prompt stays empty (a new Windows window answers at once,
+    // host-rename-fix). The line is held all the same, so that a `reply` cannot come between.
+    let line = if typed { shared.fill_line(bytes) } else { shared.line() };
+    shared.first_in.lock().unwrap_or_else(|e| e.into_inner()).note(bytes, now_ms, line.marked);
     if typed {
         shared.hear(&line, Heard::Keys);
     }
@@ -2539,6 +2543,7 @@ mod tests {
             nested: false,
             start_dir: Default::default(),
             convo: Mutex::default(),
+            first_in: Mutex::default(),
         };
         (sh, rx)
     }
@@ -2992,6 +2997,30 @@ mod tests {
     fn pump_into(sh: &Shared, window: &Mutex<Window<Vec<u8>>>, b: &'static [u8]) {
         let (tx, _d) = oneshot::channel();
         pump_output(Chunks(VecDeque::from([b])), window, sh, tx, Emu::feed, None, |_: &Shared| {});
+    }
+
+    /// What the window sends by itself leaves an empty prompt empty, and still goes to the program; a key does not
+    /// (host-rename-fix: a new Windows window answers at once, and its prompt never was empty for the Host's start).
+    #[test]
+    fn the_windows_own_reports_leave_the_prompt_empty() {
+        let (sh, mut rx) = shared_with_input(20, 4);
+        {
+            let mut l = sh.shell.lock().unwrap();
+            l.hooked = true;
+            l.prompt(true);
+            assert!(l.empty);
+        }
+        for r in [&b"\x1b[I"[..], b"\x1b[1;1R", b"\x1b[13;28;13;0;0;1_", b"\x1b[16;42;0;1;16;1_\x1b[O"] {
+            assert!(from_keyboard(&sh.input, &sh, r, 1000));
+            assert_eq!(rx.try_recv().unwrap(), r);
+            assert!(sh.shell.lock().unwrap().empty, "{r:?}");
+        }
+        // Shift with F3, and a key pressed in win32-input-mode.
+        for k in [&b"\x1b[1;2R"[..], b"\x1b[65;30;97;1;0;1_"] {
+            sh.shell.lock().unwrap().prompt(true);
+            assert!(from_keyboard(&sh.input, &sh, k, 1000));
+            assert!(!sh.shell.lock().unwrap().empty, "{k:?}");
+        }
     }
 
     /// The half second counts from when the line was first in the window: a card never drawn takes no key.

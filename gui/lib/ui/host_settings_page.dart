@@ -1476,17 +1476,12 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
               }
             : null,
       ),
-      _ListRow(
-        id: 'name',
-        label: w.hostSettingsTermName,
-        value: d.termName.isEmpty ? '—' : d.termName,
-        onTap: comp
-            ? () async {
-                final v = await _askText(context, w.hostSettingsTermName, d.termName, oneLine: true);
-                final n = oneLineName(v ?? '');
-                if (n.isNotEmpty) d.termName = n;
-              }
-            : null,
+      // Read only (host-rename-fix): the terminal takes the Host's name from 「名字」, and the service renames it then. A
+      // name written here opened a second terminal and left the Host running in the first.
+      _ListRow(id: 'term-name', label: w.hostSettingsTermName, value: d.termName.isEmpty ? '—' : d.termName),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Text(w.hostSettingsTermNameFollows, key: const Key('host-term-name-follows'), style: _base(context).copyWith(color: t.muted)),
       ),
       const SizedBox(height: 8),
       Text(_toolNote ?? w.hostSettingsPostNote,

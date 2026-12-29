@@ -392,6 +392,7 @@ pub(super) mod tests {
             start_dir: Default::default(),
             window_answer: Mutex::new(None),
             convo: Mutex::default(),
+            first_in: Mutex::default(),
         };
         (sh, rx)
     }
