@@ -150,5 +150,8 @@
   "rtLineNowhere": "这里查不到",
   "rtLineAll": "看全部",
   "rtLineFailed": "没取到：{why}",
-  "rtLineColon": "："
+  "rtLineColon": "：",
+  "charTable": "圆桌骑士",
+  "charTableMissing": "这个 rApp 里没有圆桌骑士，装上最新版的 rApp 就有了",
+  "charTableFailed": "圆桌骑士没打开：{why}"
 }

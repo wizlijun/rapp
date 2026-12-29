@@ -833,5 +833,22 @@
   "rtLineColon": ": ",
   "@rtLineColon": {
     "description": "点线弹出的卡片上，名字和那句话之间的冒号（中文、日文用全角）"
+  },
+  "charTable": "Round table knights",
+  "@charTable": {
+    "description": "需要你列表里「圆桌画布」上面那一项（rt-ios-ra 定的词）。电脑上点了打开圆桌自己的窗口（rt-mac-pack 规格 §4），手机上是 iOS 圆桌那一页"
+  },
+  "charTableMissing": "This rApp doesn't include Round table knights. Install the latest rApp to get it",
+  "@charTableMissing": {
+    "description": "电脑上点「圆桌骑士」，这台的 rApp 里没有圆桌的窗口（自己编的版本没带上），自己的电脑上也没装（rt-mac-pack 规格 §4）"
+  },
+  "charTableFailed": "Round table knights didn't open: {why}",
+  "@charTableFailed": {
+    "description": "电脑上点「圆桌骑士」，圆桌的窗口找到了但打不开；why 是系统给的原因",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
   }
 }

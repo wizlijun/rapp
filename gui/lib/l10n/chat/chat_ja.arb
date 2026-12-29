@@ -151,5 +151,8 @@
   "rtLineNowhere": "ここからは確認できません",
   "rtLineAll": "すべて見る",
   "rtLineFailed": "取得できませんでした：{why}",
-  "rtLineColon": "："
+  "rtLineColon": "：",
+  "charTable": "円卓の騎士",
+  "charTableMissing": "この rApp には円卓の騎士が入っていません。最新の rApp を入れると使えます",
+  "charTableFailed": "円卓の騎士を開けませんでした：{why}"
 }

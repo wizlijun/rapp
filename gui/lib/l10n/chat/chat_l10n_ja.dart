@@ -543,4 +543,15 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get rtLineColon => '：';
+
+  @override
+  String get charTable => '円卓の騎士';
+
+  @override
+  String get charTableMissing => 'この rApp には円卓の騎士が入っていません。最新の rApp を入れると使えます';
+
+  @override
+  String charTableFailed(String why) {
+    return '円卓の騎士を開けませんでした：$why';
+  }
 }

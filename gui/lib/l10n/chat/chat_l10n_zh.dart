@@ -543,4 +543,15 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String get rtLineColon => '：';
+
+  @override
+  String get charTable => '圆桌骑士';
+
+  @override
+  String get charTableMissing => '这个 rApp 里没有圆桌骑士，装上最新版的 rApp 就有了';
+
+  @override
+  String charTableFailed(String why) {
+    return '圆桌骑士没打开：$why';
+  }
 }

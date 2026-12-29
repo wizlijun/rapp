@@ -13,6 +13,7 @@ import '../l10n/ui_m/ui_m_words.dart';
 import '../l10n/words.dart';
 import '../phone/replies.dart';
 import '../phone/reply_model.dart';
+import '../roundtable/knights_window.dart' show knightsWindow, openKnights;
 import '../roundtable/roundtable_page.dart' show openRoundtable;
 import 'components_page.dart' show componentsRoute, componentsSourceOf;
 import 'command_fold.dart';
@@ -181,9 +182,12 @@ class _NeedsList extends StatelessWidget {
     );
     // 「圆桌 ›」 first, on a computer whatever waits (rt-entry); the phone's round table is in its chat list.
     final table = state.phoneForm ? null : _roundtable(context, t);
+    // 「圆桌骑士 ›」 above it on a computer: the round table's own window (rt-mac-pack spec §4).
+    final knights = state.phoneForm || !knightsWindow.supported ? null : _knights(context, t);
     if (needs.isEmpty) {
       return SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ?knights,
           ?table,
           Container(
             constraints: const BoxConstraints(minHeight: 48),
@@ -205,6 +209,7 @@ class _NeedsList extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          ?knights,
           ?table,
           for (final n in needs) _row(context, t, n),
           fold,
@@ -237,6 +242,37 @@ class _NeedsList extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// 「圆桌骑士 ›」: the round table's own window, in front of rApp; the list closes first.
+  Widget _knights(BuildContext c, RappTokens t) {
+    final word = c.chatWords.charTable;
+    return Semantics(
+      button: true,
+      label: word,
+      excludeSemantics: true,
+      onTap: () => _openKnights(c),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: const Key('needs-knights'),
+          onTap: () => _openKnights(c),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(border: Border(bottom: t.side(t.line))),
+            alignment: Alignment.centerLeft,
+            child: Text('$word ›', style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openKnights(BuildContext c) {
+    final nav = Navigator.of(c);
+    state.closeCorner();
+    unawaited(openKnights(nav.context));
   }
 
   void _openRoundtable(BuildContext c) {

@@ -17,6 +17,7 @@ import 'package:rapp/ui/needs_you.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/workspace_store.dart';
 import 'package:rapp/canvas/canvas_pane.dart';
+import 'package:rapp/roundtable/knights_window.dart';
 import 'package:rapp/roundtable/roundtable_page.dart';
 
 import '../canvas/fake_canvas.dart';
@@ -508,6 +509,37 @@ void main() {
       addTearDown(() => newCanvasPane = was);
     });
 
+    testWidgets('圆桌骑士 › sits above it and opens the round table\'s own window as the list closes (rt-mac-pack)',
+        (tester) async {
+      final was = knightsWindow;
+      final fake = _FakeKnights(const KnightsResult(KnightsHow.opened));
+      knightsWindow = fake;
+      addTearDown(() => knightsWindow = was);
+      await setUpState(tester);
+      await openNeeds(tester);
+      final k = find.byKey(const Key('needs-knights'));
+      expect(find.descendant(of: k, matching: find.text('圆桌骑士 ›')), findsOneWidget);
+      expect(tester.getTopLeft(k).dy, lessThan(tester.getTopLeft(find.byKey(const Key('needs-roundtable'))).dy));
+      await tester.tap(k);
+      await tester.pumpAndSettle();
+      expect(s.corner, isNull);
+      expect(fake.opened, 1);
+      expect(find.byType(RoundtablePage), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('圆桌骑士 › with no window in this rApp says so at the bottom', (tester) async {
+      final was = knightsWindow;
+      knightsWindow = _FakeKnights(const KnightsResult(KnightsHow.missing));
+      addTearDown(() => knightsWindow = was);
+      await setUpState(tester);
+      await openNeeds(tester);
+      await tester.tap(find.byKey(const Key('needs-knights')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('这个 rApp 里没有圆桌骑士，装上最新版的 rApp 就有了'), findsOneWidget);
+    });
+
     testWidgets('is first, also with nothing waiting, and opens the round table as the list closes', (tester) async {
       await setUpState(tester);
       await openNeeds(tester);
@@ -600,4 +632,16 @@ void main() {
     expect(find.byType(HostSettingsPage), findsOneWidget);
     expect(find.text('上岗了，Host 正在启动'), findsOneWidget);
   });
+}
+
+class _FakeKnights extends KnightsWindow {
+  _FakeKnights(this.result) : super(os: 'macos');
+  final KnightsResult result;
+  int opened = 0;
+
+  @override
+  Future<KnightsResult> open() async {
+    opened++;
+    return result;
+  }
 }

@@ -8,6 +8,8 @@ class MainFlutterWindow: NSWindow {
   /// the display asleep. Dart counts away from the first to the last.
   private var lockChannel: FlutterMethodChannel?
   private var lockObservers = [NSObjectProtocol]()
+  /// 「圆桌骑士」 (rt-mac-pack spec §4): opens the round table's window, or brings it to the front.
+  private var knightsChannel: FlutterMethodChannel?
 
   override func awakeFromNib() {
     // Before Flutter starts: a second main instance only hands off and quits.
@@ -44,6 +46,7 @@ class MainFlutterWindow: NSWindow {
       DictationPlugin.register(with: flutterViewController.registrar(forPlugin: "RappDictation"), window: self)
       AttachPlugin.register(with: flutterViewController.registrar(forPlugin: "RappAttach"), view: flutterViewController.view)
       DockMenu.register(messenger: flutterViewController.engine.binaryMessenger)
+      knightsChannel = KnightsWindow.register(messenger: flutterViewController.engine.binaryMessenger)
     }
 
     let system = FlutterMethodChannel(name: "rapp/system", binaryMessenger: flutterViewController.engine.binaryMessenger)
@@ -91,5 +94,45 @@ class MainFlutterWindow: NSWindow {
     lockObservers = pairs.map { center, name, why, on in
       center.addObserver(forName: name, object: nil, queue: .main, using: away(why, on))
     }
+  }
+}
+
+/// 「圆桌骑士」 on the Mac (rt-mac-pack spec §4). `open` {bundleId, paths, env}: running already (whichever copy) → to the
+/// front, `focused`; else the first of `paths` that is there is started by LaunchServices with `env` added, `opened`;
+/// none there → `missing`; LaunchServices refused → `failed` with its words. Which paths, in which order, is Dart's
+/// (knights_window.dart).
+enum KnightsWindow {
+  static func register(messenger: FlutterBinaryMessenger) -> FlutterMethodChannel {
+    let channel = FlutterMethodChannel(name: "rapp/knights", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "open", let args = call.arguments as? [String: Any],
+            let id = args["bundleId"] as? String, let paths = args["paths"] as? [String] else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      if let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).first {
+        running.unhide()
+        running.activate(options: [.activateAllWindows])
+        result(["how": "focused"])
+        return
+      }
+      guard let path = paths.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
+        result(["how": "missing"])
+        return
+      }
+      let config = NSWorkspace.OpenConfiguration()
+      config.activates = true
+      config.environment = args["env"] as? [String: String] ?? [:]
+      NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: config) { _, error in
+        DispatchQueue.main.async {
+          if let error {
+            result(["how": "failed", "why": error.localizedDescription])
+          } else {
+            result(["how": "opened", "path": path])
+          }
+        }
+      }
+    }
+    return channel
   }
 }

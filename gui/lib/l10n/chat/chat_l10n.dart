@@ -996,6 +996,24 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **': '**
   String get rtLineColon;
+
+  /// 需要你列表里「圆桌画布」上面那一项（rt-ios-ra 定的词）。电脑上点了打开圆桌自己的窗口（rt-mac-pack 规格 §4），手机上是 iOS 圆桌那一页
+  ///
+  /// In en, this message translates to:
+  /// **'Round table knights'**
+  String get charTable;
+
+  /// 电脑上点「圆桌骑士」，这台的 rApp 里没有圆桌的窗口（自己编的版本没带上），自己的电脑上也没装（rt-mac-pack 规格 §4）
+  ///
+  /// In en, this message translates to:
+  /// **'This rApp doesn\'t include Round table knights. Install the latest rApp to get it'**
+  String get charTableMissing;
+
+  /// 电脑上点「圆桌骑士」，圆桌的窗口找到了但打不开；why 是系统给的原因
+  ///
+  /// In en, this message translates to:
+  /// **'Round table knights didn\'t open: {why}'**
+  String charTableFailed(String why);
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {
