@@ -6,7 +6,7 @@ pub const USAGE: &str = "\
 rApp（JetKVM 版）：只有终端、端口共享和设置
 rapp share [端口…] [--allow 设备,设备] [--raw] [--note 备注] [--proto http|https|tcp|ssh|kvm]
 rapp unshare <端口>
-rapp hosts
+rapp hosts [--fresh]                 别的设备分享给本机的端口；一分钟内问过的直接给，--fresh 现在就问
 rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
 rapp password set [--stdin]          改本机的被控端密码：输两遍，不显示；改了以后已登录的设备都要重新输（--stdin 从标准输入读一行）
 rapp relay                           看本机的中继：地址、key 设了没有、连上没有
@@ -42,7 +42,7 @@ rapp term restore --forget <编号>…    删掉这几个终端的历史，找�
 pub const USAGE: &str = "\
 rapp share [端口…] [--allow 设备,设备] [--raw] [--note 备注] [--proto http|https|tcp|ssh|kvm]
 rapp unshare <端口>
-rapp hosts
+rapp hosts [--fresh]                 别的设备分享给本机的端口；一分钟内问过的直接给，--fresh 现在就问
 rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
 rapp password set [--stdin]          改本机的被控端密码：输两遍，不显示；改了以后已登录的设备都要重新输（--stdin 从标准输入读一行）
 rapp relay                           看本机的中继：地址、key 设了没有、连上没有
@@ -231,7 +231,8 @@ pub enum Cmd {
     /// No ports (and then no options either): show the table.
     Share { ports: Vec<u16>, allow: Vec<String>, raw: bool, note: Option<String>, proto: Option<String> },
     Unshare { port: u16 },
-    Hosts,
+    /// `rapp hosts [--fresh]`: `fresh` asks every device now, not what was asked within the minute.
+    Hosts { fresh: bool },
     /// `rapp connect`: this device's connect string.
     Connect,
     /// `rapp password set [--stdin]` (headless design §4): the service's password, as the app sets it.
@@ -377,8 +378,10 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [_, extra, ..] => Err(format!("多写了：{extra}")),
         },
         "hosts" => match rest {
-            [] => Ok(Cmd::Hosts),
-            [extra, ..] => Err(format!("多写了：{extra}")),
+            [] => Ok(Cmd::Hosts { fresh: false }),
+            [f] if f == "--fresh" => Ok(Cmd::Hosts { fresh: true }),
+            [f, ..] if f.starts_with("--") && f != "--fresh" => Err(format!("不认识的选项：{f}")),
+            [_, extra, ..] | [extra] => Err(format!("多写了：{extra}")),
         },
         "connect" => match rest {
             [] => Ok(Cmd::Connect),
@@ -896,7 +899,10 @@ mod tests {
             Ok(Cmd::Share { ports: vec![8007], allow: vec![], raw: false, note: None, proto: Some("tcp".into()) })
         );
         assert_eq!(p("unshare 8000"), Ok(Cmd::Unshare { port: 8000 }));
-        assert_eq!(p("hosts"), Ok(Cmd::Hosts));
+        assert_eq!(p("hosts"), Ok(Cmd::Hosts { fresh: false }));
+        assert_eq!(p("hosts --fresh"), Ok(Cmd::Hosts { fresh: true }));
+        assert_eq!(p("hosts --json"), Err("不认识的选项：--json".into()));
+        assert_eq!(p("hosts --fresh x"), Err("多写了：x".into()));
         assert_eq!(p("pipe 123456789.rapp 22"), Ok(Cmd::Pipe { to: "123456789.rapp".into(), port: 22 }));
     }
 

@@ -4,10 +4,13 @@
 //! embedded hub.
 
 use rapp_conn::Pipe;
+use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
 use rapp_wire::{Fp, Key};
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 
+use crate::pipe_guard::{Answer, Plan};
 use crate::state::State;
 
 pub use rapp_ports::{known_hosts, known_ids, KnownHost, Leased, PipeErr};
@@ -50,7 +53,7 @@ pub async fn open_reply(state: &State, name: &str, port: u16) -> Result<(Pipe, V
 
 /// The shares the device `name` means offers this one: the `shares` array of its reply.
 pub async fn shares_of(state: &State, name: &str) -> Result<Value, PipeErr> {
-    let (_, reply, _, _) = ask(state, name, &Op::ListShares).await?;
+    let (reply, _) = reply_of(state, name, &Op::ListShares).await?;
     answer(&reply)?;
     Ok(reply["shares"].clone())
 }
@@ -58,14 +61,12 @@ pub async fn shares_of(state: &State, name: &str) -> Result<Value, PipeErr> {
 /// `op` to the device `name` means, and its reply as it is (`ok` or not): a refusal may carry more than its error
 /// (`set_component`'s `stale` brings the newest item).
 pub async fn request(state: &State, name: &str, op: &Op) -> Result<Value, PipeErr> {
-    let (_, reply, _, _) = ask(state, name, op).await?;
-    Ok(reply)
+    reply_of(state, name, op).await.map(|(reply, _)| reply)
 }
 
 /// A `Ping` to the device `name` means: its answer and the path it went by (`rapp doctor --net`).
 pub async fn ping(state: &State, name: &str) -> Result<(Value, &'static str), PipeErr> {
-    let (_, reply, path, _) = ask(state, name, &Op::Ping).await?;
-    Ok((reply, path))
+    reply_of(state, name, &Op::Ping).await
 }
 
 /// `request`, with the stream behind the reply: what follows it is read there, or written. Through the relay it yields to
@@ -78,7 +79,7 @@ pub async fn stream(state: &State, name: &str, op: &Op) -> Result<(Pipe, Value),
 /// The load of the device `name` means: its `load` reply (`top` passed on). A device that does not know the
 /// request is `Old`; any other refusal (`no data`, …) is `Refused`.
 pub async fn load_of(state: &State, name: &str, top: bool) -> Result<Value, PipeErr> {
-    let (_, reply, _, _) = ask(state, name, &Op::Load { history: false, top }).await?;
+    let (reply, _) = reply_of(state, name, &Op::Load { history: false, top }).await?;
     if reply["ok"] != true {
         return Err(reply_err(&reply));
     }
@@ -99,7 +100,7 @@ pub async fn set(state: &State, name: &str, op: &Op) -> Result<(Value, Fp), Pipe
 /// terminal `term` when there is one (see `rapp_ports::lease`).
 pub async fn lease(state: &State, name: &str, port: u16, proto: &str, term: Option<&str>) -> Result<Leased, PipeErr> {
     let id = target_id(name).ok_or(PipeErr::UnknownName)?;
-    let (relay, key) = road(state);
+    let (relay, key) = road_to(state, &id);
     let way = rapp_ports::Way { out: &state.outbound, home: &state.home, relay: relay.as_deref(), key: key.as_ref() };
     rapp_ports::lease(&way, &id, port, proto, term).await
 }
@@ -107,17 +108,55 @@ pub async fn lease(state: &State, name: &str, port: u16, proto: &str, term: Opti
 /// Takes this device off the lease of `port` of the device `name` means: whether it was on it.
 pub async fn unlease(state: &State, name: &str, port: u16) -> Result<bool, PipeErr> {
     let id = target_id(name).ok_or(PipeErr::UnknownName)?;
-    let (relay, key) = road(state);
+    let (relay, key) = road_to(state, &id);
     let way = rapp_ports::Way { out: &state.outbound, home: &state.home, relay: relay.as_deref(), key: key.as_ref() };
     rapp_ports::unlease(&way, &id, port).await
 }
 
-/// Sends `op` to the device `name` means, with the relay and key as configured now.
+/// Sends `op` to the device `name` means, with the relay and key as configured now, as `State::pipe_guard` says
+/// (hosts-probe spec §4): not at all when it answers for the device, not through the relay while the device is held; and
+/// tells it what came back.
 async fn ask(state: &State, name: &str, op: &Op) -> Result<(Pipe, Value, &'static str, Fp), PipeErr> {
     let id = target_id(name).ok_or(PipeErr::UnknownName)?;
     let (relay, key) = road(state);
+    let relay = match state.pipe_guard.plan(&id, relay.is_some(), !op.once(), Instant::now()) {
+        Plan::Answered(e) => return Err(e),
+        Plan::Send { relay: through } => relay.filter(|_| through),
+    };
     let way = rapp_ports::Way { out: &state.outbound, home: &state.home, relay: relay.as_deref(), key: key.as_ref() };
-    rapp_ports::request(&way, &id, op).await
+    let (r, said) = rapp_ports::request_heard(&way, &id, op).await;
+    let got = r.as_ref().map(|(_, _, path, _)| *path);
+    if state.pipe_guard.after(&id, relay.is_some(), got, said, Instant::now()) {
+        let mins = rapp_ports::misses::HOLD.as_secs() / 60;
+        state.log.event(Lvl::Warn, "relay_hold", json!({"id": id, "mins": mins}));
+    }
+    r
+}
+
+/// `ask` for the reply alone, with its path. The same read-only request to the same device while one is out
+/// (`pipe_guard::merges`) takes that one's answer.
+async fn reply_of(state: &State, name: &str, op: &Op) -> Answer {
+    let alone = || async { ask(state, name, op).await.map(|(_, reply, path, _)| (reply, path)) };
+    let Some(id) = target_id(name).filter(|_| crate::pipe_guard::merges(op)) else { return alone().await };
+    let key = format!("{id} {}", serde_json::to_string(op).unwrap_or_default());
+    let cell = state.pipe_guard.flight(&key);
+    let r = cell.get_or_init(alone).await.clone();
+    state.pipe_guard.landed(&key, &cell);
+    r
+}
+
+/// `road` for the device `id`: without the relay while `pipe_guard` holds it (lease and unlease, which ask through
+/// `rapp_ports` on their own).
+fn road_to(state: &State, id: &str) -> (Option<String>, Option<Key>) {
+    let (relay, key) = road(state);
+    let open = state.pipe_guard.relay_open(id, relay.is_some(), Instant::now());
+    (relay.filter(|_| open), key)
+}
+
+/// When the relay's last answer about `id` in this run was `unknown id`: how much longer it is held (None: not yet,
+/// that was the first).
+pub fn said_unknown(state: &State, id: &str) -> Option<Option<Duration>> {
+    state.pipe_guard.said_unknown(id, Instant::now())
 }
 
 /// The relay and key as configured now (no key when none is set, or it does not parse).

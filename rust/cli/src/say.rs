@@ -259,6 +259,11 @@ pub fn hosts(reply: &Value) -> String {
         let what = match (h["error"].as_str(), h["shares"].as_array()) {
             (Some("offline"), _) => "不在线".to_string(),
             (Some("no key"), _) => "这台设备还没有填 key".to_string(),
+            // hosts-probe spec §5: the relay does not know its ID; while it is held, it is not asked.
+            (Some("unknown id"), _) => match h["held_min"].as_u64() {
+                Some(m) => format!("中继不认识这台（{m} 分钟内不再经中继问它）"),
+                None => "中继不认识这台".to_string(),
+            },
             (Some(e), _) => format!("接不上：{}", plain(e)),
             (None, Some(shares)) if !shares.is_empty() => {
                 for s in shares {
@@ -615,6 +620,18 @@ mod tests {
              \x20                8001  http://localhost:28003  这台上是 28003（28002 被占）\n\
              mini  987654321  不在线\n\
              书房  111111111  （没有分享）\n"
+        );
+    }
+
+    /// hosts-probe spec §5: the relay not knowing a device is said in words, with how long it is left alone.
+    #[test]
+    fn hosts_says_the_relay_does_not_know_a_device() {
+        let r = json!({"ok":true,"hosts":[
+            {"id":"614083765","name":"taoshao","error":"unknown id","held_min":58},
+            {"id":"614083766","name":"b","error":"unknown id"}]});
+        assert_eq!(
+            hosts(&r),
+            "taoshao  614083765  中继不认识这台（58 分钟内不再经中继问它）\nb        614083766  中继不认识这台\n"
         );
     }
 

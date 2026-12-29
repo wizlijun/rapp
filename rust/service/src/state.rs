@@ -175,6 +175,11 @@ pub struct State {
     pub(crate) pacer: Arc<crate::pace::Pacer>,
     /// Sends requests to other devices (LAN first, then the relay).
     pub outbound: rapp_conn::dial::Outbound,
+    /// What `pipe` does before and after each request to another device: held after two `unknown id`s, answered from
+    /// a failure a moment ago, at most so many a minute, the same ones merged (hosts-probe spec §4).
+    pub pipe_guard: crate::pipe_guard::Guard,
+    /// What `hosts` asked each device, kept a while (hosts-probe spec §3).
+    pub hosts_probe: crate::hosts_probe::Probes,
     /// This device's running name, and keeping it in the center service (`own_name`).
     pub own_name: crate::own_name::OwnName,
     /// The last remote use and the GUI's remote windows (what the auto-update waits out).
