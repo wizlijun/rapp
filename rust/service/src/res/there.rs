@@ -30,7 +30,7 @@ const RUNS: &[&str] = &[
 const RUNS_ON_WINDOWS: &[&str] = &["js", "jse", "py", "pyw", "pyz", "rb", "php", "lua", "msc", "chm"];
 
 /// Whether opening the file at `path` could run something. Blocks.
-fn runnable(path: &Path) -> bool {
+pub(crate) fn runnable(path: &Path) -> bool {
     #[cfg(unix)]
     if std::fs::metadata(path).is_ok_and(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0) {
         return true;

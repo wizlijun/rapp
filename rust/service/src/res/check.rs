@@ -31,7 +31,7 @@ pub struct Ask<'a> {
 }
 
 /// Drops `.` and resolves `..` by text only (for a path that no longer resolves).
-pub(super) fn lexical(p: &Path) -> PathBuf {
+pub(crate) fn lexical(p: &Path) -> PathBuf {
     let mut o = PathBuf::new();
     for c in p.components() {
         match c {
@@ -44,7 +44,7 @@ pub(super) fn lexical(p: &Path) -> PathBuf {
 }
 
 /// `p` (already lexical) with its nearest existing ancestor canonicalized: where a deleted file's links led.
-pub(super) fn nearest(p: &Path) -> PathBuf {
+pub(crate) fn nearest(p: &Path) -> PathBuf {
     for anc in p.ancestors() {
         if let Ok(c) = std::fs::canonicalize(anc) { return c.join(p.strip_prefix(anc).unwrap_or(Path::new(""))); }
     }

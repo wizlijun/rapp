@@ -180,6 +180,9 @@ pub struct State {
     /// The last remote use and the GUI's remote windows (what the auto-update waits out).
     pub activity: crate::activity::Activity,
     #[cfg(feature = "full")]
+    /// The windows that take `rapp view`, and the views waiting for their answer (rapp-view spec §3).
+    pub views: crate::view::Views,
+    #[cfg(feature = "full")]
     /// The phones registered for push here, and which of them watch now (push spec).
     pub push: crate::push::Push,
     #[cfg(feature = "full")]

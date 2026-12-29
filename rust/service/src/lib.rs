@@ -76,6 +76,8 @@ mod relay_link;
 mod relay_out;
 #[cfg(feature = "full")]
 mod res;
+#[cfg(feature = "full")]
+mod view;
 pub mod screen;
 mod share_cmds;
 mod said;
@@ -685,6 +687,8 @@ impl Service {
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id).with_rebind(),
             activity: Default::default(),
             #[cfg(feature = "full")]
+            views: Default::default(),
+            #[cfg(feature = "full")]
             push: Default::default(),
             #[cfg(feature = "full")]
             load: opts.load.is_some().then(|| Arc::new(load::Load::new())),
@@ -940,6 +944,8 @@ impl Service {
             own_name: own_name::OwnName::new(&name, None),
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id).with_rebind(),
             activity: Default::default(),
+            #[cfg(feature = "full")]
+            views: Default::default(),
             #[cfg(feature = "full")]
             push: Default::default(),
             #[cfg(feature = "full")]
