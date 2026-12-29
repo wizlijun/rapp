@@ -337,9 +337,31 @@ mod tests {
         data: PathBuf,
     }
 
+    /// A path as a person writes it: on Windows without the `\\?\` that canonicalizing puts in front.
+    fn plain(p: PathBuf) -> PathBuf {
+        match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+            Some(rest) => PathBuf::from(rest),
+            None => p,
+        }
+    }
+
+    /// `p` as a `file:` address: `file:///C:/x` on Windows, `file:///x` elsewhere.
+    fn url_of(p: &Path) -> String {
+        let s = plain(p.to_path_buf()).to_string_lossy().replace('\\', "/");
+        if s.starts_with('/') {
+            format!("file://{s}")
+        } else {
+            format!("file:///{s}")
+        }
+    }
+
+    fn real(p: &Path) -> PathBuf {
+        fs::canonicalize(p).unwrap()
+    }
+
     fn env() -> Env {
         let t = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(t.path()).unwrap();
+        let root = plain(fs::canonicalize(t.path()).unwrap());
         let (home, data) = (root.join("home"), root.join("data"));
         fs::create_dir_all(home.join(".ssh")).unwrap();
         fs::create_dir_all(home.join("docs")).unwrap();
@@ -378,14 +400,16 @@ mod tests {
     #[test]
     fn paths_and_file_addresses() {
         let e = env();
-        let a = e.home.join("docs/a.md");
-        assert_eq!(run(&e, a.to_str().unwrap()), Ok(Target::File(a.clone())));
-        assert_eq!(run(&e, "~/docs/a.md"), Ok(Target::File(a.clone())));
-        assert_eq!(run(&e, &format!("{}/docs/../docs/./a.md", e.home.display())), Ok(Target::File(a.clone())));
-        assert_eq!(run(&e, &format!("file://{}", a.display())), Ok(Target::File(a.clone())));
-        assert_eq!(run(&e, &format!("file://localhost{}#top", a.display())), Ok(Target::File(a.clone())));
-        let bc = e.home.join("docs/b c.md");
-        assert_eq!(run(&e, &format!("file://{}/docs/b%20c.md", e.home.display())), Ok(Target::File(bc)));
+        let a = e.home.join("docs").join("a.md");
+        let want = Ok(Target::File(real(&a)));
+        assert_eq!(run(&e, a.to_str().unwrap()), want);
+        assert_eq!(run(&e, "~/docs/a.md"), want);
+        assert_eq!(run(&e, &format!("{}/docs/../docs/./a.md", e.home.display())), want);
+        assert_eq!(run(&e, &url_of(&a)), want);
+        let local = url_of(&a).replacen("file://", "file://localhost", 1);
+        assert_eq!(run(&e, &format!("{local}#top")), want);
+        let bc = real(&e.home.join("docs").join("b c.md"));
+        assert_eq!(run(&e, &format!("{}/docs/b%20c.md", url_of(&e.home))), Ok(Target::File(bc)));
         for bad in ["", "docs/a.md", "./a.md", "~root/x", "file://other/x", "file:x", "file://", "file:///a%2", "file:///a%00b"] {
             assert!(matches!(run(&e, bad), Err(Refusal::Usage(_))), "{bad:?}");
         }
@@ -412,18 +436,18 @@ mod tests {
     #[test]
     fn denied_places_are_refused_before_anything_is_told() {
         let e = env();
-        let token = e.data.join("local/ipc.token");
+        let token = e.data.join("local").join("ipc.token");
         assert_eq!(run(&e, token.to_str().unwrap()), Err(Refusal::Denied));
-        assert_eq!(run(&e, &format!("file://{}", token.display())), Err(Refusal::Denied));
+        assert_eq!(run(&e, &url_of(&token)), Err(Refusal::Denied));
         // Not there either: the same answer, so nothing is learnt of what is in it.
-        assert_eq!(run(&e, &format!("{}/local/none", e.data.display())), Err(Refusal::Denied));
+        assert_eq!(run(&e, e.data.join("local").join("none").to_str().unwrap()), Err(Refusal::Denied));
         assert_eq!(run(&e, "~/.ssh/id"), Err(Refusal::Denied));
         assert_eq!(run(&e, "~/.ssh/../.ssh/none"), Err(Refusal::Denied));
         // The service's own directory, whatever it is called.
         fs::create_dir_all(e.root.join("svc-home")).unwrap();
         fs::write(e.root.join("svc-home/owner.token"), "o").unwrap();
-        assert_eq!(run(&e, e.root.join("svc-home/owner.token").to_str().unwrap()), Err(Refusal::Denied));
-        assert_eq!(run(&e, e.root.join("svc-home/none").to_str().unwrap()), Err(Refusal::Denied));
+        assert_eq!(run(&e, e.root.join("svc-home").join("owner.token").to_str().unwrap()), Err(Refusal::Denied));
+        assert_eq!(run(&e, e.root.join("svc-home").join("none").to_str().unwrap()), Err(Refusal::Denied));
         #[cfg(unix)]
         {
             let link = e.root.join("link.md");

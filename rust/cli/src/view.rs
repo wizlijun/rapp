@@ -264,10 +264,10 @@ mod tests {
 
     #[test]
     fn relative_paths_are_from_where_it_runs() {
-        let cwd = Path::new("/w/d");
-        assert_eq!(resolve("a.md", cwd), "/w/d/a.md");
-        assert_eq!(resolve("../b/a.md", cwd), "/w/d/../b/a.md");
-        for same in ["/x/a.md", "~/a.md", "~", "https://a/b", "file:///x", "javascript:alert(1)", "rapp-copy:x"] {
+        let (cwd, abs) = if cfg!(windows) { (Path::new(r"C:\w\d"), r"C:\x\a.md") } else { (Path::new("/w/d"), "/x/a.md") };
+        assert_eq!(resolve("a.md", cwd), cwd.join("a.md").to_string_lossy());
+        assert_eq!(resolve("../b/a.md", cwd), cwd.join("../b/a.md").to_string_lossy());
+        for same in [abs, "~/a.md", "~", "https://a/b", "file:///x", "javascript:alert(1)", "rapp-copy:x"] {
             assert_eq!(resolve(same, cwd), same, "{same}");
         }
     }
