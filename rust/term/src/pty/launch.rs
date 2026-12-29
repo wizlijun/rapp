@@ -417,6 +417,19 @@ pub fn tmux_session(file: &Path) -> String {
     format!("rapp-{clean}")
 }
 
+/// A launch file of [`command_file`] as tmux runs it (Linux alignment check #12): tmux gives its own `TERM` (`screen` on
+/// an older one) and no `COLORTERM`, so the terminal says what a terminal app says; a machine whose language is not
+/// UTF-8 (`C`, `POSIX`, none) gets `C.UTF-8`, so Chinese is typed and shown right. The shell's own start files come
+/// after it and may set their own.
+pub fn tmux_env(file: &str) -> String {
+    const ENV: &str = "export TERM=xterm-256color COLORTERM=truecolor\n\
+        case \"${LANG:-}\" in *[Uu][Tt][Ff]-8 | *[Uu][Tt][Ff]8 | *[Uu][Tt][Ff]-8@* | *[Uu][Tt][Ff]8@*) ;; *) export LANG=C.UTF-8 ;; esac\n";
+    match file.strip_prefix("#!/bin/sh\n") {
+        Some(rest) => format!("#!/bin/sh\n{ENV}{rest}"),
+        None => format!("{ENV}{file}"),
+    }
+}
+
 /// The tmux server rApp's terminals live in (Linux alignment check #4): a socket of its own, `tmux -L rapp`, so the
 /// owner's own tmux, and its `kill-server`, is another one. A pane's own `tmux` commands find it through `$TMUX`.
 pub const TMUX_SOCKET: &str = "rapp";
@@ -1518,6 +1531,29 @@ mod tests {
 
     /// Linux alignment check #4: the session has the terminal's name in it, as far as tmux keeps it, and the ticket that
     /// keeps two apart; `tmux attach -t rapp-<name>` finds it by the start of its name.
+    /// Linux alignment check #12: a terminal in tmux gets what a terminal app gives (256 colours and true colour), and a
+    /// UTF-8 language when the machine's is not one; the shell's own start files may still set their own.
+    #[test]
+    fn a_tmux_launch_file_sets_the_terminal_up() {
+        let f = tmux_env(&command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, None, None, None, Prefill::Wait));
+        assert!(f.starts_with("#!/bin/sh\nexport TERM=xterm-256color COLORTERM=truecolor\n"), "{f}");
+        assert!(f.ends_with("exec '/b' run --dir '/d' --ticket 't' -- '/bin/zsh' -l\n"), "{f}");
+        let head: String = f.lines().take_while(|l| !l.starts_with("exec ")).map(|l| format!("{l}\n")).collect();
+        let run = |lang: Option<&str>| {
+            let mut c = Command::new("/bin/sh");
+            c.arg("-c").arg(format!("{head}echo \"$TERM $COLORTERM $LANG\""));
+            c.env("TERM", "screen").env_remove("COLORTERM").env_remove("LANG");
+            if let Some(l) = lang {
+                c.env("LANG", l);
+            }
+            String::from_utf8(c.output().unwrap().stdout).unwrap()
+        };
+        assert_eq!(run(None), "xterm-256color truecolor C.UTF-8\n");
+        assert_eq!(run(Some("C")), "xterm-256color truecolor C.UTF-8\n");
+        assert_eq!(run(Some("zh_CN.UTF-8")), "xterm-256color truecolor zh_CN.UTF-8\n");
+        assert_eq!(run(Some("en_US.utf8")), "xterm-256color truecolor en_US.utf8\n");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_tmux_session_is_named_after_its_terminal() {

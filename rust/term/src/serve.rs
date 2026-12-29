@@ -1979,6 +1979,8 @@ impl Worker {
             (false, false) => launch::Prefill::Wait,
         };
         let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, new.name, new.by, prefill);
+        // A terminal in tmux: TERM, COLORTERM and a UTF-8 language as a terminal app gives (Linux alignment check #12).
+        let body = if app == launch::TMUX { launch::tmux_env(&body) } else { body };
         let file = dir.join("launch").join(format!("{ticket}.command"));
         write_private(&file, &body).map_err(|_| FAILED)?;
         let how = if new.background { launch::How::Background } else { launch::How::Front };

@@ -78,6 +78,9 @@ read_until() { # <名字> <要找的字>
 # What the shell prints is ok-42; the typed line shows ok-$((6*7)): the 42 can only come from the shell.
 keys 'echo ok-$((6*7))'
 read_until smoke 'ok-42'
+# What a terminal app gives (Linux alignment check #12); the service here runs with no LANG at all.
+keys 'echo "env-$TERM-$COLORTERM-$LANG"'
+read_until smoke 'env-xterm-256color-truecolor-C.UTF-8'
 
 say "   重启服务进程，终端还在、还能读写"
 term_pid=$(pgrep -f 'rapp-term run' | sed -n 1p)
