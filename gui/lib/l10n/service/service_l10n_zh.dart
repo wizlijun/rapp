@@ -1112,6 +1112,7 @@ class ServiceL10nZh extends ServiceL10n {
       os,
       {
         'win': '设置 › 时间和语言 › 日期和时间',
+        'linux': '在这台上运行 sudo timedatectl set-ntp true',
         'other': '系统设置 › 通用 › 日期与时间',
       },
     );

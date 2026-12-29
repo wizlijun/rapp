@@ -1166,6 +1166,7 @@ class ServiceL10nEn extends ServiceL10n {
       os,
       {
         'win': 'Settings › Time & language › Date & time',
+        'linux': 'on this machine, run sudo timedatectl set-ntp true',
         'other': 'System Settings › General › Date & Time',
       },
     );

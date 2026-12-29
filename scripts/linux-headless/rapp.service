@@ -1,8 +1,10 @@
 # rApp, headless Linux package (headless design §2, §5). install.sh fills in @USER@ and @ROOT@.
 [Unit]
 Description=rApp service (headless)
-Wants=network-online.target
-After=network-online.target
+# A Raspberry Pi has no clock of its own: after the time is set (or given up on), the boot time and the update
+# signatures' times are right (Linux alignment check #5).
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
 # A version that keeps failing to start: after 5 starts in 2 minutes the unit fails and the previous version is
 # put back (rapp-rollback.service).
 StartLimitIntervalSec=120

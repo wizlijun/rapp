@@ -112,4 +112,12 @@ void main() {
         '这台 Linux 没装 bubblewrap，Host 用的 Claude Code 进不了沙箱，它能自己批准自己的任务。装上再上岗', reason: 'the service\'s own words');
     expect(compWord(en, 'comp_fix_install_sandbox_tools', {'cmd': 'sudo apt-get install -y socat'}), 'On this machine, run sudo apt-get install -y socat');
   });
+
+  test('a Linux machine\'s clock fix is the command, as the service says it', () {
+    final zh = lookupServiceL10n(AppLanguage.zh.locale);
+    expect(zh.svcUpdClockWrong('wrong', '', 'linux'),
+        '这台电脑的时间不对，新版本的签名看起来在未来，所以没装。把系统时间改成自动设置（在这台上运行 sudo timedatectl set-ntp true），改好后 rApp 会自己装。');
+    expect(en.svcUpdClockWrong('slow', en.svcUpdClockHours(7), 'linux'), contains('run sudo timedatectl set-ntp true'));
+    expect(en.svcUpdClockWrong('slow', en.svcUpdClockHours(7), 'mac'), contains('System Settings'));
+  });
 }

@@ -61,6 +61,9 @@ pub struct Row {
 pub struct Batch {
     /// The boot time it is of.
     pub boot: u64,
+    /// The kernel's id of that start (Linux: `/proc/sys/kernel/random/boot_id`), when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot_id: Option<String>,
     /// When it was made.
     pub at: u64,
     pub rows: Vec<Row>,
@@ -141,7 +144,7 @@ pub fn pick(snaps: &[Snapshot], boot: u64, now: u64, hosts: &[Marked], kept: &BT
     others.truncate(MOST);
     rows.extend(others);
     let host_old = hosts.iter().rfind(|m| m.at < boot).map(|m| m.id.clone());
-    Batch { boot, at: now, rows, over, host_old, first: None, told: false }
+    Batch { boot, boot_id: None, at: now, rows, over, host_old, first: None, told: false }
 }
 
 /// Whether `a` and `b` are the boot time of one start of the machine.
@@ -149,13 +152,26 @@ pub fn same_boot(a: u64, b: u64) -> bool {
     a.abs_diff(b) <= SAME_BOOT
 }
 
-/// The list of the machine started at `boot`: the one in `boot.json` when it is of that start; else the one `make` makes,
-/// written down first.
-pub fn ensure(dir: &Path, boot: u64, make: impl FnOnce() -> Batch) -> Batch {
-    if let Some(b) = load(dir).filter(|b| same_boot(b.boot, boot)) {
+/// Whether `b` is the list of the start at `boot` whose kernel id is `id`: by the ids when both have one (a machine
+/// with no clock of its own, a Raspberry Pi, has its boot time move when the network sets the clock: Linux alignment
+/// check #5); else by [`same_boot`].
+pub fn same_start(b: &Batch, boot: u64, id: Option<&str>) -> bool {
+    match (b.boot_id.as_deref(), id) {
+        (Some(was), Some(now)) => was == now,
+        _ => same_boot(b.boot, boot),
+    }
+}
+
+/// The list of the machine started at `boot` (kernel id `id`): the one in `boot.json` when it is of that start
+/// ([`same_start`]); else the one `make` makes, with `id`, written down first.
+pub fn ensure(dir: &Path, boot: u64, id: Option<&str>, make: impl FnOnce() -> Batch) -> Batch {
+    if let Some(b) = load(dir).filter(|b| same_start(b, boot, id)) {
         return b;
     }
-    let b = make();
+    let mut b = make();
+    if b.boot_id.is_none() {
+        b.boot_id = id.map(String::from);
+    }
     save(dir, &b);
     b
 }
@@ -376,13 +392,32 @@ mod tests {
     fn the_same_boot_keeps_its_batch() {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(load(d.path()), None);
-        let first = ensure(d.path(), BOOT, || Batch { boot: BOOT, at: 7, ..Default::default() });
+        let first = ensure(d.path(), BOOT, None, || Batch { boot: BOOT, at: 7, ..Default::default() });
         assert_eq!(first.at, 7);
         // A second worked out from the uptime is the same start.
-        let again = ensure(d.path(), BOOT + 1, || panic!("made again"));
+        let again = ensure(d.path(), BOOT + 1, None, || panic!("made again"));
         assert_eq!(again, first);
-        let next = ensure(d.path(), BOOT + 5000, || Batch { boot: BOOT + 5000, at: 9, ..Default::default() });
+        let next = ensure(d.path(), BOOT + 5000, None, || Batch { boot: BOOT + 5000, at: 9, ..Default::default() });
         assert_eq!((load(d.path()).unwrap().at, next.at), (9, 9));
+    }
+
+    /// Linux alignment check #5: a Raspberry Pi has no clock of its own, so its boot time moves when the network sets the
+    /// clock; the kernel's boot id says whether `boot.json` is of this start. A list without one (an older version's)
+    /// goes by the time.
+    #[test]
+    fn the_boot_id_tells_one_start_when_there_is_one() {
+        let d = tempfile::tempdir().unwrap();
+        let first = ensure(d.path(), BOOT, Some("a"), || Batch { boot: BOOT, at: 7, ..Default::default() });
+        assert_eq!((first.at, first.boot_id.as_deref()), (7, Some("a")));
+        assert_eq!(load(d.path()).unwrap().boot_id.as_deref(), Some("a"));
+        // The clock was set since: hours off, the same start.
+        assert_eq!(ensure(d.path(), BOOT + 5000, Some("a"), || panic!("made again")).at, 7);
+        // Another start a minute later: not the same.
+        let next = ensure(d.path(), BOOT + 60, Some("b"), || Batch { boot: BOOT + 60, at: 9, ..Default::default() });
+        assert_eq!((next.at, next.boot_id.as_deref()), (9, Some("b")));
+        save(d.path(), &Batch { boot: BOOT, at: 3, ..Default::default() });
+        assert_eq!(ensure(d.path(), BOOT + 5, Some("c"), || panic!("made again")).at, 3);
+        assert_eq!(ensure(d.path(), BOOT + 5000, Some("c"), || Batch { boot: BOOT + 5000, at: 11, ..Default::default() }).at, 11);
     }
 
     #[test]

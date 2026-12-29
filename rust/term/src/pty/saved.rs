@@ -552,6 +552,15 @@ pub fn boot_time() -> Option<u64> {
     s.lines().find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())
 }
 
+/// The kernel's id of this start of the machine (Linux alignment check #5): Linux has one; elsewhere None.
+pub fn boot_id() -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    Some(id.trim().to_string()).filter(|i| !i.is_empty())
+}
+
 #[cfg(windows)]
 pub fn boot_time() -> Option<u64> {
     let up_secs = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } / 1000;

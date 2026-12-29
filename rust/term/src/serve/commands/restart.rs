@@ -61,7 +61,7 @@ impl Worker {
                 let kept = lock(&self.kept).clone();
                 let adopted = lock(&self.adopted).keys().cloned().collect();
                 let now = unix_now();
-                let b = boot::ensure(&dir, at, || boot::pick(snaps, at, now, &boot::hosts(&dir), &kept, &adopted));
+                let b = boot::ensure(&dir, at, crate::pty::saved::boot_id().as_deref(), || boot::pick(snaps, at, now, &boot::hosts(&dir), &kept, &adopted));
                 eprintln!("{{\"ev\":\"boot_list\",\"n\":{},\"over\":{}}}", b.rows.len(), b.over);
                 b
             }

@@ -18,6 +18,9 @@ check "install.sh parses" sh -n "$d/install.sh"
 # 1. Claude Code's sandbox on Linux runs on bubblewrap (bwrap) and socat: installed with tmux, curl and tar.
 check "install.sh installs bubblewrap for bwrap" has "$d/install.sh" "bwrap:bubblewrap"
 check "install.sh installs socat" has "$d/install.sh" "socat:socat"
+# 5. A Raspberry Pi has no clock of its own: the service starts once the time is set (or given up on).
+check "rapp.service wants time-sync.target" grep -qE '^Wants=.*time-sync[.]target' "$d/rapp.service"
+check "rapp.service starts after time-sync.target" grep -qE '^After=.*time-sync[.]target' "$d/rapp.service"
 
 echo
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi

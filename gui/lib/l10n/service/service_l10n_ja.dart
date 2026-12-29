@@ -1112,6 +1112,7 @@ class ServiceL10nJa extends ServiceL10n {
       os,
       {
         'win': '設定 › 時刻と言語 › 日付と時刻',
+        'linux': 'このマシンで sudo timedatectl set-ntp true を実行',
         'other': 'システム設定 › 一般 › 日付と時刻',
       },
     );
