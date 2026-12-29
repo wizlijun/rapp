@@ -543,4 +543,13 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get rtLineColon => '：';
+
+  @override
+  String get charTableAnswerElsewhere => 'ここでは答えられません。チャットで答えてください。';
+
+  @override
+  String get charTableSignInThere => 'もう一度ログインが必要です。そのターミナルでログインしてください。';
+
+  @override
+  String get charTableRefuseOnly => 'コマンドを読み切れなかったので、ここでは断ることしかできません。';
 }

@@ -150,5 +150,8 @@
   "rtLineNowhere": "这里查不到",
   "rtLineAll": "看全部",
   "rtLineFailed": "没取到：{why}",
-  "rtLineColon": "："
+  "rtLineColon": "：",
+  "charTableAnswerElsewhere": "在这里答不了，请在它的聊天里答。",
+  "charTableSignInThere": "它要重新登录，请在它的终端里登。",
+  "charTableRefuseOnly": "命令没读全，这里只能拒绝。"
 }

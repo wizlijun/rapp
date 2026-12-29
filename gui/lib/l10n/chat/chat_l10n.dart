@@ -996,6 +996,24 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **': '**
   String get rtLineColon;
+
+  /// 角色圆桌（手机、平板）点座位开的聊天：它在等你，但这个问题没有按钮可按，这里也不让打字答
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t answer this here. Answer it in its chat.'**
+  String get charTableAnswerElsewhere;
+
+  /// 角色圆桌点座位开的聊天：它在等重新登录（auth），只能东家自己在它的终端里登
+  ///
+  /// In en, this message translates to:
+  /// **'It needs to sign in again, in its terminal.'**
+  String get charTableSignInThere;
+
+  /// 角色圆桌点座位开的聊天：命令没读全，答复卡上只有「不要」，这一行说明这里只能拒绝
+  ///
+  /// In en, this message translates to:
+  /// **'The command didn\'t come through in full, so here you can only refuse it.'**
+  String get charTableRefuseOnly;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

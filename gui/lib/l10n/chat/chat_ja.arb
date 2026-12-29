@@ -151,5 +151,8 @@
   "rtLineNowhere": "ここからは確認できません",
   "rtLineAll": "すべて見る",
   "rtLineFailed": "取得できませんでした：{why}",
-  "rtLineColon": "："
+  "rtLineColon": "：",
+  "charTableAnswerElsewhere": "ここでは答えられません。チャットで答えてください。",
+  "charTableSignInThere": "もう一度ログインが必要です。そのターミナルでログインしてください。",
+  "charTableRefuseOnly": "コマンドを読み切れなかったので、ここでは断ることしかできません。"
 }
