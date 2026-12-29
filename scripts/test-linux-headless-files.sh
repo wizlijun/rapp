@@ -21,6 +21,11 @@ check "install.sh installs socat" has "$d/install.sh" "socat:socat"
 # 5. A Raspberry Pi has no clock of its own: the service starts once the time is set (or given up on).
 check "rapp.service wants time-sync.target" grep -qE '^Wants=.*time-sync[.]target' "$d/rapp.service"
 check "rapp.service starts after time-sync.target" grep -qE '^After=.*time-sync[.]target' "$d/rapp.service"
+# 6. What the service prints goes to the log rApp reads from afar (launchd.log), not only to journald.
+check "rapp.service appends stdout to the log" grep -qx 'StandardOutput=append:@LOG@' "$d/rapp.service"
+check "rapp.service appends stderr to the log" grep -qx 'StandardError=append:@LOG@' "$d/rapp.service"
+check "install.sh fills in the log" has "$d/install.sh" '-e "s|@LOG@|$log|g"'
+check "install.sh makes the log the account's" has "$d/install.sh" 'chown "$user:$group" "$log"'
 
 echo
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi

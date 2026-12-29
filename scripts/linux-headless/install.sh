@@ -92,7 +92,14 @@ if [ "$systemd" = 1 ]; then
     # rollback.sh is run by systemd: root's, outside the directory the service account can write.
     install -d -m 0755 "$lib"
     install -m 0755 -o root -g root "$here/rollback.sh" "$lib/rollback.sh"
-    sed -e "s|@USER@|$user|g" -e "s|@ROOT@|$root|g" "$here/rapp.service" > /etc/systemd/system/rapp.service
+    # What the service prints goes to the log rApp reads from afar (launchd.log). systemd opens it as root: it is made
+    # the account's first, so the service can still trim it. Folders that are there already are left as they are.
+    log="$home/.local/state/rapp/launchd.log"
+    for p in .local .local/state .local/state/rapp; do
+        [ -d "$home/$p" ] || { mkdir -m 0700 "$home/$p" && chown "$user:$group" "$home/$p"; }
+    done
+    touch "$log" && chown "$user:$group" "$log" && chmod 0600 "$log"
+    sed -e "s|@USER@|$user|g" -e "s|@ROOT@|$root|g" -e "s|@LOG@|$log|g" "$here/rapp.service" > /etc/systemd/system/rapp.service
     sed -e "s|@USER@|$user|g" -e "s|@ROOT@|$root|g" -e "s|@LIB@|$lib|g" "$here/rapp-rollback.service" > /etc/systemd/system/rapp-rollback.service
     systemctl daemon-reload
     systemctl reset-failed rapp.service 2>/dev/null || true

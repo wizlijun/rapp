@@ -45,9 +45,35 @@ pub fn compute(runner: &dyn Runner, daemon: Option<&Value>) -> Value {
     })
 }
 
-/// Adds the last result to a status reply: macOS system mode only, and only once there is one.
+/// The headless Linux package (Linux alignment check #6): what decides whether this machine comes back after a reboot
+/// and works on: `rapp.service` enabled and running (said only when systemd started this service, `systemd`), no
+/// version put back by the automatic rollback (`rolled_back`: the one it left), tmux (the terminals' window) there, the
+/// clock set by the network. `true` is good for every key but `rolled_back`; one that cannot be told does not warn.
+pub fn compute_linux(runner: &dyn Runner, systemd: bool, rolled_back: Option<&str>) -> Value {
+    let said = |prog: &str, args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        runner.run(prog, &args).ok().map(|o| o.stdout.trim().to_string())
+    };
+    let mut v = json!({
+        "os": "linux",
+        "rolled_back": rolled_back.is_some(),
+        "tmux": runner.run("tmux", &["-V".to_string()]).is_ok_and(|o| o.code == 0),
+        "ntp": said("timedatectl", &["show", "-p", "NTPSynchronized", "--value"]).as_deref() != Some("no"),
+    });
+    if systemd {
+        v["unit_enabled"] = json!(!matches!(said("systemctl", &["is-enabled", UNIT]).as_deref(), Some("disabled" | "masked")));
+        v["unit_active"] = json!(!matches!(said("systemctl", &["is-active", UNIT]).as_deref(), Some("inactive" | "failed")));
+    }
+    v
+}
+
+/// The headless package's unit (`scripts/linux-headless/rapp.service`).
+const UNIT: &str = "rapp.service";
+
+/// Adds the last result to a status reply: macOS system mode, or Linux (only the headless package makes them), and only
+/// once there is one.
 pub fn insert(out: &mut Value, resident: Option<Resident>, cached: Option<&Value>) {
-    if cfg!(target_os = "macos") && resident == Some(Resident::System) {
+    if cfg!(target_os = "macos") && resident == Some(Resident::System) || cfg!(target_os = "linux") {
         if let Some(c) = cached {
             out["system_checks"] = c.clone();
         }
@@ -66,6 +92,29 @@ pub fn spawn(state: std::sync::Arc<crate::state::State>) -> tokio::task::JoinHan
                     .ok()
                     .and_then(|r| serde_json::to_value(r).ok());
                 compute(runner.as_ref(), d.as_ref())
+            })
+            .await;
+            if let Ok(v) = got {
+                let changed = state.system_checks.lock().unwrap().replace(v.clone()) != Some(v);
+                if changed {
+                    state.notify();
+                }
+            }
+            tokio::time::sleep(EVERY).await;
+        }
+    })
+}
+
+/// The headless Linux package: refresh [`compute_linux`] every [`EVERY`]; `root` is the install root (`/opt/rapp`),
+/// where the automatic rollback leaves its mark.
+#[cfg(all(target_os = "linux", feature = "headless"))]
+pub fn spawn_linux(state: std::sync::Arc<crate::state::State>, root: std::path::PathBuf) -> tokio::task::JoinHandle<()> {
+    let systemd = std::env::var_os("INVOCATION_ID").is_some_and(|v| !v.is_empty());
+    tokio::spawn(async move {
+        loop {
+            let (runner, root) = (state.runner.clone(), root.clone());
+            let got = tokio::task::spawn_blocking(move || {
+                compute_linux(runner.as_ref(), systemd, rapp_update::headless::rolled_back(&root).as_deref())
             })
             .await;
             if let Ok(v) = got {
@@ -154,12 +203,36 @@ mod tests {
         insert(&mut out, None, Some(&c));
         insert(&mut out, Some(Resident::User), Some(&c));
         insert(&mut out, Some(Resident::System), None);
-        assert!(out.get("system_checks").is_none(), "{out}");
+        // Linux: the headless package's checks, whenever there are some (only it makes them).
+        assert_eq!(out.get("system_checks").is_some(), cfg!(target_os = "linux"), "{out}");
         insert(&mut out, Some(Resident::System), Some(&c));
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
             assert_eq!(out["system_checks"], c);
         } else {
             assert!(out.get("system_checks").is_none());
         }
+    }
+
+    /// Linux alignment check #6: the headless package's unit enabled and running, no version put back, tmux there, the
+    /// clock set by the network. One that cannot be told does not warn; tmux that is not there does.
+    #[test]
+    fn linux_checks() {
+        let good = FakeRunner::new()
+            .on("systemctl", |a| Out::ok(if a[0] == "is-enabled" { "enabled\n" } else { "active\n" }))
+            .on("tmux", |_| Out::ok("tmux 3.2a\n"))
+            .on("timedatectl", |_| Out::ok("yes\n"));
+        let all = json!({"os": "linux", "unit_enabled": true, "unit_active": true, "rolled_back": false, "tmux": true, "ntp": true});
+        assert_eq!(compute_linux(&good, true, None), all);
+        let bad = FakeRunner::new()
+            .on("systemctl", |a| Out { code: 3, stdout: if a[0] == "is-enabled" { "disabled\n" } else { "failed\n" }.into(), stderr: String::new() })
+            .on("timedatectl", |_| Out::ok("no\n"));
+        assert_eq!(
+            compute_linux(&bad, true, Some("0.15.300")),
+            json!({"os": "linux", "unit_enabled": false, "unit_active": false, "rolled_back": true, "tmux": false, "ntp": false})
+        );
+        // Not started by systemd (--no-systemd): nothing of the unit is said. No systemctl or timedatectl: no warning.
+        let none = FakeRunner::new().on("tmux", |_| Out::ok("tmux 3.0a\n"));
+        assert_eq!(compute_linux(&none, false, None), json!({"os": "linux", "rolled_back": false, "tmux": true, "ntp": true}));
+        assert_eq!(compute_linux(&none, true, None), all);
     }
 }

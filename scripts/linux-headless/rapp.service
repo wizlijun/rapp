@@ -17,6 +17,10 @@ User=@USER@
 ExecStart=@ROOT@/current/rapp-service
 Restart=always
 RestartSec=3
+# What the service prints goes to the log rApp shows from afar (launchd.log, as on a Mac), not only to journald
+# (Linux alignment check #6). install.sh fills in @LOG@ and makes the file the account's.
+StandardOutput=append:@LOG@
+StandardError=append:@LOG@
 # Stopping or restarting the service (an upgrade) leaves the terminals it opened running: they live in tmux.
 KillMode=process
 

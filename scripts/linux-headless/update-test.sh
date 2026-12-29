@@ -114,6 +114,8 @@ journalctl -u rapp -u rapp-rollback --no-pager -o cat | grep -E "crash on purpos
 wait_up
 as rapp update status || true
 as rapp update status --json | grep '新版本没能启动，已回到上一版' >/dev/null || fail "the service does not say it was put back"
+# rapp doctor says it too (Linux alignment check #6: the headless package's system_checks).
+{ as rapp doctor || true; } | grep '新版本起不来，自动退回了上一版' >/dev/null || fail "rapp doctor does not say it was put back"
 kill -0 "$sleep_pid" && echo "sleep $sleep_pid 还在" || fail "the sleep in the terminal was killed"
 keys 'echo still-$((6*7))'
 for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep still-42 >/dev/null && break; sleep 0.2; done

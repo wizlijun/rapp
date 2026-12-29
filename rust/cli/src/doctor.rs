@@ -123,6 +123,7 @@ pub const FIXES: &[(&str, &str)] = &[
     ("doc_skills_changed", "要换成新的，运行 rapp host install --harness <program>（会盖掉你的改动）"),
     ("doc_skills_old", "重启 rApp 的服务就会换"),
     ("doc_system", "这台重启以后可能连不上：在 rApp 的「全局设置」里看「重启以后」那一节"),
+    ("doc_system_linux", "在这台上看 systemctl status rapp.service 和 journalctl -u rapp；开机自启是 sudo systemctl enable rapp.service，装 tmux 是 sudo apt-get install -y tmux，对时间是 sudo timedatectl set-ntp true"),
     ("doc_net_skew", "对方电脑的时间不对：把它改成自动设置"),
 ];
 
@@ -188,10 +189,9 @@ pub fn checks(g: &Got) -> Vec<Check> {
     if let Some(c) = host_skills(g.host.as_ref()) {
         out.push(c);
     }
-    if g.macos {
-        if let Some(c) = system(st) {
-            out.push(c);
-        }
+    // Only macOS system mode and the headless Linux package say them.
+    if let Some(c) = system(st) {
+        out.push(c);
     }
     out
 }
@@ -451,10 +451,13 @@ fn host_skills(r: Option<&Value>) -> Option<Check> {
     Some(Check::ok("host_skills", WHAT, format!("是这个版本的{gone}")))
 }
 
-/// macOS system mode only (`system_checks` in the status).
+/// macOS system mode and the headless Linux package only (`system_checks` in the status).
 fn system(st: &Value) -> Option<Check> {
     const WHAT: &str = "重启以后";
     let c = st["system_checks"].as_object()?;
+    if c.get("os") == Some(&json!("linux")) {
+        return Some(linux_system(c));
+    }
     let mut bad = Vec::new();
     if c.get("filevault") == Some(&json!(true)) {
         bad.push("开着 FileVault，开机要先输密码");
@@ -468,6 +471,26 @@ fn system(st: &Value) -> Option<Check> {
         true => Check::ok("system", WHAT, "还连得上"),
         false => Check::bad("system", Level::Warn, WHAT, bad.join("；"), "doc_system", json!({})),
     })
+}
+
+/// The headless Linux package's `system_checks` (Linux alignment check #6).
+fn linux_system(c: &serde_json::Map<String, Value>) -> Check {
+    const WHAT: &str = "系统";
+    let is = |k: &str, v: bool| c.get(k) == Some(&json!(v));
+    let bad: Vec<&str> = [
+        (is("unit_enabled", false), "rapp.service 开机不会自己起"),
+        (is("unit_active", false), "rapp.service 没在跑"),
+        (is("rolled_back", true), "新版本起不来，自动退回了上一版"),
+        (is("tmux", false), "没装 tmux，开不了终端"),
+        (is("ntp", false), "时间没跟网络对上"),
+    ]
+    .into_iter()
+    .filter_map(|(b, w)| b.then_some(w))
+    .collect();
+    match bad.is_empty() {
+        true => Check::ok("system", WHAT, "rapp.service、tmux、时间都正常"),
+        false => Check::bad("system", Level::Warn, WHAT, bad.join("；"), "doc_system_linux", json!({})),
+    }
 }
 
 /// How many are to look at and how many are broken (one not had in time is neither).
@@ -930,6 +953,15 @@ mod tests {
         let mut g = good();
         g.status.as_mut().unwrap()["system_checks"] = json!({"filevault": true, "daemon": true, "owner": true, "data_readable": true, "autorestart": false});
         assert_eq!(line(&g, "system").why, "开着 FileVault，开机要先输密码；停电后不会自己开机");
+        // The headless Linux package (Linux alignment check #6).
+        let mut g = good();
+        g.status.as_mut().unwrap()["system_checks"] = json!({"os": "linux", "unit_enabled": true, "unit_active": true, "rolled_back": false, "tmux": true, "ntp": true});
+        assert_eq!((level(&g, "system"), line(&g, "system").what), (Some(Level::Ok), "系统"));
+        g.status.as_mut().unwrap()["system_checks"] = json!({"os": "linux", "unit_enabled": false, "rolled_back": true, "tmux": false, "ntp": false});
+        let s = line(&g, "system");
+        assert_eq!(s.level, Level::Warn);
+        assert_eq!(s.why, "rapp.service 开机不会自己起；新版本起不来，自动退回了上一版；没装 tmux，开不了终端；时间没跟网络对上");
+        assert!(s.fix().unwrap().contains("systemctl status rapp.service"), "{:?}", s.fix());
         // Terminals off: good; term.json broken: not.
         let mut g = good();
         g.terms = Some(json!({"ok": false, "error": "terminal sessions are off"}));
