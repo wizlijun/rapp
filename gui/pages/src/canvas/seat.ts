@@ -1,6 +1,6 @@
 // The round table's seats (roundtable spec §5, §10; rt-s4 contract §3): what the app puts on a node as rapp.seat, drawn as
 // it says. A Host's seat and yours: two bars over the avatar, the avatar (a Host's picture as the app drew it, the mark of
-// its status in the middle, the ring round it; your initial), the name, its marks, its last line. The summary in the middle of the table: a button with its words.
+// its status in the middle, the ring round it; your picture, else your initial), the name, its marks, its last line. The summary in the middle of the table: a button with its words.
 // The page works nothing out: what is urgent, the words, the levels are the app's. Everything a seat says is text.
 import { make, type DrawCtx } from './draw'
 import type { CanvasNode, FeedRow, Seat, SeatBar, SeatFeed } from './types'
@@ -50,28 +50,28 @@ function drawPlace(node: CanvasNode, seat: Seat, ctx: DrawCtx): HTMLElement {
   if (bars.length) e.append(drawBars(bars, status === 'offline', document))
 
   // The avatar: the ring; a Host's picture inside it (the app's: its own, or its maze) and its mark in the middle (a shape
-  // for each status, not only a colour), or your initial.
+  // for each status, not only a colour); your picture (你的头像, owner-face spec), else your initial.
   const av = make(document, 'div', 'av')
   av.append(make(document, 'div', 'ring'))
-  if (me) av.append(make(document, 'div', 'ini', [...str(seat.initial)].slice(0, 2).join('')))
-  else {
-    const key = str(seat.avatar)
-    const got = key ? ctx.picture?.(key) : undefined
-    if (got && 'src' in got) {
-      const img = make(document, 'img', 'pic') as HTMLImageElement
-      img.alt = ''
-      img.draggable = false
-      img.src = got.src
-      // Bytes the web view cannot draw: the ring and the mark, as before the picture came.
-      img.addEventListener('error', () => {
-        img.remove()
-        e.classList.remove('photo')
-      })
-      av.append(img)
-      if (seat.photo === true) e.classList.add('photo')
-    }
-    if (status) av.append(drawMark(status, document))
-  }
+  const key = str(seat.avatar)
+  const got = key ? ctx.picture?.(key) : undefined
+  const initial = () => make(document, 'div', 'ini', [...str(seat.initial)].slice(0, 2).join(''))
+  if (got && 'src' in got) {
+    const img = make(document, 'img', 'pic') as HTMLImageElement
+    img.alt = ''
+    img.draggable = false
+    img.src = got.src
+    // Bytes the web view cannot draw: the ring and the mark (yours: your initial), as before the picture came.
+    img.addEventListener('error', () => {
+      img.remove()
+      e.classList.remove('photo')
+      if (me) av.insertBefore(initial(), av.children[1] ?? null)
+    })
+    av.append(img)
+    // The well under the mark: yours has no mark.
+    if (seat.photo === true && !me) e.classList.add('photo')
+  } else if (me) av.append(initial())
+  if (status) av.append(drawMark(status, document))
   // Held and listened to: three rings of sound round the avatar (sketch 05).
   if (seat.talk === true) {
     e.classList.add('talk')

@@ -43,6 +43,7 @@ class RoundtableController extends ChangeNotifier {
     this.touch = false,
     this.callOf = _noCall,
     this.avatarOf,
+    this.ownerFace,
     this.honorRight = _no,
     this.spotsOf = _noSpots,
     this.projectName = _noName,
@@ -73,6 +74,10 @@ class RoundtableController extends ChangeNotifier {
   /// Each Host's avatar (rt_avatars.dart), by its device and name; null while it is not drawn yet. Null: the seats have
   /// the ring and the mark only.
   final RtPicture? Function(String device, String name)? avatarOf;
+
+  /// The owner's picture (你的头像, rt_avatars.dart rtOwnerPicture), read every draw; null, or none: the owner's seat
+  /// has its initial.
+  final RtPicture? Function()? ownerFace;
   /// 上位在右手 (prefs.rtHonorRight, spec §5.1), read every draw: the derived ring is mirrored ([rtMirrored]).
   final bool Function() honorRight;
 
@@ -289,10 +294,13 @@ class RoundtableController extends ChangeNotifier {
     final base = honorRight() ? rtMirrored(placed) : placed;
     final pictures = <String, RtPicture>{};
     final pick = avatarOf;
+    final owner = ownerFace?.call();
+    if (owner != null) pictures[owner.key] = owner;
     var next = rtWithSeats(base, w: w, board: b, metrics: _metrics, call: call, now: clock(), holding: _holding,
         holdingMe: _holdingMe,
         card: _card,
         projectName: projectName,
+        owner: owner,
         avatarOf: pick == null
             ? null
             : (h) {

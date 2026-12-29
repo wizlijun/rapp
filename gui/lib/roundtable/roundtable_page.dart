@@ -115,12 +115,14 @@ class _RoundtablePageState extends State<RoundtablePage> {
       spotsOf: () => _s.rtSpots.spots,
       projectName: _s.projectNameOf,
       avatarOf: (d, name) => _avatars?.of(d, name),
+      ownerFace: () => rtOwnerPicture(_s.ownerFace),
       onRound: feed == null ? null : () => unawaited(feed.fetch()),
       decorate: feed == null ? null : (scene, w) => rtWithFeed(scene, feed.shown, w: w, still: _still),
     );
     feed?.addListener(c.refresh);
     c.addListener(_askProfiles);
     _s.hostProfiles.addListener(c.refresh);
+    _s.ownerFace.addListener(c.refresh);
     unawaited(c.open());
   }
 
@@ -170,6 +172,7 @@ class _RoundtablePageState extends State<RoundtablePage> {
     if (c != null) {
       _feed?.removeListener(c.refresh);
       _s.hostProfiles.removeListener(c.refresh);
+      _s.ownerFace.removeListener(c.refresh);
       c.removeListener(_askProfiles);
       c.dispose();
       unawaited(c.pane.close());

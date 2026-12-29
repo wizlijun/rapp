@@ -295,8 +295,9 @@ bool rtBehind(Object? n) {
 /// [scene] with rapp.seat on the seat, owner and summary nodes (found by their rapp.key): what the page draws them with.
 /// [holding]: the device whose avatar is held; every other seat, and the owner's, is dimmed; [holdingMe]: it was the
 /// owner's own seat that was held (said to the group, [holding] taking it up): only that seat is lit. [card]: where the
-/// card of what a Host asks is (the page joins it to that seat). [avatarOf]: each Host's avatar (rt_avatars.dart); the
-/// owner's seat keeps its initial. [scene] is not changed.
+/// card of what a Host asks is (the page joins it to that seat). [avatarOf]: each Host's avatar (rt_avatars.dart).
+/// [owner]: the owner's picture (你的头像, owner-face spec): the owner's seat draws it; none, its initial. [scene] is not
+/// changed.
 Map<String, Object?> rtWithSeats(
   Map<String, Object?> scene, {
   required ChatL10n w,
@@ -308,6 +309,7 @@ Map<String, Object?> rtWithSeats(
   bool holdingMe = false,
   RtCardAt? card,
   RtPicture? Function(ChatHost h)? avatarOf,
+  RtPicture? owner,
   String? Function(String project)? projectName,
 }) {
   final nodes = scene['nodes'];
@@ -325,6 +327,7 @@ Map<String, Object?> rtWithSeats(
       seat = {
         'kind': 'me',
         'initial': rtInitial(call),
+        if (owner != null) 'avatar': owner.key,
         'name': call,
         'bars': rtBars(w, metrics, 'me', now),
         if (holding != null && !holdingMe) 'dim': true,
