@@ -36,7 +36,7 @@ pub fn mask(s: &str) -> String {
 
 /// [`mask`] for a text that leaves this device: besides, the value of every `name=value` whose name says it is a secret
 /// (`author=…` too), and every run of 32 printable ASCII characters or more that has letters and digits in it (a hash of git
-/// too). It rather takes a word too much than leaves a secret whose looks are not known.
+/// too), but for paths ([`path`]). It rather takes a word too much than leaves a secret whose looks are not known.
 pub fn outward(s: &str) -> String {
     long_runs(&named_values(&mask(s)))
 }
@@ -72,8 +72,28 @@ fn term_addr(run: &str) -> bool {
     (1..=20).contains(&dev.len()) && dev.bytes().all(|c| c.is_ascii_digit()) && (1..=40).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric())
 }
 
+/// Whether `run` is a path, as `~/git/rapp-roundtable/art/v3-squad/install.sh` or `C:\Users\x\install.ps1` (mask-path 12-29): it
+/// has a `/` or `\` in it, and each piece between them is shorter than [`LONG_RUN`] and of `A-Z`, `a-z`, `0-9`, `.`, `_`, `-`
+/// and `~` only. A drive (`C:`) may stand before the first `\` or `/`. Because the secret key of AWS and base64 also have `/` in
+/// them and short pieces between, a path must besides begin with `/`, `\`, `~`, `.` or a drive, or have a `.`, `_`, `-` or `~`
+/// in it, which base64 has not; and no piece of 12 characters or more may have capitals, small letters and digits all in it,
+/// as a token has (`/api/keys/Ab3dEf9hQ7xYz2Kp`).
+fn path(run: &str) -> bool {
+    let b = run.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\');
+    let rest = if drive { &run[2..] } else { run };
+    let sep = |c: char| c == '/' || c == '\\';
+    let mark = |c: u8| matches!(c, b'.' | b'_' | b'-' | b'~');
+    let shaped = drive || rest.starts_with(|c: char| sep(c) || c == '~' || c == '.') || rest.bytes().any(mark);
+    let piece = |p: &str| {
+        let random = p.len() >= 12 && p.bytes().any(|c| c.is_ascii_uppercase()) && p.bytes().any(|c| c.is_ascii_lowercase()) && p.bytes().any(|c| c.is_ascii_digit());
+        p.len() < LONG_RUN && p.bytes().all(|c| c.is_ascii_alphanumeric() || mark(c)) && !random
+    };
+    rest.contains(sep) && shaped && rest.split(sep).all(piece)
+}
+
 /// `s` with every run of [`LONG_RUN`] characters from `!` to `~` or more that has an ASCII letter and an ASCII digit in it
-/// replaced, but for a terminal's address ([`term_addr`]). A blank or any other character ends a run.
+/// replaced, but for a terminal's address ([`term_addr`]) and a path ([`path`]). A blank or any other character ends a run.
 fn long_runs(s: &str) -> String {
     let visible = |c: char| ('!'..='~').contains(&c);
     let mut out = String::with_capacity(s.len());
@@ -81,7 +101,7 @@ fn long_runs(s: &str) -> String {
     while let Some(from) = rest.find(visible) {
         let end = rest[from..].find(|c| !visible(c)).map_or(rest.len(), |n| from + n);
         let run = &rest[from..end];
-        let secret = run.len() >= LONG_RUN && run.bytes().any(|c| c.is_ascii_alphabetic()) && run.bytes().any(|c| c.is_ascii_digit()) && !term_addr(run);
+        let secret = run.len() >= LONG_RUN && run.bytes().any(|c| c.is_ascii_alphabetic()) && run.bytes().any(|c| c.is_ascii_digit()) && !term_addr(run) && !path(run);
         out.push_str(&rest[..from]);
         out.push_str(if secret { MASK } else { run });
         rest = &rest[end..];
@@ -369,6 +389,37 @@ mod tests {
         assert_eq!(outward("x 183996212a/term:pty:1797265223T00"), "x ‹密钥›");
         assert_eq!(outward("x #1/term:pty:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"), "x ‹密钥›");
         assert!(term_addr("183996212/term:pty:1797265223T00") && !term_addr("#/term:pty:1") && !term_addr("#1/term:pty:a-b"));
+    }
+
+    /// A path is long and has letters and digits, but it is no secret (mask-path 12-29). A piece of it that looks like one is.
+    #[test]
+    fn outward_lets_paths_be() {
+        for path in [
+            "然后 bash ~/git/rapp-roundtable/art/v3-squad/install.sh xiaobi",
+            "看 /Users/bruce/rapp/agent/250068177/crew/mask-path-report.md",
+            "docs/superpowers/specs/2026-12-29-rapp-mask-path.md",
+            "./target/x86_64-pc-windows-gnu/debug/rapp-term",
+            r"C:\Users\bruce\AppData\Local\Temp\rapp-roundtable\v3-squad\install.ps1",
+            r"打开 D:\git\rapp\.worktrees\shell-ask-skip\rust\target 看看",
+            r"C:\Windows\System32\drivers\etc\hosts",
+        ] {
+            assert_eq!(outward(path), path);
+        }
+        let mixed = "a1B2c3D4e5F6a7B8c9D0e1F2a3B4c5D6e7F8a9B0";
+        for text in [
+            format!("/tmp/{mixed}"),
+            format!("看 ~/x/{mixed}/y.txt"),
+            format!(r"C:\Temp\{mixed}"),
+            // The secret key of AWS has `/` in it, and its pieces are short.
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into(),
+            "/api/v1/keys/Ab3dEf9hQ7xYz2Kp1234".into(),
+            "/tmp/abc/def/ghi/jkl/mno/pqr/stu/v1=2".into(),
+        ] {
+            let out = outward(&text);
+            assert!(out.contains(MASK) && !out.contains(mixed) && !out.contains("Ab3dEf9h") && !out.contains("EXAMPLE"), "{text} → {out}");
+        }
+        let url = outward("https://u:p@h/x");
+        assert!(url.contains(MASK) && !url.contains("u:p"), "{url}");
     }
 
     #[test]
