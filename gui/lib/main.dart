@@ -39,6 +39,7 @@ import 'data_relocate.dart';
 import 'dock_channel.dart';
 import 'paths.dart';
 import 'quit_gate.dart';
+import 'roundtable/knights_window.dart' show wireKnights;
 import 'service_client.dart';
 import 'service_control.dart';
 import 'term/attach_source.dart';
@@ -259,6 +260,8 @@ Future<void> main(List<String> args) async {
   if (prefs.startFullscreen) await WindowManagerFullscreen().setFullScreen(true);
   await windowManager.setPreventClose(true);
   final shell = _Shell(hub, port, state, lock: appLock, cli: findWipeCli(bin, os, self: Platform.resolvedExecutable));
+  // 「圆桌骑士 ›」 in the needs-you list: the round table's own window, where this computer can have it (rt-mac-pack).
+  wireKnights(() => shell.navigatorKey.currentContext);
   // The wipe falls due (a public computer's last wrong password, or its last run ended without the wipe): wipe, once
   // as it falls due. It may have before this listener was there.
   if (appLock != null) wipeWhenDue(appLock, shell.wipe);

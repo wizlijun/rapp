@@ -158,5 +158,7 @@
   "charTable": "円卓の騎士",
   "charTableFrom": "キャラクターの取得元：{device}",
   "charTableFailed": "このページで問題が起きました。タップしてもう一度開きます。",
-  "charTableLaying": "テーブルを用意しています…"
+  "charTableLaying": "テーブルを用意しています…",
+  "charTableMissing": "この rApp には円卓の騎士が入っていません。最新の rApp を入れると使えます",
+  "charTableOpenFailed": "円卓の騎士を開けませんでした：{why}"
 }

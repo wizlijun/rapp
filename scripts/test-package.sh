@@ -729,4 +729,45 @@ check "system refusal names it" grep -q 'com.rapp.screen-daemon' "$T/post.out"
 check "system refusal installs nothing" test ! -e "$FR/Library/LaunchDaemons/com.rapp.daemon.plist" -a ! -e "$SUP/owner"
 check "system refusal leaves the app alone" not grep -q 'chown' "$CALLS"
 
+# The round table's window that rapp.app carries (rt-mac-pack spec §3): only its public build gets in.
+RT=$T/rt/rapp-roundtable.app
+mkrt() {
+    rm -rf "$T/rt" && mkdir -p "$RT/Contents/MacOS" "$RT/Contents/Resources/default" "$RT/Contents/Resources/theme"
+    plutil -create xml1 "$RT/Contents/Info.plist"
+    plutil -insert CFBundleIdentifier -string app.rapp.roundtable "$RT/Contents/Info.plist"
+    plutil -insert CFBundleShortVersionString -string 0.1.0 "$RT/Contents/Info.plist"
+    printf '#!/bin/sh\n' >"$RT/Contents/MacOS/rapp-roundtable" && chmod +x "$RT/Contents/MacOS/rapp-roundtable"
+    echo '{"public": true, "commit": "bd98f71"}' >"$RT/Contents/Resources/rapp-public.json"
+    echo png >"$RT/Contents/Resources/default/idle.png"
+    echo '{}' >"$RT/Contents/Resources/theme/theme.json"
+    echo icns >"$RT/Contents/Resources/icon.icns"
+}
+mkrt
+check "roundtable/public build passes and says its version" eq "$(roundtable_app_check "$RT" 2>/dev/null)" 0.1.0
+check "roundtable/a trailing slash is the same app" eq "$(roundtable_app_check "$RT/" 2>/dev/null)" 0.1.0
+mkrt && echo png >"$RT/Contents/Resources/theme/table-bg.png"
+check "roundtable/a backdrop is refused" not roundtable_app_check "$RT" 2>/dev/null
+check "roundtable/the refusal says it is private" grep -q 私有素材 <(roundtable_app_check "$RT" 2>&1 >/dev/null || true)
+mkrt && mkdir -p "$RT/Contents/Resources/characters/x" && echo png >"$RT/Contents/Resources/characters/x/idle.png"
+check "roundtable/a Host's picture outside default/ is refused" not roundtable_app_check "$RT" 2>/dev/null
+mkrt && echo live >"$RT/Contents/Resources/model.p2lrt"
+check "roundtable/a live model outside default/ is refused" not roundtable_app_check "$RT" 2>/dev/null
+mkrt && rm "$RT/Contents/Resources/rapp-public.json"
+check "roundtable/no rapp-public.json is refused" not roundtable_app_check "$RT" 2>/dev/null
+mkrt && echo '{"public": false}' >"$RT/Contents/Resources/rapp-public.json"
+check "roundtable/public false is refused" not roundtable_app_check "$RT" 2>/dev/null
+mkrt && plutil -replace CFBundleIdentifier -string com.x.other "$RT/Contents/Info.plist"
+check "roundtable/another bundle id is refused" not roundtable_app_check "$RT" 2>/dev/null
+mkrt && rm "$RT/Contents/MacOS/rapp-roundtable"
+check "roundtable/no program is refused" not roundtable_app_check "$RT" 2>/dev/null
+mkrt && mv "$RT" "$T/rt/other.app"
+check "roundtable/another name is refused" not roundtable_app_check "$T/rt/other.app" 2>/dev/null
+# package-macos.sh: checked before dist/ is wiped, in Helpers, arch-checked, signed before the app that holds it.
+PM=scripts/package-macos.sh
+line_of() { grep -nF -- "$1" "$PM" | head -1 | cut -d: -f1; }
+check "roundtable/checked before the wipe" test "$(line_of 'roundtable_app_check "$RT_ARG"')" -lt "$(line_of 'rm -rf "$DIST" && mkdir -p "$DIST"')"
+check "roundtable/put in Contents/Helpers" grep -qF 'ditto "$RT_STASH" "$APP/Contents/Helpers/rapp-roundtable.app"' "$PM"
+check "roundtable/its program is arch-checked" grep -qF '"$APP/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS" ${RT_BIN:+"$RT_BIN"}; do' "$PM"
+check "roundtable/signed before rapp.app" test "$(line_of '-i app.rapp.roundtable "$APP/Contents/Helpers/rapp-roundtable.app"')" -lt "$(line_of '"${SIGN[@]}" --entitlements gui/macos/Runner/Release.entitlements "$APP"')"
+
 echo "ALL OK"

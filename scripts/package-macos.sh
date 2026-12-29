@@ -26,6 +26,10 @@
 # RAPP_PKG_SYSTEM=1 builds only a test pkg, dist/rapp-<version>-macos-<arch>-system-test.pkg, whose postinstall has SYSTEM_MODE=1
 # (macOS system service design §9): no zip or latest.json, so nothing advertises it to auto-update. No APK then.
 # RAPP_ARCH=arm64 (default) or x86_64 selects the macOS CPU architecture.
+# RAPP_ROUNDTABLE_APP=<rapp-roundtable.app> (the round table's public build, rt-mac-pack spec §3): checked first
+# (roundtable_app_check: bundle id, rapp-public.json, none of the owner's pictures), kept aside like the APK, put in
+# rapp.app/Contents/Helpers/ and signed inside out with the rest. Unset: rapp.app carries no round table window, and
+# 「圆桌骑士」 on such a Mac says so (unless the person has a copy of their own).
 # RAPP_RELEASE_NOTES goes into latest.json as "notes". RAPP_HOST_NOTE (optional, one line): what a Host does once its
 # device is on this version, written as "host"; the device wakes its Host with it once (reliability step 1 §5.2).
 set -euo pipefail
@@ -119,6 +123,15 @@ if [ -n "$HEADLESS_ARG" ]; then
     }
     trap stash_restore EXIT
 fi
+RT_ARG=${RAPP_ROUNDTABLE_APP:-}
+if [ -n "$RT_ARG" ]; then
+    RT_VERSION=$(roundtable_app_check "$RT_ARG") || exit 1
+    RT_STASH=$(mktemp -d)/rapp-roundtable.app
+    ditto "$RT_ARG" "$RT_STASH"
+    echo "== round table window: $RT_VERSION ($RT_ARG)"
+else
+    echo "!! no round table window (RAPP_ROUNDTABLE_APP unset): rapp.app carries none"
+fi
 rm -rf "$DIST" && mkdir -p "$DIST"
 APK_WIPED=1
 
@@ -151,6 +164,13 @@ chmod 0755 "$APP/Contents/Resources/screen-install.sh"
 # `rapp-host app` reads each app's parameters from here (../Resources next to it); sealed with the app.
 cp gui/assets/app_actions.json "$APP/Contents/Resources/app_actions.json"
 cp "$SWIFT_BIN/rapp-host" "$SWIFT_BIN/rapp-client" "$APP/Contents/MacOS/"
+# The round table's window (rt-mac-pack spec §3): a whole app in Helpers, sealed with rapp.app and updated with it.
+RT_BIN=
+if [ -n "${RT_STASH-}" ]; then
+    mkdir -p "$APP/Contents/Helpers"
+    ditto "$RT_STASH" "$APP/Contents/Helpers/rapp-roundtable.app"
+    RT_BIN="$APP/Contents/Helpers/rapp-roundtable.app/Contents/MacOS/rapp-roundtable"
+fi
 # Verify every bundled Mach-O binary carries $ARCH before signing.
 for bin in "$APP/Contents/MacOS/rapp" \
     "$APP/Contents/MacOS/rapp-service" "$APP/Contents/MacOS/rapp-hub" \
@@ -158,7 +178,7 @@ for bin in "$APP/Contents/MacOS/rapp" \
     "$APP/Contents/MacOS/rapp-daemon" "$APP/Contents/MacOS/rapp-cli" \
     "$APP/Contents/MacOS/rapp-host" "$APP/Contents/MacOS/rapp-client" \
     "$APP/Contents/Frameworks/App.framework/Versions/A/App" \
-    "$APP/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS"; do
+    "$APP/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS" ${RT_BIN:+"$RT_BIN"}; do
     archs=$(lipo -archs "$bin" 2>/dev/null || true)
     if ! printf '%s\n' "$archs" | tr ' ' '\n' | grep -qx "$ARCH"; then
         echo "binary $bin has archs '$archs', expected $ARCH" >&2
@@ -177,6 +197,10 @@ for pair in $EXPECTED_IDS; do
     ent=$(apple_events_entitlements "${pair%%:*}" "$ROOT")
     "${SIGN[@]}" ${ent:+--entitlements "$ent"} -i "${pair#*:}" "$APP/Contents/MacOS/${pair%%:*}"
 done
+# The round table's window before the app that holds it; its own identifier, no entitlements (a WebKit window).
+if [ -n "$RT_BIN" ]; then
+    "${SIGN[@]}" -i app.rapp.roundtable "$APP/Contents/Helpers/rapp-roundtable.app"
+fi
 "${SIGN[@]}" --entitlements gui/macos/Runner/Release.entitlements "$APP"
 if codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q get-task-allow; then
     echo "rapp.app is signed with get-task-allow; notarization refuses it" >&2
