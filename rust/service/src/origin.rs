@@ -110,9 +110,10 @@ async fn whose(state: &Arc<State>, pid: u32) -> Result<Option<(String, String, b
 
 /// What a card marked 外部风险 may ask (§5): a line to a Host (`rapp host send`, here or `--on` another device), and a look at
 /// this device's queue of such lines, which it is shown only its own of. Nothing else, nor anything else for another device.
+/// Never as the Claude app (`rapp mcp`, rapp-mcp spec §6): a bot there would pass for it.
 fn allowed(cmd: &Value) -> bool {
     let here = cmd["device"].is_null() || cmd["device"] == "";
-    cmd["cmd"] == "host_send" && (cmd["look"] != true || here)
+    cmd["cmd"] == "host_send" && (cmd["look"] != true || here) && cmd["from"].is_null()
 }
 
 /// Whether the IPC command `cmd` from `origin` may go on (§5): Ok with the card marked 外部风险 it comes from, if any; Err with
@@ -317,6 +318,10 @@ mod tests {
         assert!(allowed(&json!({"cmd": "host_send", "look": true, "device": ""})));
         // Another device's queue has others' lines.
         assert!(!allowed(&json!({"cmd": "host_send", "look": true, "device": "mini"})));
+        // `rapp mcp` in a card (rapp-mcp spec §6): refused, here or for another device, whatever it says it is.
+        for cmd in [json!({"cmd": "host_send", "text": "x", "from": "mcp"}), json!({"cmd": "host_send", "device": "mini", "text": "x", "from": "mcp"}), json!({"cmd": "host_send", "text": "x", "from": "cli"})] {
+            assert!(!allowed(&cmd), "{cmd}");
+        }
         for cmd in ["term_ls", "term_send", "term_risk", "res_ls", "res_get", "app_ls", "gather_add", "host_set", "emit", "status", "risk_check", ""] {
             assert!(!allowed(&json!({"cmd": cmd})), "{cmd}");
         }

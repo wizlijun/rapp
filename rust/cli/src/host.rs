@@ -18,7 +18,7 @@ use std::time::Duration;
 const CALL: Duration = Duration::from_secs(30);
 /// How long `rapp host send` waits for the service: for another device it takes up to 97 s, after it looked up the
 /// terminal it was run in (`far.rs`'s `HOST_SEND_ALL`).
-const HOST_SEND_CALL: Duration = Duration::from_secs(110);
+pub(crate) const HOST_SEND_CALL: Duration = Duration::from_secs(110);
 /// How long the Host's name is asked of the service.
 const NAME_WAIT: Duration = Duration::from_secs(2);
 /// The exit code of a patrol after which the Host is to look (as bin/host's).
@@ -233,7 +233,7 @@ fn parse_lines(s: &str) -> Result<Vec<u64>, String> {
 /// The most seconds `rapp host send --wait` takes.
 const SEND_WAIT_MAX: u64 = 3600;
 /// How often `rapp host send --wait` asks again.
-const SEND_AGAIN: Duration = Duration::from_secs(2);
+pub(crate) const SEND_AGAIN: Duration = Duration::from_secs(2);
 
 /// `rapp host send [--on 设备|--project 项目] [--wait 秒] [--json] [--] <一句话>`: after `--` all is words; the words are one
 /// argument.
@@ -285,7 +285,7 @@ pub fn send_exit(code: &str) -> i32 {
 }
 
 /// Whether `--wait` waits out the refusal `code`: the Host is there and cannot take a line now (spec §4, rules 5–9).
-fn waits_out(code: &str) -> bool {
+pub(crate) fn waits_out(code: &str) -> bool {
     matches!(code, "starting" | "blocked" | "working" | "typed" | "busy" | "changed" | "queue full")
 }
 

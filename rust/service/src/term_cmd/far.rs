@@ -180,10 +180,15 @@ pub async fn host_send(
     risk: Option<&str>,
     queue: bool,
     trace: Option<&str>,
+    mcp: bool,
     left: impl Future<Output = ()>,
 ) -> Value {
     let caller = caller.map(|(term, name)| FarCaller { term, name, gone: None });
     let mut args = json!({"text": text});
+    // From the Claude app (rapp-mcp spec §5.1): that device writes so. An older one takes it for the command line.
+    if mcp && caller.is_none() {
+        args["from"] = json!("mcp");
+    }
     if queue {
         args["queue"] = json!(true);
     }
@@ -483,6 +488,7 @@ async fn host_send_here(state: &Arc<State>, mut s: Pipe, peer: &Peer, caller: Op
     let from = match spoken_for(peer, caller, own.as_deref()) {
         // The Host answers to `<device id>/<number>` (§3).
         Some((c, far)) => From::Term { device: Some((device, c.dev)), name: far.name, num: c.term },
+        None if args["from"] == "mcp" => From::Mcp { device: Some(device) },
         None => From::Cli { device: Some(device) },
     };
     // `rapp host queue --on`: nothing is sent.
@@ -1536,6 +1542,32 @@ pub(crate) mod tests {
         assert_eq!(ins.len(), 1, "{log}");
         assert_eq!((&ins[0]["trace"], &ins[0]["len"]), (&json!("v00aa11bb"), &json!(5)));
         assert!(ins[0]["result"].is_string() && ins[0]["result"] != "sent", "{}", ins[0]);
+    }
+
+    /// rapp-mcp spec §5.1: a line from the Claude app says so to that device, which writes its source so and audits it as
+    /// the Claude app's.
+    #[tokio::test]
+    async fn a_line_from_the_claude_app_goes_along_as_such() {
+        let mut b = fake(|_| Some(json!({"ok": true, "term": CHILD, "name": "host", "seq": null, "how": "say"})));
+        let a = dev(|_| None).await;
+        knows(&a, &b.key, b.port);
+        let r = host_send(&a, json!({"cmd": "host_send", "device": OTHER, "text": "x", "from": "mcp"})).await;
+        assert_eq!(r["ok"], true, "{r}");
+        let asked = json!({"op": "term_cmd", "cmd": HOST_SEND, "args": {"text": "x", "from": "mcp"}});
+        assert_eq!(all(&mut b.asked), [json!("ping"), asked]);
+        let audited: Vec<rapp_net::audit::Line> = rapp_net::audit::read(a.dir.path(), 1, chrono::Local::now().date_naive());
+        assert!(audited.iter().any(|l| l.via == rapp_net::audit::via::MCP && l.text.as_deref() == Some("x")), "{audited:?}");
+        // The device it comes to.
+        let a = dev(|_| None).await;
+        let b = dev_as(OTHER, "Mac-B", |_| None).await;
+        meet(&a, &b);
+        log_in(&a, &b);
+        let r = host_send(&a, json!({"cmd": "host_send", "device": OTHER, "text": "zq派活", "from": "mcp"})).await;
+        assert_eq!(r["ok"], false, "no Host there: {r}");
+        let there = rapp_net::audit::read(b.dir.path(), 1, chrono::Local::now().date_naive());
+        let line = there.iter().find(|l| l.via == rapp_net::audit::via::MCP).unwrap_or_else(|| panic!("{there:?}"));
+        let text = line.text.as_deref().unwrap_or_default();
+        assert!(text.starts_with("zq派活（来自 ") && text.ends_with(" 的 Claude 应用）"), "{text}");
     }
 
     /// `--queue` goes along; how it went comes back, as that device says it.

@@ -195,6 +195,8 @@ rapp chat say [--on 设备] [--queue] [--json] [--] <一句话>   说一句；�
 rapp chat unsay --on <设备> <号> [--json]        撤回排着、还没送进去的一句（号是 say --queue 给的）
 rapp chat stop --on <设备> [--json]             让它停下手上这一轮（只在它干活时）
 rapp chat note [--json] [--] <一句话>           往大群里放一条建议（只在 Host 终端里能用；不送进谁的终端）
+rapp mcp                             给 Claude 应用用的 MCP 服务（stdio）：列 Host、对 Host 说一句、读它的终端、等它停下；话尾带「来自 Claude 应用」，不能往终端送命令、不能答确认框
+rapp mcp config                      打印给 Claude 应用粘贴的配置（macOS、Windows 各一份），不替你改配置文件
 rapp who ls [--device 设备] [--json]          当前整张目录
 rapp who show <id> [--json]                    一条的全部字段和状态
 rapp who log [<id>] [--since 日期] [--json]    改动历史，新的在前
@@ -310,6 +312,9 @@ pub enum Cmd {
     Host { what: crate::host::What, opts: crate::host::Opts },
     /// `rapp trust ls|close` (exec-permission spec §4.3).
     Trust { what: crate::trust::What, json: bool },
+    /// `rapp mcp [config]` (rapp-mcp spec 2026-12-29): the MCP server for the Claude app, or what to paste into its configuration.
+    #[cfg(feature = "full")]
+    Mcp { config: bool },
     /// `rapp audit [--days N] [--json]` (§4.9).
     Audit { days: u32, json: bool },
     /// `rapp sec scan …` (security check spec 2026-12-28, phase 1).
@@ -461,6 +466,12 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "who" => crate::who::parse(rest).map(|(what, json)| Cmd::Who { what, json }),
         #[cfg(feature = "full")]
         "chat" => crate::chat::parse(rest).map(|(what, json)| Cmd::Chat { what, json }),
+        #[cfg(feature = "full")]
+        "mcp" => match rest {
+            [] => Ok(Cmd::Mcp { config: false }),
+            [c] if c == "config" => Ok(Cmd::Mcp { config: true }),
+            [w, ..] => Err(format!("不认识的命令：mcp {w}")),
+        },
         "emit" => emit(rest),
         #[cfg(feature = "full")]
         "doc" => crate::doc::parse(rest).map(|(what, json)| Cmd::Doc { what, json }),
@@ -1023,5 +1034,16 @@ mod tests {
         assert_eq!(p("update now").unwrap_err(), "不认识的命令：update now");
         assert_eq!(p("update check status").unwrap_err(), "多写了：status");
         assert_eq!(p("update --force").unwrap_err(), "不认识的选项：--force");
+    }
+
+    /// `rapp mcp` and `rapp mcp config` (rapp-mcp spec §7), in the help.
+    #[cfg(feature = "full")]
+    #[test]
+    fn mcp_and_its_config() {
+        let p = |s: &str| parse(&s.split(' ').map(String::from).collect::<Vec<_>>());
+        assert_eq!(p("mcp"), Ok(Cmd::Mcp { config: false }));
+        assert_eq!(p("mcp config"), Ok(Cmd::Mcp { config: true }));
+        assert_eq!(p("mcp serve"), Err("不认识的命令：mcp serve".into()));
+        assert!(USAGE.contains("\nrapp mcp   ") && USAGE.contains("\nrapp mcp config "));
     }
 }
