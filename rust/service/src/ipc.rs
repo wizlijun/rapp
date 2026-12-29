@@ -73,7 +73,12 @@ pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBuf
 /// key or the relay. With it, anything that reaches the IPC could pair a device of its own (SF-261213-08 review, item 1).
 /// Also which device keeps the full tier of the center's backups, and restoring one: the owner says where the private data
 /// goes, and a restore replaces the whole center (reliability spec §9.8).
-pub const OWNER_ONLY: [&str; 7] = ["connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore", "host_look_set"];
+/// The microphone too (rapp-voice spec §4): a recording, and its words, are the owner's to start and take, and only the app may be
+/// the one that records; the Host and what it starts would otherwise hear the room.
+pub const OWNER_ONLY: [&str; 10] = [
+    "connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore", "host_look_set", "voice_serve", "voice_start",
+    "voice_stop",
+];
 /// The answer to one of [`OWNER_ONLY`] without the owner's token.
 pub const OWNER_REFUSED: &str = "owner only";
 
@@ -190,7 +195,10 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     let mut watching_components = false;
     // Set by `watch_ai_usage`: from then on the connection carries the AI usage snapshots.
     let mut watching_ai = false;
-    while piped.is_none() && !watching && watching_terms.is_none() && !watching_components && !watching_ai {
+    // Set by `voice_serve` (the app, which records from then on) and `voice_start` (a recording's lines) (rapp-voice spec).
+    let mut voice_app = false;
+    let mut voice_start: Option<Value> = None;
+    while piped.is_none() && !watching && watching_terms.is_none() && !watching_components && !watching_ai && !voice_app && voice_start.is_none() {
         tokio::select! {
             line = lines.next_line() => {
                 let Some(line) = line? else { return Ok(()) };
@@ -411,6 +419,21 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         watching_ai = true;
                         continue;
                     }
+                    // `rapp voice` (rapp-voice spec): the app's connection that records, and a recording's.
+                    #[cfg(feature = "full")]
+                    "voice_serve" => {
+                        voice_app = true;
+                        continue;
+                    }
+                    #[cfg(feature = "full")]
+                    "voice_start" => {
+                        voice_start = Some(cmd);
+                        continue;
+                    }
+                    #[cfg(feature = "full")]
+                    "voice_stop" => crate::voice::stop(state, &cmd).await,
+                    #[cfg(feature = "full")]
+                    "voice_cancel" => crate::voice::cancel(state, &cmd),
                     // `components::serve::follow` writes every line itself.
                     #[cfg(feature = "full")]
                     "watch_components" => {
@@ -588,6 +611,14 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
             Ok(Some((id, _))) => crate::term_cmd::far::follow(state, &id, &mut near).await,
             Err(e) => crate::term::finish(&mut near, &err(e)).await,
         };
+    }
+    #[cfg(feature = "full")]
+    if voice_app {
+        return crate::voice::serve(state, lines.into_inner(), &mut w).await;
+    }
+    #[cfg(feature = "full")]
+    if let Some(cmd) = voice_start {
+        return crate::voice::start(state, &cmd, &mut lines.into_inner(), &mut w).await;
     }
     #[cfg(feature = "full")]
     if watching_ai {

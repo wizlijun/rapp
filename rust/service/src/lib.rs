@@ -94,6 +94,8 @@ mod trust_cmd;
 mod update;
 #[cfg(feature = "full")]
 mod who;
+#[cfg(feature = "full")]
+mod voice;
 #[cfg(all(target_os = "macos", feature = "full"))]
 pub mod update_mac;
 #[cfg(feature = "full")]
@@ -718,6 +720,8 @@ impl Service {
             maze_view: Default::default(),
             #[cfg(feature = "full")]
             metric_now: Default::default(),
+            #[cfg(feature = "full")]
+            voice: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
@@ -974,6 +978,8 @@ impl Service {
             maze_view: Default::default(),
             #[cfg(feature = "full")]
             metric_now: Default::default(),
+            #[cfg(feature = "full")]
+            voice: Default::default(),
             started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();

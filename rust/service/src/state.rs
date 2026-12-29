@@ -238,6 +238,9 @@ pub struct State {
     /// What this device last wrote of its two bars to the center service, and its part in the 「有人在看」 signal
     /// (metric::now); memory only.
     pub metric_now: Mutex<crate::metric::now::Local>,
+    #[cfg(feature = "full")]
+    /// `rapp voice` (rapp-voice spec): the app that records, and the one recording now; memory only.
+    pub voice: crate::voice::Hub,
     /// When this service started, in Unix seconds.
     pub started_at: u64,
 }

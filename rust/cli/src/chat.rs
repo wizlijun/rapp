@@ -30,8 +30,9 @@ pub enum What {
     Log { device: Option<String>, all: bool, limit: Option<u32>, pair: Option<(String, String)> },
     Seen { device: String },
     Seat(Seat),
-    /// `on`: none is whoever takes up what is said to everyone.
-    Say { on: Option<String>, queue: bool, text: String },
+    /// `on`: none is whoever takes up what is said to everyone. `trace`: the line's number for the logs (`rapp voice` gives
+    /// one, rt-voice-lost's kind), never its words.
+    Say { on: Option<String>, queue: bool, text: String, trace: Option<String> },
     Stop { on: String },
     /// A line held for the end of the turn (`say --queue` for Claude Code), taken back unsent: its number.
     Unsay { on: String, id: u64 },
@@ -48,9 +49,14 @@ fn one(rest: &[String], missing: &str) -> Result<String, String> {
     }
 }
 
-/// `rapp chat say [--on 设备] [--queue] [--json] [--] <一句话>`: after `--` all is words, and the words are one.
+/// A line's number as the service keeps it (`chat::trace_of`): letters, digits and `-`, at most 32.
+fn is_trace(t: &str) -> bool {
+    !t.is_empty() && t.len() <= 32 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// `rapp chat say [--on 设备] [--queue] [--trace 编号] [--json] [--] <一句话>`: after `--` all is words, and the words are one.
 fn parse_say(args: &[String]) -> Result<(What, bool), String> {
-    let (mut on, mut queue, mut json, mut words) = (None, false, false, vec![]);
+    let (mut on, mut queue, mut json, mut words, mut trace) = (None, false, false, vec![], None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -60,6 +66,7 @@ fn parse_say(args: &[String]) -> Result<(What, bool), String> {
             }
             "--on" => on = Some(it.next().filter(|v| !v.is_empty() && !v.starts_with("--")).cloned().ok_or("--on 后面要写设备")?),
             "--queue" => queue = true,
+            "--trace" => trace = Some(it.next().filter(|v| is_trace(v)).cloned().ok_or("--trace 后面要写编号（字母、数字和 -，最多 32 个）")?),
             "--json" => json = true,
             o if o.starts_with("--") => return Err(format!("不认识的选项：{o}")),
             w => words.push(w.to_string()),
@@ -67,7 +74,7 @@ fn parse_say(args: &[String]) -> Result<(What, bool), String> {
     }
     match &words[..] {
         [] => Err("要写一句话".into()),
-        [t] => Ok((What::Say { on, queue, text: t.clone() }, json)),
+        [t] => Ok((What::Say { on, queue, text: t.clone(), trace }, json)),
         _ => Err("只能写一句话；有空格就加引号".into()),
     }
 }
@@ -435,11 +442,14 @@ pub fn not_sent(r: &Value) -> (String, String, i32) {
     (code.to_string(), line, exit)
 }
 
-async fn say(on: Option<String>, queue: bool, text_: String, json_out: bool) -> ! {
+async fn say(on: Option<String>, queue: bool, text_: String, trace: Option<String>, json_out: bool) -> ! {
     let caller = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty());
     let mut cmd = json!({"cmd": "chat_say", "device": on, "caller": caller, "text": text_});
     if queue {
         cmd["queue"] = json!(true);
+    }
+    if let Some(t) = trace {
+        cmd["trace"] = json!(t);
     }
     let r = match ipc::call(cmd, CALL).await {
         Ok(r) => r,
@@ -509,7 +519,7 @@ async fn stop(on: String, json_out: bool) -> ! {
 pub async fn run(what: What, json_out: bool) -> ! {
     let out = Out { json: json_out };
     match what {
-        What::Say { on, queue, text } => say(on, queue, text, json_out).await,
+        What::Say { on, queue, text, trace } => say(on, queue, text, trace, json_out).await,
         What::Stop { on } => stop(on, json_out).await,
         What::Note { text } => note(text, json_out).await,
         What::Unsay { on, id } => unsay(on, id, json_out).await,
@@ -610,7 +620,7 @@ mod tests {
 
     #[test]
     fn chat_say_parses() {
-        let say = |on: Option<&str>, queue: bool, t: &str| What::Say { on: on.map(String::from), queue, text: t.into() };
+        let say = |on: Option<&str>, queue: bool, t: &str| What::Say { on: on.map(String::from), queue, text: t.into(), trace: None };
         assert_eq!(p("say x").unwrap(), (say(None, false, "x"), false));
         assert_eq!(p("say --on mini --queue x").unwrap().0, say(Some("mini"), true, "x"));
         assert_eq!(p("say --json -- --x").unwrap(), (say(None, false, "--x"), true));
@@ -620,6 +630,12 @@ mod tests {
         assert_eq!(p("say a b").unwrap_err(), "只能写一句话；有空格就加引号");
         assert_eq!(p("say --on").unwrap_err(), "--on 后面要写设备");
         assert_eq!(p("say --wait 3 x").unwrap_err(), "不认识的选项：--wait");
+        // `rapp voice`'s number goes with the line, for the logs (rapp-voice spec §6).
+        let traced = What::Say { on: None, queue: false, text: "x".into(), trace: Some("v00aa11bb".into()) };
+        assert_eq!(p("say --trace v00aa11bb x").unwrap(), (traced, false));
+        for bad in ["say --trace x", "say --trace", "say --trace v_1 x", "say --trace v.1 x"] {
+            assert!(p(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

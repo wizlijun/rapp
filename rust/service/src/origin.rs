@@ -317,7 +317,7 @@ mod tests {
         assert!(allowed(&json!({"cmd": "host_send", "look": true, "device": ""})));
         // Another device's queue has others' lines.
         assert!(!allowed(&json!({"cmd": "host_send", "look": true, "device": "mini"})));
-        for cmd in ["term_ls", "term_send", "term_risk", "res_ls", "res_get", "app_ls", "gather_add", "host_set", "emit", "status", "risk_check", ""] {
+        for cmd in ["term_ls", "term_send", "term_risk", "res_ls", "res_get", "app_ls", "gather_add", "host_set", "emit", "status", "risk_check", "voice_start", "voice_stop", "voice_cancel", "voice_serve", ""] {
             assert!(!allowed(&json!({"cmd": cmd})), "{cmd}");
         }
     }
