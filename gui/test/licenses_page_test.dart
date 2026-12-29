@@ -47,6 +47,22 @@ void main() {
     }
   });
 
+  test('lists rapp-roundtable and the PSD2Live web player', () async {
+    // The Character table's bundle (gui/assets/pages/char-table) is in every app's assets.
+    for (final p in TargetPlatform.values) {
+      expect(names(p), containsAll(['rapp-roundtable', 'PSD2Live 网页播放器']), reason: '$p');
+      expect(names(p, store: true), containsAll(['rapp-roundtable', 'PSD2Live 网页播放器']), reason: '$p');
+    }
+    final texts = <String, String>{
+      await for (final e in projectLicenses(TargetPlatform.iOS, store: true))
+        for (final n in e.packages)
+          if (n == 'rapp-roundtable' || n == 'PSD2Live 网页播放器') n: e.paragraphs.map((p) => p.text).join('\n'),
+    };
+    expect(texts.keys, unorderedEquals(['rapp-roundtable', 'PSD2Live 网页播放器']));
+    expect(texts['rapp-roundtable'], allOf(startsWith('MIT License'), contains('rapp-roundtable contributors')));
+    expect(texts['PSD2Live 网页播放器'], allOf(startsWith('MIT License'), contains('PSD2Live contributors')));
+  });
+
   testWidgets('the page says the model is not in the package, and opens the full texts', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     try {

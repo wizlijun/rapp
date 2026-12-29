@@ -1,0 +1,120 @@
+{
+  "v": 1,
+  "note": "Draft (wardrobe spec §6): the owner has not gone through it line by line; adding or changing a kind needs the owner. Keys are what programs know; ja is Beta.",
+  "levels": [
+    {
+      "level": 0,
+      "key": "recruit",
+      "zh": "新人",
+      "en": "Recruit",
+      "ja": "新人"
+    },
+    {
+      "level": 1,
+      "key": "cloth",
+      "zh": "布甲",
+      "en": "Cloth",
+      "ja": "布鎧"
+    },
+    {
+      "level": 2,
+      "key": "leather",
+      "zh": "皮甲",
+      "en": "Leather",
+      "ja": "革鎧"
+    },
+    {
+      "level": 3,
+      "key": "mail",
+      "zh": "锁子甲",
+      "en": "Mail",
+      "ja": "鎖帷子"
+    },
+    {
+      "level": 4,
+      "key": "steel",
+      "zh": "钢甲",
+      "en": "Steel",
+      "ja": "鋼鎧"
+    },
+    {
+      "level": 5,
+      "key": "gold",
+      "zh": "黄金甲",
+      "en": "Gold",
+      "ja": "黄金鎧"
+    }
+  ],
+  "kinds": [
+    {
+      "key": "smith",
+      "doing": "写程序、改代码",
+      "zh": "工匠",
+      "en": "Smith",
+      "ja": "職人"
+    },
+    {
+      "key": "herald",
+      "doing": "发版、部署、上线",
+      "zh": "掌旗",
+      "en": "Herald",
+      "ja": "旗手"
+    },
+    {
+      "key": "painter",
+      "doing": "画图、做设计",
+      "zh": "画师",
+      "en": "Painter",
+      "ja": "絵師"
+    },
+    {
+      "key": "scout",
+      "doing": "查资料、调研",
+      "zh": "斥候",
+      "en": "Scout",
+      "ja": "斥候"
+    },
+    {
+      "key": "scribe",
+      "doing": "写文档、整理记录",
+      "zh": "书记",
+      "en": "Scribe",
+      "ja": "書記"
+    },
+    {
+      "key": "healer",
+      "doing": "查故障、修毛病",
+      "zh": "医师",
+      "en": "Healer",
+      "ja": "医師"
+    },
+    {
+      "key": "guard",
+      "doing": "值守、巡检、盯着",
+      "zh": "卫兵",
+      "en": "Guard",
+      "ja": "衛兵"
+    },
+    {
+      "key": "courier",
+      "doing": "传话、派活、协调",
+      "zh": "传令",
+      "en": "Courier",
+      "ja": "伝令"
+    },
+    {
+      "key": "warden",
+      "doing": "把关、审核、管钥匙",
+      "zh": "司钥",
+      "en": "Warden",
+      "ja": "鍵番"
+    },
+    {
+      "key": "student",
+      "doing": "学东西、自己琢磨",
+      "zh": "研习",
+      "en": "Student",
+      "ja": "学徒"
+    }
+  ]
+}
