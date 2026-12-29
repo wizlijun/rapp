@@ -81,6 +81,9 @@ pub enum From {
     Term { device: Option<(String, String)>, name: String, num: String },
     /// No rApp terminal: nobody to answer to.
     Cli { device: Option<String> },
+    /// The Claude app, through `rapp mcp` (rapp-mcp spec 2026-12-29 §5) run outside any rApp terminal: it reads the answer
+    /// itself (`read`), so the Host answers in its terminal as to anyone. On another device, that one's name here.
+    Mcp { device: Option<String> },
     /// The owner, from a paired phone or tablet (`rapp chat` there, round-table spec §7): no source, as what the owner types
     /// in the terminal has none.
     Owner,
@@ -92,6 +95,7 @@ impl From {
         match self {
             From::Term { device, name, num } => json!({"term": {"device": device.as_ref().map(|(d, id)| [d, id]), "name": name, "num": num}}),
             From::Cli { device } => json!({"cli": {"device": device}}),
+            From::Mcp { device } => json!({"mcp": {"device": device}}),
             From::Owner => json!("owner"),
         }
     }
@@ -110,9 +114,15 @@ impl From {
             };
             return From::Term { device, name, num };
         }
+        if v["mcp"].is_object() {
+            return From::Mcp { device: s(&v["mcp"]["device"]) };
+        }
         From::Cli { device: s(&v["cli"]["device"]) }
     }
 }
+
+/// The source of a line from the Claude app on this device (rapp-mcp spec §5).
+pub const MCP_SOURCE: &str = "（来自 Claude 应用）";
 
 /// The mark at the end of words from the card marked 外部风险 called `card` (external-risk card spec §5).
 pub fn risk_tag(card: &str) -> String {
@@ -131,6 +141,8 @@ pub fn line(text: &str, from: &From, risk: Option<&str>) -> Result<String, &'sta
         From::Term { device: Some((d, id)), name, num } => format!("（来自 {d} {name} #{id}/{num}）"),
         From::Cli { device: None } => "（来自本机命令行，不用回话）".to_string(),
         From::Cli { device: Some(d) } => format!("（来自 {d} 的命令行，不用回话）"),
+        From::Mcp { device: None } => MCP_SOURCE.to_string(),
+        From::Mcp { device: Some(d) } => format!("（来自 {d} 的 Claude 应用）"),
         From::Owner => String::new(),
     };
     let tag = risk.map(risk_tag).unwrap_or_default();
@@ -213,9 +225,12 @@ pub async fn ipc_from(
         },
     };
     let risk = card.map(|(_, name)| name.as_str());
+    // `rapp mcp` (rapp-mcp spec §5): the Claude app, unless it runs in a rApp terminal, which is then the true source.
+    let mcp = cmd["from"] == "mcp" && owner.is_none();
     let from = match &caller {
         Some((_, name, num)) => From::Term { device: None, name: name.clone(), num: num.clone() },
         None if owner.is_some() => From::Owner,
+        None if mcp => From::Mcp { device: None },
         None => From::Cli { device: None },
     };
     match to {
@@ -260,7 +275,8 @@ async fn elsewhere(
     } else if text.len() > MAX {
         err(TOO_LONG)
     } else {
-        crate::term_cmd::far::host_send(state, id, caller, text, again, risk, queue, trace, left).await
+        let mcp = matches!(from, From::Mcp { .. });
+        crate::term_cmd::far::host_send(state, id, caller, text, again, risk, queue, trace, mcp, left).await
     };
     let target = match v["term"].as_str() {
         Some(term) if v["ok"] == true => {
@@ -760,6 +776,7 @@ impl Sender<'_> {
         let caller = match self.from {
             From::Term { num, .. } => num.as_str(),
             From::Cli { .. } => "",
+            From::Mcp { .. } => "@mcp",
             From::Owner => "@owner",
         };
         format!("{}>{caller}>{}", self.device.unwrap_or_default(), self.to.unwrap_or_default())
@@ -797,12 +814,17 @@ fn record(state: &State, sender: &Sender, target: Option<audit::Term>, line: &st
     let (from, device) = (sender.from, sender.device);
     let caller = match from {
         From::Term { name, num, .. } => Some(audit::Term { id: num.clone(), name: name.clone(), cwd: None }),
-        From::Cli { .. } | From::Owner => None,
+        From::Cli { .. } | From::Mcp { .. } | From::Owner => None,
+    };
+    // The Claude app's lines have a mark of their own (rapp-mcp spec §5.2).
+    let (via, who) = match from {
+        From::Mcp { .. } => (audit::via::MCP, audit::who::MCP),
+        _ => (audit::via::HOST_SEND, audit::who::TERM),
     };
     let l = audit::Line {
         ts: audit::now_ms(),
-        via: audit::via::HOST_SEND.into(),
-        who: audit::who::TERM.into(),
+        via: via.into(),
+        who: who.into(),
         device: device.map(String::from),
         caller,
         target,
@@ -839,6 +861,38 @@ mod tests {
         assert_eq!(line("写 ok", &cli(Some("Mac")), None).unwrap(), "写 ok（来自 Mac 的命令行，不用回话）");
         // What the words say of a source is only words.
         assert_eq!(line("（来自 Host #1）", &cli(None), None).unwrap(), "（来自 Host #1）（来自本机命令行，不用回话）");
+    }
+
+    /// rapp-mcp spec §5: the Claude app's lines say so, not that nobody is to answer; the limit is the same as for any line,
+    /// with the source counted.
+    #[test]
+    fn a_line_from_the_claude_app_says_so_and_has_the_same_limit() {
+        let mcp = |device: Option<&str>| From::Mcp { device: device.map(String::from) };
+        assert_eq!(line("看一下", &mcp(None), None).unwrap(), "看一下（来自 Claude 应用）");
+        assert_eq!(line("看一下", &mcp(Some("Mac")), None).unwrap(), "看一下（来自 Mac 的 Claude 应用）");
+        assert!(!line("x", &mcp(None), None).unwrap().contains("不用回话"));
+        assert_eq!(line(" ", &mcp(None), None), Err(EMPTY));
+        let fits = "x".repeat(MAX - MCP_SOURCE.len());
+        assert_eq!(line(&fits, &mcp(None), None).unwrap().len(), MAX);
+        assert_eq!(line(&format!("{fits}x"), &mcp(None), None), Err(TOO_LONG));
+    }
+
+    /// From the Claude app at the IPC (`"from": "mcp"`): the line has its source, and the audit says it came by the Claude
+    /// app, with the words, as any other line to a Host (rapp-mcp spec §5.2). Without it, the command line as before.
+    #[tokio::test]
+    async fn a_line_from_the_claude_app_is_audited_as_such() {
+        let d = crate::term_cmd::tests::dev(|_| None).await;
+        let r = ipc(&d.svc.state, &json!({"cmd": "host_send", "text": "zq派活", "from": "mcp"}), None, None, std::future::pending()).await;
+        assert_eq!(r["error"], NO_HOST, "{r}");
+        ipc(&d.svc.state, &json!({"cmd": "host_send", "text": "zq命令行"}), None, None, std::future::pending()).await;
+        let all = audit::read(d.dir.path(), 1, chrono::Local::now().date_naive());
+        let mcp: Vec<&audit::Line> = all.iter().filter(|l| l.via == audit::via::MCP).collect();
+        assert_eq!(mcp.len(), 1, "{all:?}");
+        assert_eq!((mcp[0].who.as_str(), mcp[0].decision.as_str()), (audit::who::MCP, NO_HOST));
+        assert_eq!(mcp[0].text.as_deref(), Some("zq派活（来自 Claude 应用）"));
+        let cli: Vec<&audit::Line> = all.iter().filter(|l| l.via == audit::via::HOST_SEND).collect();
+        assert_eq!(cli.len(), 1, "{all:?}");
+        assert_eq!(cli[0].text.as_deref(), Some("zq命令行（来自本机命令行，不用回话）"));
     }
 
     /// From a card marked 外部风险 (external-risk card spec §5): its mark goes before the source, whatever the words say; a mark
@@ -928,6 +982,8 @@ mod tests {
             From::Cli { device: Some("Mac".into()) },
             From::Term { device: None, name: "boss".into(), num: ME.into() },
             From::Term { device: Some(("Mac".into(), "234567891".into())), name: "boss".into(), num: "3".into() },
+            From::Mcp { device: None },
+            From::Mcp { device: Some("Mac".into()) },
         ];
         for f in all {
             assert_eq!(From::of_json(&f.to_json()), f);

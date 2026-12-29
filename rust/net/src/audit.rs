@@ -29,6 +29,8 @@ pub mod via {
     pub const CLEAN: &str = "clean";
     /// What a clean did, undone.
     pub const CLEAN_UNDO: &str = "clean_undo";
+    /// A line to a Host from the Claude app (`rapp mcp`, rapp-mcp spec 2026-12-29 §5.2), sent or refused, as `HOST_SEND`.
+    pub const MCP: &str = "mcp";
 }
 
 /// Where a person answered, when that is not the app or the phone.
@@ -43,6 +45,8 @@ pub mod who {
     pub const TERM: &str = "term";
     /// A rule of `approve.json` answered for the person who gave it (approve-tier spec §3.7).
     pub const RULE: &str = "rule";
+    /// The Claude app, through `rapp mcp` (rapp-mcp spec §5.2).
+    pub const MCP: &str = "mcp";
 }
 
 /// What came of it.
