@@ -4,7 +4,7 @@ import WebKit
 
 // The character table on iOS (round-table iOS spec §6, plan Task 9): the page from rapp-roundtable's iOS bundle
 // (gui/assets/pages/char-table) in a web view, its pictures from the cache Dart fills, and the one thing it may say: a
-// tap on a seat.
+// tap on a seat, and the `rt` bridge ([CharTableRt]: chat log, say, stop, view, voice, done by Dart).
 //
 // The view `rapp/char-table`, creation params `{id: String, lang: "zh"|"en"|"ja"}`. The channel `rapp/char-table`,
 // every call with the view's `id`:
@@ -15,6 +15,7 @@ import WebKit
 //     power   {id, power: String}    JSON of {fps, liveMax, still}           → rt.power(JSON.parse(power))
 //     visible {id, on: Bool}                                                 → rt.visible(on)
 //     bar     {id, right, bottom}    where the title's corner reaches (CSS px) → --rapp-bar-right, --rapp-bar-bottom
+//     voice   {id, voice: String}    JSON of {partial} or {error, message}    → rt.voice(JSON.parse(voice)), if the page has it
 //     close   {id}                   the view goes, with its page
 //     probe   {id, query: String}    the same view loads probe.html?<query> (Dart calls it in debug builds only)
 //   Calls before the page has loaded, and while the probe page is up, are dropped: Dart sends everything again on ready.
@@ -23,6 +24,7 @@ import WebKit
 //     do      {url}                  rapp-do:open?key=…, right after a tap (or under VoiceOver)
 //     failed                         the page's process ended again too soon; it is not loaded again
 //     power   {lowPower: Bool, thermal: "nominal"|"fair"|"serious"|"critical"}  when the view is made and on every change
+//   native → Dart: `rt {id, op, args}`, the page's `rt` bridge ([CharTableRt]) checked: Dart's answer is the page's reply
 //
 // <cache> is Application Support/rapp/char-table: `page-index.json` (served as packs/index.json), `routes.json`
 // (`{"packs/<device>/<rel>": "files/<sha>.<ext>", "theme/table-bg.png": "files/…"}`) and `files/`. Dart writes them.
@@ -203,6 +205,146 @@ enum CharTableShell {
   }
 }
 
+/// The page's `rt` bridge (rt-ios-parity §2): `await window.webkit.messageHandlers.rt.postMessage({op, …})`. What the page
+/// sends is checked here; Dart does the op (gui/lib/char_table/bridge.dart has each op's way) and its answer is the reply,
+/// as `rapp chat … --json` prints it (`{ok: false, error, message}` included). Arguments that are wrong, a page that is not
+/// the table's, or no answer from Dart reject the page's call with a word. Only the ops of [ops] that Dart lists in
+/// `hello` are there: the page hides what needs the others.
+///   hello  {}                              → {v: 1, ops}
+///   log    {device, limit}                 limit 1…[limitMax] (none: [limitMax]); read only
+///   say    {device | null, text, queue, trace?}  always the owner's (`owner: true` to Dart); no device: everyone
+///   stop   {device}
+///   view   {target, device?}               a path or an http(s) address, nothing else
+///   voice  {action: start | stop | cancel}
+enum CharTableRt {
+  static let name = "rt"
+  static let ops = ["log", "say", "stop", "view", "voice"]
+  static let limitMax = 50
+
+  typealias Reply = (Any?, String?) -> Void
+  /// Hands [op] with its checked arguments to Dart; [Reply] gets the answer ([answer] makes it of Dart's).
+  typealias Ask = (_ op: String, _ args: [String: Any], _ reply: @escaping Reply) -> Void
+
+  struct Refused: Error, Equatable {
+    let why: String
+  }
+
+  /// A device id as the hub has them.
+  static func device(_ v: Any?) -> String? {
+    guard let s = v as? String, s.wholeMatch(of: #/[A-Za-z0-9._:-]{1,64}/#) != nil else { return nil }
+    return s
+  }
+
+  /// A web address (http, https) or a path (`/…`, `~/…`, `C:\…`): what `view` opens.
+  static func isTarget(_ s: String) -> Bool {
+    guard !s.isEmpty, s.count <= 4096, s.trimmingCharacters(in: .whitespacesAndNewlines) == s,
+      !s.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f })
+    else { return false }
+    if s.hasPrefix("http://") || s.hasPrefix("https://") {
+      guard !s.contains(" "), let host = URL(string: s)?.host, !host.isEmpty else { return false }
+      return true
+    }
+    return (s.hasPrefix("/") && !s.hasPrefix("//")) || s.hasPrefix("~/") || s.prefixMatch(of: #/[A-Za-z]:[\\\/]/#) != nil
+  }
+
+  /// The op and what Dart gets for the page's message [body], or why it is refused.
+  static func check(_ body: Any) -> Result<(op: String, args: [String: Any]), Refused> {
+    guard let m = body as? [String: Any], let op = m["op"] as? String else { return .failure(Refused(why: "op")) }
+    func none(_ v: Any?) -> Bool { v == nil || v is NSNull }
+    switch op {
+    case "hello":
+      return .success((op, [:]))
+    case "log":
+      guard let d = device(m["device"]) else { return .failure(Refused(why: "device")) }
+      // A JavaScript number; anything else is the most.
+      let n = (m["limit"] as? NSNumber).map { $0.intValue } ?? limitMax
+      return .success((op, ["device": d, "limit": min(max(n, 1), limitMax)]))
+    case "say":
+      guard let text = m["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        return .failure(Refused(why: "text"))
+      }
+      var to: Any = NSNull()
+      if !none(m["device"]) {
+        guard let d = device(m["device"]) else { return .failure(Refused(why: "device")) }
+        to = d
+      }
+      var args: [String: Any] = ["device": to, "text": text, "queue": m["queue"] as? Bool ?? false, "owner": true]
+      if let t = m["trace"] as? String, t.wholeMatch(of: #/[A-Za-z0-9-]{1,32}/#) != nil { args["trace"] = t }
+      return .success((op, args))
+    case "stop":
+      guard let d = device(m["device"]) else { return .failure(Refused(why: "device")) }
+      return .success((op, ["device": d]))
+    case "view":
+      guard let target = m["target"] as? String, isTarget(target) else { return .failure(Refused(why: "target")) }
+      var args: [String: Any] = ["target": target]
+      if !none(m["device"]) {
+        guard let d = device(m["device"]) else { return .failure(Refused(why: "device")) }
+        args["device"] = d
+      }
+      return .success((op, args))
+    case "voice":
+      guard let action = m["action"] as? String, ["start", "stop", "cancel"].contains(action) else {
+        return .failure(Refused(why: "action"))
+      }
+      return .success((op, ["action": action]))
+    default:
+      return .failure(Refused(why: "op"))
+    }
+  }
+
+  /// `hello`'s reply: the ops of [ops] that Dart's [answer] lists; none when Dart gave none.
+  static func hello(_ answer: Any?) -> [String: Any] {
+    let theirs = ((answer as? [String: Any])?["ops"] as? [Any])?.compactMap { $0 as? String } ?? []
+    return ["v": 1, "ops": ops.filter(theirs.contains)]
+  }
+
+  /// The reply of Dart's [result]: a map as it is; Dart's error rejects with its words.
+  static func answer(_ result: Any?) -> (Any?, String?) {
+    if let e = result as? FlutterError { return (nil, e.message ?? e.code) }
+    if let o = result as AnyObject?, o === FlutterMethodNotImplemented { return (nil, "unsupported") }
+    if let m = result as? [String: Any] { return (m, nil) }
+    return (nil, "no answer")
+  }
+
+  /// Only the table's own page, in the main frame, may ask (not the probe page, not a frame in it).
+  static func fromTable(_ url: URL?, mainFrame: Bool) -> Bool {
+    guard mainFrame, let url, CharTableFiles.isPage(url) else { return false }
+    return url.path == "/index.html"
+  }
+
+  /// The page's message [body] from the frame at [url]: checked, handed to [ask], answered by [reply].
+  static func handle(_ body: Any, from url: URL?, mainFrame: Bool, ask: Ask?, reply: @escaping Reply) {
+    guard fromTable(url, mainFrame: mainFrame) else { return reply(nil, "not the table") }
+    guard let ask else { return reply(nil, "no bridge") }
+    switch check(body) {
+    case .failure(let refused):
+      reply(nil, refused.why)
+    case .success(let (op, args)):
+      ask(op, args) { value, error in
+        // Without Dart's list the page has none of the ops: it hides what needs them.
+        if op == "hello" { return reply(hello(error == nil ? value : nil), nil) }
+        reply(value, error)
+      }
+    }
+  }
+}
+
+/// The handler WebKit calls for `rt` ([CharTableRt]); it does nothing of its own.
+final class CharTableRtHandler: NSObject, WKScriptMessageHandlerWithReply {
+  private let ask: CharTableRt.Ask
+
+  init(ask: @escaping CharTableRt.Ask) { self.ask = ask }
+
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping (Any?, String?) -> Void
+  ) {
+    CharTableRt.handle(
+      message.body, from: message.frameInfo.request.url, mainFrame: message.frameInfo.isMainFrame, ask: ask,
+      reply: replyHandler)
+  }
+}
+
 /// Power and heat, as Dart is told them (spec §12).
 enum CharTablePower {
   static func thermal(_ state: ProcessInfo.ThermalState) -> String {
@@ -225,7 +367,8 @@ enum CharTablePower {
 }
 
 /// The web view of the character table, as [CanvasWeb] is the canvas's: the app's own page, nothing from the network,
-/// nothing left behind, no script message handler; the page tells a tap only by navigating.
+/// nothing left behind; the page tells a tap only by navigating, and asks for anything else only through the `rt`
+/// bridge ([CharTableRt]), there when [rt] is given.
 final class CharTableWeb: NSObject, WKNavigationDelegate {
   let id: String
   let web: WKWebView
@@ -235,9 +378,10 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
   private var loaded = false
   private var rebuild = CanvasRebuild()
 
-  /// [tapped]: whether the person tapped just now. [tell]: `ready`, `do` (url), `failed`, as `{"what": …}`.
+  /// [tapped]: whether the person tapped just now. [rt]: where the page's `rt` bridge goes (nil: the page has none).
+  /// [tell]: `ready`, `do` (url), `failed`, as `{"what": …}`.
   init(
-    id: String, bundle: URL?, cache: URL?, lang: String, tapped: @escaping () -> Bool,
+    id: String, bundle: URL?, cache: URL?, lang: String, tapped: @escaping () -> Bool, rt: CharTableRt.Ask? = nil,
     tell: @escaping ([String: Any]) -> Void
   ) {
     self.id = id
@@ -247,6 +391,9 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(CharTableFiles(bundle: bundle, cache: cache), forURLScheme: CharTableFiles.scheme)
     config.userContentController.addUserScript(CharTableShell.script)
+    if let rt {
+      config.userContentController.addScriptMessageHandler(CharTableRtHandler(ask: rt), contentWorld: .page, name: CharTableRt.name)
+    }
     web = WKWebView(frame: .zero, configuration: config)
     super.init()
     web.navigationDelegate = self
@@ -282,6 +429,9 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
     case "focus": run("rt.focus(d)", ["d": args["device"] as? String ?? NSNull()])
     case "power": if let power = args["power"] as? String { run("rt.power(JSON.parse(p))", ["p": power]) }
     case "visible": if let on = args["on"] as? Bool { run("rt.visible(b)", ["b": on]) }
+    // A page from before the bridge has no rt.voice.
+    case "voice":
+      if let voice = args["voice"] as? String { run("if (typeof rt.voice === 'function') rt.voice(JSON.parse(v))", ["v": voice]) }
     case "bar":
       if let right = args["right"] as? Double, let bottom = args["bottom"] as? Double {
         run(
@@ -390,12 +540,24 @@ final class CharTablePlugin: NSObject, FlutterPlatformViewFactory {
       id: id, bundle: Self.bundled, cache: Self.cache, lang: args["lang"] as? String ?? "en",
       // VoiceOver taps without a touch.
       tapped: { taps.justNow || UIAccessibility.isVoiceOverRunning },
+      rt: asker(id),
       tell: teller(id))
     if !id.isEmpty { webs[id] = (table, taps) }
     // Power and heat as they are, once Dart has the view.
     let tell = teller(id)
     DispatchQueue.main.async { tell(CharTablePower.now) }
     return CanvasView(table.web, taps)
+  }
+
+  /// The page's `rt` calls, to Dart as `rt {id, op, args}`; its answer is the page's reply.
+  private func asker(_ id: String) -> CharTableRt.Ask {
+    { [weak self] op, args, reply in
+      guard let self else { return reply(nil, "gone") }
+      self.channel.invokeMethod("rt", arguments: ["id": id, "op": op, "args": args]) { result in
+        let (value, error) = CharTableRt.answer(result)
+        reply(value, error)
+      }
+    }
   }
 
   private func teller(_ id: String) -> ([String: Any]) -> Void {
@@ -415,11 +577,12 @@ final class CharTablePlugin: NSObject, FlutterPlatformViewFactory {
     let args = call.arguments as? [String: Any] ?? [:]
     let id = args["id"] as? String ?? ""
     switch call.method {
-    case "feed", "packs", "focus", "power", "visible", "bar", "probe":
+    case "feed", "packs", "focus", "power", "visible", "bar", "probe", "voice":
       webs[id]?.table.call(call.method, args)
       result(nil)
     case "close":
       if let web = webs.removeValue(forKey: id)?.table.web {
+        web.configuration.userContentController.removeAllScriptMessageHandlers()
         web.stopLoading()
         web.removeFromSuperview()
       }
