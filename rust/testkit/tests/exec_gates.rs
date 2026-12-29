@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 //! The gates with the real `rapp-cli`, service and `rapp-term` (exec-permission spec §4.4, §4.7): a command sent into a
 //! shell waits on a card, the CLI says so with exit 7, a person allows it from another device as the phone does, and the
 //! same command again gets what came of it.

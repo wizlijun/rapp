@@ -351,7 +351,14 @@ mod tests {
         assert_eq!(s["sandbox"]["network"]["allowUnixSockets"][0], json!(format!("{l}/ipc.sock")));
         // The data root is in a temporary place here: none of those is listed, the crew dir is.
         let w = s["sandbox"]["filesystem"]["allowWrite"].as_array().unwrap();
-        assert!(!w.iter().any(|p| p == "/private/var/folders") && w.contains(&json!("/tmp")), "{w:?}");
+        // Which one holds it is the system's (`$TMPDIR`): on a Mac /private/var/folders, on Linux /tmp. That one is not
+        // listed, the others are.
+        let temp = ["/tmp", "/private/tmp", "/private/var/folders"];
+        let holds = |t: &&str| r.root.starts_with(real(Path::new(t)));
+        assert!(temp.iter().any(holds), "{}", r.root.display());
+        for t in temp {
+            assert_eq!(w.contains(&json!(t)), !holds(&t), "{t}: {w:?}");
+        }
         assert!(w.contains(&json!(r.root.join("agent/42/crew").display().to_string())), "{w:?}");
         assert!(w.contains(&json!("~/.cargo/registry")), "{w:?}");
     }

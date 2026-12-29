@@ -222,7 +222,8 @@ fn daemon_switcher(_resident: Option<Resident>) -> Option<Arc<dyn Switcher>> {
     None
 }
 
-#[cfg(all(target_os = "linux", feature = "headless", feature = "full"))]
+// Its tests run on any Unix (linux-tests): what it does is files, `tar` and the new service, as `rapp_update::headless`.
+#[cfg(all(feature = "full", any(all(target_os = "linux", feature = "headless"), all(test, unix))))]
 pub mod update_linux;
 
 /// Snapshot of `rapp-svc`'s upgrade state returned by [`Switcher::status`].

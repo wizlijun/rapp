@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 //! The 外部风险 card (external-risk card spec 2026-12-17) with the real \`rapp-cli\`, service and \`rapp-term\`, with windows of the
 //! test's own (\`common/window.rs\`). The bot is a script in a terminal of its own: it runs whatever the test puts in its
 //! directory as \`cmd.sh\`, so that the commands come from a process in that terminal, as a bot's would. The Host, where there

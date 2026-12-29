@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 //! The lessons the Host used (spec 2026-12-13-rapp-host-lesson-used-design, its 验收 rows 1–8): the real `rapp-cli`,
 //! service with the Host component, and `rapp-term`, with windows of the test's own. The Host is a small script; the
 //! commands it would run are run here with its terminal's id in `RAPP_TERM`.

@@ -646,6 +646,28 @@ async fn this_machine_lists_its_launchers() {
     w.stop().await;
 }
 
+/// Linux with no desktop (the headless package, a Pi): the real tmux is the one launcher. `PATH` holds tmux alone, so
+/// that no `systemctl --user` brings a desktop's `DISPLAY` back. Without tmux there is nothing to look at: it says so
+/// on stderr (not captured) and passes.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_linux_without_a_desktop_lists_tmux_alone() {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let Some(tmux) = std::env::split_paths(&path).map(|d| d.join("tmux")).find(|p| p.is_file()) else {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "SKIPPED a_linux_without_a_desktop_lists_tmux_alone: no tmux on PATH");
+        return;
+    };
+    let dir = short_dir();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(&tmux, bin.join("tmux")).unwrap();
+    let w = Worker::start_env(dir, None, Some(&bin), None, None, &[("DISPLAY", ""), ("WAYLAND_DISPLAY", "")]).await;
+    let list = &w.ask(json!({"op": "list"})).await[0];
+    assert_eq!(list["hosts"][0]["launchers"], json!(["tmux"]), "{list}");
+    w.stop().await;
+}
+
 fn rename_req(id: &str, name: &str) -> Value {
     json!({"op": "rename", "term": id, "name": name})
 }

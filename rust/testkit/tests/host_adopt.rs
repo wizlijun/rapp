@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 //! Handing a terminal to the Host (adopt-term spec 2026-12-18, part 1) with the real `rapp-cli`, service and `rapp-term`, with
 //! windows of the test's own (`common/window.rs`), as `risk_card.rs` does: a terminal of its own runs whatever the test puts
 //! in its directory as `cmd.sh` (a command run in a terminal of rApp's), and the Host is the script of `host_component.rs`.

@@ -2636,6 +2636,13 @@ mod tests {
         }
     }
 
+    /// The Host runs wherever the service does: macOS, Windows, and Linux, a headless one (tmux) included (linux-tests,
+    /// 2026-12-29 fix of `supported()`). On Linux this is the only test that says so.
+    #[test]
+    fn the_host_is_supported_here() {
+        assert!(host("/nowhere").supported(), "{}", std::env::consts::OS);
+    }
+
     /// Reliability step 1 §5.2 (§11.1 item 9): once the version a release's `host` line came with runs here, the Host is
     /// woken with that line, once; another version running, or no line, wakes nobody.
     #[test]
