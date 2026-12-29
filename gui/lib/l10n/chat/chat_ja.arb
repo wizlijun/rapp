@@ -154,5 +154,8 @@
   "rtLineColon": "：",
   "charTableAnswerElsewhere": "ここでは答えられません。チャットで答えてください。",
   "charTableSignInThere": "もう一度ログインが必要です。そのターミナルでログインしてください。",
-  "charTableRefuseOnly": "コマンドを読み切れなかったので、ここでは断ることしかできません。"
+  "charTableRefuseOnly": "コマンドを読み切れなかったので、ここでは断ることしかできません。",
+  "charTable": "円卓の騎士",
+  "charTableFrom": "キャラクターの取得元：{device}",
+  "charTableFailed": "このページで問題が起きました。タップしてもう一度開きます。"
 }

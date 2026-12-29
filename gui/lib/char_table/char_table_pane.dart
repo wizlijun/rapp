@@ -1,0 +1,218 @@
+// The character table's web view as Dart sees it (iOS spec §6; the native side is gui/ios/Runner/CharTable.swift, whose
+// top comment is the contract): an abstract [CharTablePane] the controller talks to, and [ChannelCharTablePane] over the
+// channel `rapp/char-table`.
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import '../l10n/language.dart';
+import 'power.dart';
+
+/// What the shell says about the page.
+sealed class CharTableEvent {
+  const CharTableEvent();
+}
+
+/// The table's page has loaded and has `window.rt` (the first time, or made again): it is sent everything.
+final class CharTableReady extends CharTableEvent {
+  const CharTableReady();
+
+  @override
+  bool operator ==(Object other) => other is CharTableReady;
+
+  @override
+  int get hashCode => 1;
+}
+
+/// The person tapped [key] (`seat:<device>` or `summary`), from `rapp-do:open?key=…`.
+final class CharTableOpen extends CharTableEvent {
+  const CharTableOpen(this.key);
+  final String key;
+
+  @override
+  bool operator ==(Object other) => other is CharTableOpen && other.key == key;
+
+  @override
+  int get hashCode => key.hashCode;
+
+  @override
+  String toString() => 'CharTableOpen($key)';
+}
+
+/// The page's process ended again too soon after it was made again: the shell does not load it once more.
+final class CharTableFailed extends CharTableEvent {
+  const CharTableFailed();
+
+  @override
+  bool operator ==(Object other) => other is CharTableFailed;
+
+  @override
+  int get hashCode => 2;
+}
+
+/// Low power mode and how hot the phone is ([thermal]: `nominal`, `fair`, `serious`, `critical`): when the view is made
+/// and on every change.
+final class CharTablePowerChanged extends CharTableEvent {
+  const CharTablePowerChanged({required this.lowPower, required this.thermal});
+  final bool lowPower;
+  final String thermal;
+
+  @override
+  bool operator ==(Object other) => other is CharTablePowerChanged && other.lowPower == lowPower && other.thermal == thermal;
+
+  @override
+  int get hashCode => Object.hash(lowPower, thermal);
+
+  @override
+  String toString() => 'CharTablePowerChanged($lowPower, $thermal)';
+}
+
+/// One `event {id, what, …}` of the shell; null for anything else (a `do` that is not `rapp-do:open?key=…` with a key).
+CharTableEvent? charTableEventOf(Map<Object?, Object?> args) {
+  switch (args['what']) {
+    case 'ready':
+      return const CharTableReady();
+    case 'failed':
+      return const CharTableFailed();
+    case 'power':
+      final thermal = args['thermal'];
+      return CharTablePowerChanged(lowPower: args['lowPower'] == true, thermal: thermal is String ? thermal : 'nominal');
+    case 'do':
+      final url = args['url'];
+      if (url is! String || !url.startsWith('rapp-do:open?')) return null;
+      final String? key;
+      try {
+        key = Uri.parse(url).queryParameters['key'];
+      } on FormatException {
+        return null;
+      }
+      return key == null || key.isEmpty ? null : CharTableOpen(key);
+  }
+  return null;
+}
+
+/// The native web view of the character table.
+abstract class CharTablePane {
+  /// The web view, for the place the table takes.
+  Widget view();
+
+  /// What the shell says, from the time the pane is made until [close].
+  Stream<CharTableEvent> get events;
+
+  /// `rt.feed(s)`: [s] as [charTableFeed] makes it.
+  Future<void> feed(Map<String, Object?> s);
+
+  /// `rt.packs()`: the pictures changed.
+  Future<void> packs();
+
+  /// `rt.focus(d)`: [device]'s chat is open, the others dim; null: none.
+  Future<void> focus(String? device);
+
+  /// `rt.power(p)`.
+  Future<void> power(CharPower p);
+
+  /// `rt.visible(b)`: false stops the loop and the breathing.
+  Future<void> visible(bool on);
+
+  /// The same view loads `probe.html?<query>` (debug builds, spec §9.3).
+  Future<void> probe(String query);
+
+  /// Drops the page and makes the view again the next time [view] is built (a page that broke, or the probe page left).
+  Future<void> reopen();
+
+  /// Drops the web view; [events] ends.
+  Future<void> close();
+}
+
+/// Makes the pane for a table that opens. Tests put their own in.
+CharTablePane Function() newCharTablePane = ChannelCharTablePane.new;
+
+/// The channel every [ChannelCharTablePane] talks over; the native side answers with `event`.
+const charTableChannel = MethodChannel('rapp/char-table');
+
+/// The web view the shell knows by [id]: a `UiKitView` of type `rapp/char-table` (iOS only).
+class ChannelCharTablePane implements CharTablePane {
+  ChannelCharTablePane() : id = 'char-table-${++_made}' {
+    _open[id] = this;
+    charTableChannel.setMethodCallHandler(_heard);
+  }
+
+  final String id;
+  final _events = StreamController<CharTableEvent>.broadcast();
+
+  /// Bumped by [reopen]: a new key, so a new platform view, which the shell makes afresh since [close] dropped the old.
+  int _round = 0;
+
+  static int _made = 0;
+  static final _open = <String, ChannelCharTablePane>{};
+
+  static Future<Object?> _heard(MethodCall call) async {
+    if (call.method != 'event') return null;
+    final args = call.arguments;
+    if (args is! Map) return null;
+    final pane = _open[args['id']];
+    final event = charTableEventOf(args);
+    if (pane != null && event != null && !pane._events.isClosed) pane._events.add(event);
+    return null;
+  }
+
+  Future<void> _call(String method, [Map<String, Object?> more = const {}]) async {
+    try {
+      await charTableChannel.invokeMethod<void>(method, {'id': id, ...more});
+    } on MissingPluginException {
+      // No native side (not iOS): nothing to do.
+    }
+  }
+
+  static final _gestures = <Factory<OneSequenceGestureRecognizer>>{
+    Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+  };
+
+  @override
+  Widget view() => UiKitView(
+        key: ValueKey(('char-table', id, _round)),
+        viewType: 'rapp/char-table',
+        creationParams: {'id': id, 'lang': currentLanguage.name},
+        creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: _gestures,
+      );
+
+  @override
+  Stream<CharTableEvent> get events => _events.stream;
+
+  @override
+  Future<void> feed(Map<String, Object?> s) => _call('feed', {'feed': jsonEncode(s)});
+
+  @override
+  Future<void> packs() => _call('packs');
+
+  @override
+  Future<void> focus(String? device) => _call('focus', {'device': device});
+
+  @override
+  Future<void> power(CharPower p) => _call('power', {'power': jsonEncode(charPowerJson(p))});
+
+  @override
+  Future<void> visible(bool on) => _call('visible', {'on': on});
+
+  @override
+  Future<void> probe(String query) => _call('probe', {'query': query});
+
+  @override
+  Future<void> reopen() async {
+    // The new key first: the page may be built again before the shell answers; the close goes out before it is.
+    _round++;
+    await _call('close');
+  }
+
+  @override
+  Future<void> close() async {
+    _open.remove(id);
+    await _events.close();
+    await _call('close');
+  }
+}

@@ -1,0 +1,299 @@
+// The character table on a phone or tablet (iOS spec §10, §11, §14; plan Tasks 12 and 13): the page in its web view with
+// its title in a corner, a seat's chat over half the window on an iPad or pushed on an iPhone, and a way back when the
+// page broke. On an iPhone it asks to be sideways while it is on top and lets go ([]) when it is covered or left.
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../chat/chat_model.dart';
+import '../chat/chat_source.dart';
+import '../chat/metric_source.dart' show HubMetricSource;
+import '../chat/chat_reach.dart' show hubChatSourceOf;
+import '../hub_client.dart' show NetLevel;
+import '../l10n/words.dart';
+import '../phone/phone_nav.dart';
+import '../roundtable/roundtable_page.dart' show rtChatMinWidth;
+import '../ui/main_state.dart';
+import '../ui/tokens.dart';
+import 'cache.dart';
+import 'char_chat.dart';
+import 'char_table_controller.dart';
+import 'char_table_pane.dart';
+import 'sync.dart';
+
+/// One Host's chat: over the table ([over], an iPad's half window) or on a page of its own; [onClose] puts it away.
+typedef CharChatBuilder = Widget Function(BuildContext context, String device, ChatHost? host,
+    {required VoidCallback onClose, required bool over});
+
+/// What the probe page is opened with from the title (debug builds, spec §9.3).
+const charProbeQueries = ['gl=32', 'wasm=1', 'live=3'];
+
+const _sideways = [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight];
+
+String _same(String device) => device;
+
+class CharTablePage extends StatefulWidget {
+  const CharTablePage({super.key, required this.make, required this.pad, this.chat, this.deviceName = _same});
+
+  /// The controller, made once with the page and dropped with it (its pane closed).
+  final CharTableController Function() make;
+
+  /// An iPad: the chat comes over half the window and the orientation is left alone. Else an iPhone.
+  final bool pad;
+
+  /// A seat's chat; null: a tap on a seat opens nothing.
+  final CharChatBuilder? chat;
+
+  /// A device's name, for 「角色来自 …」.
+  final String Function(String device) deviceName;
+
+  @override
+  State<CharTablePage> createState() => _CharTablePageState();
+}
+
+bool _front(AppLifecycleState? s) => switch (s) {
+      null || AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+      _ => false,
+    };
+
+class _CharTablePageState extends State<CharTablePage> {
+  late final CharTableController _c = widget.make();
+  late final AppLifecycleListener _life;
+  bool _inFront = true, _top = true, _locked = false, _pushed = false;
+
+  /// The chat over the table (an iPad).
+  String? _chat;
+
+  @override
+  void initState() {
+    super.initState();
+    _inFront = _front(WidgetsBinding.instance.lifecycleState);
+    _life = AppLifecycleListener(onStateChange: (s) {
+      _inFront = _front(s);
+      _apply();
+    });
+    _c.onSeat = _openChat;
+    _c.addListener(_changed);
+    unawaited(_c.open());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Whether this page is on top: false while another route covers it (the chat pushed over it on a phone included).
+    _top = ModalRoute.isCurrentOf(context) ?? true;
+    _apply();
+  }
+
+  /// Sideways on an iPhone while on top ([] lets go: nothing forces it upright); the table moves only while it is seen.
+  void _apply() {
+    if (!widget.pad && _top != _locked) {
+      _locked = _top;
+      unawaited(SystemChrome.setPreferredOrientations(_top ? _sideways : const []));
+    }
+    _c.shown(_top && _inFront);
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    // A Host gone from the table takes its chat with it.
+    final open = _chat;
+    if (open != null && _c.board != null && !_c.board!.hosts.any((h) => h.device == open)) _closeChat();
+    setState(() {});
+  }
+
+  ChatHost? _hostOf(String device) => _c.board?.hosts.where((h) => h.device == device).firstOrNull;
+
+  void _openChat(String device) {
+    final chat = widget.chat;
+    if (chat == null || !mounted) return;
+    if (widget.pad) {
+      setState(() => _chat = device);
+      _c.focus(device);
+      return;
+    }
+    if (_pushed) return;
+    _pushed = true;
+    unawaited(Navigator.of(context)
+        .push(MaterialPageRoute<void>(
+          builder: (page) => Scaffold(
+            resizeToAvoidBottomInset: false,
+            body: SafeArea(
+              child: ListenableBuilder(
+                listenable: _c,
+                builder: (context, _) =>
+                    chat(context, device, _hostOf(device), onClose: () => Navigator.of(page).maybePop(), over: false),
+              ),
+            ),
+          ),
+        ))
+        .whenComplete(() => _pushed = false));
+  }
+
+  void _closeChat() {
+    if (_chat == null) return;
+    setState(() => _chat = null);
+    _c.focus(null);
+  }
+
+  Future<void> _probeMenu(BuildContext title) async {
+    final box = title.findRenderObject() as RenderBox?;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return;
+    final at = box.localToGlobal(Offset(0, box.size.height), ancestor: overlay);
+    final q = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
+      items: [
+        for (final q in charProbeQueries) PopupMenuItem(value: q, child: Text(q)),
+        const PopupMenuItem(value: '', child: Text('index.html')),
+      ],
+    );
+    if (q == null || !mounted) return;
+    q.isEmpty ? _c.reopen() : _c.probe(q);
+  }
+
+  @override
+  void dispose() {
+    _life.dispose();
+    if (_locked) unawaited(SystemChrome.setPreferredOrientations(const []));
+    _c.removeListener(_changed);
+    final pane = _c.pane;
+    _c.dispose();
+    unawaited(pane.close());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final chat = _chat, build = widget.chat;
+    return Scaffold(
+      backgroundColor: t.bg,
+      resizeToAvoidBottomInset: false,
+      body: LayoutBuilder(builder: (context, box) {
+        final width = box.maxWidth;
+        final chatWidth = math.min(math.max(rtChatMinWidth, width / 2), math.max(rtChatMinWidth, width - 120));
+        return Stack(children: [
+          Positioned.fill(child: _c.failed ? _failedView(context) : _c.pane.view()),
+          Positioned(top: 0, left: 0, child: SafeArea(right: false, bottom: false, child: _bar(context))),
+          if (chat != null && build != null)
+            Positioned(
+              top: 0,
+              bottom: 0,
+              right: 0,
+              width: chatWidth,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 1, end: 0),
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                builder: (context, v, child) => FractionalTranslation(translation: Offset(v, 0), child: child),
+                child: DecoratedBox(
+                  key: const Key('char-table-chat'),
+                  decoration: BoxDecoration(color: t.bg, border: Border(left: t.side())),
+                  child: SafeArea(left: false, child: build(context, chat, _hostOf(chat), onClose: _closeChat, over: true)),
+                ),
+              ),
+            ),
+        ]);
+      }),
+    );
+  }
+
+  /// Back, the page's name, and where the characters came from: small, in the top left corner, off the table.
+  Widget _bar(BuildContext context) {
+    final t = RappTokens.of(context);
+    final w = context.chatWords;
+    final style = Theme.of(context).textTheme.bodyMedium!;
+    final from = _c.from;
+    return Padding(
+      padding: const EdgeInsets.all(6),
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: t.bg.withValues(alpha: .72), borderRadius: BorderRadius.circular(10)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(
+            key: const Key('char-table-back'),
+            tooltip: context.commonWords.back,
+            icon: Icon(Icons.chevron_left, color: t.text),
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+          Builder(
+            builder: (title) => GestureDetector(
+              onLongPress: kDebugMode ? () => unawaited(_probeMenu(title)) : null,
+              child: Text(w.charTable,
+                  key: const Key('char-table-title'), style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+            ),
+          ),
+          if (from != null) ...[
+            const SizedBox(width: 10),
+            Text(w.charTableFrom(widget.deviceName(from)),
+                key: const Key('char-table-from'),
+                style: style.copyWith(color: t.muted, fontSize: (style.fontSize ?? t.textSize) * .85)),
+          ],
+          const SizedBox(width: 12),
+        ]),
+      ),
+    );
+  }
+
+  /// The page broke and the shell gave up on it (spec §14): one line; a tap makes it again.
+  Widget _failedView(BuildContext context) {
+    final t = RappTokens.of(context);
+    return GestureDetector(
+      key: const Key('char-table-failed'),
+      behavior: HitTestBehavior.opaque,
+      onTap: _c.reopen,
+      child: ColoredBox(
+        color: t.bg,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(context.chatWords.charTableFailed,
+                textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyLarge!.copyWith(color: t.text)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The computers online now, as this phone's hub lists them: where the pictures are asked for.
+List<String> charTableOnline(MainState s) => [
+      for (final h in s.hub?.hosts ?? const []) if (s.deviceOnline(h.id)) h.id,
+    ];
+
+/// The pictures by this phone's hub, from the computers online ([charTableOnline]), into [cache].
+CharTableSync charTableSyncOf(MainState s, CharTableCache cache) =>
+    CharTableSync(api: HubRtExport(s.hub!), cache: cache, online: () => charTableOnline(s));
+
+/// The page with what it needs from the app, on a phone or tablet (the hub is in the app): the Hosts and the bars by the
+/// hub, as the round table has them there; a seat's chat as [charChatPage] gives it.
+Widget charTablePageOf(MainState s, PhoneNav nav, {required bool pad, required CharTableSync sync}) {
+  final hub = s.hub!;
+  String? via() => charTableOnline(s).firstOrNull;
+  final ChatSource source = hubChatSourceOf(s, via);
+  return CharTablePage(
+    pad: pad,
+    deviceName: s.deviceName,
+    make: () => CharTableController(
+      source: source,
+      metrics: HubMetricSource(hub, via: via).ls,
+      pane: newCharTablePane(),
+      sync: sync,
+      pad: pad,
+      hubUp: () => hub.alive && hub.net?.level != NetLevel.down,
+      hubWhy: () => hub.net?.error ?? hub.lastError ?? '',
+    ),
+    chat: (context, device, host, {required onClose, required over}) => charChatPage(
+      source: source,
+      device: device,
+      host: host,
+      onClose: onClose,
+      askCard: charAskCard(s, nav),
+      closeAtEnd: over,
+    ),
+  );
+}

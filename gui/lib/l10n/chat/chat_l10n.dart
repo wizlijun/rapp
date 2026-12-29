@@ -1014,6 +1014,24 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'The command didn\'t come through in full, so here you can only refuse it.'**
   String get charTableRefuseOnly;
+
+  /// 手机、平板上角色圆桌这一页的标题（「圆桌骑士」）
+  ///
+  /// In en, this message translates to:
+  /// **'Round table knights'**
+  String get charTable;
+
+  /// 角色圆桌标题旁的小字：角色的图是从哪台电脑拿来的
+  ///
+  /// In en, this message translates to:
+  /// **'Characters from {device}'**
+  String charTableFrom(String device);
+
+  /// 角色圆桌的网页一再崩掉时整页换成这一句，点了重开
+  ///
+  /// In en, this message translates to:
+  /// **'This page ran into a problem. Tap to open it again.'**
+  String get charTableFailed;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

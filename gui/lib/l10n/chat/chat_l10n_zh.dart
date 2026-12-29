@@ -552,4 +552,15 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String get charTableRefuseOnly => '命令没读全，这里只能拒绝。';
+
+  @override
+  String get charTable => '圆桌骑士';
+
+  @override
+  String charTableFrom(String device) {
+    return '角色来自 $device';
+  }
+
+  @override
+  String get charTableFailed => '这一页出了问题，点这里再开一次。';
 }

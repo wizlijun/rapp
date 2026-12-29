@@ -594,4 +594,15 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get charTableRefuseOnly => 'The command didn\'t come through in full, so here you can only refuse it.';
+
+  @override
+  String get charTable => 'Round table knights';
+
+  @override
+  String charTableFrom(String device) {
+    return 'Characters from $device';
+  }
+
+  @override
+  String get charTableFailed => 'This page ran into a problem. Tap to open it again.';
 }

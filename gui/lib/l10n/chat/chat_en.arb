@@ -845,5 +845,22 @@
   "charTableRefuseOnly": "The command didn't come through in full, so here you can only refuse it.",
   "@charTableRefuseOnly": {
     "description": "角色圆桌点座位开的聊天：命令没读全，答复卡上只有「不要」，这一行说明这里只能拒绝"
+  },
+  "charTable": "Round table knights",
+  "@charTable": {
+    "description": "手机、平板上角色圆桌这一页的标题（「圆桌骑士」）"
+  },
+  "charTableFrom": "Characters from {device}",
+  "@charTableFrom": {
+    "description": "角色圆桌标题旁的小字：角色的图是从哪台电脑拿来的",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "charTableFailed": "This page ran into a problem. Tap to open it again.",
+  "@charTableFailed": {
+    "description": "角色圆桌的网页一再崩掉时整页换成这一句，点了重开"
   }
 }

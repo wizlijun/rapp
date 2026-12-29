@@ -552,4 +552,15 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get charTableRefuseOnly => 'コマンドを読み切れなかったので、ここでは断ることしかできません。';
+
+  @override
+  String get charTable => '円卓の騎士';
+
+  @override
+  String charTableFrom(String device) {
+    return 'キャラクターの取得元：$device';
+  }
+
+  @override
+  String get charTableFailed => 'このページで問題が起きました。タップしてもう一度開きます。';
 }
