@@ -42,13 +42,16 @@ version=${version%-linux-arm64-headless}
 case "$version" in
 *[!0-9.]* | "" | .* | *.) die "$(t "The package folder has the wrong name: ${name} (it should be rapp-<version>-linux-arm64-headless)" "包的目录名不对：${name}（要是 rapp-<版本>-linux-arm64-headless）" "パッケージのフォルダー名が違います: ${name}（rapp-<バージョン>-linux-arm64-headless のはずです）")" ;;
 esac
-for p in rapp-service rapp-term rapp-cli rapp rollback.sh rapp.service rapp-rollback.service; do
+for p in rapp-service rapp-term rapp-cli rapp-center rapp rollback.sh rapp.service rapp-rollback.service; do
     [ -f "$here/$p" ] || die "$(t "$p is missing from the package" "包里少了 $p" "パッケージに $p がありません")"
 done
 
-# tmux is the terminal window here (design §3); curl and tar fetch and unpack new versions.
+# tmux is the terminal window here (design §3); curl and tar fetch and unpack new versions; Claude Code's sandbox (the
+# Host's and its crews') runs on bubblewrap and socat, and without them it runs with none. <program>:<package>.
 missing=""
-for t in tmux curl tar; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
+for t in tmux:tmux curl:curl tar:tar bwrap:bubblewrap socat:socat; do
+    command -v "${t%%:*}" >/dev/null 2>&1 || missing="$missing ${t#*:}"
+done
 if [ -n "$missing" ]; then
     command -v apt-get >/dev/null 2>&1 || die "$(t "Missing:${missing}. This machine has no apt-get, so install them yourself first" "缺${missing}，这台没有 apt-get，先自己装上" "足りないもの:${missing}。apt-get がないので、先に自分でインストールしてください")"
     echo "$(t "Installing${missing}…" "安装${missing}…" "インストール中:${missing}…")"
@@ -61,7 +64,7 @@ mkdir -p "$root"
 dest="$root/$version"
 rm -rf "$root/.install-$version"
 mkdir "$root/.install-$version"
-for p in rapp-service rapp-term rapp-cli rapp; do install -m 0755 "$here/$p" "$root/.install-$version/$p"; done
+for p in rapp-service rapp-term rapp-cli rapp-center rapp; do install -m 0755 "$here/$p" "$root/.install-$version/$p"; done
 for p in LICENSE README.txt BUILD-INFO.json; do [ -f "$here/$p" ] && install -m 0644 "$here/$p" "$root/.install-$version/$p"; done
 "$root/.install-$version/rapp-service" --version >/dev/null || die "$(t "rapp-service doesn't start on this machine" "rapp-service 在这台上起不来" "rapp-service がこのマシンで起動しません")"
 rm -rf "$dest"
@@ -89,7 +92,14 @@ if [ "$systemd" = 1 ]; then
     # rollback.sh is run by systemd: root's, outside the directory the service account can write.
     install -d -m 0755 "$lib"
     install -m 0755 -o root -g root "$here/rollback.sh" "$lib/rollback.sh"
-    sed -e "s|@USER@|$user|g" -e "s|@ROOT@|$root|g" "$here/rapp.service" > /etc/systemd/system/rapp.service
+    # What the service prints goes to the log rApp reads from afar (launchd.log). systemd opens it as root: it is made
+    # the account's first, so the service can still trim it. Folders that are there already are left as they are.
+    log="$home/.local/state/rapp/launchd.log"
+    for p in .local .local/state .local/state/rapp; do
+        [ -d "$home/$p" ] || { mkdir -m 0700 "$home/$p" && chown "$user:$group" "$home/$p"; }
+    done
+    touch "$log" && chown "$user:$group" "$log" && chmod 0600 "$log"
+    sed -e "s|@USER@|$user|g" -e "s|@ROOT@|$root|g" -e "s|@LOG@|$log|g" "$here/rapp.service" > /etc/systemd/system/rapp.service
     sed -e "s|@USER@|$user|g" -e "s|@ROOT@|$root|g" -e "s|@LIB@|$lib|g" "$here/rapp-rollback.service" > /etc/systemd/system/rapp-rollback.service
     systemctl daemon-reload
     systemctl reset-failed rapp.service 2>/dev/null || true

@@ -60,6 +60,16 @@ class ServiceL10nEn extends ServiceL10n {
   String get svcCompFixClaudeSandboxInline => 'In the start command\'s --settings, set sandbox.enabled to true.';
 
   @override
+  String svcCompClaudeNoSandboxTools(String tools) {
+    return 'This Linux machine does not have $tools, so Claude Code for the Host cannot use its sandbox and could approve its own jobs. Install them, then start it.';
+  }
+
+  @override
+  String svcCompFixInstallSandboxTools(String cmd) {
+    return 'On this machine, run $cmd';
+  }
+
+  @override
   String svcCompFixDropFlag(String flag) {
     return 'Remove $flag from the start command.';
   }
@@ -1156,6 +1166,7 @@ class ServiceL10nEn extends ServiceL10n {
       os,
       {
         'win': 'Settings › Time & language › Date & time',
+        'linux': 'on this machine, run sudo timedatectl set-ntp true',
         'other': 'System Settings › General › Date & Time',
       },
     );

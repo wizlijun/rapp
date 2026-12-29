@@ -1431,7 +1431,7 @@ class RootL10nEn extends RootL10n {
   }
 
   @override
-  String get diagModelNotSupported => 'This device can’t run a resource check yet (macOS only for now)';
+  String get diagModelNotSupported => 'This device can’t run a resource check yet (macOS and Linux only for now)';
 
   @override
   String get diagModelNoTool => 'No AI tool found on this computer (Claude Code, Codex, OpenCode, Antigravity)';

@@ -491,7 +491,12 @@ async fn run_unix(
 
     let (drained_tx, drained) = oneshot::channel();
     let is_tty = console::is_stdout_terminal();
-    let mut win_obj = Window::new(std::io::stdout()).tty(is_tty).tmux(tmux_pane());
+    let pane = tmux_pane();
+    // Its tmux session has its name in it (Linux alignment check #4).
+    if let Some(p) = &pane {
+        super::launch::tmux_rename(p, &shared.meta.name(), shared.meta.ticket.as_deref().unwrap_or(&shared.meta.key));
+    }
+    let mut win_obj = Window::new(std::io::stdout()).tty(is_tty).tmux(pane);
     if is_tty {
         win_obj = win_obj.titles(home_dir().unwrap_or_default());
     }
@@ -1921,6 +1926,11 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
         "rename" => {
             let reply = match head.name.as_deref().and_then(clean_name) {
                 Some(n) => {
+                    // The tmux session it lives in follows (Linux alignment check #4).
+                    #[cfg(unix)]
+                    if let Some(p) = tmux_pane() {
+                        super::launch::tmux_rename(&p, &n, shared.meta.ticket.as_deref().unwrap_or(&shared.meta.key));
+                    }
                     shared.meta.rename(n);
                     shared.touch();
                     serde_json::json!({ "ok": true })

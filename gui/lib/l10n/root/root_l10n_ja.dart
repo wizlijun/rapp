@@ -1323,7 +1323,7 @@ class RootL10nJa extends RootL10n {
   }
 
   @override
-  String get diagModelNotSupported => 'このデバイスではまだリソース診断ができません（今は macOS のみ）';
+  String get diagModelNotSupported => 'このデバイスではまだリソース診断ができません（今は macOS と Linux のみ）';
 
   @override
   String get diagModelNoTool => 'このコンピューターに AI ツールが見つかりません（Claude Code、Codex、OpenCode、Antigravity）';

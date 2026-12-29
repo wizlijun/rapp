@@ -48,6 +48,15 @@ const WRITE: [&str; 17] = [
     "~/.dartServer",
 ];
 
+/// Linux's place for the usual tools' caches (XDG), besides [`WRITE`].
+const WRITE_LINUX: [&str; 1] = ["~/.cache"];
+
+/// The places of [`WRITE`], and on `linux` those of [`WRITE_LINUX`] too.
+fn writes(linux: bool) -> impl Iterator<Item = &'static str> {
+    let more: &[&'static str] = if linux { &WRITE_LINUX } else { &[] };
+    WRITE.iter().chain(more).copied()
+}
+
 /// Where its tests' own sockets are made.
 const SOCKETS: [&str; 3] = ["/tmp", "/private/tmp", "/private/var/folders"];
 
@@ -124,7 +133,7 @@ pub fn settings(locals: &[PathBuf], root: &Path, home: &Path) -> Value {
     deny.push(json!("Edit(~/.claude/settings.json)"));
     deny.push(json!("Edit(~/.claude/settings.local.json)"));
     let keep = |p: &str| whole(p, home).is_some_and(|p| !touches(&p, root));
-    let mut write: Vec<Value> = WRITE.iter().filter(|p| keep(p)).map(|p| json!(p)).collect();
+    let mut write: Vec<Value> = writes(cfg!(target_os = "linux")).filter(|p| keep(p)).map(|p| json!(p)).collect();
     if let Ok(agents) = std::fs::read_dir(root.join("agent")) {
         let mut ids: Vec<PathBuf> = agents.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
         ids.sort();
@@ -345,6 +354,19 @@ mod tests {
         assert!(!w.iter().any(|p| p == "/private/var/folders") && w.contains(&json!("/tmp")), "{w:?}");
         assert!(w.contains(&json!(r.root.join("agent/42/crew").display().to_string())), "{w:?}");
         assert!(w.contains(&json!("~/.cargo/registry")), "{w:?}");
+    }
+
+    /// Linux (Linux alignment check #1): the usual tools keep their caches in `~/.cache` there, not `~/Library/Caches`; a
+    /// Mac's list stays as it was.
+    #[test]
+    fn a_linux_crew_may_write_its_cache() {
+        assert!(writes(true).any(|p| p == "~/.cache"));
+        assert!(!writes(false).any(|p| p == "~/.cache"));
+        assert_eq!(writes(false).collect::<Vec<_>>(), WRITE.to_vec());
+        let r = rig();
+        let w = r.given()["sandbox"]["filesystem"]["allowWrite"].clone();
+        assert_eq!(w.as_array().unwrap().contains(&json!("~/.cache")), cfg!(target_os = "linux"), "{w}");
+        assert!(keeps_out(&r.given(), &r.root, &r.home));
     }
 
     #[cfg(not(windows))]

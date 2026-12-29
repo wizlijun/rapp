@@ -84,10 +84,10 @@
 
 `rapp-term run` 要一个真正的终端来当窗口（它靠窗口回答程序的终端查询、跟着窗口改尺寸）。无界面的机器上用 **tmux** 当这个窗口：
 - `rust/term/src/pty/launch.rs` 在 Linux 上多认一个终端软件 `tmux`：没有桌面、但装了 tmux 时，它是唯一可用的终端软件；有桌面时照旧不出现（Omarchy 不受影响）。
-- 打开 = `tmux new-session -d -s <名字> -x <列> -y <行> -- rapp-term run …`，由服务这边直接起，**不走** `systemd-run --user`（无人登录时用户级 systemd 不一定在，也就不用开 linger）。
+- 打开 = `tmux -L rapp new-session -d -s <名字> -x <列> -y <行> -- rapp-term run …`（2026-12-29 起用 rApp 自己的 tmux 服务 `-L rapp`，东家自己的 tmux 和它的 `kill-server` 碰不到；会话名 `rapp-<终端名>-<票号>`，改名时 holder 用自己的窗格 `rename-session` 跟着改），由服务这边直接起，**不走** `systemd-run --user`（无人登录时用户级 systemd 不一定在，也就不用开 linger）。
 - 改尺寸走 `tmux resize-window`；关掉 = `tmux kill-session`。
 - tmux 自己是后台进程，不跟着服务走；配合单元里的 `KillMode=process`，服务重启、升级都不断终端。
-- 附带好处：东家 ssh 进机器人后 `tmux attach -t <名字>` 就能在本地看同一个终端。
+- 附带好处：东家 ssh 进机器人后 `tmux -L rapp attach -t rapp-<终端名>` 就能在本地看同一个终端。
 - `install.sh` 检查 tmux，没有就 `apt-get install -y tmux`；装不上就停下并说明。
 - 机器人重启后，常驻终端要不要由服务自动重开：**这期不做**，第二期 Host 住进机器人时做。
 

@@ -106,18 +106,30 @@ pub fn amount(skew: i64) -> (u64, &'static str) {
     }
 }
 
-/// Where the clock is set to set itself, in the words of this computer's settings.
+/// Where the clock is set to set itself, in the words of this computer's settings: `(os, place)`.
 fn settings() -> (&'static str, &'static str) {
-    if cfg!(windows) {
-        ("win", "设置 › 时间和语言 › 日期和时间")
+    let os = if cfg!(windows) {
+        "win"
+    } else if cfg!(target_os = "linux") {
+        "linux"
     } else {
-        ("mac", "系统设置 › 通用 › 日期与时间")
+        "mac"
+    };
+    (os, place(os))
+}
+
+/// The place of `os` (`mac`, `win` or `linux`): its settings, or on Linux the command (Linux alignment check #5).
+fn place(os: &str) -> &'static str {
+    match os {
+        "win" => "设置 › 时间和语言 › 日期和时间",
+        "linux" => "在这台上运行 sudo timedatectl set-ntp true",
+        _ => "系统设置 › 通用 › 日期与时间",
     }
 }
 
 /// Why the new version did not go in: the clock is `skew` seconds off (None: off, by how much is not known), said with
 /// [`CLOCK_CODE`] and its blanks `dir` (`slow`, `fast` or `wrong`), `n` and `unit` (`h` or `min`) when known, and `os`
-/// (`mac` or `win`).
+/// (`mac`, `win` or `linux`).
 pub fn clock_reason(skew: Option<i64>) -> String {
     let (os, where_) = settings();
     let fix = format!("把系统时间改成自动设置（{where_}），改好后 rApp 会自己装。");
@@ -228,6 +240,17 @@ mod tests {
         assert_eq!(amount(3600), (1, "h"));
         assert_eq!(amount(-(40 * 60 + 10)), (40, "min"));
         assert_eq!(amount(11 * 60), (11, "min"));
+    }
+
+    /// Linux alignment check #5: a Raspberry Pi has no clock of its own; the fix is the command that turns its time
+    /// setting on, not a Mac's settings.
+    #[test]
+    fn each_system_says_its_own_place() {
+        assert_eq!(place("linux"), "在这台上运行 sudo timedatectl set-ntp true");
+        assert_eq!(place("mac"), "系统设置 › 通用 › 日期与时间");
+        assert_eq!(place("win"), "设置 › 时间和语言 › 日期和时间");
+        let here = if cfg!(windows) { "win" } else if cfg!(target_os = "linux") { "linux" } else { "mac" };
+        assert_eq!(settings(), (here, place(here)));
     }
 
     #[test]

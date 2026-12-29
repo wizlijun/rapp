@@ -215,9 +215,10 @@ pub const CHECK: &str = "RAPP_AI_CHECK";
 /// Set when another terminal opened this one (a 小弟's): nobody sits at it, so a CLI that is not signed in is not started.
 pub const CREW: &str = "RAPP_AI_CREW";
 
-/// [`CHECK`], this program, and [`CREW`].
+/// [`CHECK`], this program (by the path that outlives updates of the headless Linux package: a shell in tmux lives
+/// longer than the version that started it), and [`CREW`].
 pub fn check_env(crew: bool) -> Vec<(String, String)> {
-    let me = std::env::current_exe().ok().and_then(|p| p.into_os_string().into_string().ok());
+    let me = std::env::current_exe().ok().map(|p| rapp_net::bins::stable(&p)).and_then(|p| p.into_os_string().into_string().ok());
     let mut out: Vec<_> = me.map(|p| (CHECK.to_string(), p)).into_iter().collect();
     if crew {
         out.push((CREW.into(), "1".into()));

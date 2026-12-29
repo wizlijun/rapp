@@ -2320,7 +2320,7 @@ abstract class RootL10n {
   /// 「资源诊断」要和资源诊断面板上的名字一致
   ///
   /// In en, this message translates to:
-  /// **'This device can’t run a resource check yet (macOS only for now)'**
+  /// **'This device can’t run a resource check yet (macOS and Linux only for now)'**
   String get diagModelNotSupported;
 
   /// No description provided for @diagModelNoTool.

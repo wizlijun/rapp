@@ -79,7 +79,7 @@ pub fn in_term(rapp_term: Option<&str>) -> bool {
 pub fn failure(error: &str, who: &str) -> (&'static str, String) {
     match error {
         "old version" | "unknown op" | "unknown cmd" => ("unsupported", format!("{who}的 rApp 版本太旧，升级后才能用资源诊断")),
-        "not_supported" => ("unsupported", "资源诊断现在只支持 macOS".into()),
+        "not_supported" => ("unsupported", "资源诊断现在只支持 macOS 和 Linux".into()),
         "no_tool" => ("failed", format!("{who}上没找到 AI 工具（Claude Code、Codex、OpenCode、Antigravity）")),
         "offline" => ("offline", format!("{who}不在线")),
         "unknown name" => ("no_device", "没有这样的设备".into()),

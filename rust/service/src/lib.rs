@@ -820,6 +820,11 @@ impl Service {
         if opts.resident == Some(Resident::System) {
             tasks.push(system_checks::spawn(state.clone()));
         }
+        // The headless Linux package: its own checks (Linux alignment check #6), when it runs from its install root.
+        #[cfg(all(target_os = "linux", feature = "headless", feature = "full"))]
+        if let Some(root) = std::env::current_exe().ok().and_then(|e| rapp_update::headless::root_of(&e)) {
+            tasks.push(system_checks::spawn_linux(state.clone(), root));
+        }
         Ok(Service { port, ipc_port, shifted, state, tasks, stopped: Default::default() })
     }
 

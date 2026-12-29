@@ -41,6 +41,12 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
             if let Some(stop) = claude_sandbox(start, dir, home) {
                 return stop;
             }
+            // On Linux the sandbox the settings turn on needs two programs: without them Claude Code starts with none.
+            if cfg!(target_os = "linux") {
+                if let Some(stop) = linux_sandbox_tools(installed) {
+                    return stop;
+                }
+            }
             // osascript is a Mac's: nothing to say elsewhere.
             if !cfg!(target_os = "macos") || claude_denies_osascript(dir, home) {
                 Check::Fine
@@ -203,6 +209,40 @@ fn parse_jsonc(text: &str) -> Option<Value> {
     rapp_patrol::jsonc::parse(text.trim_start_matches('\u{feff}')).ok().map(|n| rapp_patrol::jsonc::value(&n))
 }
 
+/// What Claude Code's sandbox runs on Linux, and the package each comes in (Debian, Ubuntu, Raspberry Pi OS).
+const LINUX_SANDBOX_TOOLS: [(&str, &str); 2] = [("bwrap", "bubblewrap"), ("socat", "socat")];
+
+/// Linux: None when both programs of [`LINUX_SANDBOX_TOOLS`] are here (`has` says whether one is installed), else why the
+/// Host is not started: Claude Code starts without the sandbox it was set to use, and does not say so.
+fn linux_sandbox_tools(has: impl Fn(&str) -> bool) -> Option<Check> {
+    let missing: Vec<&str> = LINUX_SANDBOX_TOOLS.iter().filter(|(prog, _)| !has(prog)).map(|(_, pkg)| *pkg).collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let tools = missing.join(" ");
+    let cmd = format!("sudo apt-get install -y {tools}");
+    let say = format!("这台 Linux 没装 {tools}，Host 用的 Claude Code 进不了沙箱，它能自己批准自己的任务。装上再上岗");
+    let fix = format!("在这台上运行 {cmd}");
+    let why = Why::coded(NO_SANDBOX_TOOLS_CODE, json!({"tools": tools}), say).fixed("comp_fix_install_sandbox_tools", json!({"cmd": cmd}), fix);
+    Some(Check::AllowAll(why))
+}
+
+/// [`linux_sandbox_tools`]'s code.
+pub const NO_SANDBOX_TOOLS_CODE: &str = "comp_claude_no_sandbox_tools";
+
+/// Whether `prog` is installed: on the service's `PATH` (short under systemd) or in the system's own places.
+#[cfg(not(test))]
+fn installed(prog: &str) -> bool {
+    let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    path.into_iter().chain(["/usr/bin", "/bin", "/usr/local/bin", "/usr/sbin", "/sbin"].map(PathBuf::from)).any(|d| d.join(prog).is_file())
+}
+
+/// In tests both are there: what is tested is [`linux_sandbox_tools`], not this machine.
+#[cfg(test)]
+fn installed(_: &str) -> bool {
+    true
+}
+
 /// Claude Code without its sandbox (SF-261213-31 ②): its Bash reaches `local/`, so the Host could approve its own jobs.
 pub const NO_SANDBOX_SAY: &str = "Host 用的 Claude Code 没开沙箱，它能自己批准自己的任务。开了沙箱再上岗";
 /// [`NO_SANDBOX_SAY`]'s code.
@@ -302,6 +342,21 @@ mod tests {
 
     /// Claude Code's sandbox on, for the checks after it (SF-261213-31 ②).
     const ON: &str = r#"{"sandbox":{"enabled":true}}"#;
+
+    /// Linux (Linux alignment check #1): Claude Code's sandbox needs bubblewrap's `bwrap` and `socat` there, and without
+    /// them it starts with no sandbox at all. Then the Host is not started, and the fix says what to install.
+    #[test]
+    fn linux_without_bwrap_or_socat_is_not_started() {
+        assert_eq!(linux_sandbox_tools(|_| true), None);
+        let Some(Check::AllowAll(why)) = linux_sandbox_tools(|p| p == "socat") else { panic!() };
+        assert_eq!(why.say_codes[0].code, NO_SANDBOX_TOOLS_CODE);
+        assert!(why.say.contains("bubblewrap") && !why.say.contains("socat"), "{why:?}");
+        assert_eq!(why.fix.as_deref(), Some("在这台上运行 sudo apt-get install -y bubblewrap"));
+        assert_eq!(crate::components::Coded::list(&why.fix_codes)[0]["code"], "comp_fix_install_sandbox_tools");
+        let Some(Check::AllowAll(why)) = linux_sandbox_tools(|_| false) else { panic!() };
+        assert_eq!(crate::components::Coded::list(&why.say_codes)[0]["args"], json!({"tools": "bubblewrap socat"}));
+        assert_eq!(crate::components::Coded::list(&why.fix_codes)[0]["args"], json!({"cmd": "sudo apt-get install -y bubblewrap socat"}));
+    }
 
     fn argv(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()

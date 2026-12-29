@@ -1323,7 +1323,7 @@ class RootL10nZh extends RootL10n {
   }
 
   @override
-  String get diagModelNotSupported => '这台设备上还不能做资源诊断（现在只支持 macOS）';
+  String get diagModelNotSupported => '这台设备上还不能做资源诊断（现在只支持 macOS 和 Linux）';
 
   @override
   String get diagModelNoTool => '这台电脑上没找到 AI 工具（Claude Code、Codex、OpenCode、Antigravity）';

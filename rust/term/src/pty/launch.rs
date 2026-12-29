@@ -417,12 +417,62 @@ pub fn tmux_session(file: &Path) -> String {
     format!("rapp-{clean}")
 }
 
+/// A launch file of [`command_file`] as tmux runs it (Linux alignment check #12): tmux gives its own `TERM` (`screen` on
+/// an older one) and no `COLORTERM`, so the terminal says what a terminal app says; a machine whose language is not
+/// UTF-8 (`C`, `POSIX`, none) gets `C.UTF-8`, so Chinese is typed and shown right. The shell's own start files come
+/// after it and may set their own.
+pub fn tmux_env(file: &str) -> String {
+    const ENV: &str = "export TERM=xterm-256color COLORTERM=truecolor\n\
+        case \"${LANG:-}\" in *[Uu][Tt][Ff]-8 | *[Uu][Tt][Ff]8 | *[Uu][Tt][Ff]-8@* | *[Uu][Tt][Ff]8@*) ;; *) export LANG=C.UTF-8 ;; esac\n";
+    match file.strip_prefix("#!/bin/sh\n") {
+        Some(rest) => format!("#!/bin/sh\n{ENV}{rest}"),
+        None => format!("{ENV}{file}"),
+    }
+}
+
+/// The tmux server rApp's terminals live in (Linux alignment check #4): a socket of its own, `tmux -L rapp`, so the
+/// owner's own tmux, and its `kill-server`, is another one. A pane's own `tmux` commands find it through `$TMUX`.
+pub const TMUX_SOCKET: &str = "rapp";
+
+/// The tmux session of the terminal called `name` that was opened with `ticket` (Linux alignment check #4):
+/// `rapp-<name>-<ticket>`, the name as far as tmux keeps it (letters, digits and `_`; anything else one `-`; at most 32),
+/// and the ticket that keeps two of one name apart. `tmux attach -t rapp-<name>` finds it by the start of its name.
+#[cfg(unix)]
+pub fn tmux_named(name: &str, ticket: &str) -> String {
+    let mut clean = String::new();
+    for c in name.chars() {
+        let c = if c.is_alphanumeric() || c == '_' { c } else { '-' };
+        if c == '-' && (clean.is_empty() || clean.ends_with('-')) {
+            continue;
+        }
+        clean.push(c);
+    }
+    let clean: String = clean.chars().take(32).collect();
+    let ticket: String = ticket.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+    match clean.trim_end_matches('-') {
+        "" => format!("rapp-{ticket}"),
+        n => format!("rapp-{n}-{ticket}"),
+    }
+}
+
+/// Names the tmux session of `pane` (this process's, [`super::fit::tmux_pane`]) after the terminal `name` opened with
+/// `ticket`, in a thread of its own: nothing waits for it, and a tmux that cannot is left as it is.
+#[cfg(unix)]
+pub fn tmux_rename(pane: &str, name: &str, ticket: &str) {
+    let (pane, session) = (pane.to_string(), tmux_named(name, ticket));
+    std::thread::spawn(move || {
+        let mut c = Command::new(TMUX);
+        c.args(["rename-session", "-t", &pane, &session]);
+        let _ = bounded_command(&mut c, Duration::from_secs(5));
+    });
+}
+
 /// `tmux new-session -d`: started here, not through `systemd-run --user` (with nobody logged in there may be no user
 /// manager). The tmux server is a process of its own, so stopping or upgrading the service leaves the terminal be.
 #[cfg(unix)]
 fn tmux_command(file: &Path) -> Command {
     let mut c = Command::new(TMUX);
-    c.args(["new-session", "-d", "-s", &tmux_session(file), "-x", TMUX_SIZE.0, "-y", TMUX_SIZE.1]);
+    c.args(["-L", TMUX_SOCKET, "new-session", "-d", "-s", &tmux_session(file), "-x", TMUX_SIZE.0, "-y", TMUX_SIZE.1]);
     c.arg(format!("/bin/sh {}", quote(&file.display().to_string())));
     c
 }
@@ -1474,8 +1524,44 @@ mod tests {
         let c = tmux_command(Path::new("/x/it's.sh"));
         assert_eq!(c.get_program(), "tmux");
         let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(args, ["new-session", "-d", "-s", "rapp-it-s", "-x", "120", "-y", "40", "/bin/sh '/x/it'\\''s.sh'"]);
+        // A server of its own (Linux alignment check #4): the owner's tmux, and its kill-server, is another one.
+        assert_eq!(args, ["-L", "rapp", "new-session", "-d", "-s", "rapp-it-s", "-x", "120", "-y", "40", "/bin/sh '/x/it'\\''s.sh'"]);
         assert_eq!(known("tmux"), cfg!(target_os = "linux"));
+    }
+
+    /// Linux alignment check #4: the session has the terminal's name in it, as far as tmux keeps it, and the ticket that
+    /// keeps two apart; `tmux attach -t rapp-<name>` finds it by the start of its name.
+    /// Linux alignment check #12: a terminal in tmux gets what a terminal app gives (256 colours and true colour), and a
+    /// UTF-8 language when the machine's is not one; the shell's own start files may still set their own.
+    #[test]
+    fn a_tmux_launch_file_sets_the_terminal_up() {
+        let f = tmux_env(&command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, None, None, None, Prefill::Wait));
+        assert!(f.starts_with("#!/bin/sh\nexport TERM=xterm-256color COLORTERM=truecolor\n"), "{f}");
+        assert!(f.ends_with("exec '/b' run --dir '/d' --ticket 't' -- '/bin/zsh' -l\n"), "{f}");
+        let head: String = f.lines().take_while(|l| !l.starts_with("exec ")).map(|l| format!("{l}\n")).collect();
+        let run = |lang: Option<&str>| {
+            let mut c = Command::new("/bin/sh");
+            c.arg("-c").arg(format!("{head}echo \"$TERM $COLORTERM $LANG\""));
+            c.env("TERM", "screen").env_remove("COLORTERM").env_remove("LANG");
+            if let Some(l) = lang {
+                c.env("LANG", l);
+            }
+            String::from_utf8(c.output().unwrap().stdout).unwrap()
+        };
+        assert_eq!(run(None), "xterm-256color truecolor C.UTF-8\n");
+        assert_eq!(run(Some("C")), "xterm-256color truecolor C.UTF-8\n");
+        assert_eq!(run(Some("zh_CN.UTF-8")), "xterm-256color truecolor zh_CN.UTF-8\n");
+        assert_eq!(run(Some("en_US.utf8")), "xterm-256color truecolor en_US.utf8\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tmux_session_is_named_after_its_terminal() {
+        assert_eq!(tmux_named("后端 api", "t1a"), "rapp-后端-api-t1a");
+        assert_eq!(tmux_named("a.b:c", "t1a"), "rapp-a-b-c-t1a", "tmux takes no . or :");
+        assert_eq!(tmux_named("  ", "t1a"), "rapp-t1a");
+        assert_eq!(tmux_named(&"x".repeat(80), "t"), format!("rapp-{}-t", "x".repeat(32)));
+        assert_eq!(tmux_named("é—x", "t"), "rapp-é-x-t");
     }
 
     #[test]

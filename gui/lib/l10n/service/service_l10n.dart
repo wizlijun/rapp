@@ -187,6 +187,18 @@ abstract class ServiceL10n {
   /// **'In the start command\'s --settings, set sandbox.enabled to true.'**
   String get svcCompFixClaudeSandboxInline;
 
+  /// code comp_claude_no_sandbox_tools (host/check.rs linux_sandbox_tools: Claude Code's sandbox on Linux needs these packages). tools: package names, like 'bubblewrap socat'
+  ///
+  /// In en, this message translates to:
+  /// **'This Linux machine does not have {tools}, so Claude Code for the Host cannot use its sandbox and could approve its own jobs. Install them, then start it.'**
+  String svcCompClaudeNoSandboxTools(String tools);
+
+  /// code comp_fix_install_sandbox_tools (host/check.rs). cmd: the command, like 'sudo apt-get install -y bubblewrap socat'
+  ///
+  /// In en, this message translates to:
+  /// **'On this machine, run {cmd}'**
+  String svcCompFixInstallSandboxTools(String cmd);
+
   /// code comp_fix_drop_flag (host/check.rs: a flag in the start command)
   ///
   /// In en, this message translates to:
@@ -1873,10 +1885,10 @@ abstract class ServiceL10n {
   /// **'Version {version} is out. 「Update automatically」 is off; to update, run rapp update'**
   String svcUpdHostAutoOff(String version);
 
-  /// code upd_clock_wrong (rust/update/src/clock.rs clock_reason(), sf-clock: why a new version did not go in; also a Host device's notice reason). dir: slow, fast or wrong (how far not known); amount: svcUpdClockHours or svcUpdClockMinutes; os: mac or win. The settings path is the one on that system's screen
+  /// code upd_clock_wrong (rust/update/src/clock.rs clock_reason(), sf-clock: why a new version did not go in; also a Host device's notice reason). dir: slow, fast or wrong (how far not known); amount: svcUpdClockHours or svcUpdClockMinutes; os: mac, win or linux. The settings path is the one on that system's screen; on Linux the command
   ///
   /// In en, this message translates to:
-  /// **'{dir, select, slow{This computer\'s clock is about {amount} behind, so the new version\'s signature looks like it is from the future} fast{This computer\'s clock is about {amount} ahead, so the time of the new version\'s signature does not match} other{This computer\'s clock is wrong, so the new version\'s signature looks like it is from the future}}, and it was not installed. Set the time to be set automatically ({os, select, win{Settings › Time & language › Date & time} other{System Settings › General › Date & Time}}). Once the time is right, rApp installs it by itself.'**
+  /// **'{dir, select, slow{This computer\'s clock is about {amount} behind, so the new version\'s signature looks like it is from the future} fast{This computer\'s clock is about {amount} ahead, so the time of the new version\'s signature does not match} other{This computer\'s clock is wrong, so the new version\'s signature looks like it is from the future}}, and it was not installed. Set the time to be set automatically ({os, select, win{Settings › Time & language › Date & time} linux{on this machine, run sudo timedatectl set-ntp true} other{System Settings › General › Date & Time}}). Once the time is right, rApp installs it by itself.'**
   String svcUpdClockWrong(String dir, String amount, String os);
 
   /// how far the clock is off in svcUpdClockWrong, in whole hours (code upd_clock_wrong, unit h)

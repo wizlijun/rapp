@@ -68,10 +68,10 @@ as rapp update status
 
 say "开一个终端，里面跑着 sleep"
 as rapp term open --name keep --cwd /home/unitree
-session=$(as tmux ls -F '#{session_name}' | grep '^rapp-' | sed -n 1p)
+session=$(as tmux -L rapp ls -F '#{session_name}' | grep '^rapp-' | sed -n 1p)
 [ -n "$session" ] || fail "no tmux session"
 # Typed into the window (rapp term send of a shell command would wait for the owner's yes in rApp).
-keys() { as tmux send-keys -t "$session" -l "$1" && as tmux send-keys -t "$session" Enter; }
+keys() { as tmux -L rapp send-keys -t "$session" -l "$1" && as tmux -L rapp send-keys -t "$session" Enter; }
 keys 'sleep 7777 & echo started-$((6*7))'
 for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep started-42 >/dev/null && break; sleep 0.2; done
 sleep_pid=$(pgrep -f 'sleep 7777' | sed -n 1p); run_pid=$(pgrep -f 'rapp-term run' | sed -n 1p)
@@ -88,7 +88,7 @@ echo "current → $(readlink /opt/rapp/current)，previous → $(readlink /opt/r
 as rapp update status
 kill -0 "$sleep_pid" && echo "sleep $sleep_pid 还在" || fail "the sleep in the terminal was killed"
 kill -0 "$run_pid" && echo "rapp-term run $run_pid 还在" || fail "the terminal was killed"
-as tmux ls
+as tmux -L rapp ls
 keys 'echo after-$((6*7))'
 for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep after-42 >/dev/null && break; sleep 0.2; done
 as rapp term read keep --lines 4 | grep after-42 || fail "the terminal does not answer after the upgrade"
@@ -114,6 +114,8 @@ journalctl -u rapp -u rapp-rollback --no-pager -o cat | grep -E "crash on purpos
 wait_up
 as rapp update status || true
 as rapp update status --json | grep '新版本没能启动，已回到上一版' >/dev/null || fail "the service does not say it was put back"
+# rapp doctor says it too (Linux alignment check #6: the headless package's system_checks).
+{ as rapp doctor || true; } | grep '新版本起不来，自动退回了上一版' >/dev/null || fail "rapp doctor does not say it was put back"
 kill -0 "$sleep_pid" && echo "sleep $sleep_pid 还在" || fail "the sleep in the terminal was killed"
 keys 'echo still-$((6*7))'
 for _ in $(seq 1 50); do as rapp term read keep --lines 20 | grep still-42 >/dev/null && break; sleep 0.2; done

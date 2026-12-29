@@ -71,6 +71,38 @@ pub const DEFAULT_PROMPT: &str = "\
 只用只读的命令查看，比如 top -l 1 -o cpu、ps aux、vm_stat、memory_pressure、df -h、du -sh。查不到的就写查不到，不要猜。
 ";
 
+/// The prompt until the user writes another, on a Linux machine (Linux alignment check #7): Linux's own commands.
+pub const LINUX_PROMPT: &str = "\
+# 找出这台电脑为什么忙
+
+这台电脑的 CPU、内存或磁盘最近很紧张。请你查清楚：
+
+1. CPU：现在和最近是谁占得最多（程序名、占多少、跑了多久），为什么会这样。
+2. 内存：谁占得多；内存压力高不高，有没有在用交换区。
+3. 磁盘：哪块盘快满了；哪些目录最大（缓存、日志、编译产物、下载、虚拟机和容器镜像等）。
+4. 哪里能省：哪些程序可以少跑、晚点跑或者不跑，哪些文件可以清掉，清掉以后会怎样。
+5. 整理成几个方案：每个方案写清楚做什么、为什么、做了会怎样。重要的放前面。
+
+这是一台 Linux。只用只读的命令查看，比如 top -bn1 -o %CPU、ps aux --sort=-%cpu、free -h、vmstat 1 5、cat /proc/pressure/cpu /proc/pressure/memory /proc/pressure/io（没有这些文件就跳过）、df -h、du -sh、journalctl --disk-usage。查不到的就写查不到，不要猜。
+";
+
+/// The default prompt of a Linux machine (`linux`) or a Mac.
+pub fn prompt_for(linux: bool) -> &'static str {
+    if linux {
+        LINUX_PROMPT
+    } else {
+        DEFAULT_PROMPT
+    }
+}
+
+/// The default prompt here.
+pub fn default_prompt() -> &'static str {
+    prompt_for(cfg!(target_os = "linux"))
+}
+
+/// Where 「找原因」 opens a terminal: macOS, and Linux since 2026-12-29 (Linux alignment check #7).
+pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+
 // ---- the prompt ----
 
 fn prompt_path(root: &Path) -> PathBuf {
@@ -89,13 +121,13 @@ fn prompt_text(root: &Path) -> String {
         .flatten()
         .and_then(|b| String::from_utf8(b).ok())
         .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_PROMPT.into())
+        .unwrap_or_else(|| default_prompt().into())
 }
 
 /// `prompt_get`: `{text, path, default}`, `default` whether the text is the default one.
 pub fn prompt_get(root: &Path) -> Value {
     let text = prompt_text(root);
-    json!({"ok": true, "default": text == DEFAULT_PROMPT, "text": text, "path": prompt_path(root)})
+    json!({"ok": true, "default": text == default_prompt(), "text": text, "path": prompt_path(root)})
 }
 
 /// `prompt_set`: `text` written (empty: the default again); `{text, default}` as it is now.
@@ -103,11 +135,11 @@ pub fn prompt_set(root: &Path, text: &str) -> Value {
     if text.len() > PROMPT_MAX {
         return fail("diag_prompt_too_long", json!({"kb": PROMPT_MAX / 1024}), "提示词太长了（最多 32 KB）");
     }
-    let text = if text.trim().is_empty() { DEFAULT_PROMPT } else { text };
+    let text = if text.trim().is_empty() { default_prompt() } else { text };
     if let Err(e) = write_prompt(root, text) {
         return fail("diag_prompt_not_written", json!({"error": e}), &format!("提示词没写进去：{e}"));
     }
-    json!({"ok": true, "default": text == DEFAULT_PROMPT, "text": text, "path": prompt_path(root)})
+    json!({"ok": true, "default": text == default_prompt(), "text": text, "path": prompt_path(root)})
 }
 
 fn write_prompt(root: &Path, text: &str) -> Result<(), String> {
@@ -262,7 +294,7 @@ fn new_run(diag: &Path, base: &str) -> Result<(String, PathBuf), String> {
 /// folder) and `run.json`: its name and folder.
 pub fn prepare(root: &Path, now: DateTime<Local>, tool: &str, section: impl FnOnce(&Path) -> String) -> Result<(String, PathBuf), String> {
     if !prompt_path(root).exists() {
-        write_prompt(root, DEFAULT_PROMPT)?;
+        write_prompt(root, default_prompt())?;
     }
     let prompt = prompt_text(root);
     let (run, dir) = new_run(&root.join(DIR), &now.format("%Y%m%d-%H%M%S").to_string())?;
@@ -291,9 +323,10 @@ fn dir_failed(why: &str) -> Value {
     }
 }
 
-/// `start` (spec §2): `{ok, run, term, name, tool, dir}`, `name` the terminal's. `macos`: whether this is a Mac (only there, first version).
-pub async fn start(state: &Arc<State>, asked: Option<&str>, macos: bool) -> Value {
-    if !macos {
+/// `start` (spec §2): `{ok, run, term, name, tool, dir}`, `name` the terminal's. `supported`: whether this system has it
+/// ([`SUPPORTED`]).
+pub async fn start(state: &Arc<State>, asked: Option<&str>, supported: bool) -> Value {
+    if !supported {
         return err(NOT_SUPPORTED);
     }
     let Some(root) = state.own_name.data_root().map(Path::to_path_buf) else { return fail(NO_DATA_CODE, json!({}), NO_DATA) };
@@ -360,7 +393,7 @@ pub async fn answer(state: &Arc<State>, op: Op, by: Value) -> Value {
         tokio::task::spawn_blocking(move || f(&root)).await.unwrap_or_else(|e| err(&e.to_string()))
     };
     let mut out = match act.as_str() {
-        "start" => start(state, tool.as_deref(), cfg!(target_os = "macos")).await,
+        "start" => start(state, tool.as_deref(), SUPPORTED).await,
         "show" => blocking(Box::new(move |root| show_at(root, host.as_deref(), run.as_deref()).unwrap_or_else(|e| e.err()))).await,
         "apply" => {
             let ask = Ask { run: run.unwrap_or_default(), plan: plan.unwrap_or(0), sig: sig.unwrap_or_default() };
