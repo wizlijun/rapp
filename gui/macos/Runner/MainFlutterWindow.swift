@@ -97,10 +97,11 @@ class MainFlutterWindow: NSWindow {
   }
 }
 
-/// 「圆桌骑士」 on the Mac (rt-mac-pack spec §4). `open` {bundleId, paths, env}: running already (whichever copy) → to the
-/// front, `focused`; else the first of `paths` that is there is started by LaunchServices with `env` added, `opened`;
-/// none there → `missing`; LaunchServices refused → `failed` with its words. Which paths, in which order, is Dart's
-/// (knights_window.dart).
+/// 「圆桌骑士」 on the Mac (rt-mac-pack spec §4). `open` {bundleId, paths, env}: always through LaunchServices
+/// (NSWorkspace.openApplication), so a copy already running gets a reopen and a minimized window comes back too.
+/// Running already (whichever copy): that copy, `focused`; else the first of `paths` that is there, started with
+/// `env` added, `opened`; none there → `missing`; LaunchServices refused → `failed` with its words. Which paths, in
+/// which order, is Dart's (knights_window.dart).
 enum KnightsWindow {
   static func register(messenger: FlutterBinaryMessenger) -> FlutterMethodChannel {
     let channel = FlutterMethodChannel(name: "rapp/knights", binaryMessenger: messenger)
@@ -110,13 +111,8 @@ enum KnightsWindow {
         result(FlutterMethodNotImplemented)
         return
       }
-      if let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).first {
-        running.unhide()
-        running.activate(options: [.activateAllWindows])
-        result(["how": "focused"])
-        return
-      }
-      guard let path = paths.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
+      let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.bundleURL?.path
+      guard let path = running ?? paths.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
         result(["how": "missing"])
         return
       }
@@ -128,7 +124,7 @@ enum KnightsWindow {
           if let error {
             result(["how": "failed", "why": error.localizedDescription])
           } else {
-            result(["how": "opened", "path": path])
+            result(running != nil ? ["how": "focused"] : ["how": "opened", "path": path])
           }
         }
       }
