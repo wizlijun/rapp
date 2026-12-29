@@ -11,7 +11,7 @@ Three steps:
    Paste what it prints into "Add device" in rApp on the Mac. It works like a password: send it only to yourself.
 
 Run rapp as the account it was installed for, without sudo.
-Terminals open in tmux: after you ssh in, tmux ls lists them and tmux attach -t <name> lets you watch along.
+Terminals open in tmux, in a server of their own: after you ssh in, tmux -L rapp ls lists them and tmux -L rapp attach -t rapp-<terminal name> lets you watch along (Ctrl-b d leaves without closing it).
 Updates: automatic; or run rapp update. Proxy: rapp update proxy <address>.
 Remove: sudo ./uninstall.sh (the data folder ~/rapp stays).
 
@@ -30,7 +30,7 @@ rApp（无界面 Linux ARM64）
    把打出来的那串贴到 Mac 上 rApp 的「添加设备」。它等同于密码，只发给自己。
 
 rapp 命令要用装的那个账号运行，不要加 sudo。
-终端开在 tmux 里：ssh 上来以后 tmux ls 能看到，tmux attach -t <名字> 能一起看。
+终端开在 tmux 里，用的是 rApp 自己的 tmux 服务：ssh 上来以后 tmux -L rapp ls 能看到，tmux -L rapp attach -t rapp-<终端名> 能一起看（按 Ctrl-b d 退出，终端不关）。
 升级：自动；也可以 rapp update。代理：rapp update proxy <地址>。
 删掉：sudo ./uninstall.sh（数据目录 ~/rapp 留着）。
 
@@ -49,6 +49,6 @@ rApp（画面なし Linux ARM64）
    表示された文字列を Mac の rApp の「デバイスを追加」に貼り付けます。パスワードと同じなので、自分にだけ送ってください。
 
 rapp コマンドはインストールしたアカウントで、sudo を付けずに実行します。
-ターミナルは tmux の中で開きます: ssh でログインしたあと tmux ls で一覧が見え、tmux attach -t <名前> で一緒に見られます。
+ターミナルは rApp 専用の tmux サーバーの中で開きます: ssh でログインしたあと tmux -L rapp ls で一覧が見え、tmux -L rapp attach -t rapp-<ターミナル名> で一緒に見られます（Ctrl-b d で抜けてもターミナルは閉じません）。
 アップデート: 自動。rapp update でも手動でできます。プロキシ: rapp update proxy <アドレス>。
 削除: sudo ./uninstall.sh（データフォルダー ~/rapp は残ります）。

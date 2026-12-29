@@ -56,13 +56,17 @@ as rapp relay
 
 say "4. 经 tmux 开一个终端，打字回显"
 as rapp term open --name smoke --cwd /home/unitree
-as tmux ls
-session=$(as tmux ls -F '#{session_name}' | grep '^rapp-' | sed -n 1p)
-[ -n "$session" ] || fail "no tmux session"
+# rApp's tmux server is its own (tmux -L rapp): the account's default one has none of them.
+as tmux -L rapp ls
+if as tmux ls 2>/dev/null | grep '^rapp-'; then fail "a terminal in the default tmux server"; fi
+# The session is named after the terminal (rapp-<name>-<ticket>) once its holder is up.
+for _ in $(seq 1 25); do as tmux -L rapp ls -F '#{session_name}' | grep '^rapp-smoke-' >/dev/null && break; sleep 0.2; done
+session=$(as tmux -L rapp ls -F '#{session_name}' | grep '^rapp-smoke-' | sed -n 1p)
+[ -n "$session" ] || fail "no tmux session named after the terminal: $(as tmux -L rapp ls -F '#{session_name}' | tr '\n' ' ')"
 # Typing into the window, as a person at this machine would: tmux sends the keys to its pane, rapp-term run passes them
 # to the shell, and rApp reads the screen back. (`rapp term send` of a shell command waits for the owner's yes in
 # rApp: that is checked at the end.)
-keys() { as tmux send-keys -t "$session" -l "$1" && as tmux send-keys -t "$session" Enter; }
+keys() { as tmux -L rapp send-keys -t "$session" -l "$1" && as tmux -L rapp send-keys -t "$session" Enter; }
 read_until() { # <名字> <要找的字>
     for _ in $(seq 1 50); do
         if as rapp term read "$1" --lines 20 | grep -- "$2" >/dev/null; then as rapp term read "$1" --lines 6; return 0; fi
@@ -82,7 +86,7 @@ for _ in $(seq 1 50); do pgrep -x rapp-service >/dev/null || break; sleep 0.2; d
 pgrep -x rapp-service >/dev/null && fail "the service did not stop"
 echo "服务停了；终端进程 $term_pid 还在：$(ps -o pid=,comm= -p "$term_pid")"
 start_svc
-as tmux ls
+as tmux -L rapp ls
 keys 'echo again-$((6*7))'
 read_until smoke 'again-42'
 [ "$(pgrep -f 'rapp-term run' | sed -n 1p)" = "$term_pid" ] || fail "the terminal process changed"
