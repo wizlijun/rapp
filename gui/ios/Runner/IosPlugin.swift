@@ -174,6 +174,13 @@ final class IosPlugin: NSObject, FlutterPlugin {
       if Self.preview(file) || Self.share(file.path) { result(true) } else {
         result(FlutterError(code: "openFile", message: "no view controller to present from", details: nil))
       }
+    case "excludeFromBackup":
+      guard let path = args["path"] as? String else {
+        return result(FlutterError(code: "excludeFromBackup", message: "missing path", details: nil))
+      }
+      do { try Self.excludeFromBackup(path); result(nil) } catch {
+        result(FlutterError(code: "excludeFromBackup", message: "\(error)", details: nil))
+      }
     case "pageBack":
       switch page(args) {
       case let copy as CopyPane: copy.back()
@@ -340,6 +347,20 @@ final class IosPlugin: NSObject, FlutterPlugin {
     try fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: rapp.path)
     try fm.createDirectory(at: documents.appendingPathComponent("传输", isDirectory: true), withIntermediateDirectories: true)
     return ["support": support.path, "documents": documents.path]
+  }
+
+  /// Keeps [path], a file or folder there already, out of iCloud and computer backups; a folder's contents with it. Only
+  /// inside `Application Support`: what can be fetched again (the character round table's pictures).
+  private static func excludeFromBackup(_ path: String) throws {
+    let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    var url = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+    let base = support.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+    guard url.path.hasPrefix(base), FileManager.default.fileExists(atPath: url.path) else {
+      throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: path])
+    }
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try url.setResourceValues(values)
   }
 
   /// One system HTTP request plus the current network path. On China-region iPhones an app has no network until the
