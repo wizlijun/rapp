@@ -227,6 +227,11 @@ class HubChatSource implements ChatSource {
   Future<ChatLog> log(String device, {int limit = 20, List<ChatSend> sent = const []}) async => ChatLog.fromJson(
       device, await _either(device, 'log', {'device': device, 'limit': limit, if (sent.isNotEmpty) 'sent': _sent(sent)}));
 
+  /// [log]'s answer as it came, asked the same way (the character table's `rt` bridge hands it to the page as
+  /// `rapp chat log --json` prints it). Throws [ChatException] as [log] does.
+  Future<Map<String, dynamic>> logAnswer(String device, {int limit = 20}) =>
+      _either(device, 'log', {'device': device, 'limit': limit});
+
   @override
   Future<void> seen(String device) => _either(device, 'seen', {'device': device});
 

@@ -10,15 +10,28 @@ import 'package:flutter/services.dart';
 
 import '../chat/chat_model.dart';
 import '../chat/chat_source.dart';
+import '../chat/chat_words.dart' show chatWhyWord;
 import '../chat/metric_source.dart' show HubMetricSource;
 import '../chat/chat_reach.dart' show hubChatSourceOf;
 import '../hub_client.dart' show NetLevel;
+import '../l10n/chat/chat_l10n.dart';
+import '../l10n/embed/embed_words.dart';
+import '../l10n/language.dart';
+import '../l10n/phone/phone_now.dart';
 import '../l10n/words.dart';
 import '../phone/phone_nav.dart';
 import '../roundtable/roundtable_page.dart' show rtChatMinWidth;
+import '../term/files_api.dart' show FileList;
+import '../term/open_file.dart' show openTarget;
+import '../term/term_select.dart' show FileTarget;
 import '../ui/main_state.dart';
 import '../ui/popup_motion.dart';
 import '../ui/tokens.dart';
+import '../view/reader.dart' show readerShows;
+import '../view/show_copy.dart' show ViewKind, shownKindOf;
+import '../view/view_ask.dart' show shownBrowser, shownFolder, shownReader, shownSystem, shownViewer;
+import '../view/web_page.dart' show browserHere, openLink;
+import 'bridge.dart';
 import 'cache.dart';
 import 'char_chat.dart';
 import 'char_table_controller.dart';
@@ -37,7 +50,7 @@ const _sideways = [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeR
 String _same(String device) => device;
 
 class CharTablePage extends StatefulWidget {
-  const CharTablePage({super.key, required this.make, required this.pad, this.chat, this.deviceName = _same});
+  const CharTablePage({super.key, required this.make, required this.pad, this.chat, this.deviceName = _same, this.bridge});
 
   /// The controller, made once with the page and dropped with it (its pane closed).
   final CharTableController Function() make;
@@ -51,6 +64,10 @@ class CharTablePage extends StatefulWidget {
   /// A device's name, for 「角色来自 …」.
   final String Function(String device) deviceName;
 
+  /// The page's `rt` bridge, made once with the page over its context (`view` opens over it), with the controller's
+  /// board; null: the page's calls are rejected, and it shows none of what they need.
+  final CharTableBridge Function(BuildContext context, ChatBoard? Function() board)? bridge;
+
   @override
   State<CharTablePage> createState() => _CharTablePageState();
 }
@@ -63,6 +80,7 @@ bool _front(AppLifecycleState? s) => switch (s) {
 class _CharTablePageState extends State<CharTablePage> {
   late final CharTableController _c = widget.make();
   late final AppLifecycleListener _life;
+  CharTableBridge? _rt;
   bool _inFront = true, _top = true, _locked = false, _pushed = false;
 
   /// The chat over the table (an iPad).
@@ -90,6 +108,11 @@ class _CharTablePageState extends State<CharTablePage> {
     });
     _c.onSeat = _openChat;
     _c.addListener(_changed);
+    final rt = _rt = widget.bridge?.call(context, () => _c.board);
+    if (rt != null) {
+      _c.pane.rt = rt.call;
+      rt.voice?.push = (v) => unawaited(_c.pane.voice(v));
+    }
     unawaited(_c.open());
   }
 
@@ -176,6 +199,8 @@ class _CharTablePageState extends State<CharTablePage> {
     if (_locked) unawaited(SystemChrome.setPreferredOrientations(const []));
     _c.removeListener(_changed);
     final pane = _c.pane;
+    pane.rt = null;
+    _rt?.voice?.dispose();
     _c.dispose();
     unawaited(pane.close());
     super.dispose();
@@ -359,10 +384,11 @@ CharTableSync charTableSyncOf(MainState s, CharTableCache cache) =>
 Widget charTablePageOf(MainState s, PhoneNav nav, {required bool pad, required CharTableSync sync}) {
   final hub = s.hub!;
   String? via() => charTableOnline(s).firstOrNull;
-  final ChatSource source = hubChatSourceOf(s, via);
+  final source = hubChatSourceOf(s, via);
   return CharTablePage(
     pad: pad,
     deviceName: s.deviceName,
+    bridge: (context, board) => charTableBridgeOf(context, s, source, board: board),
     make: () => CharTableController(
       source: source,
       metrics: HubMetricSource(hub, via: via).ls,
@@ -382,3 +408,63 @@ Widget charTablePageOf(MainState s, PhoneNav nav, {required bool pad, required C
     ),
   );
 }
+
+/// The page's `rt` bridge on a phone or tablet (bridge.dart has each op's way): the chat by this one's hub, a line to the
+/// Host's own device as the chat page sends it, `view` over [context], `voice` with hold to talk's recogniser when there is one.
+CharTableBridge charTableBridgeOf(BuildContext context, MainState s, HubChatSource source,
+    {required ChatBoard? Function() board}) {
+  final hub = s.hub!;
+  return CharTableBridge(
+    log: (device, limit) => source.logAnswer(device, limit: limit),
+    // As [HubChatSource.say]: to the Host's own device, which takes a line from a paired phone as the owner's.
+    say: (device, text, {required queue, trace}) =>
+        hub.chat(device, 'say', {'device': device, 'text': text, if (queue) 'queue': true, 'trace': ?trace}),
+    lead: () async {
+      final b = await source.ls().timeout(const Duration(seconds: 10));
+      return b.hosts.where((h) => h.device == b.lead && h.status != ChatStatus.offline).firstOrNull?.device;
+    },
+    stop: (device) => hub.chat(device, 'stop', {'device': device}),
+    view: (target, device) => charTableView(context, s, target, device: device, board: board()),
+    voice: s.voice == null ? null : CharTableVoice(() => s.voice),
+    deviceName: s.deviceName,
+  );
+}
+
+/// `view` on a phone or tablet: a web address in the built-in browser ([openLink]: another device's own address is leased
+/// from it); a path as the phone's file list opens it: from [device]'s Host's terminal, which hands over only what is on
+/// its list, then the reader or the viewer.
+Future<CharRtAnswer> charTableView(BuildContext context, MainState s, String target,
+    {String? device, ChatBoard? board, ChatL10n? words}) async {
+  final w = words ?? lookupChatL10n(currentLanguage.locale);
+  switch (charRtTargetOf(target)) {
+    case null:
+      return charRtFailed('unsupported', phoneWordsNow.viewLinkLeadsOut);
+    case CharRtTarget.url:
+      if (!context.mounted) return charRtFailed('failed', phoneWordsNow.viewLinkLeadsOut);
+      unawaited(openLink(context, target, device: device == null ? '' : s.deviceName(device), deviceId: device));
+      return {'ok': true, 'shown': browserHere ? shownBrowser : shownSystem};
+    case CharRtTarget.path:
+      final term = board?.hosts.where((h) => h.device == device).firstOrNull?.term;
+      if (device == null || term == null) return charRtFailed('not_found', embedNow.openFileNotHanded);
+      final opener = s.fileOpenerFor(device, term);
+      if (opener == null) return charRtFailed('unsupported', phoneWordsNow.viewLinkLeadsOut);
+      final FileList? list;
+      try {
+        list = await opener.list().timeout(const Duration(seconds: 10));
+      } catch (e) {
+        return charRtFailed('offline', chatWhyWord(w, 'offline', device: s.deviceName(device)));
+      }
+      final f = list?.items.where((f) => f.path == target || f.seen.contains(target)).firstOrNull;
+      if (f == null) return charRtFailed('not_found', embedNow.openFileNotHanded);
+      if (!context.mounted) return charRtFailed('failed', embedNow.openFileNotHanded);
+      openTarget(context, FileTarget(f, target), opener, phone: true);
+      return {'ok': true, 'shown': f.dir ? shownFolder : charTableShown(f.path)};
+  }
+}
+
+/// Where a file of a phone's [openTarget] shows ([openView]'s choice).
+String charTableShown(String path) => switch (shownKindOf(path)) {
+      ViewKind.markdown || ViewKind.text => readerShows ? shownReader : shownViewer,
+      ViewKind.html => shownBrowser,
+      _ => shownViewer,
+    };
