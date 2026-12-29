@@ -50,10 +50,10 @@ docker run --rm --platform linux/arm64 \
             sed -i "/^\[workspace.package\]/,/^\[/ s/^version = \".*\"/version = \"$BUMP\"/" Cargo.toml
             locked=
         fi
-        nice -n 19 cargo build --release -j "$JOBS" $locked -p rapp-service -p rapp-term -p rapp-cli --features rapp-service/headless
+        nice -n 19 cargo build --release -j "$JOBS" $locked -p rapp-service -p rapp-term -p rapp-cli -p rapp-center --features rapp-service/headless
         stage=/work/stage/$NAME
         mkdir -p "$stage"
-        for p in rapp-service rapp-term rapp-cli; do cp "/target/release/$p" "$stage/"; strip "$stage/$p"; done
+        for p in rapp-service rapp-term rapp-cli rapp-center; do cp "/target/release/$p" "$stage/"; strip "$stage/$p"; done
         for p in rapp install.sh uninstall.sh rollback.sh rapp.service rapp-rollback.service README.txt; do
             cp "/src/scripts/linux-headless/$p" "$stage/"
         done
@@ -65,7 +65,7 @@ docker run --rm --platform linux/arm64 \
             "$VERSION" "$COMMIT" "$COMMIT" "$(rustc --version)" "$os" "$glibc" > "$stage/BUILD-INFO.json"
         "$stage/rapp-service" --version | grep -x "rapp-service $VERSION" >/dev/null
         # No graphics library may be linked (design, anti-goals).
-        if readelf -d "$stage"/rapp-service "$stage"/rapp-term "$stage"/rapp-cli | grep NEEDED | grep -Ei "gtk|gdk|wayland|x11|xcb|webkit|egl|gl[.]so"; then
+        if readelf -d "$stage"/rapp-service "$stage"/rapp-term "$stage"/rapp-cli "$stage"/rapp-center | grep NEEDED | grep -Ei "gtk|gdk|wayland|x11|xcb|webkit|egl|gl[.]so"; then
             echo "a graphics library is linked" >&2; exit 1
         fi
         cd /work/stage && tar -czf "/work/$NAME.tar.gz" --owner=0 --group=0 "$NAME"

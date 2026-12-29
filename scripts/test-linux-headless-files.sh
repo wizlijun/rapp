@@ -26,6 +26,12 @@ check "rapp.service appends stdout to the log" grep -qx 'StandardOutput=append:@
 check "rapp.service appends stderr to the log" grep -qx 'StandardError=append:@LOG@' "$d/rapp.service"
 check "install.sh fills in the log" has "$d/install.sh" '-e "s|@LOG@|$log|g"'
 check "install.sh makes the log the account's" has "$d/install.sh" 'chown "$user:$group" "$log"'
+# 8. The center service (rapp-center) comes in the package: built, put in, installed, and checked like the others.
+check "the package builds rapp-center" grep -qE 'cargo build .*-p rapp-center' scripts/package-linux-headless.sh
+check "the package puts rapp-center in" grep -qE 'for p in rapp-service rapp-term rapp-cli rapp-center; do cp' scripts/package-linux-headless.sh
+check "the package checks rapp-center links no graphics library" grep -qF '"$stage"/rapp-center | grep NEEDED' scripts/package-linux-headless.sh
+check "install.sh wants rapp-center in the package" grep -qE '^for p in rapp-service rapp-term rapp-cli rapp-center rapp rollback.sh' "$d/install.sh"
+check "install.sh installs rapp-center" grep -qE '^for p in rapp-service rapp-term rapp-cli rapp-center rapp; do install' "$d/install.sh"
 
 echo
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi

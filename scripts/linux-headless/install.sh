@@ -42,7 +42,7 @@ version=${version%-linux-arm64-headless}
 case "$version" in
 *[!0-9.]* | "" | .* | *.) die "$(t "The package folder has the wrong name: ${name} (it should be rapp-<version>-linux-arm64-headless)" "包的目录名不对：${name}（要是 rapp-<版本>-linux-arm64-headless）" "パッケージのフォルダー名が違います: ${name}（rapp-<バージョン>-linux-arm64-headless のはずです）")" ;;
 esac
-for p in rapp-service rapp-term rapp-cli rapp rollback.sh rapp.service rapp-rollback.service; do
+for p in rapp-service rapp-term rapp-cli rapp-center rapp rollback.sh rapp.service rapp-rollback.service; do
     [ -f "$here/$p" ] || die "$(t "$p is missing from the package" "包里少了 $p" "パッケージに $p がありません")"
 done
 
@@ -64,7 +64,7 @@ mkdir -p "$root"
 dest="$root/$version"
 rm -rf "$root/.install-$version"
 mkdir "$root/.install-$version"
-for p in rapp-service rapp-term rapp-cli rapp; do install -m 0755 "$here/$p" "$root/.install-$version/$p"; done
+for p in rapp-service rapp-term rapp-cli rapp-center rapp; do install -m 0755 "$here/$p" "$root/.install-$version/$p"; done
 for p in LICENSE README.txt BUILD-INFO.json; do [ -f "$here/$p" ] && install -m 0644 "$here/$p" "$root/.install-$version/$p"; done
 "$root/.install-$version/rapp-service" --version >/dev/null || die "$(t "rapp-service doesn't start on this machine" "rapp-service 在这台上起不来" "rapp-service がこのマシンで起動しません")"
 rm -rf "$dest"

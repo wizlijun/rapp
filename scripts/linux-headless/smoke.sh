@@ -13,12 +13,12 @@ useradd -m -s /bin/bash unitree
 mkdir -p /tmp/pkg && tar -xzf "/pkg/$PKG" -C /tmp/pkg
 d=$(ls -d /tmp/pkg/rapp-*)
 
-say "1. 三个程序不链图形库"
-for p in rapp-service rapp-term rapp-cli; do
+say "1. 四个程序不链图形库"
+for p in rapp-service rapp-term rapp-cli rapp-center; do
     echo "$p: $(file -b "$d/$p" | cut -d, -f1-2)"
     readelf -d "$d/$p" | awk '/NEEDED/{print "    " $NF}'
 done
-if readelf -d "$d"/rapp-service "$d"/rapp-term "$d"/rapp-cli | grep NEEDED | grep -Ei 'gtk|gdk|wayland|x11|xcb|webkit|egl'; then
+if readelf -d "$d"/rapp-service "$d"/rapp-term "$d"/rapp-cli "$d"/rapp-center | grep NEEDED | grep -Ei 'gtk|gdk|wayland|x11|xcb|webkit|egl'; then
     fail "linked a graphics library"
 fi
 echo "没有 gtk / wayland / X11 / webkit"

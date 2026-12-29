@@ -15,8 +15,8 @@ pub const CURRENT: &str = "current";
 pub const PREVIOUS: &str = "previous";
 /// One line: the version the automatic rollback left. Never installed automatically again.
 pub const ROLLED_BACK: &str = "rolled-back";
-/// What every version directory holds.
-pub const PROGRAMS: [&str; 3] = ["rapp-service", "rapp-term", "rapp-cli"];
+/// What every version directory holds; the center service since 2026-12-29 (Linux alignment check #8).
+pub const PROGRAMS: [&str; 4] = ["rapp-service", "rapp-term", "rapp-cli", "rapp-center"];
 
 /// `rapp-<version>-linux-arm64-headless`: the directory in the archive.
 pub fn dir_name(version: &str) -> String {
@@ -228,6 +228,19 @@ mod tests {
         }
         assert!(!root.join(".staging-0.15.243").exists());
         assert_eq!(linked(&root, CURRENT).as_deref(), Some("0.15.242"), "the running version is not touched");
+    }
+
+    /// Linux alignment check #8: the center service comes in the package, so `rapp center on` and `rapp center restore`
+    /// work there; a package without it is not installed.
+    #[test]
+    fn a_package_without_the_center_service_is_refused() {
+        assert!(PROGRAMS.contains(&"rapp-center"));
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("opt");
+        installed(&root, "0.15.242");
+        let tgz = archive(t.path(), &dir_name("0.15.243"), "0.15.243", Some("rapp-center"));
+        let e = unpack(&SystemRunner, &tgz, &root, "0.15.243").unwrap_err();
+        assert!(e.contains("包里少了 rapp-center"), "{e}");
     }
 
     #[test]
