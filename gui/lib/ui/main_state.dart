@@ -468,6 +468,10 @@ FilesApi? filesApiFor({required HubClient? hub, required ServiceMonitor? monitor
     ? (monitor == null ? null : ServiceFiles(monitor))
     : (hub == null ? null : HubFiles(hub));
 
+/// How long the automatic reconnect waits before try [attempt] (0 first): 1, 2, 4, 8, then 15 s for every try after.
+/// Compared before the shift: [attempt] has no cap, and past 62 the shift turns negative, then 0 (no wait at all).
+Duration reconnectWait(int attempt) => Duration(seconds: attempt >= 4 ? 15 : 1 << math.max(attempt, 0));
+
 class MainState extends ChangeNotifier {
   MainState({
     required this.hub,
@@ -6148,7 +6152,7 @@ class MainState extends ChangeNotifier {
       _syncWatch(r.id);
       return true;
     }
-    final wait = Duration(seconds: attempt == 0 ? 1 : math.min(1 << attempt, 15));
+    final wait = reconnectWait(attempt);
     r.retry = (attempt, DateTime.now().add(wait));
     _retryTimers[r.key] = Timer(wait, () {
       _retryTimers.remove(r.key);
