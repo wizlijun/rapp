@@ -1029,7 +1029,8 @@ async fn hosts_lists_what_each_device_offers_this_one() {
     assert_eq!(r["ok"], true, "{r}");
     let entry = |id: &str| r["hosts"].as_array().unwrap().iter().find(|h| h["id"] == id).cloned().unwrap_or_else(|| panic!("{id}: {r}"));
     assert_eq!(entry(&a.id), json!({"id": a.id, "name": "a", "shares": [{"port": p, "proto": "tcp", "proto_auto": true, "web": false}]}));
-    assert_eq!(entry(made_up), json!({"id": made_up, "name": "ghost", "error": "offline"}));
+    // The relay does not know it: said as such (hosts-probe spec §5), not `offline`.
+    assert_eq!(entry(made_up), json!({"id": made_up, "name": "ghost", "error": "unknown id"}));
     assert_eq!(r["hosts"].as_array().unwrap().len(), 2, "{r}");
 }
 

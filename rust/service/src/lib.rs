@@ -44,6 +44,7 @@ pub mod gather;
 mod center_backup;
 #[cfg(feature = "full")]
 mod host;
+mod hosts_probe;
 mod id_change;
 pub mod forward_log;
 mod ipc;
@@ -67,6 +68,7 @@ mod pace;
 mod peek;
 mod peer;
 mod pipe;
+mod pipe_guard;
 #[cfg(target_os = "macos")]
 pub mod ports;
 pub mod prelogin;
@@ -684,6 +686,8 @@ impl Service {
             pacer: pace::Pacer::new(opts.pacing),
             own_name: own_name::OwnName::new(&name, opts.data_root.clone()),
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id).with_rebind(),
+            pipe_guard: Default::default(),
+            hosts_probe: Default::default(),
             activity: Default::default(),
             #[cfg(feature = "full")]
             push: Default::default(),
@@ -940,6 +944,8 @@ impl Service {
             pacer: pace::Pacer::new(opts.pacing),
             own_name: own_name::OwnName::new(&name, None),
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id).with_rebind(),
+            pipe_guard: Default::default(),
+            hosts_probe: Default::default(),
             activity: Default::default(),
             #[cfg(feature = "full")]
             push: Default::default(),

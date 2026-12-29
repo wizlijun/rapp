@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::carry::number;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PipeErr {
     /// The name does not mean a device.
     UnknownName,
@@ -112,16 +112,25 @@ pub struct Way<'a> {
 /// Sends `op` to the device `id`: the pipe, the reply, the path it went by (`lan`, `direct` or
 /// `relay`) and the device's fingerprint.
 pub async fn request(way: &Way<'_>, id: &str, op: &Op) -> Result<(Pipe, Value, &'static str, Fp), PipeErr> {
-    let key = way.key.ok_or(PipeErr::NoKey)?;
+    request_heard(way, id, op).await.0
+}
+
+/// `request`, and what the failure says the relay answered about the device: `unknown id` or `offline` (both are
+/// `PipeErr::Offline`). None: it succeeded, or failed for another reason, or nothing came from the relay. Without
+/// `way.relay`, an `offline` is the LAN's, not the relay's.
+pub async fn request_heard(way: &Way<'_>, id: &str, op: &Op) -> (Result<(Pipe, Value, &'static str, Fp), PipeErr>, Option<&'static str>) {
+    let Some(key) = way.key else { return (Err(PipeErr::NoKey), None) };
     let known = known_hosts(way.home).into_iter().find(|h| h.id == id);
     let (lan, fp) = known.map(|h| (h.lan, h.fp)).unwrap_or_default();
     let to = Target { id, lan: &lan, known: fp };
     let via = Via { relay: way.relay, key };
     match way.out.request(&via, &to, op).await {
-        Ok(sent) => Ok((sent.pipe, sent.reply, sent.path, sent.fp)),
-        Err(e) if e.downcast_ref::<NotReached>().is_some() => Err(PipeErr::Offline),
-        Err(e) if e.downcast_ref::<MaybeSent>().is_some() => Err(PipeErr::Unsure),
-        Err(e) => Err(PipeErr::Other(e.to_string())),
+        Ok(sent) => (Ok((sent.pipe, sent.reply, sent.path, sent.fp)), None),
+        Err(e) => match e.downcast_ref::<NotReached>() {
+            Some(n) => (Err(PipeErr::Offline), Some(n.0)),
+            None if e.downcast_ref::<MaybeSent>().is_some() => (Err(PipeErr::Unsure), None),
+            None => (Err(PipeErr::Other(e.to_string())), None),
+        },
     }
 }
 

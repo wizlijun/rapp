@@ -193,8 +193,8 @@ async fn main() {
                 println!("{port} 本来就没有分享");
             }
         }
-        Cmd::Hosts => {
-            let (r, ..) = call(json!({"cmd":"hosts"})).await;
+        Cmd::Hosts { fresh } => {
+            let (r, ..) = call(json!({"cmd":"hosts","fresh":fresh})).await;
             if r["ok"] != true {
                 fail(&format!("没有成功：{}", error_of(&r)));
             }

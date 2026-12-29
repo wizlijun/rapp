@@ -265,7 +265,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "unshare" => crate::share_cmds::unshare(state, &cmd).await,
                     "lease" => crate::share_cmds::lease(state, &cmd).await,
                     "unlease" => crate::share_cmds::unlease(state, &cmd).await,
-                    "hosts" => hosts(state).await,
+                    "hosts" => hosts(state, &cmd).await,
                     "hosts_ping" => hosts_ping(state).await,
                     "relay_check" => crate::relay_out::check(state).await,
                     #[cfg(feature = "full")]
@@ -824,24 +824,46 @@ fn set_update_proxy(state: &State, cmd: &Value) -> Value {
     update(state, |c| c.update_proxy = proxy)
 }
 
-/// What each device in `hosts.json` offers this one, all asked at the same time.
-async fn hosts(state: &Arc<State>) -> Value {
+/// What each device in `hosts.json` offers this one, all at the same time: what was asked within
+/// `hosts_probe::FRESH_FOR`, else asked now (`fresh`: asked now in any case); one ask per device at a time, and what
+/// `pipe_guard` does to every request (hosts-probe spec §3, §4). A device whose last answer from
+/// the relay was `unknown id` is said so (`error` `unknown id`), with `held_min` while the relay is not asked about
+/// it (`pipe::said_unknown`).
+async fn hosts(state: &Arc<State>, cmd: &Value) -> Value {
+    let fresh = cmd["fresh"] == true;
     if let Some(known) = crate::pipe::known_ids(&state.home) {
         state.maps.keep_devices(&known);
+        state.hosts_probe.keep(&known);
     }
     let asks: Vec<_> = crate::pipe::known_hosts(&state.home)
         .into_iter()
         .map(|h| {
             let state = state.clone();
             tokio::spawn(async move {
-                let listed = state.maps.listed();
-                let got = tokio::time::timeout(HOSTS_WAIT, crate::pipe::shares_of(&state, &h.id)).await;
+                let ask = || async {
+                    let listed = state.maps.listed();
+                    let got = tokio::time::timeout(HOSTS_WAIT, crate::pipe::shares_of(&state, &h.id)).await;
+                    match got {
+                        Ok(Ok(shares)) => json!({"shares": reached(&state, &h.id, &h.name, shares, listed).await}),
+                        Ok(Err(e)) => json!({"error": e.as_str()}),
+                        // Out of time while the way out to the relay fails is that, not the device being away.
+                        Err(_) => json!({"error": crate::relay_out::unreached(&state)}),
+                    }
+                };
+                let (row, _) = state.hosts_probe.row(&h.id, fresh, std::time::Instant::now, ask).await;
                 let mut v = json!({"id": h.id, "name": h.name});
-                match got {
-                    Ok(Ok(shares)) => v["shares"] = reached(&state, &h.id, &h.name, shares, listed).await,
-                    Ok(Err(e)) => v["error"] = json!(e.as_str()),
-                    // Out of time while the way out to the relay fails is that, not the device being away.
-                    Err(_) => v["error"] = json!(crate::relay_out::unreached(&state)),
+                for k in ["shares", "error"] {
+                    if !row[k].is_null() {
+                        v[k] = row[k].clone();
+                    }
+                }
+                if v["error"].is_string() {
+                    if let Some(held) = crate::pipe::said_unknown(&state, &h.id) {
+                        v["error"] = json!("unknown id");
+                        if let Some(left) = held {
+                            v["held_min"] = json!(left.as_secs().div_ceil(60));
+                        }
+                    }
                 }
                 v
             })
