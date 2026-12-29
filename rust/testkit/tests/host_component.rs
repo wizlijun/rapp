@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 //! The Host component (spec 2026-12-07) in a running service, with the real `rapp-term` and windows of the test's own
 //! (`common/window.rs`). The Host is a small script that says its status, keeps every line it gets, and stops at a question
 //! while the test wants it to; it keeps its status at a line while the test wants that, and runs `go.sh` once when the

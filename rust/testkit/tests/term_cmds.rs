@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 //! `rapp term ls|open|send|read|wait|end` as a program in a terminal runs them (spec 2026-12-07-rapp-term-commands §9, part 1):
 //! the real `rapp-cli`, service and `rapp-term`, with windows of the test's own (`common/window.rs`). What takes the real
 //! Terminal, Claude Code or its sandbox is in `tasks/todo.md`.

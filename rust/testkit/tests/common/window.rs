@@ -25,6 +25,13 @@ pub struct Windows {
     _dir: TempDir,
 }
 
+/// The window, in `launch.sh`: `sh <its file>` (`$2`) in a pty of its own, with this system's `script`. BSD's (macOS)
+/// takes the command after the typescript file; util-linux's (Linux) takes it as one `-c` string, run by `$SHELL`.
+#[cfg(target_os = "macos")]
+const PTY: &str = r#"script -q /dev/null sh "$2""#;
+#[cfg(target_os = "linux")]
+const PTY: &str = r#"script -q -e -c "sh '$2'" /dev/null"#;
+
 pub fn script(path: &Path, body: &str) {
     std::fs::write(path, body).unwrap();
     std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
@@ -59,7 +66,7 @@ impl Windows {
             &format!(
                 "#!/bin/sh\necho \"${{RAPP_LAUNCH_BACKGROUND:-0}}\" >> '{at}/launches'\n[ -e '{at}/no-window' ] && exit 0\n\
                  unset ZDOTDIR RAPP_ZDOTDIR TERM_PROGRAM\nexport HOME='{at}/home'\nset -m\n\
-                 {{ sleep 600 | script -q /dev/null sh \"$2\"; }} >/dev/null 2>&1 &\necho $! >> '{at}/groups'\n"
+                 {{ sleep 600 | {PTY}; }} >/dev/null 2>&1 &\necho $! >> '{at}/groups'\n"
             ),
         );
         let term = bins.path().join("rapp-term");

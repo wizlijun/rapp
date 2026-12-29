@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 //! `rapp term` on another device (spec 2026-12-07-rapp-term-commands §9, part 2): A and B, each with a service, a `rapp-term` and
 //! windows of its own (`common/term_rig.rs`). A knows B as `mini`.
 

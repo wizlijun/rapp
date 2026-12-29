@@ -7,9 +7,10 @@ pub mod live_term;
 #[cfg(unix)]
 pub mod res_rig;
 pub mod sharing;
-#[cfg(target_os = "macos")]
+// macOS and Linux (linux-tests): `window.rs` runs each window in a pty with that system's `script`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod term_rig;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod window;
 
 /// What the hub tells the app of a saved host the relay does not know, when the relay never knew it in this run
