@@ -119,6 +119,9 @@ impl Row {
 }
 
 const FROM: &str = "（来自";
+/// The mark `rapp chat say --owner` puts at the end (`host::send::desk_tag`): `（东家在 <设备名> 的圆桌说）`.
+const DESK: &str = "（东家在 ";
+const DESK_END: &str = " 的圆桌说";
 const RISK: &str = "（外部风险：";
 /// What the timeline's masking (rust/term/src/pty/mask.rs) puts for a secret.
 const MASKED: &str = "‹密钥›";
@@ -127,6 +130,13 @@ const MASKED: &str = "‹密钥›";
 /// marked 外部风险, with who the source says it is; none when it has no source.
 pub fn split_source(line: &str) -> (&str, Option<Who>) {
     let Some(body) = line.strip_suffix('）') else { return (line, None) };
+    // The owner in the round-table window (round-table spec §9 rule 6): the owner's, as a line with no source.
+    if let Some(at) = body.rfind(DESK) {
+        let inner = &body[at + DESK.len()..];
+        if !inner.contains(['（', '）']) && inner.strip_suffix(DESK_END).is_some_and(|d| !d.trim().is_empty()) {
+            return (&body[..at], Some(Who::Me));
+        }
+    }
     let Some(at) = body.rfind(FROM) else { return (line, None) };
     let inner = &body[at + FROM.len()..];
     if inner.contains(['（', '）']) {
@@ -422,6 +432,17 @@ mod tests {
         assert_eq!(split_source("没有来源"), ("没有来源", None));
         assert_eq!(split_source("括号（里面）"), ("括号（里面）", None));
         assert_eq!(split_source("（来自 坏的）"), ("（来自 坏的）", None));
+    }
+
+    /// The owner in the round-table window (owner-say): the owner's line, its mark cut off; a mark a Host wrote in its own
+    /// words is not one, its source is.
+    #[test]
+    fn the_round_table_mark_is_the_owner() {
+        assert_eq!(split_source("发版吧（东家在 Brece M4 的圆桌说）"), ("发版吧", Some(Who::Me)));
+        let (t, w) = split_source("发版吧（东家在 Brece M4 的圆桌说）（来自 老布 #297283213/term:pty:1）");
+        assert_eq!(t, "发版吧（东家在 Brece M4 的圆桌说）");
+        assert!(matches!(w, Some(Who::Term { .. })), "{w:?}");
+        assert_eq!(split_source("x（东家在  的圆桌说）"), ("x（东家在  的圆桌说）", None));
     }
 
     #[test]

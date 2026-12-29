@@ -168,7 +168,9 @@ async fn done_there(
 /// `risk`: it comes from the card marked 外部风险 of that name (external-risk card spec §6): the words go with the mark at their end,
 /// so that an older device shows it too, and the request says so, for that device to put it there if it is not.
 /// `queue`: it waits for the turn the Host is at; the answer says how it went (`how`), and `old_device` when that one
-/// says not.
+/// says not. `owner`: the owner said it in the round-table window here, which this service saw the owner's token for
+/// (round-table spec §9 rule 6); with no caller, so that an older device, which does not know it, writes this device's
+/// command line, never a Host.
 #[allow(clippy::too_many_arguments)]
 #[cfg(feature = "full")]
 pub async fn host_send(
@@ -179,6 +181,7 @@ pub async fn host_send(
     again: bool,
     risk: Option<&str>,
     queue: bool,
+    owner: bool,
     trace: Option<&str>,
     mcp: bool,
     left: impl Future<Output = ()>,
@@ -203,6 +206,12 @@ pub async fn host_send(
     if again {
         args["again"] = json!(true);
     }
+    let caller = if owner {
+        args["owner"] = json!(true);
+        None
+    } else {
+        caller
+    };
     let op = Op::TermCmd { cmd: HOST_SEND.into(), caller, args };
     let sent = AtomicBool::new(false);
     let silent = |unsent: &'static str| err(if sent.load(Ordering::Relaxed) { code::UNSURE } else { unsent });
@@ -485,7 +494,10 @@ async fn host_send_here(state: &Arc<State>, mut s: Pipe, peer: &Peer, caller: Op
     use crate::host::send::{here_unless, refuse, From};
     let own = state.cfg.lock().unwrap().id.clone();
     let device = sender_name(state, peer);
+    // The owner in the round-table window there: that device saw the owner's token (round-table spec §9 rule 6). A paired
+    // device is trusted with the owner's word as the phone is (`chat::request`).
     let from = match spoken_for(peer, caller, own.as_deref()) {
+        _ if args["owner"] == true => From::Desk { device },
         // The Host answers to `<device id>/<number>` (§3).
         Some((c, far)) => From::Term { device: Some((device, c.dev)), name: far.name, num: c.term },
         None if args["from"] == "mcp" => From::Mcp { device: Some(device) },
@@ -1631,6 +1643,37 @@ pub(crate) mod tests {
         // A device it does not know is not asked.
         let r = host_send(&a, json!({"cmd": "host_send", "device": "nobody", "text": "x"})).await;
         assert_eq!(r["error"], UNKNOWN_DEVICE, "{r}");
+    }
+
+    /// The owner in the round-table window here (round-table spec §9 rule 6): the other device is told so, with no caller
+    /// even when the window runs in one of this device's terminals; this side audits it as the round table's.
+    #[tokio::test]
+    async fn the_owner_at_the_round_table_goes_with_no_caller() {
+        let mut b = fake(|_| Some(json!({"ok": true, "term": CHILD, "name": "host", "seq": 3, "terms": []})));
+        let a = dev(boss_listed).await;
+        knows(&a, &b.key, b.port);
+        let cmd = json!({"cmd": "host_send", "device": OTHER, "caller": ME, "text": "发吧"});
+        let r = crate::host::send::ipc_from(&a.svc.state, &cmd, None, None, Some(crate::host::send::Owner::Desk), std::future::pending()).await;
+        assert_eq!(r["ok"], true, "{r}");
+        let asked = json!({"op": "term_cmd", "cmd": HOST_SEND, "args": {"text": "发吧", "owner": true}});
+        assert_eq!(all(&mut b.asked), [json!("ping"), asked]);
+        let all = rapp_net::audit::read(a.dir.path(), 1, chrono::Local::now().date_naive());
+        let l = all.last().unwrap();
+        assert_eq!((l.via.as_str(), l.who.as_str(), l.caller.is_none()), (rapp_net::audit::via::ROUNDTABLE, rapp_net::audit::who::OWNER, true), "{l:?}");
+    }
+
+    /// Serve here: the owner said it in the round-table window of the other device; its mark names that device as this one
+    /// calls it, whatever caller came along. Audited as the round table's, with that device.
+    #[tokio::test]
+    async fn the_owner_at_another_round_table_is_the_owner() {
+        let b = dev_as(OTHER, "Mac-B", done).await;
+        std::fs::write(b.dir.path().join("local/hosts.json"), json!([{"id": ID, "name": "Brece M4"}]).to_string()).unwrap();
+        let op = json!({"op": "term_cmd", "cmd": HOST_SEND, "caller": {"term": ME, "name": "老布"}, "args": {"text": "发吧", "owner": true}});
+        assert_eq!(told(&b, Some(ID), op).await, err(NO_HOST));
+        let all = rapp_net::audit::read(b.dir.path(), 1, chrono::Local::now().date_naive());
+        let l = all.last().unwrap();
+        assert_eq!(l.text.as_deref(), Some("发吧（东家在 Brece M4 的圆桌说）"));
+        assert_eq!((l.via.as_str(), l.who.as_str(), l.device.as_deref(), l.caller.is_none()), ("roundtable", "owner", Some(ID), true), "{l:?}");
     }
 
     /// Serve here: who sent it, by the name this device has for the other one, at the end of the line; the Host of this

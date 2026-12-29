@@ -514,13 +514,15 @@ async fn host_row(state: &Arc<State>, dev: &Dev) -> Result<Value, Value> {
 /// for the owner takes nothing (`blocked`), and the answer has what it asks (`ask`), for the answer to go the way answers go.
 /// `queue` while it is at work needs a way of its program to put a line behind the turn (`plan::TOOLS`); none: `working`,
 /// nothing sent. Sent: `{"result": "sent", "when", "sent_at", …}`; `unsure`: it may have gone.
-/// `owner`: it is the owner's, from that paired device (by name): no source (`chat::request` only).
+/// `owner`: it is the owner's (`host::send::Owner`): from that paired device (`chat::request`), with no source; or in the
+/// round-table window here (the IPC's `chat_say_owner`, the owner's token checked), with its mark. Neither `caller` nor the
+/// process is looked at then.
 pub async fn say(
     state: &Arc<State>,
     cmd: &Value,
     peer_pid: Option<u32>,
     card: Option<&(String, String)>,
-    owner: Option<&str>,
+    owner: Option<crate::host::send::Owner<'_>>,
     left: impl std::future::Future<Output = ()>,
 ) -> Value {
     let r = say_to(state, cmd, peer_pid, card, owner, left).await;
@@ -533,7 +535,7 @@ async fn say_to(
     cmd: &Value,
     peer_pid: Option<u32>,
     card: Option<&(String, String)>,
-    owner: Option<&str>,
+    owner: Option<crate::host::send::Owner<'_>>,
     left: impl std::future::Future<Output = ()>,
 ) -> Value {
     let dev = match target(state, cmd["device"].as_str(), true).await {
@@ -715,7 +717,7 @@ async fn answer(state: &Arc<State>, act: &str, args: &Value, by: &str) -> Value 
             }
             let stay = std::future::pending::<()>();
             if act == "say" {
-                say(state, &cmd, None, None, Some(by), stay).await
+                say(state, &cmd, None, None, Some(crate::host::send::Owner::Paired(by)), stay).await
             } else {
                 stop(state, &cmd, None, stay).await
             }

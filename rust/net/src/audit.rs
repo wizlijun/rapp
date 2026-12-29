@@ -31,6 +31,9 @@ pub mod via {
     pub const CLEAN_UNDO: &str = "clean_undo";
     /// A line to a Host from the Claude app (`rapp mcp`, rapp-mcp spec 2026-12-29 §5.2), sent or refused, as `HOST_SEND`.
     pub const MCP: &str = "mcp";
+    /// The owner said a line to a Host in their own round-table window (`rapp chat say --owner`), sent or refused as
+    /// `HOST_SEND`'s (round-table spec §9 rule 6).
+    pub const ROUNDTABLE: &str = "roundtable";
 }
 
 /// Where a person answered, when that is not the app or the phone.
@@ -47,6 +50,8 @@ pub mod who {
     pub const RULE: &str = "rule";
     /// The Claude app, through `rapp mcp` (rapp-mcp spec §5.2).
     pub const MCP: &str = "mcp";
+    /// The owner, proved by the owner's token (`via::ROUNDTABLE`); `device`: the one they said it on, when another.
+    pub const OWNER: &str = "owner";
 }
 
 /// What came of it.

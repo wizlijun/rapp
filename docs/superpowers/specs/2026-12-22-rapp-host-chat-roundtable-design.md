@@ -364,7 +364,7 @@
 
 ## 9 发话怎么送
 
-底下还是 `rapp host send`（`2026-12-13-rapp-host-send-design.md`）。聊天这一层加五件事。
+底下还是 `rapp host send`（`2026-12-13-rapp-host-send-design.md`）。聊天这一层加六件事。
 
 **1. 三种意图。**
 
@@ -415,6 +415,50 @@
 - `rapp chat` 没有回答等你的命令，所以这一版没有给 Host 多开一条批准的路。
 - 东家的指标 Host 都读得到（第 10.3 节），所以东家不想让 Host 知道的数，就不要推进来。
 - 安全收口那份规格落地时，这几条约定要变成硬的，在那边一起做。
+
+**6. 东家本人在圆桌窗口里说（owner-say，东家 12-29）**
+
+东家 12-29 在老布那台（Brece M4）的圆桌窗口里对森·太一说话，森·太一收到的是「（来自 Brece M4 老布 #297283213/term:pty:…）」。东家原话：「但会变成老布跟森太一说话。请区分清楚主人和本机 host 的角色。」
+
+原因：老布在自己的 Host 终端里用 `open ~/Applications/rapp-roundtable.app` 起了窗口。`open` 起的程序父进程是 launchd，但**环境变量照样继承**（open(1)：“Opened applications inherit environment variables just as if you had launched the application directly through its full path”），老布终端的 `RAPP_TERM` 就跟进了窗口。窗口起 `rapp chat say` 时又把环境原样传下去，服务按 `RAPP_TERM` 在本机终端列表里找到老布那一行，算成老布的终端说的，跨设备时带着它送过去，句尾就成了「来自 Brece M4 老布 #297283213/term:pty:…」。按进程号找（host-send 规格 §4.1）这次没起作用：launchd 底下没有终端。但窗口要是直接从终端里起（不经 `open`），它就挂在那个终端底下，去掉 `RAPP_TERM` 也照样按进程号认成老布。两样都避开了，也只是「命令行」，还是分不出东家。测试：`host::send` 的 `a_window_opened_from_the_hosts_terminal_is_the_host_only_by_its_rapp_term`、`the_owner_at_the_round_table_is_not_the_terminal_it_runs_in`。
+
+做法：给东家一条正路，凭东家的凭据认人，不凭进程。
+
+- **命令**：`rapp chat say --owner [--on 设备] [--queue] [--json] [--] <一句话>`。不带 `--owner` 时一切照旧。
+- **凭据**：`rapp` 读本机 rApp 的 `owner.token`（`local/` 下，SF-261213-31 ① 那一份），放进请求，发 IPC 命令 `chat_say_owner`。这条命令在服务的 `OWNER_ONLY` 里，没有东家的令牌或令牌不对就回 `owner only`，记 `owner_only_refused`。Host 和小弟的沙箱读不到 `owner.token`，所以冒充不了。命令行读不到令牌时当场拒，什么都不送。**带了 `--owner` 却认不了，一律拒掉，不降成谁说的。**
+- **不看调用方**：认了东家，就不看 `RAPP_TERM`，也不按进程号找终端。窗口从哪个终端里起都一样。
+- **送进去的样子**：`<原话>（东家在 <设备名> 的圆桌说）`。设备名是窗口所在那台：同一台用它自己的名字，别的设备用 Host 那台叫它的名字（和 host-send §3 的设备名同一个规则）。没有「#…」，Host 不用 `rapp term send` 回，直接答，东家在圆桌上看得到。
+- **外部风险卡片里不许用**：`origin::gate` 只放 `host_send`，`chat_say_owner` 从卡片来就回 `risk card`（退出 6）。服务里再挡一次：从卡片来的，不当东家。
+- **跨设备**：发话那台认了东家，给 Host 那台的 `host_send` 请求带 `args.owner: true`，不带 caller。Host 那台照 `args.owner` 写尾巴。配对过的设备已经能替东家说话（手机就是这样），所以信它。Host 那台版本旧、不认这个字段时，写成「（来自 <设备名> 的命令行，不用回话）」：不是东家的尾巴，但也不会算成哪位 Host。
+- **审计**：两台都记，`via: roundtable`、`who: owner`、没有 caller；Host 那台的 `device` 是发话那台。`rapp audit` 显示「东家」或「东家（<设备名>）」「圆桌说话」。`service.log` 的 `chat_say` 照旧只记编号、长度、结果，不记字和令牌。
+- **聊天记录**：句尾是这个尾巴的，算东家说的（`who.kind = me`），尾巴去掉。后面又跟着「（来自 …）」的不算，那是别人送的、自己在话里写的。
+- **Host 的技能**（`rapp-host-dispatch`）：这个尾巴等于东家亲口说的。只有东家发得出。
+
+```mermaid
+flowchart TD
+  W["圆桌窗口<br/>rapp chat say --owner"] --> T{"读得到 owner.token？"}
+  T -- "读不到（Host、小弟的沙箱）" --> X1["当场拒，退出 5<br/>什么都不送"]
+  T -- "读得到" --> I["IPC chat_say_owner + 令牌"]
+  I --> G{"外部风险卡片？"}
+  G -- "是" --> X2["risk card，退出 6"]
+  G -- "否" --> O{"令牌对？（OWNER_ONLY）"}
+  O -- "不对" --> X3["owner only，退出 5<br/>记 owner_only_refused"]
+  O -- "对" --> N["不看 RAPP_TERM、不看进程号"]
+  N --> D{"Host 在哪台？"}
+  D -- "本机" --> L["原话（东家在 本机名 的圆桌说）"]
+  D -- "别的设备" --> R["host_send：args.owner=true，不带 caller"]
+  R --> L2["那台写：原话（东家在 它叫这台的名字 的圆桌说）"]
+  L --> A["审计 via roundtable · who owner"]
+  L2 --> A
+```
+
+**图形程序和 `caller_of`**【我定的，东家可以推翻】：`caller_of` 本身不改。不带 `--owner` 时，从某个终端里起的程序，不管有没有窗口，还是算那个终端说的。理由：
+
+- Host 和小弟自己也能起带窗口的程序。按「是不是图形程序」放过，等于给它们一条不留名的路。
+- 进程长什么样证明不了是人在点。能证明东家的只有东家的凭据。
+- 认错成 Host 是安全的那一边：话还是送到，只是署名不对。东家要署自己的名，就用 `--owner`。
+
+所以东家的界面要做两件事：说话一律带 `--owner`；起 `rapp` 时不传 `RAPP_TERM`、`RAPP_HOST_DIR`（圆桌窗口 12-29 已去掉，rapp-roundtable `laobu-fixes` e00df80）。圆桌窗口最好从程序坞或访达起：从终端里 `open` 起，父进程虽是 launchd，环境却是那个终端的。Host 或小弟用自己的工具起的窗口在它们的沙箱里，`--owner` 读不到凭据，会拒掉（退出 5），提示从程序坞或访达打开。这是有意的。东家自己在终端里敲命令起的窗口读得到凭据（和 `rapp connect` 一样，东家自己的终端算东家）。
 
 ## 10 指标（头像上方的条）
 
@@ -475,7 +519,7 @@
 |---|---|
 | `rapp chat ls [--json]` | 列出所有在岗的 Host：设备、名字、职责、状态（第 8 节的五种）、最近一句、没看过几句、座位 |
 | `rapp chat log <设备> [--since …] [--json]`、`rapp chat log --all` | 一位 Host 的聊天记录，一轮一条，带来源；`--all` 是大群的那一份 |
-| `rapp chat say [--on 设备] [--queue] <一句话>` | 说，或排到后面。不写 `--on` 就送给接话的人。底下是 `rapp host send`；它在等你时照样拒 |
+| `rapp chat say [--on 设备] [--queue] [--owner] <一句话>` | 说，或排到后面。不写 `--on` 就送给接话的人。底下是 `rapp host send`；它在等你时照样拒。`--owner`：东家本人在自己的圆桌窗口里说（第 9 节第 6 条） |
 | `rapp chat stop --on 设备` | 停 |
 | `rapp chat note <一句话>` | 往大群里放一条建议（Host 用） |
 | `rapp chat seen <设备>` | 标成看过 |
