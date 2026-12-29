@@ -29,6 +29,9 @@ pub mod via {
     pub const CLEAN: &str = "clean";
     /// What a clean did, undone.
     pub const CLEAN_UNDO: &str = "clean_undo";
+    /// The owner said a line to a Host in their own round-table window (`rapp chat say --owner`), sent or refused as
+    /// `HOST_SEND`'s (round-table spec §9 rule 6).
+    pub const ROUNDTABLE: &str = "roundtable";
 }
 
 /// Where a person answered, when that is not the app or the phone.
@@ -43,6 +46,8 @@ pub mod who {
     pub const TERM: &str = "term";
     /// A rule of `approve.json` answered for the person who gave it (approve-tier spec §3.7).
     pub const RULE: &str = "rule";
+    /// The owner, proved by the owner's token (`via::ROUNDTABLE`); `device`: the one they said it on, when another.
+    pub const OWNER: &str = "owner";
 }
 
 /// What came of it.

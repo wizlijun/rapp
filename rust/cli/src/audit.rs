@@ -35,6 +35,7 @@ fn via_word(v: &str) -> &str {
         "host_start" => "启动 Host",
         "app" => "操作 app",
         "host_send" => "给 Host 送话",
+        "roundtable" => "圆桌说话",
         "clean" => "清理终端",
         "clean_undo" => "撤销清理",
         o => o,
@@ -116,6 +117,11 @@ pub fn table(lines: &[Line], names: &std::collections::HashMap<String, String>) 
         let term = |t: &Option<audit::Term>| t.as_ref().map(|t| if t.name.is_empty() { t.id.clone() } else { t.name.clone() });
         let who = match l.who.as_str() {
             "person" => person(l.device.as_deref(), names),
+            // The owner in the round-table window (`rapp chat say --owner`): on another device when `device` says one.
+            "owner" => match l.device.as_deref().filter(|d| !d.is_empty()) {
+                Some(d) => format!("东家（{}）", names.get(d).map_or(d, String::as_str)),
+                None => "东家".into(),
+            },
             _ => term(&l.caller).unwrap_or_else(|| "终端".into()),
         };
         let kind = match &l.never {
@@ -180,6 +186,24 @@ mod tests {
         let t = table(&[l], &Default::default());
         let cells: Vec<&str> = t.trim_end().split('\t').collect();
         assert_eq!(&cells[1..], ["host", "送命令", "zsh", "永远要问：delete", "拒绝", "rm -rf /[2J"]);
+    }
+
+    #[test]
+    fn the_owner_at_the_round_table_reads_as_the_owner() {
+        let l = |device: Option<&str>| Line {
+            ts: 0,
+            via: audit::via::ROUNDTABLE.into(),
+            who: audit::who::OWNER.into(),
+            device: device.map(String::from),
+            target: Some(audit::Term { id: "term:pty:h".into(), name: "森·太一".into(), cwd: None }),
+            text: Some("发吧（东家在 Brece M4 的圆桌说）".into()),
+            decision: "sent".into(),
+            ..Default::default()
+        };
+        let names = [("297283213".to_string(), "Brece M4".to_string())].into_iter().collect();
+        let cells = |l: Line| table(&[l], &names).trim_end().split('\t').map(String::from).collect::<Vec<String>>();
+        assert_eq!(&cells(l(None))[1..3], ["东家", "圆桌说话"]);
+        assert_eq!(cells(l(Some("297283213")))[1], "东家（Brece M4）");
     }
 
     #[test]

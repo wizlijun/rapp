@@ -29,8 +29,12 @@ pub(crate) fn local_dir() -> PathBuf {
 
 /// The token the owner's commands (`connect`, `show_key`, `set_password`, `set_relay`) want beside `ipc.token`'s (SF-261213-31 ①): `cmd` with it, or why it cannot be had.
 /// The Host's sandbox does not open `owner.token`: there the answer is that only the person does this.
-pub(crate) fn with_owner(mut cmd: Value) -> Result<Value, String> {
-    let local = local_dir();
+pub(crate) fn with_owner(cmd: Value) -> Result<Value, String> {
+    with_owner_in(cmd, &local_dir())
+}
+
+/// [`with_owner`] with the service's `local/` at `local`.
+pub(crate) fn with_owner_in(mut cmd: Value, local: &Path) -> Result<Value, String> {
     match std::fs::read_to_string(local.join("owner.token")) {
         Ok(t) if !t.trim().is_empty() => {
             cmd["owner"] = json!(t.trim());

@@ -59,6 +59,27 @@ async fn only_the_owner_gets_the_password_the_key_and_the_relay() {
     assert_eq!(app.call(json!({"cmd":"status"})).await["password"], "new-pass");
 }
 
+/// `rapp chat say --owner` (round-table spec §9 rule 6): a line said as the owner wants the owner's token. The Host, with
+/// only `ipc.token`, is refused and nothing is sent as anybody's; with the token it goes on, as the owner's.
+#[tokio::test]
+async fn only_the_owner_says_a_line_as_the_owner() {
+    let a = service().await;
+    let mut host = as_host(&a).await;
+    let say = json!({"cmd":"chat_say_owner","device":null,"text":"发吧"});
+    assert_eq!(host.call(say.clone()).await, json!({"ok":false,"error":"owner only"}));
+    let mut wrong = say.clone();
+    wrong["owner"] = json!("00".repeat(16));
+    assert_eq!(host.call(wrong).await, json!({"ok":false,"error":"owner only"}));
+    wait_log(a.home.path(), "owner_only_refused", |v| v["cmd"] == "chat_say_owner").await;
+    // With the owner's token: past the gate; here there is no Host to take it.
+    let owner = std::fs::read_to_string(a.home.path().join("owner.token")).unwrap();
+    let mut mine = say.clone();
+    mine["owner"] = json!(owner.trim());
+    let r = host.call(mine).await;
+    assert_ne!(r["error"], "owner only", "{r}");
+    assert!(!r.to_string().contains(owner.trim()), "the token never comes back: {r}");
+}
+
 /// The owner's token is a new one at every start, as `ipc.token`'s, and only its owner reads it.
 #[tokio::test]
 async fn the_owners_token_is_private_and_new_each_start() {

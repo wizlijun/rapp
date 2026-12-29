@@ -72,8 +72,10 @@ pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBuf
 /// What only the app and the person's own terminal may ask: what gives away or changes the device password, the shared
 /// key or the relay. With it, anything that reaches the IPC could pair a device of its own (SF-261213-08 review, item 1).
 /// Also which device keeps the full tier of the center's backups, and restoring one: the owner says where the private data
-/// goes, and a restore replaces the whole center (reliability spec §9.8).
-pub const OWNER_ONLY: [&str; 7] = ["connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore", "host_look_set"];
+/// goes, and a restore replaces the whole center (reliability spec §9.8). And a line said as the owner in their own
+/// round-table window (`chat_say_owner`, round-table spec §9 rule 6): with it a Host could put words in the owner's mouth.
+pub const OWNER_ONLY: [&str; 8] =
+    ["connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore", "host_look_set", "chat_say_owner"];
 /// The answer to one of [`OWNER_ONLY`] without the owner's token.
 pub const OWNER_REFUSED: &str = "owner only";
 
@@ -358,8 +360,10 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         reply
                     }
                     // `rapp chat say` / `stop`: as `host_send` and `term_send` (they go by them); `note` by who calls, as they.
+                    // `rapp chat say --owner` (`chat_say_owner`): the owner's token was checked above ([`OWNER_ONLY`]), and a
+                    // card marked 外部风险 never gets here (`origin::gate`); it is the owner's, whatever process sent it.
                     #[cfg(feature = "full")]
-                    "chat_say" | "chat_stop" | "chat_note" => {
+                    "chat_say" | "chat_stop" | "chat_note" | "chat_say_owner" => {
                         let (cmd, peer_pid) = crate::origin::by_process(state, &mut origin, &cmd, peer_pid).await;
                         let mut gone = false;
                         let left = async {
@@ -377,6 +381,12 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                                 crate::chat::notes::ipc(state, &cmd, by, card.as_ref()).await
                             }
                             Some("chat_say") => crate::chat::say(state, &cmd, peer_pid, card.as_ref(), None, left).await,
+                            // Never from a card, however it got here: refused as `origin::gate` refuses it.
+                            Some("chat_say_owner") if card.is_some() => {
+                                drop(left);
+                                crate::origin::refused()
+                            }
+                            Some("chat_say_owner") => crate::chat::say(state, &cmd, None, None, Some(crate::host::send::Owner::Desk), left).await,
                             _ => crate::chat::stop(state, &cmd, peer_pid, left).await,
                         };
                         if gone {

@@ -30,8 +30,9 @@ pub enum What {
     Log { device: Option<String>, all: bool, limit: Option<u32>, pair: Option<(String, String)> },
     Seen { device: String },
     Seat(Seat),
-    /// `on`: none is whoever takes up what is said to everyone.
-    Say { on: Option<String>, queue: bool, text: String },
+    /// `on`: none is whoever takes up what is said to everyone. `owner`: the owner says it in their own window (the round
+    /// table), with the owner's token (round-table spec §9 rule 6).
+    Say { on: Option<String>, queue: bool, owner: bool, text: String },
     Stop { on: String },
     /// A line held for the end of the turn (`say --queue` for Claude Code), taken back unsent: its number.
     Unsay { on: String, id: u64 },
@@ -48,9 +49,9 @@ fn one(rest: &[String], missing: &str) -> Result<String, String> {
     }
 }
 
-/// `rapp chat say [--on 设备] [--queue] [--json] [--] <一句话>`: after `--` all is words, and the words are one.
+/// `rapp chat say [--on 设备] [--queue] [--owner] [--json] [--] <一句话>`: after `--` all is words, and the words are one.
 fn parse_say(args: &[String]) -> Result<(What, bool), String> {
-    let (mut on, mut queue, mut json, mut words) = (None, false, false, vec![]);
+    let (mut on, mut queue, mut owner, mut json, mut words) = (None, false, false, false, vec![]);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -60,6 +61,7 @@ fn parse_say(args: &[String]) -> Result<(What, bool), String> {
             }
             "--on" => on = Some(it.next().filter(|v| !v.is_empty() && !v.starts_with("--")).cloned().ok_or("--on 后面要写设备")?),
             "--queue" => queue = true,
+            "--owner" => owner = true,
             "--json" => json = true,
             o if o.starts_with("--") => return Err(format!("不认识的选项：{o}")),
             w => words.push(w.to_string()),
@@ -67,7 +69,7 @@ fn parse_say(args: &[String]) -> Result<(What, bool), String> {
     }
     match &words[..] {
         [] => Err("要写一句话".into()),
-        [t] => Ok((What::Say { on, queue, text: t.clone() }, json)),
+        [t] => Ok((What::Say { on, queue, owner, text: t.clone() }, json)),
         _ => Err("只能写一句话；有空格就加引号".into()),
     }
 }
@@ -422,6 +424,8 @@ pub fn not_sent(r: &Value) -> (String, String, i32) {
         "working" if r["no_queue"] == true => format!("没送到 · 它在忙，它用的工具没有「排到后面」的办法。等它空了再送：rapp host send --on {device} --wait 600 …"),
         "working" => format!("没送到 · 它在忙，现在收不下。等它空了再送：rapp host send --on {device} --wait 600 …"),
         "no lead" => "没写 --on，也还没有接话的人：先 rapp chat seat lead <设备>".to_string(),
+        OWNER_REFUSED => OWNER_SAY_LINE.to_string(),
+        c if c.contains("unknown cmd") => OWNER_OLD_SERVICE.to_string(),
         _ => {
             let (_, l) = failure(code);
             let l = if matches!(failure(code).0, "failed") { crate::host::sent_not(r).1 } else { l };
@@ -430,17 +434,52 @@ pub fn not_sent(r: &Value) -> (String, String, i32) {
     };
     let exit = match code {
         "no lead" => 2,
+        OWNER_REFUSED => 5,
+        c if c.contains("unknown cmd") => 5,
         c => crate::host::send_exit(c),
     };
     (code.to_string(), line, exit)
 }
 
-async fn say(on: Option<String>, queue: bool, text_: String, json_out: bool) -> ! {
-    let caller = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty());
-    let mut cmd = json!({"cmd": "chat_say", "device": on, "caller": caller, "text": text_});
+/// The service's code for a command only the owner may give ([`crate::ipc::OWNER_REFUSED`]).
+const OWNER_REFUSED: &str = crate::ipc::OWNER_REFUSED;
+/// `--owner` without the owner's token: in a Host's or a crew's sandbox, or what they started; never sent as anybody else's.
+pub const OWNER_SAY_LINE: &str =
+    "没送 · --owner 只给东家本人在自己的圆桌窗口里用，这里拿不到 rApp 的东家凭据（Host、小弟和它们开的程序都拿不到）。从程序坞或访达打开圆桌窗口再说";
+/// `--owner` to a service from before it.
+const OWNER_OLD_SERVICE: &str = "没送 · 本机的 rApp 服务太旧，不认 --owner；先升级";
+
+/// The request for `rapp chat say`: with `--owner` the owner's token and no caller (neither `RAPP_TERM` nor the process
+/// counts then), or why it cannot be had; without, the terminal `RAPP_TERM` names.
+/// `local`: the service's `local/`, where `owner.token` is.
+fn say_cmd(on: Option<String>, queue: bool, owner: bool, text: String, rapp_term: Option<String>, local: &std::path::Path) -> Result<Value, &'static str> {
+    let mut cmd = match owner {
+        true => json!({"cmd": "chat_say_owner", "device": on, "text": text}),
+        false => json!({"cmd": "chat_say", "device": on, "caller": rapp_term, "text": text}),
+    };
     if queue {
         cmd["queue"] = json!(true);
     }
+    match owner {
+        true => ipc::with_owner_in(cmd, local).map_err(|e| if e == crate::ipc::OWNER_ONLY_LINE { OWNER_SAY_LINE } else { OWNER_OLD_SERVICE }),
+        false => Ok(cmd),
+    }
+}
+
+async fn say(on: Option<String>, queue: bool, owner: bool, text_: String, json_out: bool) -> ! {
+    let caller = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty());
+    let cmd = match say_cmd(on, queue, owner, text_, caller, &ipc::local_dir()) {
+        Ok(c) => c,
+        Err(line) => {
+            let code = if line == OWNER_SAY_LINE { OWNER_REFUSED } else { "unsupported" };
+            if json_out {
+                println!("{}", json!({"ok": false, "error": code, "message": line}));
+            } else {
+                eprintln!("{line}");
+            }
+            std::process::exit(5)
+        }
+    };
     let r = match ipc::call(cmd, CALL).await {
         Ok(r) => r,
         Err(Gone) => Out { json: json_out }.fail("not_running", NOT_RUNNING, None),
@@ -509,7 +548,7 @@ async fn stop(on: String, json_out: bool) -> ! {
 pub async fn run(what: What, json_out: bool) -> ! {
     let out = Out { json: json_out };
     match what {
-        What::Say { on, queue, text } => say(on, queue, text, json_out).await,
+        What::Say { on, queue, owner, text } => say(on, queue, owner, text, json_out).await,
         What::Stop { on } => stop(on, json_out).await,
         What::Note { text } => note(text, json_out).await,
         What::Unsay { on, id } => unsay(on, id, json_out).await,
@@ -610,7 +649,7 @@ mod tests {
 
     #[test]
     fn chat_say_parses() {
-        let say = |on: Option<&str>, queue: bool, t: &str| What::Say { on: on.map(String::from), queue, text: t.into() };
+        let say = |on: Option<&str>, queue: bool, t: &str| What::Say { on: on.map(String::from), queue, owner: false, text: t.into() };
         assert_eq!(p("say x").unwrap(), (say(None, false, "x"), false));
         assert_eq!(p("say --on mini --queue x").unwrap().0, say(Some("mini"), true, "x"));
         assert_eq!(p("say --json -- --x").unwrap(), (say(None, false, "--x"), true));
@@ -620,6 +659,30 @@ mod tests {
         assert_eq!(p("say a b").unwrap_err(), "只能写一句话；有空格就加引号");
         assert_eq!(p("say --on").unwrap_err(), "--on 后面要写设备");
         assert_eq!(p("say --wait 3 x").unwrap_err(), "不认识的选项：--wait");
+        let owner = What::Say { on: Some("mini".into()), queue: false, owner: true, text: "发吧".into() };
+        assert_eq!(p("say --owner --on mini --json 发吧").unwrap(), (owner, true));
+    }
+
+    /// `--owner` (round-table spec §9 rule 6): the owner's token and no caller, whatever `RAPP_TERM` says; without the token
+    /// nothing is sent, and it is never sent as somebody else's.
+    #[test]
+    fn say_as_the_owner_takes_the_owner_token_and_no_caller() {
+        let t = tempfile::tempdir().unwrap();
+        let host = Some("term:pty:1798438389T00".to_string());
+        // No token to read (a Host's sandbox): refused here, nothing goes.
+        std::fs::write(t.path().join("owner.token"), "").unwrap();
+        assert_eq!(say_cmd(None, false, true, "x".into(), host.clone(), t.path()), Err(OWNER_SAY_LINE));
+        std::fs::write(t.path().join("owner.token"), "fake-owner-token\n").unwrap();
+        let c = say_cmd(Some("mac2".into()), true, true, "发吧".into(), host.clone(), t.path()).unwrap();
+        assert_eq!(c, json!({"cmd": "chat_say_owner", "device": "mac2", "text": "发吧", "queue": true, "owner": "fake-owner-token"}));
+        // Without --owner: as before, the terminal RAPP_TERM names, and no token.
+        let c = say_cmd(None, false, false, "x".into(), host.clone(), t.path()).unwrap();
+        assert_eq!(c, json!({"cmd": "chat_say", "device": null, "caller": host, "text": "x"}));
+        // The service said no, or does not know it.
+        let (code, line, exit) = not_sent(&json!({"error": "owner only"}));
+        assert_eq!((code.as_str(), line.as_str(), exit), ("owner only", OWNER_SAY_LINE, 5));
+        let (_, line, exit) = not_sent(&json!({"error": "unknown cmd"}));
+        assert_eq!((line.as_str(), exit), (OWNER_OLD_SERVICE, 5));
     }
 
     #[test]
