@@ -287,6 +287,9 @@ async fn relay_failures_share_the_connect_backoff() {
     }
     let v = b.connect_to(A_ID).await;
     assert!(v["error"].as_str().unwrap().starts_with("locked, retry in "), "{v}");
-    // One lockout per key, from the fail that locked it.
-    assert_eq!(audit_lines(&r, "lockout").len(), 2);
+    // One lockout, from the fail that locked the device's own key (the only one, security check Q2-A): in the relay's
+    // audit and in its tenant's.
+    let lines = audit_lines(&r, "lockout");
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines.iter().filter(|l| l["tenant"].is_null()).count(), 1, "{lines:?}");
 }

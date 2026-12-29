@@ -392,14 +392,60 @@ fn is_unknown_id(e: &anyhow::Error) -> bool {
     e.to_string() == "unknown id"
 }
 
+/// What the app is told when the relay does not know a host's ID: the relay's word first, so that whatever looks for
+/// `unknown id` finds it, then what it means. The host may be off, or the ID gone: the app cannot tell which.
+pub(crate) const UNKNOWN_ID: &str = "unknown id: the relay doesn't know this ID";
+/// The same when the relay knew the ID earlier in this run (`Misses::was_found`): it was registered there and is not
+/// any more, so the app may say the ID is gone.
+pub(crate) const ID_GONE: &str = "unknown id: this ID is gone (the relay knew it before)";
+
 /// Why a settled host was not reached: no saved address answered and the relay did not find it.
-/// A host with saved LAN addresses that the relay does not know is offline on its LAN, not an
-/// unknown ID; any other relay failure is the relay's.
-fn unreached(host: &Host, relay_err: Option<anyhow::Error>) -> anyhow::Error {
+/// The relay not knowing the ID says so, saved LAN addresses or not (security patrol spec §7.3: it
+/// used to read `offline` for a host with LAN addresses, which hid a device asking for an ID that is
+/// gone); any other relay failure is the relay's.
+/// `was_found`: the relay knew the ID earlier in this run.
+fn unreached(host: &Host, relay_err: Option<anyhow::Error>, was_found: bool) -> anyhow::Error {
     match relay_err {
-        Some(e) if host.lan.is_empty() || !is_unknown_id(&e) => e,
-        _ if host.lan.is_empty() => anyhow!("no address: add the host again as id@ip"),
-        _ => anyhow!("offline: no LAN address answered"),
+        Some(e) if is_unknown_id(&e) && was_found => anyhow!(ID_GONE),
+        Some(e) if is_unknown_id(&e) => anyhow!(UNKNOWN_ID),
+        Some(e) => e,
+        None if host.lan.is_empty() => anyhow!("no address: add the host again as id@ip"),
+        None => anyhow!("offline: no LAN address answered"),
+    }
+}
+
+/// The relay said `unknown id` of this host before, so what asks by itself did not ask again (`asks_relay`,
+/// `Misses`): the relay's answer stands, and nothing went to the relay.
+#[derive(Debug)]
+struct SaidBefore;
+
+impl std::fmt::Display for SaidBefore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unknown id")
+    }
+}
+
+impl std::error::Error for SaidBefore {}
+
+/// Whether a connect asks the relay about a host.
+#[derive(Debug, PartialEq)]
+enum Ask {
+    Yes,
+    No,
+    /// Not asked: the relay said `unknown id` before (`SaidBefore`).
+    Said,
+}
+
+/// What a connect nobody asked for (a probe; with `beside`, what follows an open document) does about the relay: a host
+/// the relay said it does not know in this run (`seen` false), or that is `held` after two such answers, is not asked
+/// about; else a probe asks as `probe_asks_relay` says and what follows a document asks.
+fn background_ask(host: &Host, seen: Option<bool>, held: bool, beside: bool) -> Ask {
+    if held || seen == Some(false) {
+        Ask::Said
+    } else if beside || probe_asks_relay(host, seen) {
+        Ask::Yes
+    } else {
+        Ask::No
     }
 }
 
@@ -543,6 +589,9 @@ impl Hub {
     /// a caller (presence probes run one host after another). Remembers what the relay said, and the
     /// LAN addresses the host reported (for `try_lan`).
     async fn relay_connect(&self, relay: &RelayConn, id: &str) -> Result<Found> {
+        if self.relay_held(id) {
+            return Err(SaidBefore.into());
+        }
         let r = tokio::time::timeout(RELAY_WAIT, relay.connect_to(id))
             .await
             .unwrap_or_else(|_| Err(self.relay_timed_out()));
@@ -554,29 +603,55 @@ impl Hub {
             Err(e) if is_unknown_id(e) => drop(self.relay_seen.lock().unwrap().insert(id.to_string(), false)),
             Err(_) => {}
         }
+        self.relay_said(id, r.as_ref().err());
         r
     }
 
-    /// Whether this connect asks the relay about `host`. The user acting on a host always asks (and
-    /// forgets an earlier `unknown id`); a probe asks only as `probe_asks_relay` says.
-    fn asks_relay(&self, host: &Host) -> bool {
-        let mut seen = self.relay_seen.lock().unwrap();
-        if beside() {
-            return seen.get(&host.id) != Some(&false);
+    /// Counts what the relay answered about `id` (`None`: found, or relayed to) for `Misses`: `unknown id` adds one to
+    /// the run, and the second in a row holds the host (a `relay_hold` line); an answer that shows the relay knows the ID
+    /// (found, relayed, `offline`) ends the run. Anything else (the relay unreachable, `locked…`) says nothing of the ID.
+    fn relay_said(&self, id: &str, e: Option<&anyhow::Error>) {
+        match e {
+            None => self.relay_misses.lock().unwrap().known(id),
+            Some(e) if is_unknown_id(e) => {
+                if self.relay_misses.lock().unwrap().missed(id, Instant::now()) {
+                    let mins = crate::misses::HOLD.as_secs() / 60;
+                    self.log.event(Lvl::Warn, "relay_hold", json!({"id": id, "mins": mins}));
+                }
+            }
+            Some(e) if e.to_string() == "offline" => self.relay_misses.lock().unwrap().known(id),
+            Some(_) => {}
         }
-        if !quiet() {
+    }
+
+    /// Whether what asks by itself (a probe, a recheck, what follows an open document) leaves the relay alone about `id`
+    /// now: it said `unknown id` of it twice running within the hour (`Misses`). The user acting on it is never held.
+    fn relay_held(&self, id: &str) -> bool {
+        (quiet() || beside()) && self.relay_misses.lock().unwrap().held(id, Instant::now())
+    }
+
+    /// Whether this connect asks the relay about `host`. The user acting on a host always asks (and
+    /// forgets an earlier `unknown id`); what asks by itself asks as `background_ask` says.
+    fn asks_relay(&self, host: &Host) -> Ask {
+        let mut seen = self.relay_seen.lock().unwrap();
+        if !quiet() && !beside() {
             if seen.get(&host.id) == Some(&false) {
                 seen.remove(&host.id);
             }
-            return true;
+            return Ask::Yes;
         }
-        probe_asks_relay(host, seen.get(&host.id).copied())
+        let said = seen.get(&host.id).copied();
+        drop(seen);
+        background_ask(host, said, self.relay_held(&host.id), beside())
     }
 
-    /// Asks the relay where `id` is (`connect`), within `RELAY_WAIT`. `None`: no relay set, or no key.
-    async fn lookup(&self, id: &str, wanted: bool) -> Result<Option<Found>> {
-        if !wanted {
-            return Ok(None);
+    /// Asks the relay where `id` is (`connect`), within `RELAY_WAIT`. `None`: no relay set, or no key,
+    /// or not asked. `Ask::Said` is the relay's earlier `unknown id` (`SaidBefore`), without asking.
+    async fn lookup(&self, id: &str, ask: Ask) -> Result<Option<Found>> {
+        match ask {
+            Ask::Yes => {}
+            Ask::No => return Ok(None),
+            Ask::Said => return Err(SaidBefore.into()),
         }
         let ask = async {
             match self.relay().await? {
@@ -591,8 +666,9 @@ impl Hub {
     async fn establish_forced(&self, host: &Host) -> Result<Link> {
         // The relay counts `unknown id` against B: a probe does not ask again about a host it said it
         // does not know (as `asks_relay`); the user acting on the host asks, and its answer is stored.
-        if (quiet() || beside()) && self.relay_seen.lock().unwrap().get(&host.id) == Some(&false) {
-            bail!("unknown id");
+        let was_found = || self.relay_misses.lock().unwrap().was_found(&host.id);
+        if (quiet() || beside()) && (self.relay_seen.lock().unwrap().get(&host.id) == Some(&false) || self.relay_held(&host.id)) {
+            return Err(unreached(host, Some(SaidBefore.into()), was_found()));
         }
         let relay = tokio::time::timeout(RELAY_WAIT, self.relay())
             .await
@@ -612,7 +688,8 @@ impl Hub {
             }
             Err(e) => {
                 self.route(&host.id, "relay", None, Err(format!("{e:#}")));
-                Err(e)
+                // The app is told what `establish` tells it of the relay not knowing the ID.
+                Err(if is_unknown_id(&e) { unreached(host, Some(e), was_found()) } else { e })
             }
         }
     }
@@ -626,7 +703,8 @@ impl Hub {
         let key = rapp_conn::settings::load(&self.at_home().0).key.map(Arc::new);
         // The relay lookup (its `connect` also tells A somebody is coming, and may name more addresses)
         // runs alongside the race over the saved addresses; a relay that is down never delays a LAN win.
-        let lookup = self.lookup(&host.id, key.is_some() && self.asks_relay(host));
+        let ask = if key.is_some() { self.asks_relay(host) } else { Ask::No };
+        let lookup = self.lookup(&host.id, ask);
         tokio::pin!(lookup);
         let mut looked_up = None;
         let mut found = None;
@@ -680,10 +758,12 @@ impl Hub {
                     return Ok(Link::Relay);
                 }
                 Ok(None) if settled => {
-                    if let Some(e) = &relay_err {
+                    // An earlier answer that stands was not asked for: no line.
+                    if let Some(e) = relay_err.as_ref().filter(|e| e.downcast_ref::<SaidBefore>().is_none()) {
                         self.route(&host.id, "relay", None, Err(format!("{e:#}")));
                     }
-                    return Err(unreached(host, relay_err));
+                    let was_found = self.relay_misses.lock().unwrap().was_found(&host.id);
+                    return Err(unreached(host, relay_err, was_found));
                 }
                 Ok(None) => {}
             }
@@ -932,13 +1012,23 @@ impl Hub {
         op: &Op,
         password: Option<&str>,
     ) -> Result<(Pipe, Value, Accepted)> {
+        // Held after two `unknown id`s: what asks by itself sends the relay no stream for the host either.
+        if self.relay_held(&host.id) {
+            return Err(SaidBefore.into());
+        }
         let since = self.generation(&host.id);
         let known = self.hosts.get(&host.id).map_or(host.fp, |h| h.fp);
         let stream = relay.relay_to_at(&host.id, rapp_conn::dial::priority_of(op)).await?;
         // The relay's refusal (`offline`, `unknown id`, ...) comes back as the failure of this first read.
         let identity = self.at_home().1;
         let tls = tokio::time::timeout(REPLY_WAIT, e2e_connect(stream, &identity));
-        let (mut pipe, facts) = tls.await.map_err(|_| anyhow!("no reply"))?.map_err(relay_failure)?;
+        let tls = tls.await.map_err(|_| anyhow!("no reply")).and_then(|r| r.map_err(relay_failure));
+        match &tls {
+            // A handshake with the host: the relay found it.
+            Ok(_) => self.relay_said(&host.id, None),
+            Err(e) => self.relay_said(&host.id, Some(e)),
+        }
+        let (mut pipe, facts) = tls?;
         send_hello_with(&mut pipe, &facts, &Me { id: &rapp_conn::settings::own_id(&self.at_home().0), name: &self.name(), key: Some(key) }, password).await?;
         write_json(&mut pipe, op).await?;
         let wait = async {
@@ -1046,7 +1136,7 @@ impl Hub {
         match on_lan {
             Some((link, _)) => link.close(b"logged in"),
             None => {
-                let Some((relay, key)) = self.relay().await? else { return Err(unreached(&host, None)) };
+                let Some((relay, key)) = self.relay().await? else { return Err(unreached(&host, None, false)) };
                 let (_, r, _) = self.relay_hello(&relay, &key, &host, &Op::Ping, Some(password)).await?;
                 if r["ok"] != true {
                     bail!(error_of(&r));
@@ -1067,6 +1157,8 @@ impl Hub {
         let ev = json!({"event":"host_added","id":host.id,"name":host.name});
         self.hosts.upsert(host.clone())?;
         self.forget(&host.id);
+        // Added again: the relay is asked about it afresh.
+        self.relay_misses.lock().unwrap().forget(&host.id);
         // Added: A let this device in, whatever it asked before, or a hello sent before.
         if self.refusals.lock().unwrap().logged_in(&host.id) {
             self.presence_now(&host.id);
@@ -1102,14 +1194,20 @@ impl Hub {
         Ok((conn, r))
     }
 
-    /// One `route` line per path attempt (spec §4.4): `result` is "ok" or why it failed.
+    /// One `route` line per path attempt (spec §4.4): `result` is "ok" or why it failed. What asks by itself (a probe,
+    /// what follows an open document) writes only a failure that may get this device locked out at the relay
+    /// (`unknown id`, `locked…`), at most one line per host in 10 minutes, marked `probe` (security patrol spec §7.3).
     fn route(&self, id: &str, path: &str, addr: Option<&str>, result: Result<(), String>) {
         let mut v = json!({"id": id, "path": path});
         if let Some(a) = addr {
             v["addr"] = a.into();
         }
         if quiet() || beside() {
-            return;
+            let writes = matches!(&result, Err(why) if crate::misses::probe_writes(why));
+            if !writes || !self.probe_routes.lock().unwrap().due(id, Instant::now()) {
+                return;
+            }
+            v["probe"] = true.into();
         }
         let lvl = if result.is_ok() { Lvl::Info } else { Lvl::Warn };
         v["result"] = result.err().unwrap_or_else(|| "ok".into()).into();
@@ -1394,7 +1492,7 @@ fn must_forget(repeatable: bool, closed: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{answer_stands, cacheable, finish, dial_order, is_refusal, must_forget, probe_asks_relay, repeatable};
+    use super::{answer_stands, background_ask, cacheable, finish, dial_order, is_refusal, must_forget, probe_asks_relay, repeatable, Ask, ID_GONE, UNKNOWN_ID};
     use super::{reply_wait, unreached};
     use super::{OPEN_TERM_WAIT, REPLY_WAIT, RESUME_TERM_WAIT, RES_LINK_WAIT, RES_OPEN_WAIT};
     use rapp_net::msg::Op;
@@ -1566,15 +1664,24 @@ mod tests {
         assert!(!cacheable(Some(&forced), "direct"));
     }
 
+    /// Security patrol spec §7.3: the relay not knowing the ID is said as such, saved LAN addresses or not.
     #[test]
-    fn unknown_id_of_a_lan_host_reads_offline() {
+    fn unknown_id_of_a_lan_host_reads_unknown_id() {
         let lan = host("", &["192.168.1.5:22028"]);
         let bare = host("", &[]);
-        let says = |h: &Host, e: Option<&str>| unreached(h, e.map(|e| anyhow!(e.to_string()))).to_string();
-        assert_eq!(says(&lan, Some("unknown id")), "offline: no LAN address answered");
+        let says = |h: &Host, e: Option<&str>| unreached(h, e.map(|e| anyhow!(e.to_string())), false).to_string();
+        assert_eq!(UNKNOWN_ID, "unknown id: the relay doesn't know this ID");
+        assert_eq!(says(&lan, Some("unknown id")), UNKNOWN_ID);
+        assert!(says(&lan, Some("unknown id")).starts_with("unknown id"));
+        assert_eq!(unreached(&lan, Some(super::SaidBefore.into()), false).to_string(), UNKNOWN_ID, "an answer that stands");
+        // Only when the relay knew the ID earlier in this run is it said to be gone.
+        assert_eq!(unreached(&lan, Some(anyhow!("unknown id")), true).to_string(), ID_GONE);
+        assert_eq!(unreached(&bare, Some(super::SaidBefore.into()), true).to_string(), ID_GONE);
+        assert!(ID_GONE.starts_with("unknown id"));
+        assert_eq!(unreached(&lan, Some(anyhow!("offline")), true).to_string(), "offline", "not an unknown id");
         assert_eq!(says(&lan, None), "offline: no LAN address answered");
         assert_eq!(says(&lan, Some("relay unreachable: timed out")), "relay unreachable: timed out");
-        assert_eq!(says(&bare, Some("unknown id")), "unknown id");
+        assert_eq!(says(&bare, Some("unknown id")), UNKNOWN_ID);
         assert_eq!(says(&bare, Some("offline")), "offline");
         assert_eq!(says(&bare, None), "no address: add the host again as id@ip");
     }
@@ -1587,6 +1694,22 @@ mod tests {
         assert!(probe_asks_relay(&host("pw", &[]), None), "no address: only the relay can find it");
         assert!(probe_asks_relay(&host("", &["192.168.1.5:22028"]), None), "added over rapp/2");
         assert!(!probe_asks_relay(&host("", &[]), Some(false)), "the relay said unknown id");
+    }
+
+    /// What asks by itself: a host the relay said `unknown id` of, or one held after two of those, gets the relay's
+    /// answer without asking; a held host is not asked even when the relay found it earlier in this run.
+    #[test]
+    fn what_asks_by_itself_leaves_a_held_host_alone() {
+        let lan = host("", &["192.168.1.5:22028"]);
+        let old = host("pw", &["192.168.1.5:22028"]);
+        for beside in [false, true] {
+            assert_eq!(background_ask(&lan, None, false, beside), Ask::Yes, "beside {beside}");
+            assert_eq!(background_ask(&lan, Some(false), false, beside), Ask::Said, "beside {beside}");
+            assert_eq!(background_ask(&lan, None, true, beside), Ask::Said, "beside {beside}");
+            assert_eq!(background_ask(&lan, Some(true), true, beside), Ask::Said, "beside {beside}");
+        }
+        assert_eq!(background_ask(&old, None, false, false), Ask::No, "a probe: a password host on the LAN");
+        assert_eq!(background_ask(&old, None, false, true), Ask::Yes, "what follows a document asks");
     }
 
     #[test]

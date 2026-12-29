@@ -21,6 +21,7 @@ mod hosts;
 mod labels;
 mod lock;
 mod link;
+mod misses;
 mod netmon;
 mod pause;
 mod peek;
@@ -141,6 +142,11 @@ pub(crate) struct Hub {
     /// What the relay said about a host in this run: true = found it, false = `unknown id`.
     /// Probes look a host up only when that is worth a lookup (the relay counts `unknown id`).
     relay_seen: Mutex<HashMap<String, bool>>,
+    /// Hosts the relay said `unknown id` of twice running: what asks by itself leaves the relay alone about them for an
+    /// hour (security patrol spec §7.3).
+    relay_misses: Mutex<misses::Misses>,
+    /// When a probe last wrote a `route` line about each host (one in 10 minutes).
+    probe_routes: Mutex<misses::RouteGap>,
     /// The LAN addresses each host last reported to the relay (`connect`), tried by the LAN upgrade.
     relay_lan: Mutex<HashMap<String, Vec<String>>>,
     /// When each host off the LAN is tried on it next.
@@ -323,6 +329,8 @@ where
         rechecked: Default::default(),
         presence_now: Default::default(),
         relay_seen: Default::default(),
+        relay_misses: Default::default(),
+        probe_routes: Default::default(),
         relay_lan: Default::default(),
         schedule: Mutex::new(upgrade::Schedule::new(opts.upgrade)),
         times: opts.upgrade,
@@ -429,6 +437,8 @@ impl Hub {
         self.refusals.lock().unwrap().clear();
         self.rechecked.lock().unwrap().clear();
         self.relay_seen.lock().unwrap().clear();
+        self.relay_misses.lock().unwrap().clear();
+        self.probe_routes.lock().unwrap().clear();
         self.relay_lan.lock().unwrap().clear();
         self.schedule.lock().unwrap().clear();
         Ok(())

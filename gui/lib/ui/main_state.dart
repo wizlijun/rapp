@@ -7735,6 +7735,16 @@ class MainState extends ChangeNotifier {
       case 'the records could not be changed':
         return TermFail(uiMNow.msClearPartly);
     }
+    switch (dropOf(message)) {
+      // The relay locked this device out for now: how long, in its words (never the relay's English).
+      case Drop.locked:
+        return TermFail(disconnectWord(message));
+      // The relay knew the ID and does not any more: the ID is gone, and looking for why would not find more.
+      case Drop.idGone:
+        return TermFail(disconnectWord(message));
+      default:
+        break;
+    }
     if (_unreachable(message)) {
       return TermFail(local ? uiMNow.msServiceUnreachableLocal(secs) : uiMNow.msDeviceUnreachable(secs), next: TermFail.diag);
     }
@@ -7756,6 +7766,8 @@ class MainState extends ChangeNotifier {
   /// The device (or this machine's service) could not be reached for it.
   static bool _unreachable(String message) =>
       message.startsWith('offline') ||
+      // The relay does not know the ID, and nothing says more: off, or gone (`Drop.unknownId`).
+      dropOf(message) == Drop.unknownId ||
       message.startsWith('relay unreachable') ||
       message.startsWith('no address') ||
       message == 'timed out' ||

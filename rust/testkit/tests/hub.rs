@@ -1333,16 +1333,20 @@ async fn offline_lan_hosts_do_not_lock_the_hub_out_of_the_relay() {
     assert_eq!(reply(&mut hub).await, json!({"event":"host_added","id":a.id,"name":"test-a","req":1}));
     next_presence(&mut hub, "100000001", false).await; // still probed
     assert_eq!(relay_connects(&rig, "unknown id"), 1, "lookups the relay counted as failures");
-    // The user acting on the host the relay did not know asks again.
+    // The user acting on the host the relay did not know asks again. The relay says `unknown id`; the hub keeps that
+    // word first and says what it means (security patrol spec §7.3), and as the relay never knew this ID in this run it
+    // does not say the ID is gone: the app shows 「连不上：对方可能关机了，也可能这个 ID 已经不在了」.
     hub.send(json!({"cmd":"apps","id":"100000009","req":2})).await;
-    assert_eq!(reply(&mut hub).await, json!({"event":"error","error":"unknown id","req":2}));
+    assert_eq!(reply(&mut hub).await, json!({"event":"error","error":UNKNOWN_ID,"req":2}));
     hub.finish().await;
     assert_eq!(relay_connects(&rig, "unknown id"), 2);
 }
 
-/// A host with LAN addresses that the relay does not know reads as offline, not `unknown id`.
+/// A host with LAN addresses that the relay does not know reads `unknown id`, not offline (security patrol spec
+/// §7.3): the relay counts each such answer against this device, so the app and hub.log must see it as what it is.
+/// Earlier it read `offline: no LAN address answered`, which hid a device that kept asking about a gone ID.
 #[tokio::test]
-async fn offline_lan_host_unknown_to_the_relay_reads_offline() {
+async fn offline_lan_host_unknown_to_the_relay_reads_unknown_id() {
     let rig = RelayRig::start().await;
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &rig.key);
@@ -1351,7 +1355,8 @@ async fn offline_lan_host_unknown_to_the_relay_reads_offline() {
     let bins = bins();
     let mut hub = Hub::start(home.path(), bins.path());
     let r = hub.call(json!({"cmd":"apps","id":"100000001"})).await;
-    assert_eq!(r, json!({"event":"error","error":"offline: no LAN address answered"}));
+    // Not `ID_GONE`: the relay never knew this ID in this run, so the hub cannot tell off from gone.
+    assert_eq!(r, json!({"event":"error","error":UNKNOWN_ID}));
     hub.finish().await;
 }
 

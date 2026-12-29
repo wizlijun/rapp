@@ -1250,7 +1250,18 @@
   "@lifecycleDropNotTrusted": {
     "description": "整句，带句号：后面接「正在重连…」时另起一句（lifecycleSentenceThenReconnecting）"
   },
-  "lifecycleDropUnknownId": "No such ID",
+  "lifecycleDropUnknownId": "Can't connect: the other device may be off, or this ID may be gone",
+  "@lifecycleDropUnknownId": {
+    "description": "The relay doesn't know the ID, and nothing says whether the device is only off or its ID is gone: say both"
+  },
+  "addDeviceNoSuchId": "No such ID. Check the number",
+  "@addDeviceNoSuchId": {
+    "description": "Adding a device by its ID: the relay says it has no device with that ID"
+  },
+  "lifecycleDropIdGone": "This ID is gone. Remove it from the device list, or add that device again.",
+  "@lifecycleDropIdGone": {
+    "description": "整句，带句号。Only when the relay knew this ID earlier and now does not: the ID is gone for sure"
+  },
   "lifecycleDropBadAddress": "The access point address is wrong",
   "lifecycleDropLocked": "Too many wrong tries. Try again later",
   "lifecycleDropLockedFor": "Too many wrong tries. Try again in {seconds, plural, =1{1 second} other{{seconds} seconds}}",

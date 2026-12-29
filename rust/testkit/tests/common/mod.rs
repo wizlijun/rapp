@@ -12,6 +12,10 @@ pub mod term_rig;
 #[cfg(target_os = "macos")]
 pub mod window;
 
+/// What the hub tells the app of a saved host the relay does not know, when the relay never knew it in this run
+/// (rust/hub/src/link.rs `UNKNOWN_ID`): the relay's `unknown id` first, then what it means. Security patrol spec §7.3.
+pub const UNKNOWN_ID: &str = "unknown id: the relay doesn't know this ID";
+
 use quinn::{Connection, Endpoint};
 use rapp_conn::{quic_facts, read_welcome, send_hello_with, Me, Pipe, Role};
 use rapp_net::line::{read_json, write_json};

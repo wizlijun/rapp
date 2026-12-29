@@ -1,3 +1,5 @@
+import 'dart:io' show File;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart' show NetLevel, hubRestartFailed;
 import 'package:rapp/embed/remote_session.dart';
@@ -141,10 +143,36 @@ void main() {
     expect(disconnectWord('relay: key changed'), '中继换了 key，请到 本机 → 输入新 key');
     expect(disconnectWord('not trusted'), '对方还不认这台设备。重新扫它的二维码，或者用它的设备密码再加一次。');
     expect(disconnectWord('host key mismatch'), '对方的设备密钥变了');
-    expect(disconnectWord('unknown id'), '没有这个 ID');
+    expect(disconnectWord('unknown id'), '连不上：对方可能关机了，也可能这个 ID 已经不在了');
     expect(disconnectWord('offline'), '对方离线');
     expect(disconnectWord('host says: not trusted'), '对方还不认这台设备。重新扫它的二维码，或者用它的设备密码再加一次。');
     expect(disconnectWord('rapp-client: host says: not trusted'), '对方还不认这台设备。重新扫它的二维码，或者用它的设备密码再加一次。');
+  });
+  test('the relay not knowing an ID says gone only when the hub is sure (security check round 2)', () {
+    // What the hub says of a saved host the relay does not know (rust/hub/src/link.rs UNKNOWN_ID, ID_GONE).
+    const unsure = "unknown id: the relay doesn't know this ID";
+    const gone = 'unknown id: this ID is gone (the relay knew it before)';
+    expect(dropOf(unsure), Drop.unknownId);
+    expect(disconnectWord(unsure), '连不上：对方可能关机了，也可能这个 ID 已经不在了');
+    expect(dropOf(gone), Drop.idGone);
+    expect(disconnectWord(gone), '这个 ID 已经不在了。在设备列表里删掉它，或者重新添加那台设备。');
+    // The relay's English never reaches the person.
+    for (final raw in [unsure, gone, 'unknown id', 'rapp-client: unknown id']) {
+      expect(disconnectWord(raw), isNot(contains('unknown id')), reason: raw);
+      expect(disconnectWord(raw), isNot(contains('relay')), reason: raw);
+    }
+    // Neither is retried by itself: each try would count against this device at the relay.
+    expect(autoReconnects(unsure), false);
+    expect(autoReconnects(gone), false);
+  });
+  test('the words the hub uses are the ones the app knows (rust/hub/src/link.rs)', () {
+    // A reworded hub string would read as something else here: the app knows these by their `unknown id` start and
+    // the gone one by its `this ID is gone`. Read from the hub's source so the two cannot drift apart.
+    final src = File('../rust/hub/src/link.rs').readAsStringSync();
+    String said(String name) => RegExp('pub\\(crate\\) const $name: &str = "([^"]+)";').firstMatch(src)!.group(1)!;
+    expect(said('UNKNOWN_ID'), startsWith('unknown id'));
+    expect(dropOf(said('UNKNOWN_ID')), Drop.unknownId);
+    expect(dropOf(said('ID_GONE')), Drop.idGone);
   });
   test('relay replies in words', () {
     expect(disconnectWord('bad address'), '接入点地址不对');

@@ -10,8 +10,10 @@
 //! A does not log pings either. A host reached through the relay is probed with the relay's `connect`
 //! (online iff it answers ok), never with a relayed stream. The relay counts `unknown id` against
 //! this device, so a probe asks it only about hosts it may know (`link::probe_asks_relay`), and not
-//! again in this run about one it said it does not know. An offline `presence` carries the `error`
-//! that says why.
+//! again in this run about one it said it does not know; one it said that of twice running is left
+//! alone for an hour by every probe path, a relayed stream included (`misses`), and a probe writes a
+//! `route` line only for `unknown id` or `locked…` (one per host in 10 minutes). An offline `presence`
+//! carries the `error` that says why (`unknown id: …` when the relay does not know the ID).
 
 use crate::link::QUIET;
 use crate::{load, terms};

@@ -79,6 +79,7 @@ mod res;
 pub mod screen;
 mod share_cmds;
 mod said;
+mod sec;
 mod sharing;
 mod shares;
 #[cfg(feature = "full")]

@@ -220,10 +220,14 @@ async fn hammering_connect_backs_off() {
     let e = v["error"].as_str().unwrap();
     assert!(e.starts_with("locked, retry in ") && e.ends_with('s'), "{v}");
 
+    // Only the device's own key locks (security check Q2-A): one line in the relay's audit, one in its tenant's.
     let lockouts = audit_lines(&r, "lockout");
-    let mut keys: Vec<_> = lockouts.iter().map(|l| l["key"].as_str().unwrap().to_string()).collect();
-    keys.sort();
-    assert_eq!(keys, [format!("fp:{}", b.id.fp), "ip:127.0.0.1".to_string()], "{lockouts:?}");
+    let relay: Vec<_> = lockouts.iter().filter(|l| l["tenant"].is_null()).collect();
+    let keys: Vec<_> = relay.iter().map(|l| l["key"].as_str().unwrap().to_string()).collect();
+    assert_eq!(keys, [format!("fp:{}", b.id.fp)], "{lockouts:?}");
+    let tenant: Vec<_> = lockouts.iter().filter(|l| l["tenant"] == "default").collect();
+    assert_eq!(tenant.len(), 1, "{lockouts:?}");
+    assert_eq!((tenant[0]["kind"].as_str(), tenant[0]["fp"].as_str()), (Some("fp"), Some(b.id.fp.to_string().as_str())));
     assert!(lockouts.iter().all(|l| l["secs"] == 1), "{lockouts:?}");
     let results: Vec<_> =
         audit_lines(&r, "connect").iter().map(|l| l["result"].as_str().unwrap().to_string()).collect();

@@ -2117,6 +2117,7 @@ dependencies = [
  "rapp-gather",
  "rapp-net",
  "rapp-patrol",
+ "rapp-sec",
  "rapp-svc-macos",
  "rapp-update",
  "rapp-who",
@@ -2357,6 +2358,7 @@ dependencies = [
  "libc",
  "quinn",
  "rapp-net",
+ "rapp-sec",
  "rapp-wire",
  "ring",
  "rustls",
@@ -2367,6 +2369,15 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "yamux",
+]
+
+[[package]]
+name = "rapp-sec"
+version = "0.15.293"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -2395,6 +2406,7 @@ dependencies = [
  "rapp-patrol",
  "rapp-ports",
  "rapp-push",
+ "rapp-sec",
  "rapp-svc-macos",
  "rapp-svc-windows",
  "rapp-term",

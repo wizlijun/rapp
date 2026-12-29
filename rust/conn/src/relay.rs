@@ -24,6 +24,8 @@ use crate::Pipe;
 const MAX_PUSH: usize = 1024 * 1024;
 /// A reply to a request is a short line.
 const MAX_REPLY: usize = 8192;
+/// But `audit_digest`'s: a page of counts (at most 2000 groups, security check spec §7.1).
+const MAX_DIGEST_REPLY: usize = 4 * 1024 * 1024;
 /// A pushed stream whose first line does not arrive within this long is dropped.
 const PUSH_LINE_WAIT: Duration = Duration::from_secs(10);
 const DIAL_WAIT: Duration = Duration::from_secs(10);
@@ -237,6 +239,20 @@ impl RelayConn {
         Ok(())
     }
 
+    /// Asks the relay what this device's tenant did in the last `since_min` minutes (`Req::AuditDigest`): the reply's
+    /// `digest`. A relay from before this answers `bad request` (`RelaySaid`).
+    pub async fn audit_digest(&self, since_min: u32, cursor: Option<&str>) -> Result<Value> {
+        let req = Req::AuditDigest { since: since_min, cursor: cursor.map(String::from) };
+        let v = match self.request_with(&req, MAX_DIGEST_REPLY).await {
+            Err(e) if e.to_string() == "not enrolled" => {
+                self.enroll().await?;
+                self.request_with(&req, MAX_DIGEST_REPLY).await?
+            }
+            r => r?,
+        };
+        Ok(v["digest"].clone())
+    }
+
     pub async fn connect_to(&self, id: &str) -> Result<Found> {
         let v = self.request_enrolling(&Req::Connect { id: id.into() }).await?;
         let strings = |k: &str| -> Vec<String> {
@@ -397,16 +413,21 @@ impl RelayConn {
 
     /// One request, one reply line; `{"ok":false,"error":e}` is the error `e`.
     async fn request(&self, req: &Req) -> Result<Value> {
-        self.request_once(req).await.map_err(|e| self.why(e))
+        self.request_with(req, MAX_REPLY).await
     }
 
-    async fn request_once(&self, req: &Req) -> Result<Value> {
+    /// `request` with a reply of at most `max` bytes.
+    async fn request_with(&self, req: &Req, max: usize) -> Result<Value> {
+        self.request_once(req, max).await.map_err(|e| self.why(e))
+    }
+
+    async fn request_once(&self, req: &Req, max: usize) -> Result<Value> {
         let (mut send, recv) = self.conn.open_bi().await?;
         let mut line = serde_json::to_vec(req)?;
         line.push(b'\n');
         send.write_all(&line).await?;
         let _ = send.finish();
-        let v = read_json(&mut BufReader::new(recv), MAX_REPLY).await?;
+        let v = read_json(&mut BufReader::new(recv), max).await?;
         if v["ok"] == true {
             return Ok(v);
         }

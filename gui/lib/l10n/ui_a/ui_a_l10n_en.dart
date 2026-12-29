@@ -1289,7 +1289,13 @@ class UiAL10nEn extends UiAL10n {
   String get lifecycleDropNotTrusted => 'The other device doesn\'t know this one yet. Scan its QR code again, or add it again with its device password.';
 
   @override
-  String get lifecycleDropUnknownId => 'No such ID';
+  String get lifecycleDropUnknownId => 'Can\'t connect: the other device may be off, or this ID may be gone';
+
+  @override
+  String get addDeviceNoSuchId => 'No such ID. Check the number';
+
+  @override
+  String get lifecycleDropIdGone => 'This ID is gone. Remove it from the device list, or add that device again.';
 
   @override
   String get lifecycleDropBadAddress => 'The access point address is wrong';

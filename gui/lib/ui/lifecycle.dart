@@ -137,6 +137,7 @@ enum Drop {
   hostKeyMismatch,
   notTrusted,
   unknownId,
+  idGone,
   badAddress,
   locked,
   relayLimit,
@@ -170,6 +171,9 @@ Drop dropOf(String? raw) {
   if (raw.contains('bad key')) return Drop.badKey;
   if (raw.contains('host key mismatch')) return Drop.hostKeyMismatch;
   if (raw.contains('not trusted')) return Drop.notTrusted;
+  // Gone for sure only when the hub says so: the relay knew the ID earlier in this run (rust/hub/src/link.rs ID_GONE).
+  // Any other `unknown id` may as well be a device that is off.
+  if (raw.contains('this ID is gone')) return Drop.idGone;
   if (raw.contains('unknown id')) return Drop.unknownId;
   if (raw.contains('bad address')) return Drop.badAddress;
   if (raw.contains('locked, retry in')) return Drop.locked;
@@ -214,6 +218,7 @@ String disconnectWord(String? raw) {
     Drop.hostKeyMismatch => w.lifecycleDropHostKeyMismatch,
     Drop.notTrusted => w.lifecycleDropNotTrusted,
     Drop.unknownId => w.lifecycleDropUnknownId,
+    Drop.idGone => w.lifecycleDropIdGone,
     Drop.badAddress => w.lifecycleDropBadAddress,
     Drop.locked => switch (int.tryParse(RegExp(r'locked, retry in (\d+)s').firstMatch(raw!)?.group(1) ?? '')) {
         null => w.lifecycleDropLocked,
@@ -236,6 +241,7 @@ String disconnectWord(String? raw) {
 /// it ends.
 bool _wholeSentence(String? raw) => switch (dropOf(raw)) {
       Drop.notTrusted => true,
+      Drop.idGone => true,
       Drop.other => !hubWords.containsKey(_withoutPrefix(raw!)) && RegExp(r'[。．.！!？?]$').hasMatch(_withoutPrefix(raw).trim()),
       _ => false,
     };

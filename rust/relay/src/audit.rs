@@ -15,6 +15,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use rapp_sec::digest::{Digest, Tally, KEEP_SECS};
 
 const TICK: Duration = Duration::from_millis(250);
 
@@ -45,6 +46,9 @@ struct Shared {
     cfg: AuditCfg,
     mirror: Log,
     inner: Mutex<Inner>,
+    /// Each tenant's counts of the last 48 hours, what `audit_digest` answers from (security check spec §7.1): fed
+    /// every line of the tenant, also one held back by the per-minute budget, and rebuilt from the files at start.
+    tally: Mutex<HashMap<String, Tally>>,
 }
 
 #[derive(Clone)]
@@ -103,7 +107,8 @@ impl Audit {
             minute: minute_of(now),
             kept: HashMap::new(),
         };
-        let a = Audit(Arc::new(Shared { data: data.to_path_buf(), dir, cfg: cfg.clone(), mirror, inner: Mutex::new(inner) }));
+        let tally = Mutex::new(rebuild(data, now));
+        let a = Audit(Arc::new(Shared { data: data.to_path_buf(), dir, cfg: cfg.clone(), mirror, inner: Mutex::new(inner), tally }));
         a.prune(SystemTime::now());
         let weak: Weak<Shared> = Arc::downgrade(&a.0);
         let mut day = day_of(SystemTime::now());
@@ -120,6 +125,7 @@ impl Audit {
             let rolled = std::mem::replace(&mut a.lock().hour, h) != h;
             if rolled {
                 a.flush_probes();
+                a.prune_tally(SystemTime::now());
             }
             let mut g = a.lock();
             Self::roll_locked(&mut g, SystemTime::now());
@@ -223,6 +229,10 @@ impl Audit {
 
     fn record(&self, tenant: Option<&str>, ev: &str, fields: Value, urgent: bool) -> bool {
         let now = SystemTime::now();
+        if let Some(t) = tenant {
+            let rec = Self::line(ev, &fields, tenant, now);
+            self.0.tally.lock().unwrap_or_else(|e| e.into_inner()).entry(t.to_string()).or_default().add(&rec);
+        }
         if !urgent {
             let mut g = self.lock();
             if !Self::keep_locked(&mut g, tenant, ev, now) {
@@ -281,6 +291,24 @@ impl Audit {
             let rec = Self::line("suppressed", &json!({"what": ev, "n": n}), tenant.as_deref(), now);
             g.buf.push((tenant, day_of(now), rec.to_string()));
         }
+    }
+
+    /// What `tenant`'s devices did from `since` on (security check spec §7.1), `page` groups from `cursor`; the
+    /// caller adds the tenant's devices.
+    pub fn digest(&self, tenant: &str, since: SystemTime, cursor: Option<&str>, page: usize) -> Digest {
+        let secs = since.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let g = self.0.tally.lock().unwrap_or_else(|e| e.into_inner());
+        g.get(tenant).map(|t| t.digest(secs, cursor, page)).unwrap_or_else(|| Tally::default().digest(secs, cursor, page))
+    }
+
+    /// Forgets counts older than 48 hours, and tenants left with none.
+    fn prune_tally(&self, now: SystemTime) {
+        let secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let mut g = self.0.tally.lock().unwrap_or_else(|e| e.into_inner());
+        for t in g.values_mut() {
+            t.prune(secs);
+        }
+        g.retain(|_, t| !t.is_empty());
     }
 
     /// Counts one online probe from `from` to target ID `to`, in `tenant`.
@@ -361,6 +389,35 @@ pub fn parse_since(s: &str, now: SystemTime) -> Result<SystemTime> {
 }
 
 /// The relay's audit directory (tenant None) and every tenant's.
+/// Every tenant's tally from its files of the last 48 hours, read a line at a time (a busy tenant's two days can be
+/// hundreds of MB: never held whole).
+fn rebuild(data: &Path, now: SystemTime) -> HashMap<String, Tally> {
+    use std::io::BufRead;
+    let since = now - Duration::from_secs(KEEP_SECS);
+    let (first_day, from) = (day_of(since), timestamp(since));
+    let mut out = HashMap::new();
+    for (tenant, dir) in audit_dirs(data) {
+        let Some(t) = tenant else { continue };
+        let mut tally = Tally::default();
+        for (day, path, _) in day_files(&dir) {
+            if day < first_day {
+                continue;
+            }
+            let Ok(f) = fs::File::open(&path) else { continue };
+            for line in std::io::BufReader::new(f).lines().map_while(Result::ok) {
+                let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                if v["t"].as_str().is_some_and(|at| at >= from.as_str()) {
+                    tally.add(&v);
+                }
+            }
+        }
+        if !tally.is_empty() {
+            out.insert(t, tally);
+        }
+    }
+    out
+}
+
 fn audit_dirs(data: &Path) -> Vec<(Option<String>, PathBuf)> {
     let mut v = vec![(None, data.join("audit"))];
     if let Ok(rd) = fs::read_dir(data.join(crate::store::USERS)) {

@@ -27,6 +27,7 @@ use rapp_wire::line::{err, ok, read_json, write_json};
 use rapp_wire::msg::{is_valid_id, Center, Push, Req, MAX_LAN, MAX_LAN_LEN};
 use rapp_wire::tls;
 use rapp_wire::{join_hash, Fp, Identity};
+use rapp_sec::digest::{Device as SecDevice, MAX_SINCE_MIN, PAGE as DIGEST_PAGE};
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf};
 
@@ -132,7 +133,19 @@ struct Shared {
     /// Every TCP relay connection past its handshake, so `stop` can close them (QUIC's are the
     /// endpoint's).
     tcp_live: Mutex<HashMap<usize, Link>>,
+    /// `audit_digest`s per device fingerprint (`DIGEST_PER_MIN`).
+    digest_rate: Rate,
+    /// When each revoked device that came back was last audited (`revoked`, once a minute each).
+    revoked_seen: Mutex<HashMap<Fp, Instant>>,
 }
+
+/// `audit_digest` scans (first pages; the pages after one are not counted) one device may make a minute (security
+/// check spec §7.1).
+const DIGEST_PER_MIN: u32 = 2;
+/// A revoked device that keeps coming back is audited once this often.
+const REVOKED_EVERY: Duration = Duration::from_secs(60);
+/// What the relay tells a device it can do besides the requests every version has (`enroll`'s reply).
+const FEATURES: [&str; 1] = ["audit_digest"];
 
 /// The live connections. One lock covers both tables, so an admission, a `register` and a
 /// `revoke` never interleave.
@@ -248,6 +261,8 @@ impl Relay {
             stats: Arc::default(),
             activate: crate::activate::Gate::new(config.activate.allow.clone()),
             tcp_live: Mutex::default(),
+            digest_rate: Rate::new(DIGEST_PER_MIN),
+            revoked_seen: Mutex::default(),
             config,
         });
         let accept = tokio::spawn(accept_loop(shared.clone(), endpoint.clone()));
@@ -500,6 +515,7 @@ async fn serve(s: Arc<Shared>, conn: Link, fp: Fp, from: SocketAddr, _slot: Conn
     let known = s.registry.get(&fp);
     if s.registry.is_revoked(&fp) || known.as_ref().is_some_and(|d| d.revoked) {
         s.log.event(Lvl::Info, "revoked_refused", json!({"fp": fp.short(), "from": from.to_string()}));
+        s.revoked_came_back(&fp, known.as_ref().map(|d| d.tenant.as_str()), from);
         conn.close(CLOSE_REVOKED, b"revoked");
         return;
     }
@@ -586,9 +602,57 @@ impl Shared {
                 self.push_centers(&peer.tenant(), Some(peer.clone()));
                 ok(json!({}))
             }
+            Req::AuditDigest { since, cursor } => self.audit_digest(peer, since, cursor.as_deref()),
             // Enrolled `relay`s take over their stream in `stream`.
             Req::Relay { .. } => err(BAD_REQUEST),
         }
+    }
+
+    /// `audit_digest` (security check spec §7.1): the counts of this device's own tenant only, from memory, and the
+    /// tenant's devices on the first page.
+    fn audit_digest(&self, peer: &Peer, since: u32, cursor: Option<&str>) -> Value {
+        if since == 0 || since > MAX_SINCE_MIN {
+            return err(BAD_REQUEST);
+        }
+        // A scan is one first page and the pages after it: only the first counts.
+        if cursor.is_none() && !self.digest_rate.allow(&peer.fp.to_string(), Instant::now()) {
+            self.limit("digest_per_min", Some(&peer.fp), peer.from);
+            return err("limit");
+        }
+        let tenant = peer.tenant();
+        let from = SystemTime::now() - Duration::from_secs(u64::from(since) * 60);
+        let mut d = self.audit.digest(&tenant, from, cursor, DIGEST_PAGE);
+        if cursor.is_none() {
+            d.devices = self
+                .registry
+                .list_tenant(&tenant)
+                .into_iter()
+                .filter(|x| !x.moved)
+                .map(|x| SecDevice { fp: x.fp.to_string(), id: x.id, enrolled_at: Some(x.enrolled_at), revoked: x.revoked })
+                .collect();
+        }
+        ok(json!({"digest": d}))
+    }
+
+    /// A revoked device came back and was turned away: audited in its tenant (the relay's own audit when its record is
+    /// gone), once a minute per device, so one that keeps redialing does not fill it.
+    fn revoked_came_back(&self, fp: &Fp, tenant: Option<&str>, from: SocketAddr) {
+        let now = Instant::now();
+        {
+            let mut seen = self.revoked_seen.lock().unwrap_or_else(|e| e.into_inner());
+            if seen.get(fp).is_some_and(|t| now.saturating_duration_since(*t) < REVOKED_EVERY) {
+                return;
+            }
+            if seen.len() >= 10_000 {
+                seen.retain(|_, t| now.saturating_duration_since(*t) < REVOKED_EVERY);
+            }
+            seen.insert(*fp, now);
+        }
+        let rec = json!({"fp": fp.to_string(), "from": from.to_string()});
+        match tenant.filter(|t| !t.is_empty()) {
+            Some(t) => self.audit.user(t, "revoked", rec, false),
+            None => self.audit.event("revoked", rec, false),
+        };
     }
 
     fn tcp_live(&self) -> MutexGuard<'_, HashMap<usize, Link>> {
@@ -921,18 +985,18 @@ impl Shared {
     /// The first checks `connect` and `relay` share: the initiator's lock (first, so a locked
     /// client costs nothing more), the ID format, then the registry, in the initiator's tenant only
     /// (§8.3: another tenant's ID is as unknown as one nobody has). The last two are failures.
-    fn lookup(&self, peer: &Peer, keys: &[String; 2], id: &str, now: Instant) -> Result<Fp, String> {
+    fn lookup(&self, peer: &Peer, keys: &[String], id: &str, now: Instant) -> Result<Fp, String> {
         if let Some(secs) = keys.iter().filter_map(|k| self.connect_backoff.locked(k, now)).max() {
             Stats::add(&self.stats.limited, 1);
             return Err(format!("locked, retry in {secs}s"));
         }
         if !is_valid_id(id) {
-            self.connect_failed(keys, now);
+            self.connect_failed(peer, keys, now);
             return Err("bad id".into());
         }
         let tenant = peer.tenant();
         let Some(holder) = self.registry.by_id(id).filter(|d| d.tenant == tenant) else {
-            self.connect_failed(keys, now);
+            self.connect_failed(peer, keys, now);
             return Err("unknown id".into());
         };
         Ok(holder.fp)
@@ -946,13 +1010,19 @@ impl Shared {
     }
 
     /// Counts one failure on each key; `lockout` is audited only by the failure that locks a key
-    /// that was not locked, never again while it stays locked.
-    fn connect_failed(&self, keys: &[String], now: Instant) {
+    /// that was not locked, never again while it stays locked: in the relay's audit as before, and in the device's
+    /// tenant's (security check spec §7.1 item 2), where `audit_digest` finds it.
+    fn connect_failed(&self, peer: &Peer, keys: &[String], now: Instant) {
         for k in keys {
             let was_locked = self.connect_backoff.locked(k, now).is_some();
             if let Some(secs) = self.connect_backoff.fail(k, now) {
                 if !was_locked {
                     self.audit.event("lockout", json!({"key": k, "secs": secs}), true);
+                    let rec = match k.strip_prefix("ip:") {
+                        Some(ip) => json!({"kind": "ip", "ip": ip, "fp": peer.fp.to_string(), "secs": secs}),
+                        None => json!({"kind": "fp", "fp": peer.fp.to_string(), "secs": secs}),
+                    };
+                    self.audit.user(&peer.tenant(), "lockout", rec, true);
                 }
             }
         }
@@ -1064,7 +1134,7 @@ impl Shared {
                 if !peer.enrolled.swap(true, Ordering::AcqRel) {
                     self.go_online(peer);
                 }
-                ok(json!({"relay": {"version": VERSION, "features": []}, "from": peer.from.to_string()}))
+                ok(json!({"relay": {"version": VERSION, "features": FEATURES}, "from": peer.from.to_string()}))
             }
             (_, Err(e)) => err(&e),
             (None, Ok(_)) => err("unavailable"),
@@ -1293,9 +1363,13 @@ async fn push_uni(conn: &Link, push: &Push) -> Result<SendStream> {
     Ok(send)
 }
 
-/// The `connect_backoff` keys of an initiator.
-fn backoff_keys(peer: &Peer) -> [String; 2] {
-    [format!("fp:{}", peer.fp), format!("ip:{}", source_key(peer.from.ip()))]
+/// The `connect_backoff` keys of an initiator: only its own (security check spec Q2, ruling A). `connect` and `relay`
+/// come from enrolled devices only, and an ID is looked up in the asker's tenant only, so an enrolled device that keeps
+/// asking for IDs that are not there cannot reach anyone else's; a lock on its public address would only lock out the
+/// other devices behind it (2026-12-28: one phone locked a whole family out in four waves). A wrong key on `enroll`
+/// still counts against the address (`enroll_backoff`).
+fn backoff_keys(peer: &Peer) -> [String; 1] {
+    [format!("fp:{}", peer.fp)]
 }
 
 /// One place under `max_relayed_per_device` for a target; given back on drop, whichever way the

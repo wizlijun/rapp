@@ -207,6 +207,8 @@ rapp who scan [--json]                         列出本机在监听、目录里
 rapp trust ls [--json]               列出放开给 Host 的种类（放开只能在「全局设置 › 放行」里做）
 rapp trust close <种类> [--json]      收回一个种类，以后这一类又要问人
 rapp audit [--days N] [--json]       本机的审计记录：终端经 rapp 做的每一件事；不能在 rApp 的终端里运行
+rapp sec scan [--since 24h] [--json] 安全巡检：中继看到的本家设备，有没有反复连不存在的编号、被锁、新设备入网、扫编号
+rapp sec scan --relay-audit <文件> [--tenant <id>]   用中继管理员导出的审计来查（不经本机服务）
 rapp lock                  看状态：有没有锁、是谁的电脑、错了几次、还要等多久
 rapp lock set              设密码；已有就先问旧的
 rapp lock off              关掉锁（要密码）
@@ -309,6 +311,8 @@ pub enum Cmd {
     Trust { what: crate::trust::What, json: bool },
     /// `rapp audit [--days N] [--json]` (§4.9).
     Audit { days: u32, json: bool },
+    /// `rapp sec scan …` (security check spec 2026-12-28, phase 1).
+    Sec(crate::sec::Scan),
     /// `rapp diag …` (resource-diag spec §10).
     #[cfg(feature = "full")]
     Diag { what: crate::diag::What, device: Option<String>, json: bool },
@@ -466,6 +470,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         #[cfg(feature = "full")]
         "wipe" => wipe(rest),
         "audit" => crate::audit::parse(rest).map(|(days, json)| Cmd::Audit { days, json }),
+        "sec" => crate::sec::parse(rest).map(Cmd::Sec),
         "doctor" => doctor(rest),
         #[cfg(feature = "full")]
         "diag" => crate::diag::parse(rest).map(|(what, device, json)| Cmd::Diag { what, device, json }),

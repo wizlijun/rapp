@@ -2125,11 +2125,23 @@ abstract class UiAL10n {
   /// **'The other device doesn\'t know this one yet. Scan its QR code again, or add it again with its device password.'**
   String get lifecycleDropNotTrusted;
 
-  /// No description provided for @lifecycleDropUnknownId.
+  /// The relay doesn't know the ID, and nothing says whether the device is only off or its ID is gone: say both
   ///
   /// In en, this message translates to:
-  /// **'No such ID'**
+  /// **'Can\'t connect: the other device may be off, or this ID may be gone'**
   String get lifecycleDropUnknownId;
+
+  /// Adding a device by its ID: the relay says it has no device with that ID
+  ///
+  /// In en, this message translates to:
+  /// **'No such ID. Check the number'**
+  String get addDeviceNoSuchId;
+
+  /// 整句，带句号。Only when the relay knew this ID earlier and now does not: the ID is gone for sure
+  ///
+  /// In en, this message translates to:
+  /// **'This ID is gone. Remove it from the device list, or add that device again.'**
+  String get lifecycleDropIdGone;
 
   /// No description provided for @lifecycleDropBadAddress.
   ///

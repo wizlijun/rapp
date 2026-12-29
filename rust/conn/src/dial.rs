@@ -386,6 +386,12 @@ impl Outbound {
         }
     }
 
+    /// One page of what the relay saw of this device's tenant (`RelayConn::audit_digest`), on the connection held.
+    pub async fn audit_digest(&self, addr: &str, key: &Key, since_min: u32, cursor: Option<&str>) -> Result<Value> {
+        let conn = self.relay_conn(addr, key).await?;
+        conn.audit_digest(since_min, cursor).await
+    }
+
     /// The name the next hellos carry. A connection or channel already held keeps the one it said.
     pub fn set_name(&self, name: &str) {
         *self.name.lock().unwrap_or_else(|e| e.into_inner()) = name.to_string();

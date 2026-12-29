@@ -12,7 +12,7 @@ import '../hub_client.dart';
 import '../l10n/words.dart';
 import '../mobile_channel.dart';
 import 'controls.dart';
-import 'lifecycle.dart' show connectionFailureHint;
+import 'lifecycle.dart' show Drop, connectionFailureHint, dropOf;
 import 'qr_scan_page.dart';
 import 'secure_text_field.dart';
 import 'tokens.dart';
@@ -134,7 +134,10 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
       _pw.clear();
       widget.onAdded(host.id);
     } catch (e) {
-      _error = connectionFailureHint('$e', peerPort: _peerPort(id), relayed: !id.contains('@') && widget.relaySet);
+      // Adding asks the relay whether the ID is there at all, not to reach a device seen before: no such ID says so.
+      _error = dropOf('$e') == Drop.unknownId
+          ? context.uiAWords.addDeviceNoSuchId
+          : connectionFailureHint('$e', peerPort: _peerPort(id), relayed: !id.contains('@') && widget.relaySet);
     }
     if (mounted) setState(() => _busy = false);
   }

@@ -99,4 +99,33 @@ void main() {
       expect(MainState.newTermWords(HubException(m)), MainState.termFail(HubException(m)).text);
     }
   });
+
+  group('the relay not knowing the ID, or locking this device out (security check round 2)', () {
+    const unsure = "unknown id: the relay doesn't know this ID";
+    const gone = 'unknown id: this ID is gone (the relay knew it before)';
+
+    test('an ID the relay does not know reads as a device not reached, never the English', () {
+      for (final m in [unsure, 'unknown id']) {
+        for (final (e, local) in both(m)) {
+          final f = MainState.termFail(e, local: local, waited: const Duration(seconds: 12));
+          expect(f.text, isNot(contains('unknown id')), reason: '$e');
+          expect(f.text, isNot(contains("doesn't know")), reason: '$e');
+          expect(f.text, contains('连不上'), reason: '$e');
+          expect(f.next, TermFail.diag, reason: '$e');
+        }
+      }
+    });
+
+    test('an ID that is gone for sure says so', () {
+      final f = MainState.termFail(HubException(gone));
+      expect(f.text, '这个 ID 已经不在了。在设备列表里删掉它，或者重新添加那台设备。');
+      expect(f.next, TermFail.retry);
+    });
+
+    test('locked: 试错太多次 and how long, never the relay’s words', () {
+      expect(MainState.termFail(HubException('locked, retry in 12s')).text, '试错太多次，12 秒后再试');
+      expect(MainState.termFail(HubException('rapp-client: locked, retry in 3s')).text, '试错太多次，3 秒后再试');
+      expect(MainState.termFail(HubException('locked, retry in 12s')).text, isNot(contains('locked')));
+    });
+  });
 }
