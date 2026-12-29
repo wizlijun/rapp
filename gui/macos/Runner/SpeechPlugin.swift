@@ -49,6 +49,9 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
   private var cool: DispatchWorkItem?
   /// Runs while the system's microphone modes are open: the microphone is on only so that they can be picked.
   private var choosing: Timer?
+  /// The recording now was asked for by another program (`rapp voice`, rapp-voice spec §5): the window leaving the front
+  /// does not end it. Cleared when it ends.
+  private var background = false
 
   /// How long the microphone stays on after a recording no longer needs it, so that the next press records at
   /// once (voice ready design §6), and how much of the audio from just before that press it gets.
@@ -98,6 +101,7 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
       forName: NSWindow.didResignKeyNotification, object: window, queue: .main
     ) { [weak plugin] _ in
       guard let plugin, plugin.choosing == nil else { return }  // The microphone modes just opened.
+      guard !plugin.background else { return }  // Another program records; rApp's window is not where it is held.
       plugin.interrupt()
     }
     plugin.keyBackObserver = NotificationCenter.default.addObserver(
@@ -145,8 +149,9 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
       result(nil)
     case "start":
       // Words to expect (the gateway's hotwords): names and products said often and heard wrong.
-      let words = ((call.arguments as? [String: Any])?["hotwords"] as? [String])?.filter { !$0.isEmpty } ?? []
-      start(result, hotwords: Array(words.prefix(100)))
+      let args = call.arguments as? [String: Any]
+      let words = (args?["hotwords"] as? [String])?.filter { !$0.isEmpty } ?? []
+      start(result, hotwords: Array(words.prefix(100)), background: args?["background"] as? Bool == true)
     case "stop":
       stop()
       result(nil)
@@ -161,11 +166,12 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
 
   // MARK: - Start, stop, end
 
-  private func start(_ result: @escaping FlutterResult, hotwords: [String]) {
+  private func start(_ result: @escaping FlutterResult, hotwords: [String], background: Bool = false) {
     let pressedAt = Self.now()
     generation += 1
     let gen = generation
     end()  // A second start cancels the first, silently: Dart has already moved on.
+    self.background = background
     chosen()
     recognizer.pressed()
     switch access() {
@@ -202,6 +208,7 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
 
   /// Drops the current recording, if any, without telling Dart. The microphone waits for the next press.
   private func end() {
+    background = false
     guard let run else { return }
     self.run = nil
     run.abort()

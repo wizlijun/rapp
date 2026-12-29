@@ -79,7 +79,7 @@ class FakeVoice extends VoiceInput {
   }
 
   @override
-  Future<VoiceStart> start() async {
+  Future<VoiceStart> start({bool background = false}) async {
     starts++;
     _text = '';
     var r = startResult;

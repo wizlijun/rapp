@@ -19,6 +19,7 @@ import 'embed/desktop_shell.dart';
 import 'embed/session_host.dart';
 import 'embed/session_port.dart';
 import 'embed/state_rules.dart';
+import 'embed/voice_serve.dart';
 import 'model_tier.dart';
 import 'embed/worker_session_port.dart';
 import 'embed/session_link.dart';
@@ -120,7 +121,9 @@ Future<void> main(List<String> args) async {
   final monitor = ServiceMonitor(
       readToken: tokenFileReader(() => (mainState?.data ?? data).localDir),
       readOwner: ownerFileReader(() => (mainState?.data ?? data).localDir),
-      readPort: ipcPortReader(() => (mainState?.data ?? data).localDir))
+      readPort: ipcPortReader(() => (mainState?.data ?? data).localDir),
+      // `rapp voice` records in the main window's process only, never in the connection window's (rapp-voice spec §5).
+      voiceServe: args.contains('--cm') ? null : VoiceServe(voice: () => mainState?.voice, log: stderr.writeln))
     ..start();
 
   if (args.contains('--cm')) {

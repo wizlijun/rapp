@@ -284,6 +284,9 @@ class LinuxSpeechChannel extends MethodChannel
   Timer? _finishTimer;
   int _epoch = 0;
   bool _disposed = false, _final = false;
+
+  /// Asked for by another program (`rapp voice`, rapp-voice spec §5): the window need not be in front, nor stay so.
+  bool _background = false;
   bool _observing = false;
   Stopwatch? _clock;
   int? _firstPartialMs, _stoppedMs;
@@ -298,6 +301,7 @@ class LinuxSpeechChannel extends MethodChannel
 
   void _interrupt() {
     if (_process == null && _ready == null) return;
+    if (_background) return;
     unawaited(_cancel());
     _event(_epoch, 'error', {'code': 'interrupted'});
   }
@@ -380,9 +384,10 @@ class LinuxSpeechChannel extends MethodChannel
     }
     final epoch = ++_epoch;
     final ready = _ready = Completer<String>();
+    _background = arguments is Map && arguments['background'] == true;
     try {
       // A delayed hold timer can fire after the main window has lost focus.
-      if (!await isFocused()) return 'cancelled';
+      if (!_background && !await isFocused()) return 'cancelled';
       if (epoch != _epoch || _disposed) return 'cancelled';
       final status = await model.readiness();
       if (epoch != _epoch || _disposed) return 'cancelled';
