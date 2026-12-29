@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.295",
+    "name": "rApp 0.15.295",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-29T08:02:33Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.295",
+    "body": "Clearer device connection messages and security patrol Phase 1 (`rapp sec scan`).\n\n- Clearer connection status: when a device cannot be reached, rApp now distinguishes between a device that may be powered off and an ID that is no longer registered, and shows how many seconds to wait if temporarily locked out.\n- Security scan command: run `rapp sec scan` (with optional `--since`, `--json`, or `--relay-audit`) to inspect relay audit digests and flag suspicious sign-in or lockout patterns.\n- Smarter relay probing: stops repeatedly probing unknown IDs over the relay for an hour after consecutive misses, and shows localized error messages when opening a terminal fails.\n- Compatible with 0.15.35 and later.\n\n更清晰的设备连接提示，并新增安全巡检第 1 期（`rapp sec scan`）。\n\n- 连不上时提示更明确：现在能分清「对方可能关机」与「这个 ID 已经不在了」，临时被锁时也会直接提示还需等待几秒再试。\n- 新增安全巡检命令：支持在命令行运行 `rapp sec scan`（可带 `--since`、`--json`、`--relay-audit`）检查中继审计摘要并识别异常登录或锁定波次。\n- 更省事的中继探测：连续遇到不存在的编号后 1 小时内不再重复经中继探测；打开终端失败时不再露出英文原文。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Clearer device connection messages and security patrol Phase 1 (`rapp sec scan`).\n\n- Clearer connection status: when a device cannot be reached, rApp now distinguishes between a device that may be powered off and an ID that is no longer registered, and shows how many seconds to wait if temporarily locked out.\n- Security scan command: run `rapp sec scan` (with optional `--since`, `--json`, or `--relay-audit`) to inspect relay audit digests and flag suspicious sign-in or lockout patterns.\n- Smarter relay probing: stops repeatedly probing unknown IDs over the relay for an hour after consecutive misses, and shows localized error messages when opening a terminal fails.\n- Compatible with 0.15.35 and later.",
+      "zh": "更清晰的设备连接提示，并新增安全巡检第 1 期（`rapp sec scan`）。\n\n- 连不上时提示更明确：现在能分清「对方可能关机」与「这个 ID 已经不在了」，临时被锁时也会直接提示还需等待几秒再试。\n- 新增安全巡检命令：支持在命令行运行 `rapp sec scan`（可带 `--since`、`--json`、`--relay-audit`）检查中继审计摘要并识别异常登录或锁定波次。\n- 更省事的中继探测：连续遇到不存在的编号后 1 小时内不再重复经中继探测；打开终端失败时不再露出英文原文。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2191,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.295/latest.json"
+      },
+      {
+        "name": "rapp-0.15.295-android-arm64.apk",
+        "size": 90780233,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.295/rapp-0.15.295-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.295-macos-arm64.pkg",
+        "size": 57948829,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.295/rapp-0.15.295-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.295-macos-arm64.zip",
+        "size": 58002224,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.295/rapp-0.15.295-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.295-macos-x86_64.pkg",
+        "size": 53940979,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.295/rapp-0.15.295-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.295-macos-x86_64.zip",
+        "size": 53997375,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.295/rapp-0.15.295-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.294",
     "name": "rApp 0.15.294",
     "draft": false,
