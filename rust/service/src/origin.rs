@@ -322,7 +322,7 @@ mod tests {
         for cmd in [json!({"cmd": "host_send", "text": "x", "from": "mcp"}), json!({"cmd": "host_send", "device": "mini", "text": "x", "from": "mcp"}), json!({"cmd": "host_send", "text": "x", "from": "cli"})] {
             assert!(!allowed(&cmd), "{cmd}");
         }
-        for cmd in ["term_ls", "term_send", "term_risk", "res_ls", "res_get", "app_ls", "gather_add", "host_set", "emit", "status", "risk_check", ""] {
+        for cmd in ["term_ls", "term_send", "term_risk", "res_ls", "res_get", "app_ls", "gather_add", "host_set", "emit", "status", "risk_check", "view", "view_done", ""] {
             assert!(!allowed(&json!({"cmd": cmd})), "{cmd}");
         }
     }

@@ -128,6 +128,9 @@ rapp res ls [<设备>/]<会话> [--json]    这个会话交出了什么；在终
 rapp res get <地址> [--json]           把这个文件取到本机，打印它在本机的路径
 rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的设备上的会话，打印它在那台设备上的路径
 rapp res link <文件> [--json]          把文件发成外链（用中心服务设置里的分享外链），打印网址
+rapp view <文件或网址> [--no-start] [--json]   在这台电脑的 rApp 里打开文件（Markdown 和文字用阅读页，图片用查看器，别的交给默认程序），网址交给浏览器；rApp 窗口会到前面来
+（文件写绝对路径、~/ 开头的路径、相对路径或 file:// 网址；网址只认 http、https；rApp 的数据目录、.ssh 这类地方的文件、文件夹、能运行的文件不打开；只在这台电脑上用，没有 --on）
+（rApp 没开会先打开它，--no-start 不打开；退出码：0 打开了，1 别的失败，2 写法不对，3 服务没在运行，4 没有这个文件，5 不支持的类型，6 外部风险卡片，7 不给打开的位置，8 rApp 窗口没开，9 窗口没回话）
 rapp doc open|close <文件> [--json]    登记一篇文档：一直留着每一版，终端结束了手机上也能看；close 取消
 rapp doc ls [--json]                   登记了哪些文档
 rapp doc notes <文件> [--all] [--json]   读人写的批注：平时只列还没处理的，每条有编号
@@ -293,6 +296,9 @@ pub enum Cmd {
     Who { what: crate::who::What, json: bool },
     /// `rapp doctor [--net] [--json]` (reliability step 1 §7).
     Doctor { net: bool, json: bool },
+    /// `rapp view <target> [--no-start] [--json]` (rapp-view spec): rApp's window on this computer shows it.
+    #[cfg(feature = "full")]
+    View(crate::view::Ask),
     /// `rapp auth give|take|ls|run`: passes to the key vault.
     Auth { what: crate::auth::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
@@ -487,6 +493,8 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "audit" => crate::audit::parse(rest).map(|(days, json)| Cmd::Audit { days, json }),
         "sec" => crate::sec::parse(rest).map(Cmd::Sec),
         "doctor" => doctor(rest),
+        #[cfg(feature = "full")]
+        "view" => crate::view::parse(rest).map(Cmd::View),
         #[cfg(feature = "full")]
         "diag" => crate::diag::parse(rest).map(|(what, device, json)| Cmd::Diag { what, device, json }),
         "owner" => match rest {

@@ -192,6 +192,9 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     let mut watching_components = false;
     // Set by `watch_ai_usage`: from then on the connection carries the AI usage snapshots.
     let mut watching_ai = false;
+    // Set by `subscribe` with `views` from the owner (rApp's window): from then on the connection carries `rapp view`'s
+    // targets too (rapp-view spec §3).
+    let mut views: Option<tokio::sync::broadcast::Receiver<Value>> = None;
     while piped.is_none() && !watching && watching_terms.is_none() && !watching_components && !watching_ai {
         tokio::select! {
             line = lines.next_line() => {
@@ -215,6 +218,10 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     let mut rx = state.changed.subscribe();
                     rx.mark_unchanged();
                     feed = Some(rx);
+                    #[cfg(feature = "full")]
+                    if cmd["views"] == true && owner {
+                        views = Some(state.views.listen());
+                    }
                 }
                 #[cfg(feature = "full")]
                 let mut wipe_asked = false;
@@ -262,6 +269,13 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         }
                         None => err("count"),
                     },
+                    // `rapp view` (rapp-view spec): the window's answer only from the window, which says the owner's token.
+                    #[cfg(feature = "full")]
+                    "view" => crate::view::ipc(state, &cmd).await,
+                    #[cfg(feature = "full")]
+                    "view_done" if owner => crate::view::done(state, &cmd),
+                    #[cfg(feature = "full")]
+                    "view_done" => err(OWNER_REFUSED),
                     "shares" => crate::share_cmds::shares(state, &cmd).await,
                     "share" => crate::share_cmds::share(state, &cmd).await,
                     "unshare" => crate::share_cmds::unshare(state, &cmd).await,
@@ -591,6 +605,14 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                 if changed.is_err() { return Ok(()) }
                 write_json(&mut w, &json!({"event":"changed"})).await?;
             }
+            view = async { views.as_mut().expect("guarded").recv().await }, if views.is_some() => match view {
+                Ok(mut v) => {
+                    v["event"] = json!("view");
+                    write_json(&mut w, &v).await?;
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => views = None,
+            },
         }
     }
     if let Some(device) = watching_terms {

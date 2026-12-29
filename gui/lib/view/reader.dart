@@ -47,6 +47,9 @@ export 'doc_companions.dart' show readCopy;
 @visibleForTesting
 bool readerHere = Platform.isIOS || Platform.isAndroid;
 
+/// [readerHere], for who tells where a file was shown (rapp-view spec §6).
+bool get readerShows => readerHere;
+
 /// Windows without WebView2: the Flutter viewer shows Markdown, and says what it would take to see it all. Tests put their
 /// own in.
 bool readerNoWebView2 = false;

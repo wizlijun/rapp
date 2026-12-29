@@ -78,6 +78,8 @@ mod relay_link;
 mod relay_out;
 #[cfg(feature = "full")]
 mod res;
+#[cfg(feature = "full")]
+mod view;
 pub mod screen;
 mod share_cmds;
 mod said;
@@ -690,6 +692,8 @@ impl Service {
             hosts_probe: Default::default(),
             activity: Default::default(),
             #[cfg(feature = "full")]
+            views: Default::default(),
+            #[cfg(feature = "full")]
             push: Default::default(),
             #[cfg(feature = "full")]
             load: opts.load.is_some().then(|| Arc::new(load::Load::new())),
@@ -950,6 +954,8 @@ impl Service {
             pipe_guard: Default::default(),
             hosts_probe: Default::default(),
             activity: Default::default(),
+            #[cfg(feature = "full")]
+            views: Default::default(),
             #[cfg(feature = "full")]
             push: Default::default(),
             #[cfg(feature = "full")]

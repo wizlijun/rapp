@@ -100,7 +100,8 @@ class FakeService {
         case 'status':
           s.write('${jsonEncode(statusJson())}\n');
         case 'subscribe':
-          _subscribers.add(s);
+          // Once a connection, as the service: a second one (for views) takes the place of the first.
+          if (!_subscribers.contains(s)) _subscribers.add(s);
           s.write('{"ok":true}\n');
         case 'show_key':
           s.write('${jsonEncode(replies['show_key'] ?? {'ok': true, 'key': 'KEY-TEXT-123'})}\n');
@@ -248,6 +249,13 @@ class FakeService {
   void pushChanged() {
     for (final s in _subscribers) {
       s.write('{"event":"changed"}\n');
+    }
+  }
+
+  /// A `rapp view` target, as the service hands it to the windows that take views (rapp-view spec §3).
+  void pushView(Map<String, dynamic> ask) {
+    for (final s in _subscribers) {
+      s.write('${jsonEncode({'event': 'view', ...ask})}\n');
     }
   }
 
@@ -1272,6 +1280,43 @@ void main() {
       expect(svc.received.last, {'cmd': 'share', 'ports': [22, 80], 'note': 'n', 'allow': ['ab']});
       await m.unshare(port: 8000);
       expect(svc.received.last, {'cmd': 'unshare', 'port': 8000});
+      await svc.stop();
+      m.dispose();
+    });
+
+    test('a window that takes views subscribes for them with the owner\'s token, shows each and answers', () async {
+      final svc = FakeService('tok-v');
+      await svc.start();
+      final m = ServiceMonitor(
+          readToken: () async => 'tok-v', readOwner: () async => 'own-v', port: svc.port, retry: const Duration(milliseconds: 50));
+      m.start();
+      await until(() => m.status != null);
+      bool viewsSub(Map<String, dynamic> r) => r['cmd'] == 'subscribe' && r['views'] == true;
+      expect(svc.received.where(viewsSub), isEmpty, reason: 'nothing shows views yet (the connection manager never does)');
+      expect(svc.received.firstWhere((r) => r['cmd'] == 'subscribe').containsKey('owner'), isFalse);
+
+      final asked = <Map<String, dynamic>>[];
+      m.takeViews((a) async {
+        asked.add(a);
+        if (a['path'] == '/boom.md') throw StateError('x');
+        return {'ok': true, 'shown': 'reader'};
+      });
+      await until(() => svc.received.any(viewsSub));
+      expect(svc.received.firstWhere(viewsSub)['owner'], 'own-v');
+
+      svc.pushView({'id': 7, 'kind': 'file', 'path': '/a.md'});
+      await until(() => svc.received.any((r) => r['cmd'] == 'view_done'));
+      expect(asked.single['path'], '/a.md');
+      expect(svc.received.lastWhere((r) => r['cmd'] == 'view_done'), {'cmd': 'view_done', 'id': 7, 'ok': true, 'shown': 'reader'});
+
+      // A window that fails to show it says so.
+      svc.pushView({'id': 8, 'kind': 'file', 'path': '/boom.md'});
+      await until(() => svc.received.where((r) => r['cmd'] == 'view_done').length == 2);
+      expect(svc.received.lastWhere((r) => r['cmd'] == 'view_done'), {'cmd': 'view_done', 'id': 8, 'ok': false, 'code': 'failed'});
+
+      // A new connection subscribes for them at once.
+      svc.dropAll();
+      await until(() => svc.received.where(viewsSub).length == 2);
       await svc.stop();
       m.dispose();
     });

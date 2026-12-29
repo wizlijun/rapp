@@ -67,6 +67,8 @@ mod sec;
 #[cfg(feature = "full")]
 mod update;
 #[cfg(feature = "full")]
+mod view;
+#[cfg(feature = "full")]
 mod who;
 
 use args::Cmd;
@@ -148,7 +150,7 @@ async fn main() {
             }
             // An agent asking for JSON gets its usage error as JSON too.
             let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe" | "diag" | "gather" | "canvas" | "who" | "doc" | "doctor")) && own {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe" | "diag" | "gather" | "canvas" | "who" | "doc" | "doctor" | "view")) && own {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -271,6 +273,8 @@ async fn main() {
         #[cfg(feature = "full")]
         Cmd::Diag { what, device, json } => diag::run(what, device, json).await,
         Cmd::Doctor { net, json } => std::process::exit(doctor::run(net, json).await),
+        #[cfg(feature = "full")]
+        Cmd::View(ask) => std::process::exit(view::run(ask).await),
         #[cfg(feature = "full")]
         Cmd::Host { what, opts } => host::run(what, opts).await,
         Cmd::Statusline { agy } => statusline::run(agy),

@@ -68,6 +68,7 @@ import 'ui/tokens.dart';
 import 'ui/window_front.dart';
 import 'ui/controls.dart';
 import 'term/lease.dart' show leaseApiFor;
+import 'view/view_ask.dart' show showAsked;
 import 'view/web_page.dart' show linkLeases, thisDeviceId;
 import 'voice_ime.dart';
 import 'ui/popup_motion.dart';
@@ -312,6 +313,12 @@ Future<void> main(List<String> args) async {
         ? phoneFormSwitch(state: state, nav: phoneNav!, data: state.data, pad: (_) => mainWindow)
         : mainWindow,
   ));
+  // `rapp view` (rapp-view spec §6): from now on this window shows what programs on this computer ask it to.
+  monitor.takeViews((ask) async {
+    final ctx = shell.navigatorKey.currentContext;
+    if (ctx == null || !ctx.mounted) return {'ok': false, 'code': 'failed'};
+    return showAsked(ctx, ask, front: shell._show, locked: state.appLocked);
+  });
 }
 
 Future<void> _showWindow(Size size, String title) => windowManager.waitUntilReadyToShow(

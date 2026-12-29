@@ -358,7 +358,10 @@ class ServiceConnection {
   Future<void> setLabel(String app, {required String title, required String note}) =>
       request({'cmd': 'set_label', 'app': app, 'title': title, 'note': note});
   Future<void> resetLabel(String app) => request({'cmd': 'reset_label', 'app': app});
-  Future<void> subscribe() => request({'cmd': 'subscribe'});
+  /// The `changed` events; with [views] `rapp view`'s too (rapp-view spec §6), which the service gives only to the owner:
+  /// [owner] is `owner.token`'s.
+  Future<void> subscribe({bool views = false, String? owner}) =>
+      request({'cmd': 'subscribe', if (views) 'views': true, 'owner': ?owner});
 
   /// 访问记录, newest first (observability spec §6).
   Future<List<Map<String, dynamic>>> history({int limit = 50}) async {
@@ -544,6 +547,44 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   var _connecting = false;
   int? _guiWindows;
 
+  /// Shows what `rapp view` asks this window for and gives the answer for `view_done` (rapp-view spec §6); null: this
+  /// one shows nothing (the connection manager, and the window before it is up).
+  Future<Map<String, Object?>> Function(Map<String, dynamic> ask)? _views;
+
+  /// From now on this window shows what `rapp view` asks for, with [show]: said to the service at once when it is
+  /// connected, else on connecting.
+  void takeViews(Future<Map<String, Object?>> Function(Map<String, dynamic> ask) show) {
+    final first = _views == null;
+    _views = show;
+    final sub = _sub;
+    if (first && sub != null) unawaited(_subscribeViews(sub));
+  }
+
+  Future<void> _subscribeViews(ServiceConnection sub) async {
+    try {
+      await sub.subscribe(views: true, owner: await _owner());
+    } catch (_) {
+      // Gone: the next connection subscribes for them.
+    }
+  }
+
+  /// A view the service handed over: shown by [_views], and its answer sent back.
+  Future<void> _onView(Map<String, dynamic> e) async {
+    final show = _views, id = e['id'];
+    if (show == null || id is! int) return;
+    Map<String, Object?> answer;
+    try {
+      answer = await show(e);
+    } catch (_) {
+      answer = {'ok': false, 'code': 'failed'};
+    }
+    try {
+      await _cmd?.request({...answer, 'cmd': 'view_done', 'id': id});
+    } catch (_) {
+      // It waits no longer, or the service is gone.
+    }
+  }
+
   /// Tells the service how many windows would be lost; it counts per connection, so this is sent
   /// again on every reconnect.
   void setGuiWindows(int n) {
@@ -566,9 +607,11 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
       _at = at;
       _cmd = cmd;
       _sub = sub;
-      await sub.subscribe();
+      final views = _views != null;
+      await sub.subscribe(views: views, owner: views ? await _owner() : null);
       sub.events.listen((e) {
         if (e['event'] == 'changed') refresh();
+        if (e['event'] == 'view') unawaited(_onView(e));
       });
       cmd.done.then((_) => _lost());
       sub.done.then((_) => _lost());
