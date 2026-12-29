@@ -2259,7 +2259,10 @@ async fn open_cmd_says_no_to_the_questions_of_startup_files() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(std::fs::read_to_string(home.join("answered")).unwrap(), "key=n\nline=n\n");
-    assert_eq!(std::fs::read_to_string(home.join("quiet")).unwrap(), "true true\n");
+    // Unless the environment of this test has its own.
+    let own = |k: &str| std::env::var(k).unwrap_or_else(|_| "true".into());
+    let quiet = format!("{} {}\n", own("DISABLE_AUTO_UPDATE"), own("POWERLEVEL9K_DISABLE_CONFIGURATION_WIZARD"));
+    assert_eq!(std::fs::read_to_string(home.join("quiet")).unwrap(), quiet);
     // Nothing of the question in serve's own lines, only that one was said no to.
     end_all(&w.pty_dir()).await;
     let (_, err, _) = w.stop().await;
@@ -2272,18 +2275,19 @@ async fn open_cmd_says_no_to_the_questions_of_startup_files() {
 #[tokio::test]
 async fn an_open_that_stays_asked_says_what_is_on_the_screen() {
     use rapp_term::shells::Shell;
+    if !Path::new("/bin/zsh").exists() {
+        eprintln!("note: no zsh here; skipped");
+        return;
+    }
     let dir = short_dir();
     let home = dir.path().join("home");
-    // `launcher` writes them first; then they ask without end.
+    // `launcher` writes them first; then they ask without end. The gates are on, and nobody is let through: the open waits for
+    // the prompt before its card, as most do.
     let (port, stop, server) = serve_here(dir.path(), |o| {
         o.prompt_wait = Duration::from_secs(6);
         o.shells_with = Some(std::sync::Arc::new(|| vec![Shell { name: "zsh".into(), path: "/bin/zsh".into(), default: true }]));
     })
     .await;
-    if !Path::new("/bin/zsh").exists() {
-        eprintln!("note: no zsh here; skipped");
-        return;
-    }
     std::fs::write(home.join(".zshrc"), "PS1='$ '\nHISTFILE=\nwhile true; do printf 'Again? [Y/n] '; read -r -k 1 k; print \"got $k\"; done\n").unwrap();
     let (v, _) = one_at(port, open_cmd(None, Some("again"), "/tmp", &["echo", "hi"])).await;
     assert_eq!(v["error"], "no prompt", "{v}");
@@ -2319,15 +2323,15 @@ async fn a_no_goes_to_a_shell_held_up_by_its_startup_files() {
     let end = Instant::now() + Duration::from_secs(15);
     loop {
         let all = rapp_term::pty::local::scan(&term_dir, &token).await;
-        if all.iter().any(|s| s.name == "held" && s.unhooked && s.start_ask) {
+        if all.iter().any(|s| s.name == "held" && s.unhooked && s.start_ask && s.shell == Some(true)) {
             break;
         }
         assert!(Instant::now() < end, "never held up: {all:?}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    // Anything else is not known to be safe there: it waits for a person.
+    // Anything else is not known to be safe there: refused, and told that the shell is not up yet.
     let v = one(&w, send(None, &id, "y", 1)).await;
-    assert_ne!(v["error"], "typed", "{v}");
+    assert_eq!((&v["error"], &v["why"]), (&json!("typed"), &json!("starting")), "{v}");
     assert!(!home.join("answered").exists());
     let v = one(&w, send(None, &id, "n", 5)).await;
     assert_eq!(v["ok"], true, "{v}");
@@ -3296,14 +3300,19 @@ fn fake_holder_with(
 
 const FAKE: &str = "term:pty:0123456789abcdef";
 
-/// A send to a shell whose startup files still run, gates on (term-commands spec §15.5): a no to the question they ask goes in;
-/// anything else waits for a person, never refused as typed over. A holder that does not say so is as before.
+/// A send to a shell whose startup files still run, gates on (term-commands spec §15.5): a no to the question they ask goes in,
+/// through the holder's `skip_ask`; anything else is refused, and says the shell is not up yet. A holder that does not say so
+/// is as before.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_no_to_a_startup_question_goes_in_and_nothing_is_typed_over() {
     let root = gate_root(&[]);
     let w = Worker::start_gated(root.path()).await;
-    let said = |op: &str| (op == "say").then(|| "{\"ok\":true,\"seq\":null}\n".to_string());
+    let said = |op: &str| match op {
+        "say" => Some("{\"ok\":true,\"seq\":null}\n".to_string()),
+        "skip_ask" => Some("{\"ok\":true,\"asks\":true,\"sent\":true,\"rev\":3}\n".to_string()),
+        _ => None,
+    };
     let zsh = json!({"fg": "zsh", "shell": true, "prompt": false, "say": true});
     let with = |more: Value| {
         let mut st = zsh.clone();
@@ -3317,27 +3326,32 @@ async fn a_no_to_a_startup_question_goes_in_and_nothing_is_typed_over() {
     assert!(asked.try_recv().is_err());
     task.abort();
     let _ = task.await;
-    // Held up by the question: the no goes, with no card.
+    // Held up by the question: the no goes, with no card, as the holder's own: it looks again and types what the question takes.
     let (task, mut asked) = fake_holder(&w, with(json!({"unhooked": true, "start_ask": true})), said);
-    for no in ["n", "N"] {
+    for no in ["n", "N", "no"] {
         let v = one(&w, send(None, FAKE, no, 1)).await;
-        assert_eq!(v["ok"], true, "{v}");
+        assert_eq!(v, json!({"ok": true, "term": FAKE, "seq": null}));
         let head = asked.recv().await.unwrap();
-        assert_eq!((head.op.as_str(), head.say.and_then(|s| s.text).as_deref()), ("say", Some(no)));
+        assert_eq!((head.op.as_str(), head.go, head.quiet_ms, head.say), ("skip_ask", true, Some(3000), None));
     }
-    // A yes would update: a person says it.
-    let v = one(&w, send(None, FAKE, "y", 1)).await;
-    assert_eq!(v["error"], "waiting", "{v}");
+    // A yes would update: refused, and the line says what to do.
+    for not in ["y", "echo hi"] {
+        let v = one(&w, send(None, FAKE, not, 1)).await;
+        assert_eq!((&v["error"], &v["why"]), (&json!("typed"), &json!("starting")), "{v}");
+    }
     assert!(asked.try_recv().is_err());
     task.abort();
     let _ = task.await;
-    w.stop().await;
-    // Still starting, no question on the screen: not known to be safe, but no line typed over either. Another worker: the
-    // card of the yes waits on this terminal.
-    let w = Worker::start_gated(root.path()).await;
+    // The question went meanwhile: nothing was typed.
+    let gone = |op: &str| (op == "skip_ask").then(|| "{\"ok\":true,\"asks\":false,\"rev\":4}\n".to_string());
+    let (task, _asked) = fake_holder(&w, with(json!({"unhooked": true, "start_ask": true})), gone);
+    assert_eq!(one(&w, send(None, FAKE, "n", 1)).await, json!({"error": "changed", "term": FAKE}));
+    task.abort();
+    let _ = task.await;
+    // Still starting, no question on the screen: refused as before.
     let (task, mut asked) = fake_holder(&w, with(json!({"unhooked": true})), said);
-    let v = one(&w, send(None, FAKE, "echo hi", 1)).await;
-    assert_eq!(v["error"], "waiting", "{v}");
+    let v = one(&w, send(None, FAKE, "n", 1)).await;
+    assert_eq!((&v["error"], &v["why"]), (&json!("typed"), &json!("starting")), "{v}");
     assert!(asked.try_recv().is_err());
     task.abort();
     let _ = task.await;

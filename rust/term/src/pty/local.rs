@@ -401,10 +401,11 @@ pub async fn read(path: &Path, token: &str, lines: u32) -> Result<serde_json::Va
 }
 
 /// Asks the run at `path` whether its screen shows a yes-or-no question of the shell's startup files, before the hook is up;
-/// with `go` it says no to it (term-commands spec §15.3). The answer has `asks`, and `sent` once the no went. An old run refuses
-/// with `unsupported`.
-pub async fn skip_ask(path: &Path, token: &str, go: bool) -> Result<serde_json::Value, Probe> {
-    ask(path, token, serde_json::json!({ "op": "skip_ask", "v": LOCAL_V, "go": go }), STATUS_WAIT, MAX_IN_LINE).await
+/// with `go` it says no to it (term-commands spec §15.3); `quiet_ms` as in [`Head::quiet_ms`]. The answer has `asks`, `sent` once
+/// the no went, and `rev`, the number of the output then. An old run refuses with `unsupported`.
+pub async fn skip_ask(path: &Path, token: &str, go: bool, quiet_ms: Option<u64>) -> Result<serde_json::Value, Probe> {
+    let req = serde_json::json!({ "op": "skip_ask", "v": LOCAL_V, "go": go, "quiet_ms": quiet_ms });
+    ask(path, token, req, STATUS_WAIT, MAX_IN_LINE).await
 }
 
 /// The statuses of the live endpoints in `pty/`, by name. A leftover endpoint file is removed; a busy or refusing
@@ -496,6 +497,9 @@ pub struct Head {
     pub force: bool,
     /// A `skip_ask` types its no, not only looks.
     pub go: bool,
+    /// A `skip_ask` for a `rapp term send`: stopped only by a person who typed less than this many milliseconds ago, not by
+    /// one who ever did.
+    pub quiet_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -517,6 +521,8 @@ struct Request {
     force: bool,
     #[serde(default)]
     go: bool,
+    #[serde(default)]
+    quiet_ms: Option<u64>,
 }
 
 /// Reads the request line and the token line, both within `HEAD_WAIT`. The error is what to tell the client.
@@ -532,7 +538,7 @@ pub async fn read_head<R: AsyncBufRead + Unpin>(r: &mut R, token: &str) -> Resul
         if sent.strip_suffix(b"\r").unwrap_or(&sent) != token.as_bytes() {
             return Err("bad token");
         }
-        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines, by: req.by, card: req.card, force: req.force, go: req.go })
+        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines, by: req.by, card: req.card, force: req.force, go: req.go, quiet_ms: req.quiet_ms })
     };
     tokio::time::timeout(HEAD_WAIT, both).await.unwrap_or(Err("timeout"))
 }

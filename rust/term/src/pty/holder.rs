@@ -1952,7 +1952,7 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
         // A yes-or-no question of the startup files, before the hook is up: looked at, and with `go` said no to (term-commands
         // spec §15.3). Nothing about the question is logged.
         "skip_ask" => {
-            let reply = super::start_ask::skip(&shared, head.go);
+            let reply = super::start_ask::skip(&shared, head.go, head.quiet_ms);
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
         }
         // A rApp card over the window's last row, answered with y or n typed there; none takes it away.

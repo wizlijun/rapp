@@ -45,11 +45,33 @@ fn choice_no(end: &str) -> Option<char> {
     })
 }
 
-/// The key that says no to a question on the screen of `shared` now: one the cursor stands behind, while the shell has no hook up
-/// and nobody typed. None for a secret (`Password:`), or with a program in front that reports its state.
-fn now(shared: &Shared) -> Option<char> {
+/// Whether `before` is such a question with its no typed behind it, as a program that reads a whole line in raw mode shows it
+/// (readline's `read -e`, Python's `input()`): it still waits for Enter.
+fn echoed_no(before: &str) -> bool {
+    let end = before.trim_end();
+    end.strip_suffix(['n', 'N', 'D']).is_some_and(|q| q.ends_with([' ', ']', ')', ':', '?', '：', '？']) && no_key(q).is_some())
+}
+
+/// What is to be typed now for the question on the screen of `shared`, which the cursor stands behind: its no, or only Enter
+/// when the no is there and its program still waits for the end of the line. None for a secret (`Password:`) and for any
+/// other screen.
+fn now(shared: &Shared) -> Option<Vec<u8>> {
     let before = shared.settled(|e| (!e.asks()).then(|| e.before_cursor()).flatten(), |b| b.clone()).flatten()?;
-    no_key(&before)
+    if let Some(key) = no_key(&before) {
+        let mut b = vec![key as u8];
+        if cfg!(windows) || shared.collects_lines() {
+            b.push(b'\r');
+        }
+        return Some(b);
+    }
+    echoed_no(&before).then(|| b"\r".to_vec())
+}
+
+/// Whether a person typed into `shared`: ever, or with `quiet_ms` less than that long ago.
+fn typed(shared: &Shared, quiet_ms: Option<u64>) -> bool {
+    let at = shared.typed_at.load(Ordering::Relaxed);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    at != 0 && quiet_ms.is_none_or(|ms| now.saturating_sub(at).saturating_mul(1000) < ms)
 }
 
 /// Whether the screen of `shared` shows a question [`skip`] would say no to, for the status ([`super::local::Status::start_ask`]),
@@ -58,31 +80,30 @@ pub fn asks(shared: &Shared) -> bool {
     now(shared).is_some()
 }
 
-/// The `skip_ask` op: whether the screen shows such a question now (`asks`), and with `go` its no is typed (`sent`). Only while
-/// the hook is not up, nobody typed into the terminal and no program reports a state; checked again under the locks a reply
-/// takes. Enter goes behind the key where the program reads a line (the terminal driver collects lines; always on Windows,
-/// whose PowerShell and `read -p` of Git Bash read lines): one that reads a key gets the key alone, so that no Enter is left
-/// over for what comes next.
-pub fn skip(shared: &Shared, go: bool) -> Value {
-    let no = json!({ "ok": true, "asks": false });
-    if shared.typed_at.load(Ordering::Relaxed) != 0 {
+/// The `skip_ask` op: whether the screen shows such a question now (`asks`), and with `go` its no is typed (`sent`); `rev` is the
+/// output's number at that moment, so that a question still there only because nothing came after its no is not taken for a
+/// new one. Only while the hook is not up, no program reports a state and nobody typed into the terminal: ever, or with
+/// `quiet_ms` (a `rapp term send` of a no) for that long; checked again under the locks a reply takes. Enter goes behind the
+/// key where the program reads a line (the terminal driver collects lines; always on Windows, whose PowerShell and `read -p`
+/// of Git Bash read lines): one that reads a key gets the key alone, so that no Enter is left over for what comes next. A
+/// line reader in raw mode shows the no and waits: it gets its Enter at the next look.
+pub fn skip(shared: &Shared, go: bool, quiet_ms: Option<u64>) -> Value {
+    let rev = *shared.rev.borrow();
+    let no = json!({ "ok": true, "asks": false, "rev": rev });
+    if typed(shared, quiet_ms) {
         return no;
     }
-    let Some(key) = now(shared) else { return no };
+    let Some(b) = now(shared) else { return no };
     let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
     let mut line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
-    if line.hooked || ps.is_some() || shared.typed_at.load(Ordering::Relaxed) != 0 {
+    if line.hooked || ps.is_some() || typed(shared, quiet_ms) {
         return no;
     }
     if !go {
-        return json!({ "ok": true, "asks": true });
-    }
-    let mut b = vec![key as u8];
-    if cfg!(windows) || shared.collects_lines() {
-        b.push(b'\r');
+        return json!({ "ok": true, "asks": true, "rev": rev });
     }
     match reply::send(shared, &mut line, b) {
-        Ok(()) => json!({ "ok": true, "asks": true, "sent": true }),
+        Ok(()) => json!({ "ok": true, "asks": true, "sent": true, "rev": rev }),
         Err(e) => e,
     }
 }
@@ -135,16 +156,16 @@ mod tests {
         let (sh, mut rx) = shared();
         sh.emu.lock().unwrap().feed(b"[oh-my-zsh] Would you like to update? [Y/n] ");
         // Looked at only: nothing goes.
-        assert_eq!(skip(&sh, false), json!({"ok": true, "asks": true}));
+        assert_eq!(skip(&sh, false, None), json!({"ok": true, "asks": true, "rev": 0}));
         assert!(rx.try_recv().is_err());
         assert!(asks(&sh));
         // The key alone: this pty collects no lines.
-        assert_eq!(skip(&sh, true), json!({"ok": true, "asks": true, "sent": true}));
+        assert_eq!(skip(&sh, true, None), json!({"ok": true, "asks": true, "sent": true, "rev": 0}));
         let want: &[u8] = if cfg!(windows) { b"n\r" } else { b"n" };
         assert_eq!(rx.try_recv().unwrap(), want);
         // Once the hook is up the question is the person's.
         sh.shell.lock().unwrap().hooked = true;
-        assert_eq!(skip(&sh, true), json!({"ok": true, "asks": false}));
+        assert_eq!(skip(&sh, true, None), json!({"ok": true, "asks": false, "rev": 0}));
         assert!(rx.try_recv().is_err());
     }
 
@@ -153,8 +174,27 @@ mod tests {
         let (sh, mut rx) = shared();
         sh.emu.lock().unwrap().feed(b"Start tmux? [y/N] ");
         sh.note_typed();
-        assert_eq!(skip(&sh, true), json!({"ok": true, "asks": false}));
+        assert_eq!(skip(&sh, true, None)["asks"], false);
+        // A no sent with `rapp term send` waits only until nobody typed for a while.
+        assert_eq!(skip(&sh, true, Some(3000))["asks"], false);
+        sh.typed_at.store(sh.typed_at.load(Ordering::Relaxed) - 4, Ordering::Relaxed);
+        assert_eq!(skip(&sh, true, Some(3000))["sent"], true);
+        assert!(rx.try_recv().is_ok());
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_line_reader_in_raw_mode_gets_its_enter_once_the_no_shows() {
+        let (sh, mut rx) = shared();
+        sh.emu.lock().unwrap().feed(b"Start tmux? [y/N] n");
+        assert_eq!(skip(&sh, true, None)["sent"], true);
+        assert_eq!(rx.try_recv().unwrap(), b"\r");
+        for (before, want) in [("Start? [y/N] n", true), ("Start? [y/N]n", true), ("[N] No (default is \"N\"): N", true)] {
+            assert_eq!(echoed_no(before), want, "{before:?}");
+        }
+        for not in ["Start? [y/N] y", "Start? [y/N] no", "Run on", "Start? [y/N] nn", "[y/n]"] {
+            assert!(!echoed_no(not), "{not:?}");
+        }
     }
 
     #[test]
@@ -162,7 +202,7 @@ mod tests {
         for screen in [&b"$ "[..], b"Password: ", b"Update? [Y/n] \x1b[s later\x1b[u", b"Update? [Y/n]\r\nworking..."] {
             let (sh, mut rx) = shared();
             sh.emu.lock().unwrap().feed(screen);
-            assert_eq!(skip(&sh, true), json!({"ok": true, "asks": false}), "{:?}", String::from_utf8_lossy(screen));
+            assert_eq!(skip(&sh, true, None)["asks"], false, "{:?}", String::from_utf8_lossy(screen));
             assert!(rx.try_recv().is_err());
         }
     }

@@ -433,6 +433,9 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         "risk card" => "外部风险卡片不能做这件事",
         "only person" => "这件事只有东家能做，没有送。确认框在东家手机的「需要你」里；不要换办法绕过，可以用 --note 附一句意见",
         "changed" => "终端的状态变了，没有送；用 rapp term read 再看一遍",
+        "typed" if r["why"] == "starting" => {
+            "终端里的 shell 还没起来（启动文件还在跑，可能停在一句提问上），没有送；用 rapp term read 看它在问什么：是「是/否」提问就送 n 跳过，别的请东家在 rApp 里答"
+        }
         "typed" if r["why"] == "line" => {
             "终端的命令行上已经有字（有人打了一半，或者上一条还没送完），没有送；用 rapp term read 看一眼，等它回到空的提示符再送"
         }
@@ -1651,6 +1654,8 @@ mod tests {
     fn typed_on_the_line_is_told_apart() {
         let (_, line) = failure("send", &json!({"error": "typed", "why": "line", "term": "term:pty:a"}));
         assert!(line.starts_with("终端的命令行上已经有字"), "{line}");
+        let (_, line) = failure("send", &json!({"error": "typed", "why": "starting", "term": "term:pty:a"}));
+        assert!(line.starts_with("终端里的 shell 还没起来") && line.contains("送 n 跳过"), "{line}");
         let (_, line) = failure("send", &json!({"error": "typed", "term": "term:pty:a"}));
         assert!(line.starts_with("确认框出来以后有人打过字"), "{line}");
     }

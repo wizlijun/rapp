@@ -450,27 +450,32 @@ flowchart TD
 - **怎么算提问。** holder 看光标所在的那一行，连同折行到这一行的上面几行；光标后面不能有字。结尾是 `[Y/n]` `[y/N]` `(y/n)` `[yes/no]` `(yes/no)` `[Y,N]`（不分大小写，后面可以跟 `:` `?` `：` `？` 和空格），或者是 PowerShell 的选择行：以 `(default is "X")` 或 `(默认值为“X”)` 结尾，里面有 `[N] No`、`[N] 否(N)`、`[D] Do not run` 或 `[D] 不运行(D)`。密码提示（`grid::asks` 认的那些）不算。代码在 `pty/start_ask.rs`。
 - **停够 300 ms 才答**（`ASK_SETTLE`）：这时程序已经在读，终端驱动的模式也设好了。
 - **答什么。** 是/否提问送 `n`；PowerShell 送「否」那一项的字母。终端驱动按行收（ICANON 开着，`read -p`、`read line`）就加回车；按键收（zsh 的 `read -k 1`、bash 的 `read -n 1`）只送这个键，免得多出来的回车答了下一个提问。Windows 拿不到终端驱动的模式，一律加回车：PowerShell 的选择、Read-Host、Git Bash 的 `read -p` 都按行读。
+- **按键收、却等整行的。** readline 的 `read -e`、Python 的 `input()`、node 的确认框把终端设成按键收，自己回显，等回车。送了 `n` 以后屏幕成了 `… [y/N] n`，光标停在后面：下一次看到这样，再停够 300 ms，只送一个回车。
+- **送过以后没有新输出，就是同一个提问。** 有的程序读了不回显，接着不声不响地干活，光标还停在提问后面。serve 记下送出时屏幕输出的编号（holder 的 `rev`），编号没动就不当成新提问，不再答。
 - **不答**：有人在这个终端里打过字；有程序在报状态；钩子已经起来。holder 加锁以后再查一遍这三条。
 - 一个新终端最多答 5 次（`MAX_SKIPS`），答完接着等提示符。
+- 有的提问「否」才是往下走（`Abort? [y/N]`）。照样答否：不中止，启动接着走，正合「跳过」的意思。
 - **日志**：serve 的标准错误写一行 `{"ev":"start_ask_skipped","term":…,"n":…}`，不写提问的字。
 - 答 `n` 对 oh-my-zsh 正好：`[nN]) update_last_updated_file` 记下这次的时间，13 天内不再问；函数正常退出，trap 把锁目录删掉。
 
 ### 15.4 答了还是等不到提示符
 
-- 照旧报 `no prompt`，退出码 3。结束终端之前读一次屏幕：最后 6 行有字的行（每行最多 200 个字）放进回答的 `screen`，答过几次放进 `skipped`。
+- 照旧报 `no prompt`，退出码 3。结束终端之前读一次屏幕：最后 6 行有字的行（每行最多 200 个字）放进回答的 `screen`，答过几次放进 `skipped`。放行的开终端（`run_first`）和要出卡片、先等提示符的开终端（`open_gated`）都这样，用同一个 `given_up`。
 - CLI 写成一行：「新终端一直没有停在空的提示符，启动命令没有运行，终端已经关掉；启动时的提问 rApp 替它答了 N 次「否」。屏幕最后几行：「…」「…」。多半是 shell 的启动文件（~/.zshrc 之类）在等人答话：在 rApp 里开一个终端看它问什么、答一次，再重开」。老版本的 rapp-term 不给屏幕，CLI 照旧那一句。
 - 这几行只给开这个终端的调用方。留痕只记结果码（`term_cmd` 的 `outcome`）；别的设备转回来的回答照旧只有 `error` 和 `term`（`far.rs` 的 `anew`）。`commands.rs` 开头「送的、显示的都不进错误」那条规矩，为这一项开了例外，写在模块说明里。
 
 ### 15.5 往停在提问上的终端送字
 
-holder 的状态多两项：`unhooked`（shell 的钩子没起来：没装，或者启动文件还在跑）和 `start_ask`（光标停在 §15.3 认得的提问后面）。执行权限 §4.4 的表最前面加两行：
+holder 的状态多两项：`unhooked`（shell 的钩子没起来：没装，或者启动文件还在跑）和 `start_ask`（光标停在 §15.3 认得的提问后面）。
 
-| 终端 | 送的 | 算作 |
+| 终端 | 送的 | 怎么办 |
 | --- | --- | --- |
-| shell 在前台，`unhooked`，没有程序报状态，`start_ask` | `n` 或 `no`（不分大小写，可以带回车，不带别的键） | Pass：直接送，不出卡片 |
-| shell 在前台，`unhooked`，没有程序报状态 | 别的 | Literal：照字面，按信任表定，通常出卡片等东家 |
+| shell 在前台，`unhooked`，`start_ask`，没有程序报状态 | `n` 或 `no`（不分大小写，可以带回车，不带别的键，不是 `--answer`） | 过闸时算「放行，不问」。但不照原样送：serve 叫 holder 做一次 `skip_ask`，和 §15.3 一样由 holder 再看一眼屏幕，送它要的键和回车。提问已经没了，或者 3 秒内有人打过字，就什么都不送，报 `changed` |
+| shell 在前台，`unhooked`，别的 | 别的 | 照旧拒，`typed`，回答多一项 `why: "starting"`。CLI 说：「终端里的 shell 还没起来（启动文件还在跑，可能停在一句提问上），没有送；用 rapp term read 看它在问什么：是「是/否」提问就送 n 跳过，别的请东家在 rApp 里答」 |
 
 - 答「否」只是跳过，什么都不运行；答「是」可能联网更新，归人定。
+- 为什么不照原样送 `n⏎`：读一个键的提问只要 `n`，多出来的回车会答下一个提问（`[Y/n]` 的回车是「是」）；送 `no` 时，`o⏎` 会留到第一个提示符当命令跑，而它没过闸。serve 判断时用的状态也可能已经旧了。
+- 为什么别的照旧拒、不改成出卡片：照字面出卡片就不按命令分类，「开 Agent 的命令行一律问人」（§4.4 下面 SF-261213-31 ③ 那条）管不到；Host 放开过的字面 key 还会不出卡片直接送。
 - 有钩子的 shell 提示符上真有字，照旧拒，回答多一项 `why: "line"`。CLI 说：「终端的命令行上已经有字（有人打了一半，或者上一条还没送完），没有送；用 rapp term read 看一眼，等它回到空的提示符再送」。确认框上有人打过字的 `typed` 还是原来那句。
 - 老版本的 holder 不报这两项，照旧。
 
@@ -485,15 +490,16 @@ holder 的状态多两项：`unhooked`（shell 的钩子没起来：没装，或
 
 | 测试 | 测什么 | 沙箱里 |
 | --- | --- | --- |
-| `pty::start_ask` 的 5 条 | 认提问、PowerShell 选择行（中英文）；只在钩子起来以前、只在叫它送时送；有人打过字不送；光标后面有字不送 | 过 |
+| `pty::start_ask` 的 6 条 | 认提问、PowerShell 选择行（中英文）；只在钩子起来以前、只在叫它送时送；有人打过字不送（手动送的只看 3 秒内）；光标后面有字不送；只回显了 n 的补回车 | 过 |
 | `pty::grid` 的 `before_the_cursor_is_what_its_line_asks` | 光标前的字，连同折行 | 过 |
 | `pty::shell` 的 `startup_questions_are_kept_quiet_but_for_the_persons_own_values` | §15.2 的两个变量；用户自己设了的不动；没有 `DISABLE_UPDATE_PROMPT` | 过 |
 | `serve::commands` 的 `a_startup_question_is_said_no_to_and_the_screen_told` | 先看后答、最多 5 次、等够 300 ms；`no prompt` 带屏幕最后 6 行，每行截到 200 字 | 过 |
+| `serve::commands` 的 `a_question_answered_and_silent_is_not_answered_again` | 送过以后没有新输出，不再答 | 过 |
 | `serve::commands::gated` 的 `ahead` 那条 | §15.5 的表 | 过 |
-| `tests/serve.rs` 的 `a_no_to_a_startup_question_goes_in_and_nothing_is_typed_over` | 假 holder，执行权限开着：`n` 直接送；`y` 和别的出卡片；老 holder 报 `typed` 加 `why: "line"` | 过 |
+| `tests/serve.rs` 的 `a_no_to_a_startup_question_goes_in_and_nothing_is_typed_over` | 假 holder，执行权限开着：`n`、`N`、`no` 走 holder 的 `skip_ask`；提问没了报 `changed`；`y` 和别的报 `typed` 加 `why: "starting"`；老 holder 报 `typed` 加 `why: "line"` | 过 |
 | `tests/serve.rs` 的 `open_cmd_says_no_to_the_questions_of_startup_files` | 真 shell，`.zshrc` 先问 `[Y/n]`（读一个键）再问 `[y/N]`（读一行）：开成、命令跑了、两次都答 n、环境变量到了 shell 里、日志里没有提问的字 | 要 pty，沙箱外跑 |
-| `tests/serve.rs` 的 `an_open_that_stays_asked_says_what_is_on_the_screen` | 一直问：答 5 次后报 `no prompt`，带屏幕 | 要 pty，沙箱外跑 |
-| `tests/serve.rs` 的 `a_no_goes_to_a_shell_held_up_by_its_startup_files` | 真 zsh 停在提问上，执行权限开着：`y` 不报 `typed`，`n` 送得进去 | 要 pty，沙箱外跑 |
+| `tests/serve.rs` 的 `an_open_that_stays_asked_says_what_is_on_the_screen` | 一直问，执行权限开着（走 `open_gated`）：答 5 次后报 `no prompt`，带屏幕 | 要 pty，沙箱外跑 |
+| `tests/serve.rs` 的 `a_no_goes_to_a_shell_held_up_by_its_startup_files` | 真 zsh 停在提问上，执行权限开着：`y` 报 `typed` 加 `why: "starting"`，`n` 送得进去 | 要 pty，沙箱外跑 |
 | CLI 的 `no_prompt_shows_the_end_of_the_screen`、`typed_on_the_line_is_told_apart` | 两句新话 | 过 |
 
 ## 范围和缺口
