@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 import 'package:rapp_rime/rapp_rime.dart' show RappRime;
 
+import 'char_table/entry.dart' show charTableCacheOf;
+
 import 'embed/local_ime.dart';
 import 'embed/rime_glue.dart';
 import 'embed/session_port.dart' show ChannelSessionPort;
@@ -35,5 +37,8 @@ Future<void> mainIos() async {
     localIme: storeBuild ? const NoLocalIme() : RimeLocalIme(RappRime.instance),
     localOs: () => localDeviceOs(iosIdiom: idiom),
     rime: storeBuild ? null : RimeGlue.new,
+    // 「圆桌骑士」's pictures: Application Support/rapp/char-table, where the Swift side reads them; not backed up.
+    charTableCache: (root) => charTableCacheOf(root, iosChannel),
+    pad: idiom == 'pad',
   );
 }

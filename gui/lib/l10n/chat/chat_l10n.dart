@@ -487,10 +487,10 @@ abstract class ChatL10n {
   /// **'{n, plural, =1{1 new answer} other{{n} new answers}}'**
   String chatUnseen(int n);
 
-  /// 侧栏里的一项、圆桌页的标题：所有 Host 围着东家坐的那张画布（圆桌规格 §5）
+  /// 「需要你」列表里的一项（在「圆桌骑士」下面）、圆桌页的标题：所有 Host 围着东家坐的那张画布（圆桌规格 §5）
   ///
   /// In en, this message translates to:
-  /// **'Round table'**
+  /// **'Round table canvas'**
   String get rtTitle;
 
   /// 桌面中间的汇总按钮的前半：几位 Host 在等东家回答（规格 §5.5）

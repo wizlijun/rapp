@@ -258,7 +258,7 @@ class ChatL10nEn extends ChatL10n {
   }
 
   @override
-  String get rtTitle => 'Round table';
+  String get rtTitle => 'Round table canvas';
 
   @override
   String rtSummaryNeeds(int n) {

@@ -234,7 +234,7 @@ class ChatL10nJa extends ChatL10n {
   }
 
   @override
-  String get rtTitle => '円卓';
+  String get rtTitle => '円卓キャンバス';
 
   @override
   String rtSummaryNeeds(int n) {

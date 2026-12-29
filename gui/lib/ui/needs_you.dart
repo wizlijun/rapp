@@ -13,6 +13,7 @@ import '../l10n/ui_m/ui_m_words.dart';
 import '../l10n/words.dart';
 import '../phone/replies.dart';
 import '../phone/reply_model.dart';
+import '../char_table/entry.dart' show CharTableEntryBuilder;
 import '../roundtable/roundtable_page.dart' show openRoundtable;
 import 'components_page.dart' show componentsRoute, componentsSourceOf;
 import 'command_fold.dart';
@@ -179,8 +180,18 @@ class _NeedsList extends StatelessWidget {
       onToggle: state.logNeedsFold,
       children: [for (final n in quiet) _quietRow(context, t, n)],
     );
-    // 「圆桌 ›」 first, on a computer whatever waits (rt-entry); the phone's round table is in its chat list.
-    final table = state.phoneForm ? null : _roundtable(context, t);
+    // 「圆桌骑士 ›」 then 「圆桌画布 ›」 first, on a computer whatever waits (rt-entry, char-table Task 16); the phone's
+    // round table is in its chat list.
+    final table = state.phoneForm
+        ? null
+        : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            CharTableEntryBuilder(
+              builder: (c, open) => open == null
+                  ? const SizedBox.shrink()
+                  : _tableRow(c, t, const Key('needs-char-table'), c.chatWords.charTable, () => _leaveFor(c, open)),
+            ),
+            _roundtable(context, t),
+          ]);
     if (needs.isEmpty) {
       return SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -214,19 +225,29 @@ class _NeedsList extends StatelessWidget {
     );
   }
 
-  /// 「圆桌 ›」: the round table over the window; the list closes first.
-  Widget _roundtable(BuildContext c, RappTokens t) {
-    final word = c.chatWords.rtTitle;
+  /// 「圆桌画布 ›」: the round table over the window; the list closes first.
+  Widget _roundtable(BuildContext c, RappTokens t) =>
+      _tableRow(c, t, const Key('needs-roundtable'), c.chatWords.rtTitle, () => _openRoundtable(c));
+
+  /// The list closes, then [open] goes on from the navigator's context.
+  void _leaveFor(BuildContext c, void Function(BuildContext context) open) {
+    final nav = Navigator.of(c);
+    state.closeCorner();
+    open(nav.context);
+  }
+
+  /// One of the round table's rows at the top: 「[word] ›」.
+  Widget _tableRow(BuildContext c, RappTokens t, Key key, String word, VoidCallback onTap) {
     return Semantics(
       button: true,
       label: word,
       excludeSemantics: true,
-      onTap: () => _openRoundtable(c),
+      onTap: onTap,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
-          key: const Key('needs-roundtable'),
-          onTap: () => _openRoundtable(c),
+          key: key,
+          onTap: onTap,
           child: Container(
             constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),

@@ -338,9 +338,9 @@
       }
     }
   },
-  "rtTitle": "Round table",
+  "rtTitle": "Round table canvas",
   "@rtTitle": {
-    "description": "侧栏里的一项、圆桌页的标题：所有 Host 围着东家坐的那张画布（圆桌规格 §5）"
+    "description": "「需要你」列表里的一项（在「圆桌骑士」下面）、圆桌页的标题：所有 Host 围着东家坐的那张画布（圆桌规格 §5）"
   },
   "rtSummaryNeeds": "{n, plural, =1{1 waiting for you} other{{n} waiting for you}}",
   "@rtSummaryNeeds": {

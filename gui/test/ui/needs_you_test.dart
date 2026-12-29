@@ -513,7 +513,7 @@ void main() {
       await openNeeds(tester);
       final rt = find.byKey(const Key('needs-roundtable'));
       expect(rt, findsOneWidget);
-      expect(find.descendant(of: rt, matching: find.text('圆桌 ›')), findsOneWidget);
+      expect(find.descendant(of: rt, matching: find.text('圆桌画布 ›')), findsOneWidget);
       expect(tester.getTopLeft(rt).dy, lessThan(tester.getTopLeft(find.text('没有需要你处理的事')).dy));
       await tester.tap(rt);
       await tester.pumpAndSettle();

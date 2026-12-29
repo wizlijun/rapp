@@ -234,7 +234,7 @@ class ChatL10nZh extends ChatL10n {
   }
 
   @override
-  String get rtTitle => '圆桌';
+  String get rtTitle => '圆桌画布';
 
   @override
   String rtSummaryNeeds(int n) {

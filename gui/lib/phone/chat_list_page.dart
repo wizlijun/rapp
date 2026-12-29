@@ -18,6 +18,7 @@ import '../chat/chat_words.dart';
 import '../chat/everyone_page.dart';
 import '../chat/metric_bar.dart';
 import '../chat/metric_source.dart';
+import '../char_table/entry.dart' show CharTableEntryBuilder, CharTableListRow;
 import '../l10n/words.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -342,7 +343,8 @@ class _ChatListPageState extends State<ChatListPage> {
         child: MetricBars(key: const Key('chat-owner-metrics'), board: _metrics, who: 'me', width: 72, compact: true),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        // The group chat: the list's top row (spec §7.3).
+        // 「圆桌骑士」 above everything once there is one (char-table Task 16); then the group chat (spec §7.3).
+        CharTableEntryBuilder(builder: (c, open) => open == null ? const SizedBox.shrink() : CharTableListRow(onTap: () => open(c))),
         if (shown.isNotEmpty)
           EveryoneRow(onDuty: shown.where((h) => h.status != ChatStatus.offline).length, onTap: _openEveryone),
         Expanded(child: body),
