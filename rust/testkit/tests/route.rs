@@ -160,8 +160,10 @@ async fn probes_of_a_forced_unknown_host_ask_the_relay_once() {
         next_presence(&mut hub, "100000009", false).await;
     }
     assert_eq!(relay_connects(&rig, "unknown id"), 1, "lookups the relay counted as failures");
+    // The relay's `unknown id`, kept first, with what it means (security patrol spec §7.3); not `gone`, as the relay
+    // never knew this ID in this run.
     hub.send(json!({"cmd":"apps","id":"100000009","req":2})).await;
-    assert_eq!(reply(&mut hub).await, json!({"event":"error","error":"unknown id","req":2}));
+    assert_eq!(reply(&mut hub).await, json!({"event":"error","error":UNKNOWN_ID,"req":2}));
     assert_eq!(relay_connects(&rig, "unknown id"), 2);
     // A known host is still reached: the hub was not locked out.
     hub.send(json!({"cmd":"add_host","id":a.id,"password":PASSWORD,"req":3})).await;

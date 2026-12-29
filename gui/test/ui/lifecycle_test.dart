@@ -1,3 +1,5 @@
+import 'dart:io' show File;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart' show NetLevel, hubRestartFailed;
 import 'package:rapp/embed/remote_session.dart';
@@ -162,6 +164,15 @@ void main() {
     // Neither is retried by itself: each try would count against this device at the relay.
     expect(autoReconnects(unsure), false);
     expect(autoReconnects(gone), false);
+  });
+  test('the words the hub uses are the ones the app knows (rust/hub/src/link.rs)', () {
+    // A reworded hub string would read as something else here: the app knows these by their `unknown id` start and
+    // the gone one by its `this ID is gone`. Read from the hub's source so the two cannot drift apart.
+    final src = File('../rust/hub/src/link.rs').readAsStringSync();
+    String said(String name) => RegExp('pub\\(crate\\) const $name: &str = "([^"]+)";').firstMatch(src)!.group(1)!;
+    expect(said('UNKNOWN_ID'), startsWith('unknown id'));
+    expect(dropOf(said('UNKNOWN_ID')), Drop.unknownId);
+    expect(dropOf(said('ID_GONE')), Drop.idGone);
   });
   test('relay replies in words', () {
     expect(disconnectWord('bad address'), '接入点地址不对');
