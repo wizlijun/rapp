@@ -484,8 +484,8 @@ pub struct Mem {
     stopped: Option<u64>,
     /// Since when the command line is not empty.
     line: Option<u64>,
-    /// Whether a Return was sent for a new prompt (`Action::Nudge`): once.
-    nudged: bool,
+    /// The open (`opened`) a Return was sent for, for a new prompt (`Action::Nudge`): once for each terminal opened.
+    nudged: Option<u64>,
     /// The status seen last, and since when patrols are refused for what was typed at it.
     seq: Option<u64>,
     unsent: Option<u64>,
@@ -537,7 +537,7 @@ impl Mem {
             run: None,
             stopped: None,
             line: None,
-            nudged: false,
+            nudged: None,
             seq: None,
             unsent: None,
             pushed_seq: None,
@@ -653,21 +653,27 @@ impl Mem {
         self.term.as_ref().map(|t| t.0.as_str()).filter(|_| self.present() == Some(true))
     }
 
-    /// Whether `Action::Nudge` is due for the terminal `id` at its shell: one this run opened (first seen after the open),
-    /// no start command sent to it, its line not empty since `Waits::settle` and none sent yet.
+    /// Whether `Action::Nudge` is due for the terminal `id` at its shell: the one opened last (first seen after the open),
+    /// nothing typed into it after its first seconds (what its window sends by itself comes then), no start command sent
+    /// to it, its line not empty since `Waits::settle`, and none sent for this open yet.
     fn may_nudge(&self, id: &str, now: u64) -> bool {
         let Some(opened) = self.opened else { return false };
-        !self.nudged
+        self.nudged != Some(opened)
             && self.dir_ok
             && !settling(self, now)
             && past(self.line, self.waits.settle, now)
             && self.typed.is_none_or(|t| t < opened)
+            && self.input.is_none_or(|t| t <= opened.saturating_add(NUDGE_FIRST))
             && self.term.as_ref().is_some_and(|(t, first)| t == id && *first >= opened)
     }
 
-    /// The Return of `Action::Nudge` was sent, or not: either way never again in this run.
-    pub fn nudged(&mut self) {
-        self.nudged = true;
+    /// `Action::Nudge` was done for the terminal opened last: never again for it. `sent`: when its Return was asked for and
+    /// answered, if it went; it is the component's own input then, not somebody's typing.
+    pub fn nudged(&mut self, sent: Option<(u64, u64)>) {
+        self.nudged = self.opened;
+        if sent.is_some() {
+            self.sent = sent;
+        }
     }
 
     /// Whether input at `t` is what the component sent last.
@@ -866,6 +872,10 @@ pub fn empty_box(page: &Value) -> Option<u64> {
     let at = |k: &str| page[k].as_u64().and_then(|n| u16::try_from(n).ok());
     input_box::is_empty(page["text"].as_str()?, at("cx")?, at("cy")?).then(|| page["st"]["seq"].as_u64())?
 }
+
+/// How long after an open input still counts as what the new window sent by itself, for `Action::Nudge` (rapp-term's
+/// `first_in::WINDOW_MS`, with a second for the clocks).
+const NUDGE_FIRST: u64 = 3;
 
 /// The last characters of the prompts a shell draws (PowerShell's `PS C:\x> `, zsh's `%`, bash's `$` and `#`, and the
 /// like).
@@ -1511,7 +1521,7 @@ mod tests {
         assert_eq!(s.at(2, &[half_typed()]), []);
         assert_eq!(s.at(31, &[half_typed()]), [], "not empty for less than the settle yet");
         assert_eq!(s.at(32, &[half_typed()]), [nudge()]);
-        s.mem.nudged();
+        s.mem.nudged(None);
         assert_eq!(s.at(34, &[prompt()]), [type_it()]);
         // The Return brought no new prompt: once only, then the line is told as before.
         let mut s = Sim::new(cfg_of(json!({"say": null})));
@@ -1519,9 +1529,43 @@ mod tests {
         s.open_ok(0);
         s.at(2, &[half_typed()]);
         assert_eq!(s.at(40, &[half_typed()]), [nudge()]);
-        s.mem.nudged();
+        s.mem.nudged(None);
         assert_eq!(s.at(41, &[half_typed()]), []);
         assert_eq!(s.at(62, &[half_typed()]), [degraded(LINE_NOT_EMPTY)]);
+    }
+
+    /// Somebody typed into the new terminal after its first seconds (from the phone, say): no Return over it. One opened
+    /// again in the same run gets its own.
+    #[test]
+    fn no_return_over_typing_and_one_for_each_open() {
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        s.at(0, &[]);
+        s.open_ok(0);
+        let typed_at = |t: u64| TermRow { input: Some(T0 + t), ..half_typed() };
+        s.at(2, &[typed_at(1)]);
+        assert_eq!(s.at(40, &[typed_at(1)]), [nudge()], "the window's own, in its first seconds");
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        s.at(0, &[]);
+        s.open_ok(0);
+        s.at(2, &[half_typed()]);
+        for t in [40, 100] {
+            assert!(!s.at(t, &[typed_at(20)]).contains(&nudge()), "{t}");
+        }
+        // The Return it sent is its own: nobody else typed.
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        s.at(0, &[]);
+        s.open_ok(0);
+        s.at(2, &[half_typed()]);
+        assert_eq!(s.at(40, &[half_typed()]), [nudge()]);
+        s.mem.nudged(Some((T0 + 40, T0 + 40)));
+        s.at(41, &[typed_at(40)]);
+        assert!(s.mem.others.is_none());
+        // Gone (after it stayed long enough to count as opened), and opened again: the new terminal gets one too.
+        s.at(100, &[typed_at(40)]);
+        assert_eq!(s.at(200, &[]), [Action::Open]);
+        s.open_ok(200);
+        s.at(202, &[typed_at(40)]);
+        assert_eq!(s.at(240, &[typed_at(40)]), [nudge()]);
     }
 
     /// Not for a terminal that was there before (somebody's half a command), nor once the start command went to it.

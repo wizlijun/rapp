@@ -436,6 +436,30 @@ async fn a_new_terminal_name_in_the_settings_renames_the_host_terminal() {
     assert!(!log_events(&a.home()).iter().any(|v| v["ev"] == "host_open"), "never a second terminal");
 }
 
+/// The same with another directory too: the old terminal is not taken up, as its Host works in the old one; a new one
+/// is opened as before (a gap the spec names).
+#[tokio::test]
+async fn a_new_name_and_directory_leave_the_old_terminal_alone() {
+    let fake = Named::start("host").await;
+    let a = Rig::start(host_opts(), |root| {
+        let says = json!({"event": "listening", "port": fake.port});
+        script(&root.join("serve.sh"), &format!("#!/bin/sh\necho '{says}'\nexec cat >/dev/null\n"));
+        std::fs::write(root.join("agent").join(ID).join("rapp-host.json"), json!({"every_minutes": 2}).to_string()).unwrap();
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol": true}));
+    })
+    .await;
+    wait_log(&a.home(), "host_type", |v| v["ok"] == true).await;
+    let item = a.item().await;
+    let mut config = item["config"].clone();
+    (config["name"], config["dir"]) = (json!("boss"), json!(a.root.join("other")));
+    let r = a.set(json!({"config": config, "rev": item["rev"]})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    wait_log(&a.home(), "host_open", |v| v["ok"] == true).await;
+    assert!(fake.renamed().is_empty(), "{:?}", fake.renamed());
+    assert!(!log_events(&a.home()).iter().any(|v| v["ev"] == "host_term_adopt"));
+}
+
 // ---- the reminder ----
 
 fn free_port() -> u16 {

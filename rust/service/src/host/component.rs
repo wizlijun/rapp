@@ -124,6 +124,8 @@ fn cron_failed() -> Why {
     Why::coded(CRON_FAILED_CODE, json!({}), CRON_FAILED)
 }
 
+/// How many terminals `host_first_input` remembers it logged.
+const FIRST_IN_KEPT: usize = 16;
 /// After the Return of `Action::Nudge`: when to look again, for the start command at the new prompt.
 const NUDGE_LOOK: Duration = Duration::from_secs(2);
 /// While the app waits on the component (`host_act`), it looks at least this often.
@@ -212,6 +214,8 @@ pub struct HostComponent {
     last_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
     /// The Host's terminal as the last runs saw it (`Host::last_term`).
     last_term: LastTerm,
+    /// `Host::first_in_told`.
+    first_in_told: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 /// The terminal the Host's settings named last, kept by the component across its runs: settings that rename it start a
@@ -239,6 +243,7 @@ impl HostComponent {
             relogin: Arc::default(),
             last_dir: Arc::default(),
             last_term: Arc::default(),
+            first_in_told: Arc::default(),
         }
     }
 }
@@ -281,6 +286,7 @@ impl Component<State> for HostComponent {
         let relogin = self.relogin.clone();
         let last_dir = self.last_dir.clone();
         let last_term = self.last_term.clone();
+        let first_in_told = self.first_in_told.clone();
         Box::pin(async move {
             let Some(cfg) = cfg else {
                 ctx.degraded(Why::coded(BAD_CONFIG_CODE, json!({}), BAD_CONFIG));
@@ -333,7 +339,7 @@ impl Component<State> for HostComponent {
                 last_term,
                 adopt_due: true,
                 held_told: Vec::new(),
-                first_in_told: Vec::new(),
+                first_in_told,
                 round_end: None,
                 reread: Vec::new(),
                 no_open: false,
@@ -488,8 +494,9 @@ struct Host {
     adopt_due: bool,
     /// The codes the start command was held for (`host_type_held`): each logged once a run.
     held_told: Vec<&'static str>,
-    /// The terminals whose first seconds were logged (`host_first_input`); for a while.
-    first_in_told: Vec<String>,
+    /// The terminals whose first seconds were logged (`host_first_input`), kept by the component across its runs; for a
+    /// while.
+    first_in_told: Arc<std::sync::Mutex<Vec<String>>>,
     round_end: Option<Result<Value, Why>>,
     /// The parts of the settings the Host is still to be told of (`act::line`), while their line waits; kept in
     /// `.rapp-host/reread` too, so that the next run tells it when this one ends first.
@@ -983,6 +990,10 @@ impl Host {
                 self.open_put_off = true;
                 continue;
             }
+            // A terminal of the name before may still be taken up (`adopt`): none is opened until that is known.
+            if self.adopt_due && matches!(action, Action::Open) {
+                continue;
+            }
             if dir_ok && matches!(action, Action::Open) {
                 self.share_ask(ctx).await?;
             }
@@ -1368,12 +1379,17 @@ impl Host {
     /// For a while (host-rename-fix): what the window of each terminal of the Host's name sent by itself in its first
     /// seconds, by kind, logged once (`host_first_input`).
     fn log_first_in(&mut self, terms: &[TermRow]) {
+        let mut told = self.first_in_told.lock().unwrap_or_else(|e| e.into_inner());
         for t in terms {
             let Some(f) = &t.first_in else { continue };
-            if self.first_in_told.contains(&t.id) {
+            if told.contains(&t.id) {
                 continue;
             }
-            self.first_in_told.push(t.id.clone());
+            // The newest few: a Host's terminals are not many.
+            if told.len() >= FIRST_IN_KEPT {
+                told.remove(0);
+            }
+            told.push(t.id.clone());
             self.state.log.event(Lvl::Info, "host_first_input", json!({"before": f["before"], "after": f["after"]}));
         }
     }
@@ -1381,11 +1397,8 @@ impl Host {
     /// The start command held for what is in the command line, or an old terminal: logged the first time in a run, by
     /// its code only (`host_type_held`).
     fn note_held(&mut self, why: &Why) {
-        let code = match why.say.as_str() {
-            plan::LINE_NOT_EMPTY => "comp_line_not_empty",
-            plan::OLD_TERMINAL => "comp_old_terminal",
-            _ => return,
-        };
+        const HELD: [&str; 2] = ["comp_line_not_empty", "comp_old_terminal"];
+        let Some(code) = why.say_codes.iter().find_map(|c| HELD.into_iter().find(|h| *h == c.code)) else { return };
         if !self.held_told.contains(&code) {
             self.held_told.push(code);
             self.state.log.event(Lvl::Info, "host_type_held", json!({"code": code}));
@@ -1423,13 +1436,14 @@ impl Host {
                 }
             }
             Action::Nudge { term } => {
-                self.mem.nudged();
                 let page = unless_stopped(ctx, self.ask(json!({"op": "read", "term": term}), term::ASK_WAIT)).await?;
                 let empty = page.as_ref().is_ok_and(plan::shell_line_empty);
+                let asked = now();
                 let sent = match empty {
                     true => Some(self.reply(ctx, json!({"term": term})).await?),
                     false => None,
                 };
+                self.mem.nudged(sent.as_ref().filter(|r| plan::maybe_sent(r)).map(|_| (asked, now())));
                 self.state.log.event(Lvl::Info, "host_nudge", json!({"empty": empty, "ok": sent.as_ref().map(Result::is_ok)}));
                 if sent.as_ref().is_some_and(Result::is_ok) {
                     // The new prompt is there in a moment: the start command goes then, not at the next tick.
@@ -2616,6 +2630,7 @@ mod tests {
             relogin: Arc::default(),
             last_dir: Arc::default(),
             last_term: Arc::default(),
+            first_in_told: Arc::default(),
         }
     }
 
