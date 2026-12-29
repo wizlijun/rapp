@@ -97,10 +97,22 @@ class FakeLink extends StateLink {
     return stateBody;
   }
 
+  /// Set: the service's whole queue, newest first, served page by page as the service does (`before`, `limit`, `more`);
+  /// null: [queueBody] for every ask.
+  List<Map<String, Object?>>? queueAll;
+
+  /// Each queue ask: its `before` and `limit`.
+  final asks = <(String?, int)>[];
+
   @override
   Future<Map<String, Object?>> queue({String? before, int limit = 50}) async {
     calls.add('queue');
-    return queueBody;
+    asks.add((before, limit));
+    final all = queueAll;
+    if (all == null) return queueBody;
+    final from = before == null ? 0 : all.indexWhere((r) => r['eid'] == before) + 1;
+    final page = all.skip(from).take(limit).toList();
+    return {'events': page, 'more': from + page.length < all.length};
   }
   @override
   Future<void> seen({String? fp, String? session, String? eid, bool handled = false}) async {
@@ -311,18 +323,81 @@ void main() {
     sync.dispose();
   });
 
-  test('rows are capped at 200', () async {
+  group('catching up after a reconnect (phone-offline spec)', () {
+    /// [n] rows, newest first: eids `F:e:<from + n - 1>` … `F:e:<from>`, one a minute apart ending at [end] (Unix s).
+    List<Map<String, Object?>> rows(int from, int n, {int end = 10000000, int gap = 60}) =>
+        [for (var i = from + n - 1; i >= from; i--) row('F:e:$i', end - (from + n - 1 - i) * gap)];
+
+    /// Connected once with [first] in the service's queue, then the link drops and comes back with [later] on top.
+    Future<FakeLink> reconnect(List<Map<String, Object?>> first, List<Map<String, Object?>> later) async {
+      configure = (l) => l..queueAll = first;
+      make().start();
+      await settle();
+      links.single.watchCtl.add({'what': 'hello'});
+      await settle();
+      expect(sync.status, StateStatus.connected);
+      configure = (l) => l..queueAll = [...later, ...first];
+      unawaited(sync.refresh());
+      await settle();
+      links.last.watchCtl.add({'what': 'hello'});
+      await settle();
+      expect(sync.status, StateStatus.connected);
+      return links.last;
+    }
+
+    test('pages back to the last row it had: nothing in between is missing', () async {
+      final l = await reconnect(rows(1, 3, end: 1000), rows(4, 300, end: 100000));
+      expect(sync.rows.length, 303);
+      expect([for (final r in sync.rows.take(301)) r['eid']], [for (var i = 303; i >= 3; i--) 'F:e:$i']);
+      expect(sync.earlier, isFalse);
+      expect(l.asks.first, (null, 50), reason: 'the first page is the one it always asked for');
+      expect(l.asks.skip(1).every((a) => a.$1 != null && a.$2 <= 200), isTrue, reason: 'then back from the oldest it has');
+      sync.dispose();
+    });
+
+    test('at most 1000 rows: past them it says there are earlier ones', () async {
+      await reconnect(rows(1, 3, end: 1000), rows(4, 1200, end: 100000));
+      expect(sync.rows.length, StateSync.catchUpRows);
+      expect(sync.rows.first['eid'], 'F:e:1203');
+      expect(sync.rows.any((r) => r['eid'] == 'F:e:3'), isFalse);
+      expect(sync.earlier, isTrue);
+      sync.dispose();
+    });
+
+    test('at most 7 days back from the newest row: past them it says there are earlier ones', () async {
+      // 200 rows an hour apart: the newest 7 days are 169 of them; the last one it had is older.
+      final l = await reconnect(rows(1, 3, end: 1000), rows(4, 200, end: 100000000, gap: 3600));
+      expect(sync.earlier, isTrue);
+      expect(l.asks.length, lessThanOrEqualTo(3));
+      expect(sync.rows.any((r) => r['eid'] == 'F:e:3'), isFalse);
+      sync.dispose();
+    });
+
+    test('a first connect reads the newest 50 only, as before: the phone keeps no last row on disk', () async {
+      configure = (l) => l..queueAll = rows(1, 500);
+      make().start();
+      await settle();
+      links.single.watchCtl.add({'what': 'hello'});
+      await settle();
+      expect(links.single.asks, [(null, 50)]);
+      expect(sync.rows.length, 50);
+      expect(sync.earlier, isFalse);
+      sync.dispose();
+    });
+  });
+
+  test('rows are capped at StateSync.maxRows', () async {
     withState();
     make().start();
     await settle();
     final c = links.single.watchCtl;
     c.add({'what': 'hello'});
-    for (var i = 0; i < 250; i++) {
+    for (var i = 0; i < StateSync.maxRows + 50; i++) {
       c.add({'what': 'queue', 'row': row('F:e:x$i', 1000 + i)});
     }
     await settle();
-    expect(sync.rows.length, 200);
-    expect(sync.rows.first['eid'], 'F:e:x249');
+    expect(sync.rows.length, StateSync.maxRows);
+    expect(sync.rows.first['eid'], 'F:e:x${StateSync.maxRows + 49}');
     sync.dispose();
   });
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/chat/chat_drafts.dart';
 import 'package:rapp/chat/chat_model.dart';
 import 'package:rapp/chat/chat_page.dart';
 import 'package:rapp/chat/chat_project_names.dart';
@@ -386,6 +387,63 @@ void main() {
     await tester.pump();
     expect(inkOf(tester, 'chat-say').onLongPress, isNotNull, reason: 'at work: 现在说 / 排到后面');
     await close(tester);
+  });
+
+  group('words kept while the app lives (phone-offline spec)', () {
+    String input(WidgetTester tester) => tester.widget<TextField>(find.byKey(const Key('chat-input'))).controller!.text;
+    Future<void> show(WidgetTester tester, FakeSource s, ChatDrafts drafts, String device, {String? draft}) async {
+      await tester.pumpWidget(app(ChatPage(
+          key: ValueKey(device), source: s, device: device, drafts: drafts, draft: draft, refresh: const Duration(hours: 1))));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('a line that did not go is in the input again when the chat opens again; not in another one', (tester) async {
+      final drafts = ChatDrafts();
+      final s = FakeSource(host: host('working'))..answer = (_) => {'ok': false, 'result': 'failed', 'error': 'working', 'no_queue': true};
+      await show(tester, s, drafts, 'mac2');
+      await tester.enterText(find.byKey(const Key('chat-input')), '看一下日志');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('chat-say')));
+      await tester.pump();
+      await tester.pump();
+      expect(input(tester), '看一下日志');
+      await close(tester);
+      await show(tester, s, drafts, 'mac2');
+      expect(input(tester), '看一下日志');
+      expect(s.said.length, 1, reason: 'kept, never said again by itself');
+      await close(tester);
+      await show(tester, s, drafts, 'mac3');
+      expect(input(tester), '');
+      await close(tester);
+    });
+
+    testWidgets('what is typed and not said is kept too; once it goes, nothing is', (tester) async {
+      final drafts = ChatDrafts();
+      final s = FakeSource(host: host('idle'));
+      await show(tester, s, drafts, 'mac2');
+      await tester.enterText(find.byKey(const Key('chat-input')), '还没写完');
+      await tester.pump();
+      await close(tester);
+      await show(tester, s, drafts, 'mac2');
+      expect(input(tester), '还没写完');
+      await tester.tap(find.byKey(const Key('chat-say')));
+      await tester.pump();
+      await tester.pump();
+      expect(s.said, ['还没写完']);
+      await close(tester);
+      await show(tester, s, drafts, 'mac2');
+      expect(input(tester), '');
+      await close(tester);
+    });
+
+    testWidgets('words handed in (a hold over the round table that did not go) come in front of what was kept', (tester) async {
+      final drafts = ChatDrafts()..put(ChatDrafts.chat('mac2'), '之前写的');
+      final s = FakeSource(host: host('idle'));
+      await show(tester, s, drafts, 'mac2', draft: '刚才说的');
+      expect(input(tester), '刚才说的\n之前写的');
+      await close(tester);
+    });
   });
 
   testWidgets('failed_line_goes_back_to_the_box', (tester) async {

@@ -2,6 +2,8 @@
 // Only status changes are logged; event text (msg, title, name) never is.
 import 'dart:async';
 
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
 import '../quick/quick_sync.dart';
@@ -30,7 +32,13 @@ class StateSync extends ChangeNotifier {
        _makeLink = link ?? StateLink.new,
        config = StateConfig.load(localDir);
 
-  static const maxRows = 200;
+  /// The most queue rows kept: as many as one catch-up brings (the service itself keeps 1000 or 7 days).
+  static const maxRows = catchUpRows;
+
+  /// A reconnect pages back to the last row it had, but no further than this many rows or [catchUpAge] before the
+  /// newest (phone-offline spec; the service keeps as much).
+  static const catchUpRows = 1000;
+  static const catchUpAge = Duration(days: 7);
   static const maxPending = 200;
   static const _backoff = [2, 4, 8, 16, 32, 60];
 
@@ -66,6 +74,15 @@ class StateSync extends ChangeNotifier {
   /// the first hello on, still true while a [refresh] reconnects, false once the service is unreachable, found
   /// nothing, is off, or a new config points elsewhere.
   bool hasSnapshot = false;
+
+  /// The last catch-up stopped short of the last row it had ([catchUpRows], [catchUpAge]): the service has rows older
+  /// than [rows] that the app did not read (「还有更早的」). [rows] then starts after the gap, nothing older kept.
+  bool earlier = false;
+
+  /// The newest queue row had from the service at [_lastAt], in memory only (the phone keeps nothing of it on disk: a
+  /// fresh start reads the newest page, as before).
+  String? _lastEid;
+  Uri? _lastAt;
 
   List<Row> _devices = [];
   Map<String, Row> _desks = {};
@@ -260,6 +277,9 @@ class StateSync extends ChangeNotifier {
   /// Forgets everything the service said.
   void _drop() {
     hasSnapshot = false;
+    earlier = false;
+    _lastEid = null;
+    _lastAt = null;
     _known = false;
     _devices = [];
     _desks = {};
@@ -344,10 +364,11 @@ class StateSync extends ChangeNotifier {
     _buffer ??= [];
     try {
       final st = await link.state();
-      final page = await link.queue(limit: 50);
+      final (page, short) = await _catchUp(link, await link.queue(limit: 50));
       if (_disposed || gen != _gen) return;
       _applyState(st);
-      _applyPage(page);
+      earlier = short;
+      _applyPage(page, replace: short);
     } catch (e) {
       return _fail(gen, e);
     }
@@ -430,15 +451,57 @@ class StateSync extends ChangeNotifier {
     needs = n is List ? n.whereType<Row>().toList() : [];
   }
 
-  void _applyPage(Row page) {
+  /// From the newest page, back to the last row had from this service: page after page, at most [catchUpRows] rows and
+  /// none older than [catchUpAge] before the newest. No last row (a first connect): the page as it is. Also whether it
+  /// stopped short of the last row while the service has more.
+  Future<(Row, bool)> _catchUp(StateLink link, Row first) async {
+    final last = _lastAt == url ? _lastEid : null;
+    List<Row> list(Row p) => p['events'] is List ? (p['events'] as List).whereType<Row>().toList() : <Row>[];
+    final events = list(first);
+    var more = first['more'] == true;
+    if (last == null || events.isEmpty || events.any((r) => r['eid'] == last)) return (first, false);
+    final floor = _at(events.first) - catchUpAge.inSeconds;
+    var found = false, old = false;
+    while (more && !found && !old && events.length < catchUpRows) {
+      final p = await link.queue(before: '${events.last['eid']}', limit: math.min(200, catchUpRows - events.length));
+      final got = list(p);
+      if (got.isEmpty) break;
+      more = p['more'] == true;
+      for (final r in got) {
+        if (r['eid'] == last) found = true;
+        if (_at(r) < floor) {
+          old = more = true; // older than the floor: left with the service
+          break;
+        }
+        events.add(r);
+      }
+    }
+    return ({'events': events, 'more': more}, !found && more);
+  }
+
+  /// Merges a page: it replaces the rows as new as it is and keeps the older ones; [replace]: keeps none (a gap lies
+  /// between them).
+  void _applyPage(Row page, {bool replace = false}) {
     final e = page['events'];
     final events = e is List ? e.whereType<Row>().toList() : <Row>[];
-    if (events.isEmpty) return;
+    if (events.isEmpty) {
+      if (replace) rows = [];
+      return _noteLast();
+    }
     var oldest = _at(events.first);
     for (final r in events) {
       if (_at(r) < oldest) oldest = _at(r);
     }
-    rows = _dedupe([...events, ...rows.where((r) => _at(r) < oldest)]);
+    rows = _dedupe([...events, if (!replace) ...rows.where((r) => _at(r) < oldest)]);
+    _noteLast();
+  }
+
+  /// [rows]' newest is the last row had from this service.
+  void _noteLast() {
+    final eid = rows.firstOrNull?['eid'];
+    if (eid is! String) return;
+    _lastEid = eid;
+    _lastAt = url;
   }
 
   num _at(Row r) => r['at'] is num ? r['at'] as num : 0;
@@ -475,6 +538,7 @@ class StateSync extends ChangeNotifier {
       case 'queue':
         final r = e['row'];
         if (r is Row) rows = _dedupe([if (!rows.any((x) => x['eid'] == r['eid'])) r, ...rows]);
+        _noteLast();
       case 'need':
         final n = e['needs'];
         if (n is List) needs = n.whereType<Row>().toList();

@@ -60,3 +60,44 @@
 5. 断网时在输入板里打字（输入板开着、光标在里面），网恢复后输入板仍开着、光标还在输入板里，没有跳到终端或画面上。
 6. 冻结时输入板里 ⌘V 粘贴、「附件…」照常可用；按键行、「＋」里的按键格和「在远端复制」是灰的，点了不发。
 7. 已知未做：冻结期间（或断开前）加进输入板的附件/粘贴块，网恢复换进新会话后不会带过去，只带文字草稿（现有 adoptFrom 只搬文字，原来每次重连都这样）。
+
+## 手机端断网第 1 期（2026-12-29）
+
+出处：sotvault `project/rapp/2026-12-29-phone-offline/2026-12-29-rApp手机端断网-现状与改进方案.md`。峻哥 12-29 定：1B、2A（后改成 B，见下）、3A；补一句「手机上依然不持久化保存，大部分在 pc 上的 service 保障」。所以第 1 期手机上不往磁盘写任何新东西。
+
+### 做了什么
+
+- **没网打开 app**：不再停在「没有网络权限」那一页（以前 `main_mobile.dart` 的 `_waitForNetwork` 等网络检查通过才进 app）。现在不等：`NetWatch`（`gui/lib/phone/net_watch.dart`）在后台看一次，没网就设 `MainState.noNetwork`；换网（`pathChanged`）、回前台、没网时每 15 秒再看，通了自己清掉。
+  - 主界面照常进，显示手机上本来就有的设备列表（hub 的 hosts.json）。顶上一行说没有网络、通了自动恢复，**也说到没给 rApp 网络权限**（iOS 的 -1009 分不清这两种），带「设置」按钮。卡片区空着，写「连上后显示」。按钮按断线处理，变灰。
+  - 只有「什么都出不去」（`MobileNet.blocked`）才算没网；超时、HTTP 出错交给 hub 自己重试。runner 不回话也当有网。
+  - 不存卡片列表（方案的 2A 改成 2B）。
+- **聊天、圆桌没送到的话**：`ChatDrafts`（`gui/lib/chat/chat_drafts.dart`）按设备（大群一份）记住输入框里的字和正在送的话，**只在内存里**，挂在 `MainState.chatDrafts`。关掉聊天页、圆桌再打开，字还在输入框里；送成了就清掉；圆桌按住说没送到交进来的话放在前面，旧的接在后面。app 被杀就没了，照现状。不自动发，界面照旧说「没送到」。会话草稿 `local/drafts/` 不动。
+- **自动重连的等待**：`reconnectWait(attempt)`（`main_state.dart`）先比大小再左移：1、2、4、8，之后一直 15 秒。以前 `math.min(1 << attempt, 15)` 在 attempt 63 起得负数或 0，断约 15 分钟后变成不等待、一直重试。
+- 中心服务往前补、推送失败重试，分别写在 `2026-11-26-rapp-state-design.md` §9.1.1 和 `2026-12-27-rapp-push-design.md` §7.1。
+
+```mermaid
+flowchart TD
+  A["打开 app"] --> B["照常进主界面（不再等网络检查）"]
+  B --> C["NetWatch 在后台看一次"]
+  C -- "出得去" --> D["照常"]
+  C -- "出不去（没网，或没给网络权限）" --> E["顶上一行：没有网络，通了自动恢复；两种原因都说到，带「设置」"]
+  E --> F["设备列表照常显示；卡片区「连上后显示」；按钮灰"]
+  F --> G{"换网 / 回前台 / 每 15 秒再看"}
+  G -- "还是出不去" --> F
+  G -- "出得去了" --> H["那一行消失，hub 连上后卡片照常出来"]
+```
+
+### 不做（这一期）
+
+- 手机上不落盘：没送到的话、卡片列表、中心服务看到的最后一条编号都只在内存里。
+- 不自动发：断网时说的话连上后不自己发出去（自动发是第 2 期，而且只对 Host 说的话）。
+- 审批「好 / 不要」断网时照旧不排队。
+
+### 第 2 期的方向（峻哥 12-29 定）
+
+手机不持久化，可靠性靠电脑上的 service：手机发出的话带唯一编号、只在内存里排队，电脑 service 按编号去重、落盘、负责交给 Host；聊天「从第几轮接着读」也由 service 给。第 2 期不做手机落盘。
+
+### 验证
+
+- Flutter：`test/ui/reconnect_wait_test.dart`、`test/phone/net_watch_test.dart`、`test/phone/home_screen_test.dart`（没网那一项、「还有更早的」那一项）、`test/chat/chat_page_test.dart` 和 `test/chat/everyone_page_test.dart`（words kept while the app lives）、`test/state/state_sync_test.dart`（catching up after a reconnect）。
+- testkit `tests/phone_offline.rs` 守住两件现有行为：① 手机（hub）到中继断开、hub 报 `net down` 期间，电脑上的终端照常输出；恢复后手机重新打开会话，经 `history` 一页页取回的滚动历史包含断网期间的每一行，序号连续，不缺不重。② 断网期间终端程序发出的提问（`blocked`/`question`）在恢复后出现在手机的 `terms` 列表里，`ps.seq` 和电脑本机一致；手机用这个 seq 发 `reply_term` 能回成，程序拿到答案。断网的做法是在 hub 和中继之间放一个闸门，电脑一直在线。这两项要 pty，只能在沙箱外跑：`cargo test -p rapp-testkit --test phone_offline -- --test-threads=1`。

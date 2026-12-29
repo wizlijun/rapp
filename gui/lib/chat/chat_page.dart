@@ -12,6 +12,7 @@ import '../l10n/words.dart';
 import '../ui/lamp.dart';
 import '../ui/tokens.dart';
 import 'chat_avatar.dart';
+import 'chat_drafts.dart';
 import 'chat_project_names.dart';
 import 'chat_model.dart';
 import 'chat_pinned_ask.dart';
@@ -59,7 +60,12 @@ class ChatPage extends StatefulWidget {
     this.queueFirst,
     this.closeAtEnd = false,
     this.turnAt,
+    this.drafts,
   });
+
+  /// Where the words in the input wait while the app lives (phone-offline spec: memory only); null: they go with the
+  /// page.
+  final ChatDrafts? drafts;
 
   /// The turn to open at (rt-handle, 东家 12-26): the `at` of one of [device]'s turns, as its chat_log and the group chat
   /// both have it (a bubble on the desk, a line's card). It is brought to a little below the middle ([chatTurnAlign]) and
@@ -160,7 +166,14 @@ class _ChatPageState extends State<ChatPage> {
   void initState() {
     super.initState();
     _host = widget.host;
-    if (widget.draft case final d? when d.isNotEmpty) _input.text = d;
+    final drafts = widget.drafts;
+    if (drafts != null) {
+      _input.text = drafts.opening(_draftKey, widget.draft);
+      _input.addListener(_keepDraft);
+      _keepDraft();
+    } else if (widget.draft case final d? when d.isNotEmpty) {
+      _input.text = d;
+    }
     _why = widget.draftWhy;
     unawaited(_load(all: true));
     _timer = Timer.periodic(widget.refresh, (_) => _load(all: ++_tick % 3 == 0));
@@ -177,6 +190,12 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   bool get _offline => (_host?.status == ChatStatus.offline) || _log?.staleAt != null;
+
+  String get _draftKey => ChatDrafts.chat(widget.device);
+
+  /// What waits in [ChatPage.drafts]: the input, and words on their way (cleared from it, back in it if they do not go).
+  void _keepDraft() =>
+      widget.drafts?.put(_draftKey, [_saying ?? '', _input.text].where((t) => t.trim().isNotEmpty).join('\n'));
 
   /// This phone or tablet does not reach its device (rt-reach): its seat and what [ChatSource.log] could read show, the
   /// reply bar shows unusable, and why; no error over it.
@@ -280,6 +299,7 @@ class _ChatPageState extends State<ChatPage> {
         _sends.add(s);
       }
     });
+    _keepDraft();
     // What came of it shows at the end, where it was said: the line under it, or 「没送到」 over the input (it takes room
     // from the list, which would otherwise hide half of the last line).
     _toEnd();

@@ -163,7 +163,7 @@ pub(crate) enum Sent {
     Ok,
     /// The phone's token or ticket is no good any more: the registration goes.
     Gone,
-    /// Not now (busy, not set up, down): nothing is retried before the next push is due.
+    /// Not now (no network, busy, not set up, down): tried again after 1, 5 and 15 minutes (\`rapp_push::RETRY\`).
     Failed(String),
 }
 
@@ -282,17 +282,31 @@ pub(crate) async fn drive(state: &State, mut lists: mpsc::Receiver<Value>, world
                 }).collect();
                 let here = Here { busy: world.busy().await };
                 let device = state.cfg.lock().unwrap_or_else(|e| e.into_inner()).id.clone().unwrap_or_default();
-                for due in tracker.due(&phones, here, world.now()) {
-                    let Some(reg) = regs.get(&due.fp) else { continue };
-                    let Some(body) = body(reg, &due, &device) else { continue };
+                // Only what the gateway took counts as told; a failed one comes up again here when its retry is due,
+                // if it still should go then. At worst one push goes twice (sent, but the answer was lost).
+                for due in tracker.pending(&phones, here, world.now()) {
+                    let Some(body) = regs.get(&due.fp).and_then(|reg| body(reg, &due, &device)) else {
+                        // Cannot be sent at all: not tried again.
+                        tracker.sent(&due, world.now());
+                        continue;
+                    };
                     match world.send(body).await {
-                        Sent::Ok => state.log.event(Lvl::Info, "push_sent", json!({"n": due.n})),
+                        Sent::Ok => {
+                            tracker.sent(&due, world.now());
+                            state.log.event(Lvl::Info, "push_sent", json!({"n": due.n}));
+                        }
                         Sent::Gone => {
                             let fp = due.fp.clone();
                             let _ = change(state, |r| r.remove(&fp));
                             state.log.event(Lvl::Info, "push_gone", json!({}));
                         }
-                        Sent::Failed(why) => state.log.event(Lvl::Warn, "push_failed", json!({"why": why})),
+                        Sent::Failed(why) => {
+                            let now = world.now();
+                            match tracker.failed(&due, now) {
+                                Some(at) => state.log.event(Lvl::Warn, "push_failed", json!({"why": why, "retry_in": at - now})),
+                                None => state.log.event(Lvl::Warn, "push_given_up", json!({"why": why})),
+                            }
+                        }
                     }
                 }
             }

@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../chat/chat_drafts.dart';
 import '../chat/chat_model.dart';
 import '../chat/chat_page.dart';
 import '../chat/chat_source.dart';
@@ -49,6 +50,7 @@ Widget rtChatPage({
   bool Function()? queueFirst,
   Widget Function(BuildContext context, void Function(String text) say)? hold,
   int? turnAt,
+  ChatDrafts? drafts,
 }) =>
     ChatPage(
       key: key,
@@ -66,10 +68,19 @@ Widget rtChatPage({
       queueFirst: queueFirst,
       hold: hold,
       turnAt: turnAt,
+      drafts: drafts,
       // Over the table the round table's bar has its own back on the left: the chat's close is the × on its right
       // (sketch 06), so the two never sit one over the other.
       closeAtEnd: true,
     );
+
+/// [rtChatPage] whose input waits in [drafts] while the app lives (phone-offline spec).
+RtChatPageBuilder rtChatPageKeeping(ChatDrafts drafts) => ({key, required source, required device, host, top, onClose, draft,
+        draftWhy, askCard, answer, onTerminal, metrics, queueFirst, hold, turnAt}) =>
+    rtChatPage(
+        key: key, source: source, device: device, host: host, top: top, onClose: onClose, draft: draft, draftWhy: draftWhy,
+        askCard: askCard, answer: answer, onTerminal: onTerminal, metrics: metrics, queueFirst: queueFirst, hold: hold,
+        turnAt: turnAt, drafts: drafts);
 
 /// The bars by this computer's service (metric_ls), on a connection of its own for each ask.
 RtMetrics serviceMetrics(Future<ServiceConnection> Function() connect) => () async {

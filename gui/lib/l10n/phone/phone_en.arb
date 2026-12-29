@@ -1652,6 +1652,18 @@
   "@widgetsOffline": {
     "description": "手机页面顶上的断线一行"
   },
+  "homeNoNetwork": "No network. It comes back on its own once connected. If Wi‑Fi or cellular data is on, check in Settings that rApp may use the network.",
+  "@homeNoNetwork": {
+    "description": "手机主界面顶上一行：打开 app 时没有网络（iOS 分不清没网和没给网络权限，两种都说到）"
+  },
+  "homeAfterConnect": "Shows once connected.",
+  "@homeAfterConnect": {
+    "description": "没有网络时主界面卡片区空着，说连上后才有"
+  },
+  "homeEarlier": "There are older messages from while you were away. Too many to catch up here.",
+  "@homeEarlier": {
+    "description": "重连后中心服务的消息往前补到 1000 条或 7 天还没补齐：还有更早的"
+  },
   "widgetsBack": "Back",
   "widgetsYesterday": "Yesterday {time}",
   "@widgetsYesterday": {

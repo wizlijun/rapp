@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show Offset, Size;
 
+import '../chat/chat_drafts.dart';
 import '../paths.dart';
 import '../platform_caps.dart';
 import 'package:flutter/foundation.dart';
@@ -468,6 +469,10 @@ typedef ReopenSlot = ({String layout, int n, String? was});
 FilesApi? filesApiFor({required HubClient? hub, required ServiceMonitor? monitor}) => caps.hasService
     ? (monitor == null ? null : ServiceFiles(monitor))
     : (hub == null ? null : HubFiles(hub));
+
+/// How long the automatic reconnect waits before try [attempt] (0 first): 1, 2, 4, 8, then 15 s for every try after.
+/// Compared before the shift: [attempt] has no cap, and past 62 the shift turns negative, then 0 (no wait at all).
+Duration reconnectWait(int attempt) => Duration(seconds: attempt >= 4 ? 15 : 1 << math.max(attempt, 0));
 
 class MainState extends ChangeNotifier {
   MainState({
@@ -6182,7 +6187,7 @@ class MainState extends ChangeNotifier {
       _syncWatch(r.id);
       return true;
     }
-    final wait = Duration(seconds: attempt == 0 ? 1 : math.min(1 << attempt, 15));
+    final wait = reconnectWait(attempt);
     r.retry = (attempt, DateTime.now().add(wait));
     _retryTimers[r.key] = Timer(wait, () {
       _retryTimers.remove(r.key);
@@ -6215,6 +6220,22 @@ class MainState extends ChangeNotifier {
 
   /// The link to the relay is down (the network marker's 断开).
   bool get netDown => hub?.net?.level == NetLevel.down;
+
+  /// Nothing gets out of this phone or tablet (phone-offline spec): no network, or the app not allowed to use it (iOS
+  /// cannot tell the two apart). Set by the app's start, which no longer waits for it; the home page says so.
+  bool noNetwork = false;
+
+  /// Words in the chats' inputs, while the app lives (phone-offline spec: memory only, never on disk).
+  final chatDrafts = ChatDrafts();
+
+  /// This app's page in the system settings, for the no-network line; null: no button.
+  VoidCallback? openNetSettings;
+
+  void setNoNetwork(bool v) {
+    if (noNetwork == v || _disposed) return;
+    noNetwork = v;
+    notifyListeners();
+  }
 
   /// [r] goes (or went) through the relay: its path says so, or its failure was the relay's word.
   bool relayed(SessionRecord r) {
