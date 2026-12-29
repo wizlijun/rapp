@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.297",
+    "name": "rApp 0.15.297",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-29T18:05:04Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.297",
+    "body": "Round table attribution and owner avatar, rapp view, rapp voice, phone offline support, host rename fix, and updated round table app icon (v0.3.2).\n\n- Words you say in the round table are now marked as yours.\n- rapp view: open files and links in rApp's viewer and browser.\n- rapp voice: use rApp's speech recognition.\n- Your name and picture now show in the round table.\n- Phone offline: messages not yet sent are kept and resent when you're back online; a cold start with no network shows your devices.\n- File paths are no longer hidden as if they were secrets.\n- Renaming a Host no longer opens a second Host; on Windows a new Host terminal starts its program by itself.\n- The round table app (v0.3.2) has a new icon that follows the latest macOS look.\n- Compatible with 0.15.35 and later.\n\n新增圆桌里你的说话标记与头像显示、rapp view、rapp voice、手机断网体验改进、路径脱敏修正、改 Host 名修复与圆桌新图标（v0.3.2）。\n\n- 圆桌里你说的话标成你说的。\n- rapp view：用 rApp 的查看器和浏览器打开文件和链接。\n- rapp voice：借 rApp 的语音识别。\n- 圆桌里显示你的称呼和头像。\n- 手机断网：没送到的话回来补发，没网启动给设备列表。\n- 路径不再被遮成密钥。\n- 改 Host 名字不再开出第二个；Windows 新 Host 终端自己起程序。\n- 圆桌（v0.3.2）换了新图标，照最新 macOS 风格。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Round table attribution and owner avatar, rapp view, rapp voice, phone offline support, host rename fix, and updated round table app icon (v0.3.2).\n\n- Words you say in the round table are now marked as yours.\n- rapp view: open files and links in rApp's viewer and browser.\n- rapp voice: use rApp's speech recognition.\n- Your name and picture now show in the round table.\n- Phone offline: messages not yet sent are kept and resent when you're back online; a cold start with no network shows your devices.\n- File paths are no longer hidden as if they were secrets.\n- Renaming a Host no longer opens a second Host; on Windows a new Host terminal starts its program by itself.\n- The round table app (v0.3.2) has a new icon that follows the latest macOS look.\n- Compatible with 0.15.35 and later.",
+      "zh": "新增圆桌里你的说话标记与头像显示、rapp view、rapp voice、手机断网体验改进、路径脱敏修正、改 Host 名修复与圆桌新图标（v0.3.2）。\n\n- 圆桌里你说的话标成你说的。\n- rapp view：用 rApp 的查看器和浏览器打开文件和链接。\n- rapp voice：借 rApp 的语音识别。\n- 圆桌里显示你的称呼和头像。\n- 手机断网：没送到的话回来补发，没网启动给设备列表。\n- 路径不再被遮成密钥。\n- 改 Host 名字不再开出第二个；Windows 新 Host 终端自己起程序。\n- 圆桌（v0.3.2）换了新图标，照最新 macOS 风格。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2322,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.297/latest.json"
+      },
+      {
+        "name": "rapp-0.15.297-android-arm64.apk",
+        "size": 91408871,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.297/rapp-0.15.297-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.297-macos-arm64.pkg",
+        "size": 64993604,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.297/rapp-0.15.297-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.297-macos-arm64.zip",
+        "size": 65059755,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.297/rapp-0.15.297-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.297-macos-x86_64.pkg",
+        "size": 61326209,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.297/rapp-0.15.297-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.297-macos-x86_64.zip",
+        "size": 61396741,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.297/rapp-0.15.297-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.296",
     "name": "rApp 0.15.296",
     "draft": false,
