@@ -17,6 +17,7 @@ import '../l10n/words.dart';
 import '../phone/phone_nav.dart';
 import '../roundtable/roundtable_page.dart' show rtChatMinWidth;
 import '../ui/main_state.dart';
+import '../ui/popup_motion.dart';
 import '../ui/tokens.dart';
 import 'cache.dart';
 import 'char_chat.dart';
@@ -146,6 +147,7 @@ class _CharTablePageState extends State<CharTablePage> {
     final at = box.localToGlobal(Offset(0, box.size.height), ancestor: overlay);
     final q = await showMenu<String>(
       context: context,
+      popUpAnimationStyle: popupMotion(context),
       position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
       items: [
         for (final q in charProbeQueries) PopupMenuItem(value: q, child: Text(q)),

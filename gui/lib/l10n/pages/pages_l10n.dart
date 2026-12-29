@@ -2782,13 +2782,13 @@ abstract class PagesL10n {
   /// What it does in rApp
   ///
   /// In en, this message translates to:
-  /// **'The Character table page on iPhone and iPad'**
+  /// **'The Round table knights page on iPhone and iPad'**
   String get licensesUseRoundtable;
 
   /// What it does in rApp
   ///
   /// In en, this message translates to:
-  /// **'Makes the characters at the Character table move'**
+  /// **'Makes the characters at Round table knights move'**
   String get licensesUseP2l;
 
   /// What it does in rApp

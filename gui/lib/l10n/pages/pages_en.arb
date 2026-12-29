@@ -1484,11 +1484,11 @@
   "@licensesUseNet": {
     "description": "What it does in rApp"
   },
-  "licensesUseRoundtable": "The Character table page on iPhone and iPad",
+  "licensesUseRoundtable": "The Round table knights page on iPhone and iPad",
   "@licensesUseRoundtable": {
     "description": "What it does in rApp"
   },
-  "licensesUseP2l": "Makes the characters at the Character table move",
+  "licensesUseP2l": "Makes the characters at Round table knights move",
   "@licensesUseP2l": {
     "description": "What it does in rApp"
   },

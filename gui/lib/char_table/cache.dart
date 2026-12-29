@@ -108,6 +108,17 @@ class CharTableCache {
     }
   }
 
+  /// The computer the export in use came from (`from.json`); null before the first one, or when it cannot be read.
+  Future<String?> from() async {
+    try {
+      final m = jsonDecode(await File('${root.path}/from.json').readAsString());
+      final d = m is Map ? m['device'] : null;
+      return d is String && d.isNotEmpty ? d : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Whether `files/<file>` is here.
   Future<bool> has(String file) => File('${_files.path}/$file').exists();
 

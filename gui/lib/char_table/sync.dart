@@ -97,6 +97,8 @@ class CharTableSync {
   Future<SyncResult> once() => _busy ??= _once().whenComplete(() => _busy = null);
 
   Future<SyncResult> _once() async {
+    // After a restart: the computer the cached export came from, so it is named and wins a tie again.
+    _from ??= await cache.from();
     final devices = {...online()}.toList();
     if (devices.isEmpty) return SyncResult.none;
     final answers = await Future.wait(devices.map(_index));

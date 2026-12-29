@@ -261,6 +261,19 @@ void main() {
     expect(noBackup, [root.path]);
   });
 
+  test('the computer it came from is read back after a restart, and still wins a tie', () async {
+    final e = _make('2026-12-28T10:00:00Z');
+    expect(await sync(_Api({'b': e}), ['b']).once(), SyncResult.updated);
+    // A restart: a new sync over the same cache, that computer offline now.
+    final later = sync(_Api({}), ['c']);
+    expect(await later.once(), SyncResult.none);
+    expect(later.from, 'b');
+    // Two computers with the same export: the one it came from wins.
+    final tie = sync(_Api({'a': e, 'b': e}), ['a', 'b']);
+    expect(await tie.once(), SyncResult.same);
+    expect(tie.from, 'b');
+  });
+
   test('HubRtExport asks the hub for rt_index and rt_file and reads the base64', () async {
     final calls = <(String, String, Map<String, Object?>)>[];
     final hub = _Hub((id, act, args) async {

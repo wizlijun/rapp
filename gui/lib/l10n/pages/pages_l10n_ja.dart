@@ -1545,10 +1545,10 @@ class PagesL10nJa extends PagesL10n {
   String get licensesUseNet => 'ネットワーク接続';
 
   @override
-  String get licensesUseRoundtable => 'iPhone・iPad の「キャラクター円卓」ページ';
+  String get licensesUseRoundtable => 'iPhone・iPad の「円卓の騎士」ページ';
 
   @override
-  String get licensesUseP2l => '「キャラクター円卓」のキャラクターを動かします';
+  String get licensesUseP2l => '「円卓の騎士」のキャラクターを動かします';
 
   @override
   String get licensesUseFlutter => 'ユーザーインターフェース';

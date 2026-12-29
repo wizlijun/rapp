@@ -117,7 +117,7 @@ const _projects = [
   OpenProject('nerd-fonts', 'MIT', 'https://github.com/ryanoasis/nerd-fonts'),
   // Tokio, Quinn and rustls: the network connections.
   OpenProject('net', 'MIT / Apache-2.0', 'https://github.com/quinn-rs/quinn'),
-  // The Character table's page and its player (gui/assets/pages/char-table): in every app's assets. Their texts are the
+  // The Round table knights page and its player (gui/assets/pages/char-table): in every app's assets. Their texts are the
   // LICENSE files vendored with it. rapp-roundtable has no public page yet.
   OpenProject.unlinked('rapp-roundtable', 'MIT'),
   OpenProject('p2l', 'MIT', 'https://github.com/tsunehimatoi/psd2live'),
