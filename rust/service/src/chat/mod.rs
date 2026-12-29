@@ -7,6 +7,7 @@ pub mod asks;
 pub mod everyone;
 pub mod fetch;
 pub mod notes;
+pub mod rt_export;
 pub mod seats;
 pub mod status;
 pub mod turns;
@@ -683,6 +684,18 @@ async fn answer(state: &Arc<State>, act: &str, args: &Value, by: &str) -> Value 
             cmd["cmd"] = json!("metric_ls");
             crate::metric::ipc(state, &cmd).await
         }
+        // The round table's export for a phone (round-table iOS spec §8.2): read-only, from the home of this service's uid.
+        "rt_index" | "rt_file" => {
+            let Some(home) = state.rt_home.lock().unwrap().clone() else { return err("none") };
+            let at = |k: &str, or: u64| if cmd[k].is_null() { Some(or) } else { cmd[k].as_u64() };
+            if act == "rt_index" {
+                return tokio::task::spawn_blocking(move || rt_export::index(&home)).await.unwrap_or_else(|_| err("none"));
+            }
+            let (Some(name), Some(from), Some(len)) = (cmd["name"].as_str().map(str::to_owned), at("from", 0), at("len", rt_export::CHUNK_MAX)) else {
+                return err("usage");
+            };
+            tokio::task::spawn_blocking(move || rt_export::file(&home, &name, from, len)).await.unwrap_or_else(|_| err("none"))
+        }
         // A line held for the end of the turn, taken back: for this device's Host only, as a line is said.
         "unsay" => match cmd["device"].as_str().map(|w| fetch::device(state, w)) {
             Some(Some(d)) if d.local => unsay(state, &cmd).await,
@@ -883,6 +896,31 @@ mod tests {
         assert_eq!((&r["error"], &r["device"]), (&json!("not queued"), &json!(id)), "{r}");
         assert_eq!(answer(&state, "unsay", &json!({"held_id": 9}), "iPhone").await, err("usage"));
         assert_eq!(answer(&state, "unsay", &json!({"device": "nope", "held_id": 9}), "iPhone").await, err("unknown device"));
+    }
+
+    /// The round table's export for a phone (round-table iOS spec §8.2): read from the home the state names, never the
+    /// real one.
+    #[tokio::test]
+    async fn a_phone_asks_for_the_round_tables_export() {
+        let d = crate::term_cmd::tests::dev(|_| None).await;
+        let state = d.svc.state.clone();
+        assert_eq!(answer(&state, "rt_index", &Value::Null, "iPhone").await, err("none"), "no home set in tests");
+        let home = tempfile::tempdir().unwrap();
+        *state.rt_home.lock().unwrap() = Some(home.path().into());
+        assert_eq!(answer(&state, "rt_index", &Value::Null, "iPhone").await, err("none"));
+        let files = home.path().join(".rapp-roundtable/export/files");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(home.path().join(".rapp-roundtable/export/index.json"), r#"{"v":1}"#).unwrap();
+        assert_eq!(answer(&state, "rt_index", &Value::Null, "iPhone").await, json!({"ok": true, "index": {"v": 1}}));
+        let name = format!("{}.png", "a".repeat(64));
+        std::fs::write(files.join(&name), "abcdef").unwrap();
+        let r = answer(&state, "rt_file", &json!({"name": name, "from": 2, "len": 3}), "iPhone").await;
+        assert_eq!(r, json!({"ok": true, "data": data_encoding::BASE64.encode(b"cde"), "size": 6}));
+        // From the start, all of it, when neither is given.
+        let r = answer(&state, "rt_file", &json!({"name": name}), "iPhone").await;
+        assert_eq!(r["data"], data_encoding::BASE64.encode(b"abcdef"));
+        assert_eq!(answer(&state, "rt_file", &Value::Null, "iPhone").await, err("usage"));
+        assert_eq!(answer(&state, "rt_file", &json!({"name": name, "from": -1}), "iPhone").await, err("usage"));
     }
 
 }
