@@ -129,7 +129,7 @@ async fn host_settings_take_a_trusted_device_and_put_a_host_to_work() {
     assert_eq!(steps, ["dir", "config", "docs", "skills", "component"], "{r}");
     assert!(r["steps"].as_array().unwrap()[..4].iter().all(|s| s["ok"] == true), "{r}");
     // Only where the component runs is it switched on.
-    let supported = cfg!(any(target_os = "macos", windows));
+    let supported = cfg!(any(target_os = "macos", target_os = "linux", windows));
     assert_eq!(r["ok"], supported, "{r}");
     assert!(dir.join("MISSION.md").is_file() && dir.join(".rapp-host/greet").is_file());
     if supported {

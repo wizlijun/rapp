@@ -11,7 +11,13 @@
 3. 回到岗位时开新会话，不接旧会话。【任务单】
 4. 巡检由组件按时往终端送“巡检”2 个字。【任务单】
 5. 停在确认框满 `blocked_minutes`（默认 2），发 1 次“在问你”的提醒。【任务单】默认值的依据见下一节。
-6. 先只支持 macOS；Windows 和 Linux 上显示为不支持。【任务单】
+6. 先只支持 macOS；Windows 和 Linux 上显示为不支持。【任务单】Windows 在 2026-12-08 打开（46d893a39）。**2026-12-29 起 Linux 也打开**（东家：树莓派上设不了 Host，报「这台设备不支持」）：三个平台都支持。Linux 上和 macOS 不一样的地方：
+   - **终端开在哪**：没有桌面的（无界面包、树莓派）开在 tmux 里（无界面规格 §3），要先装 tmux，`install.sh` 会查；ssh 上去 `tmux ls` 能看到，`tmux attach -t <名字>` 能一起看。有桌面的 Linux 开在它的终端软件里，不保证不抢到前台。tmux 没装、也没有桌面时，组件状态里是 rapp-term 打不开终端的原因。
+   - **沙箱**：Claude Code 在 Linux 上的沙箱靠 bubblewrap 和 socat，要先装（`sudo apt-get install bubblewrap socat`）。没装时 Claude Code 照样起来，只是命令不进沙箱（官方文档：除非设了 `sandbox.failIfUnavailable`）；rApp 的检查只看设置里 `sandbox.enabled`，不看沙箱真起没起。
+   - **沙箱里连不上 rApp**：Claude Code 在 Linux 上不认 `sandbox.network.allowUnixSockets`（只有全放的 `allowAllUnixSockets`）。所以 Host 和带 `--sandbox` 的小弟在沙箱里跑 `rapp …` 连不上 `local/ipc.sock`，Claude Code 会请东家点头，把这条命令放到沙箱外跑。这一版不改：全放 Unix 套接字是放宽隔离，要东家定。巡检、叫醒、送话由服务直接往终端里打字，不受影响。
+   - **定时任务里的命令**：macOS 上在 `sandbox-exec` 里跑；Linux 上没有这层隔离，照原样跑（`cron.rs` 的 `walled`）。
+   - **在线升级**：无界面包（`linux-arm64-headless`）有在线升级，「新版本叫醒 Host 升级」照样做；有桌面的 Linux 包没有在线升级，不叫。
+   - `osascript` 的提醒只在 macOS 上说。
 
 ## 确认框的现状（2026-12-07 实测，0.15.142）
 
@@ -21,7 +27,7 @@
 
 ## 组件
 
-`id` 是 `host`；名字「Host」；说明「开机后让这台电脑的 Host 回到岗位，按时巡检，卡住时提醒你」；默认关；`config_version` 1；`supported` 只在 macOS 为真。
+`id` 是 `host`；名字「Host」；说明「开机后让这台电脑的 Host 回到岗位，按时巡检，卡住时提醒你」；默认关；`config_version` 1；`supported` 在 macOS、Windows、Linux 上为真（见决定 6）。
 
 | 字段 | 含义 | 默认 |
 | --- | --- | --- |
@@ -182,7 +188,7 @@ AI 工具要重新登录时（没登录、登录过期、token 失效、快到�
 - **多花的网络**：取一次 `latest.json` 实测正文 1436 字节、响应头约 12 KB（两次跳转）、两次 TLS 握手，合计约 25 KB。每 4 分钟一次，一天 360 次，约 9 MB/天、270 MB/月，只在开着 Host 组件的设备上。下载失败（状态「失败」，停在下载）也会跟着每 4 分钟重试一次，以前是每小时。
 - **和自动升级并存**：rApp 自己的「自动升级」不关，条件照旧（下载好、没人用这台电脑 10 分钟、没有远程窗口、没有别的 rApp 进程）。Host 运行 `rapp update --yes` 时：rApp 正在下载，命令等同一个下载（升级模块一次只跑一条流水线，不会下第二份）；rApp 正在装，命令打印「已经在装了，等它装好…」，不再发安装，等新版本起来，照常报「已升级到 …」。Host 的 `rapp update` 不等「没人用」：它会让这台的 rApp 窗口退出再装，装完再打开；文本终端不受影响。
 - **Host 那边**：巡检技能（`integrations/host/rapp-host-patrol.md`）第 1 步加了「新版本 …」这一条：运行 `rapp update --yes --timeout 900`；退出码 0 说一句结果；5 不算失败，`rapp update status` 还在下载或安装就用 `rapp host cron add --at 15m` 定一次提醒再做一遍；别的退出码按第 2 步报给东家。
-- 不碰 Host 之间发信，不用 PEERS.md。Linux 上在线升级是关的，不叫。
+- 不碰 Host 之间发信，不用 PEERS.md。有桌面的 Linux 包没有在线升级，不叫；无界面包有，照叫（决定 6）。
 
 ## 谁能改
 

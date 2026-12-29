@@ -224,8 +224,10 @@ impl Component<State> for HostComponent {
         &SPEC
     }
 
+    /// Linux too (2026-12-29): a headless one opens the Host's terminal in tmux (headless design §3), a desktop one in its
+    /// terminal app. What Linux lacks is said in the spec (决定 6).
     fn supported(&self) -> bool {
-        cfg!(any(target_os = "macos", windows))
+        cfg!(any(target_os = "macos", target_os = "linux", windows))
     }
 
     fn check(&self, config: &Value) -> Result<(), String> {
