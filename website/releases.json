@@ -1,5 +1,50 @@
 [
   {
+    "tag_name": "v0.15.296",
+    "name": "rApp 0.15.296",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-29T14:59:19Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.296",
+    "body": "Round table knights on iPhone and iPad, bundled Mac round table (v0.3.0), Linux Host support, rapp mcp, fewer relay lockouts, and dependency security updates.\n\n- Fewer \"too many tries\" lockouts: rApp no longer keeps asking the relay about a device it doesn't know.\n- Round table knights on iPhone and iPad (the existing canvas view is now named \"Round table canvas\").\n- The Mac round table (v0.3.0) now comes inside rApp; open it from \"Round table knights\" or Ctrl+Cmd+K.\n- Host can now be turned on on Linux, such as a Raspberry Pi.\n- Dependency security updates (serde_json, url, zip).\n- rapp mcp: talk to your Hosts from the Claude app.\n- New terminals no longer get stuck on start-up questions like \"Would you like to update? [Y/n]\".\n- Compatible with 0.15.35 and later.\n\n新增 iPhone、iPad「圆桌骑士」与 Mac 内置圆桌（v0.3.0）、Linux Host、rapp mcp、防中继打锁、依赖安全更新和终端启动防卡。\n\n- 中继不认识的设备一小时内不再反复问，减少「尝试次数过多」导致全家被锁。\n- iPhone、iPad 上线「圆桌骑士」（原「圆桌」改名「圆桌画布」）。\n- Mac 版圆桌（v0.3.0）随 rApp 一起装好，点「圆桌骑士」或按 Ctrl+Cmd+K 打开。\n- Linux、树莓派上也能开 Host。\n- 依赖安全更新（zip、serde_json、url）。\n- rapp mcp：在 Claude 应用里直接和 Host 通话派活。\n- 新终端不再卡在「Would you like to update? [Y/n]」这类启动提问上。\n- 和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "Round table knights on iPhone and iPad, bundled Mac round table (v0.3.0), Linux Host support, rapp mcp, fewer relay lockouts, and dependency security updates.\n\n- Fewer \"too many tries\" lockouts: rApp no longer keeps asking the relay about a device it doesn't know.\n- Round table knights on iPhone and iPad (the existing canvas view is now named \"Round table canvas\").\n- The Mac round table (v0.3.0) now comes inside rApp; open it from \"Round table knights\" or Ctrl+Cmd+K.\n- Host can now be turned on on Linux, such as a Raspberry Pi.\n- Dependency security updates (serde_json, url, zip).\n- rapp mcp: talk to your Hosts from the Claude app.\n- New terminals no longer get stuck on start-up questions like \"Would you like to update? [Y/n]\".\n- Compatible with 0.15.35 and later.",
+      "zh": "新增 iPhone、iPad「圆桌骑士」与 Mac 内置圆桌（v0.3.0）、Linux Host、rapp mcp、防中继打锁、依赖安全更新和终端启动防卡。\n\n- 中继不认识的设备一小时内不再反复问，减少「尝试次数过多」导致全家被锁。\n- iPhone、iPad 上线「圆桌骑士」（原「圆桌」改名「圆桌画布」）。\n- Mac 版圆桌（v0.3.0）随 rApp 一起装好，点「圆桌骑士」或按 Ctrl+Cmd+K 打开。\n- Linux、树莓派上也能开 Host。\n- 依赖安全更新（zip、serde_json、url）。\n- rapp mcp：在 Claude 应用里直接和 Host 通话派活。\n- 新终端不再卡在「Would you like to update? [Y/n]」这类启动提问上。\n- 和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2374,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.296/latest.json"
+      },
+      {
+        "name": "rapp-0.15.296-android-arm64.apk",
+        "size": 91261295,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.296/rapp-0.15.296-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.296-macos-arm64.pkg",
+        "size": 62828257,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.296/rapp-0.15.296-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.296-macos-arm64.zip",
+        "size": 62891237,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.296/rapp-0.15.296-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.296-macos-x86_64.pkg",
+        "size": 59271409,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.296/rapp-0.15.296-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.296-macos-x86_64.zip",
+        "size": 59334449,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.296/rapp-0.15.296-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.295",
     "name": "rApp 0.15.295",
     "draft": false,
