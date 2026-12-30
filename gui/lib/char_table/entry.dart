@@ -1,8 +1,9 @@
 // 「圆桌骑士」 (Round table knights): where the character table is opened from (iOS spec §17 item 18; plan Task 16, as
 // 峻哥 set it on 12-29). It sits above 「圆桌画布」 wherever that is: in the needs-you list on an iPad or a computer, and
 // at the top of the chat list on an iPhone (which has no 「圆桌画布」 of its own; the row goes above 「大群」).
-//  - iPhone, iPad: [charTableEntry] (made by mainMobile on iOS) opens [charTablePageOf]. The row shows only once an
-//    export was found or one is kept here ([charTableShown]); debug builds show it anyway ([charTableShowUnfound]).
+//  - iPhone, iPad: [charTableEntry] (made by mainMobile on iOS) opens [charTablePageOf]. The row shows only once pictures
+//    were found, the center service's or a computer's, or some are kept here ([charTableShown]); debug builds show it
+//    anyway ([charTableShowUnfound]).
 //  - A computer: the row is whatever [deskRtKnightsOpen] holds; nothing there, no row.
 import 'dart:async';
 import 'dart:io';
@@ -31,20 +32,23 @@ final deskRtKnightsOpen = ValueNotifier<VoidCallback?>(null);
 /// The entry on an iPhone or iPad; null elsewhere (and before mainMobile makes it).
 final charTableEntry = ValueNotifier<CharTableEntry?>(null);
 
-/// Debug builds show the row with no export found (for I0 and the simulator); tests set it.
+/// Debug builds show the row with nothing found (for I0 and the simulator); tests set it.
 bool charTableShowUnfound = kDebugMode;
 
-/// Whether 「圆桌骑士」 is there: an export was found ([CharTableSync.from]) or an `index.json` is kept here.
+/// Whether 「圆桌骑士」 is there: a computer's export was found ([CharTableSync.from]) or an `index.json` is kept here (the
+/// center service's pictures are, once they came).
 bool charTableShown(CharTableSync s) => s.from != null || File('${s.cache.root.path}/index.json').existsSync();
 
 /// What the phone or tablet knows of the character table before it is opened: whether to show the row, and a light
-/// look for an export ([find]: one [CharTableSync.once]) when the app starts and whenever a device comes online, never
-/// on a rebuild. [heard] is what says the online list may have changed (the app's MainState).
+/// look for pictures ([find]: one [CharTableSync.once]) when the app starts, each time the center service is connected and
+/// whenever a device comes online, never on a rebuild. [heard] is what says either may have changed (the app's MainState).
 class CharTableEntry extends ChangeNotifier {
   CharTableEntry({required this.heard, required this.sync, required this.page}) {
     _shown = charTableShown(sync);
+    _online = sync.online().toSet();
+    _linked = sync.center?.call() != null;
     heard.addListener(_changed);
-    _changed();
+    unawaited(_look());
   }
 
   /// The one sync of this app: the page's controller uses it too, so a round asked for twice is one.
@@ -53,10 +57,10 @@ class CharTableEntry extends ChangeNotifier {
   /// The page, pushed on a tap.
   final WidgetBuilder page;
 
-  /// What says the online list may have changed.
+  /// What says the online list or the center service's link may have changed.
   final Listenable heard;
 
-  bool _shown = false;
+  bool _shown = false, _linked = false, _disposed = false;
   Set<String> _online = const {};
 
   bool get shown => _shown || charTableShowUnfound;
@@ -77,12 +81,21 @@ class CharTableEntry extends ChangeNotifier {
 
   void _changed() {
     final now = sync.online().toSet();
-    final came = now.difference(_online).isNotEmpty;
+    final linked = sync.center?.call() != null;
+    final came = now.difference(_online).isNotEmpty || (linked && !_linked);
     _online = now;
-    if (came) unawaited(find());
+    _linked = linked;
+    if (came) unawaited(_look());
+  }
+
+  /// [find] by a round that begins now: one under way asked before what came was there, so it is waited for first.
+  Future<void> _look() async {
+    if (sync.busy) await find();
+    if (!_disposed) await find();
   }
 
   void _update() {
+    if (_disposed) return;
     final v = charTableShown(sync);
     if (v == _shown) return;
     _shown = v;
@@ -91,6 +104,7 @@ class CharTableEntry extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     heard.removeListener(_changed);
     super.dispose();
   }

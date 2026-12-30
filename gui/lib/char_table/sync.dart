@@ -133,6 +133,9 @@ class CharTableSync {
   String? get themeFrom => _themeFrom;
   String? _themeFrom;
 
+  /// Whether a round runs now.
+  bool get busy => _busy != null;
+
   /// One round; a round asked for while one runs is that round.
   Future<SyncResult> once() => _busy ??= _once().whenComplete(() => _busy = null);
 
