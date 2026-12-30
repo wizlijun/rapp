@@ -89,7 +89,7 @@ jobs:
           }
           if ($cargo -eq '') { throw 'Unable to resolve version from rust/Cargo.toml' }
           $v = if ($env:WANT -ne '') { $env:WANT } else { $cargo }
-          if ($cargo -ne $v) { throw "The tag says $v but its rust/Cargo.toml says $cargo: not building a package with the wrong version" }
+          if ($cargo -ne $v) { throw "The tag says $v but its rust/Cargo.toml says ${cargo}: not building a package with the wrong version" }
           "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "tag=v$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           Write-Host "Resolved version: $v"
@@ -173,7 +173,7 @@ jobs:
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
             -File scripts/test-windows-package.ps1 `
             -Dist "${{ github.workspace }}\.build\windows-dist"
-          if ($LASTEXITCODE -ne 0) { throw "test-windows-package.ps1 exited $LASTEXITCODE: nothing is uploaded" }
+          if ($LASTEXITCODE -ne 0) { throw "test-windows-package.ps1 exited ${LASTEXITCODE}: nothing is uploaded" }
 
       - name: Check latest.json the way installed Windows machines read it
         shell: pwsh
