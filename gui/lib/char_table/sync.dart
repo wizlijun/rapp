@@ -1,6 +1,12 @@
 // Pictures from the computer that shows the round table to the phone (iOS spec §8.2): ask every online computer for its
 // export's index (`chat` act `rt_index`, at most [CharTableSync.ask] each), take the newest `made_at`, fetch the files not
 // here yet in chunks (`rt_file`), check each by its size and sha256, and only when all are here put the new index in use.
+//
+// The backdrop (the index's `theme`) is taken apart from the rest. A computer writes it only when it can see a whole set
+// of table pictures (rapp-roundtable `crates/pack/src/export.rs` `build`: `theme` is `{"files": {"table-bg.png": …,
+// "table-fg.png": …}}`, else the last export's, else null); a public build with no theme installed has none, and being
+// the newest it would leave the phone a table with no table. So the packs come from the newest export, the backdrop from
+// the newest export that has one ([rtHasBackdrop]); when no online computer has one, the backdrop in use stays.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -19,6 +25,17 @@ const rtStillMax = 4 << 20;
 
 /// The largest model (`.p2lrt`), as on the computer; also the bound for the table's two pictures.
 const rtModelMax = 8 << 20;
+
+/// The two table pictures a backdrop is made of; only both together count (rapp-roundtable `export.rs` `THEME_FILES`,
+/// `theme.rs` `NEEDED`: never one picture from here and one from there).
+const rtBackdropFiles = ['table-bg.png', 'table-fg.png'];
+
+/// Whether [index]'s `theme` holds a whole backdrop.
+bool rtHasBackdrop(Map<String, Object?> index) {
+  final theme = index['theme'];
+  final files = theme is Map ? theme['files'] : null;
+  return files is Map && rtBackdropFiles.every(files.containsKey);
+}
 
 /// A computer's `rt_index` or `rt_file` that did not go through: [error] is its word (`none`: no export there).
 class RtExportException implements Exception {
@@ -93,6 +110,10 @@ class CharTableSync {
   /// The computer the export in use came from; it wins a tie next time.
   String? get from => _from;
 
+  /// The computer the backdrop in use came from; null: none. Not kept over a restart.
+  String? get themeFrom => _themeFrom;
+  String? _themeFrom;
+
   /// One round; a round asked for while one runs is that round.
   Future<SyncResult> once() => _busy ??= _once().whenComplete(() => _busy = null);
 
@@ -102,37 +123,69 @@ class CharTableSync {
     final devices = {...online()}.toList();
     if (devices.isEmpty) return SyncResult.none;
     final answers = await Future.wait(devices.map(_index));
-    ({String device, Map<String, Object?> index, DateTime at})? best;
+    ({String device, Map<String, Object?> index, DateTime at})? best, backdrop;
     for (final a in answers) {
       if (a == null) continue;
-      final c = best == null ? 1 : a.at.compareTo(best.at);
-      if (c > 0 || (c == 0 && a.device == _from)) best = a;
+      if (_newer(a, best)) best = a;
+      if (rtHasBackdrop(a.index) && _newer(a, backdrop)) backdrop = a;
     }
     if (best == null) return SyncResult.none;
+    // The newest export, its backdrop the newest there is (its own when it has one). None online has one: the one in use
+    // stays while its files are all here (森·太一 12-31: a Mac offline for a while must not take the table away).
     final old = await cache.index();
-    if (old != null && jsonEncode(old) == jsonEncode(best.index)) {
+    var themeFrom = backdrop?.device;
+    var index = backdrop == null || backdrop == best ? best.index : {...best.index, 'theme': backdrop.index['theme']};
+    if (backdrop == null && old != null && rtHasBackdrop(old) && await _allHere(old)) {
+      themeFrom = _themeFrom;
+      index = {...best.index, 'theme': old['theme']};
+    }
+    if (old != null && jsonEncode(old) == jsonEncode(index)) {
       _from = best.device;
+      _themeFrom = themeFrom;
       return SyncResult.same;
     }
     try {
-      final files = rtFiles(best.index);
+      final files = rtFiles(index);
       for (final f in files) {
         if (f.bytes > (f.theme || f.ext == 'p2lrt' ? rtModelMax : rtStillMax)) return SyncResult.failed;
       }
       final seen = <String>{};
       for (final f in files) {
         if (!seen.add(f.name) || await cache.has(f.name)) continue;
-        final data = await _fetch(best.device, f) ?? await _fetch(best.device, f);
+        // A kept backdrop is all here already ([_allHere]), so a theme file asked for has its computer.
+        final device = f.theme ? themeFrom! : best.device;
+        final data = await _fetch(device, f) ?? await _fetch(device, f);
         if (data == null) return SyncResult.failed;
         await cache.put(f.name, data);
       }
-      await cache.commit(best.index, from: best.device, at: DateTime.now());
+      await cache.commit(index, from: best.device, at: DateTime.now());
       await cache.prune();
     } catch (_) {
       return SyncResult.failed;
     }
     _from = best.device;
+    _themeFrom = themeFrom;
     return SyncResult.updated;
+  }
+
+  /// Whether every table picture [index] names is in the cache.
+  Future<bool> _allHere(Map<String, Object?> index) async {
+    try {
+      for (final f in rtFiles({'theme': index['theme']})) {
+        if (!await cache.has(f.name)) return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether [a] beats [than]: made later, or as late and from the computer the export in use came from.
+  bool _newer(({String device, Map<String, Object?> index, DateTime at}) a,
+      ({String device, Map<String, Object?> index, DateTime at})? than) {
+    if (than == null) return true;
+    final c = a.at.compareTo(than.at);
+    return c > 0 || (c == 0 && a.device == _from);
   }
 
   /// [device]'s index and when it was made; null: none, silent, or not one this phone reads.

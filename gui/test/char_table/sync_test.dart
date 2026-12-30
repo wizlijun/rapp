@@ -24,8 +24,10 @@ class _Export {
 }
 
 /// The fixture's export made at [madeAt], every file given real bytes: [content] by `<device>/<rel>` (theme files under
-/// `theme/<rel>`), else that key itself. [declare] overrides a file's declared byte count.
-_Export _make(String madeAt, {Map<String, List<int>> content = const {}, Map<String, int> declare = const {}}) {
+/// `theme/<rel>`), else that key itself. [declare] overrides a file's declared byte count. [backdrop] false: an export
+/// with no table pictures (`"theme": null`), as a public build with no theme installed writes it.
+_Export _make(String madeAt,
+    {Map<String, List<int>> content = const {}, Map<String, int> declare = const {}, bool backdrop = true}) {
   final index = jsonDecode(_fixture) as Map<String, dynamic>..['made_at'] = madeAt;
   final files = <String, Uint8List>{};
   void fill(String prefix, Map<String, dynamic> entry) {
@@ -43,7 +45,11 @@ _Export _make(String madeAt, {Map<String, List<int>> content = const {}, Map<Str
   for (final p in (index['packs'] as List).cast<Map<String, dynamic>>()) {
     fill(p['device'] as String, p);
   }
-  fill('theme', index['theme'] as Map<String, dynamic>);
+  if (backdrop) {
+    fill('theme', index['theme'] as Map<String, dynamic>);
+  } else {
+    index['theme'] = null;
+  }
   return _Export(index, files);
 }
 
@@ -121,6 +127,134 @@ void main() {
     expect(api.asked.toSet(), {'a', 'b', 'c'});
     expect(api.chunks.map((c) => c.device).toSet(), {'b'});
     expect(json('from.json')['device'], 'b');
+  });
+
+  // The backdrop (table-bg, table-fg) comes only with an export whose computer has the theme; a public build without
+  // one writes `"theme": null`. So the packs come from the newest export and the backdrop from the newest that has one.
+  Map<String, List<int>> bg(String tag) =>
+      {'theme/table-bg.png': utf8.encode('bg $tag'), 'theme/table-fg.png': utf8.encode('fg $tag')};
+
+  test('the newest export has no backdrop: its packs, the older one\'s backdrop', () async {
+    final a = _make('2026-12-28T10:00:00Z', content: {...bg('a'), '250068177/idle.png': utf8.encode('old outfit')});
+    final b = _make('2026-12-28T11:00:00Z', content: {'250068177/idle.png': utf8.encode('new outfit')}, backdrop: false);
+    final api = _Api({'a': a, 'b': b});
+    final s = sync(api, ['a', 'b']);
+    expect(await s.once(), SyncResult.updated);
+    expect(s.from, 'b');
+    expect(s.themeFrom, 'a');
+    final index = (await cache.index())!;
+    expect(index['made_at'], '2026-12-28T11:00:00Z');
+    expect(index['packs'], b.index['packs']);
+    expect(index['theme'], a.index['theme']);
+    final routes = json('routes.json');
+    expect(routes['packs/250068177/idle.png'], 'files/${_sha(b, '250068177/idle.png')}.png');
+    expect(routes['theme/table-bg.png'], 'files/${_sha(a, 'theme/table-bg.png')}.png');
+    expect(routes['theme/table-fg.png'], 'files/${_sha(a, 'theme/table-fg.png')}.png');
+    for (final v in routes.values) {
+      expect(File('${root.path}/$v').existsSync(), isTrue, reason: '$v');
+    }
+    // Each file from the computer whose index names it.
+    final theme = {_sha(a, 'theme/table-bg.png'), _sha(a, 'theme/table-fg.png')};
+    for (final c in api.chunks) {
+      expect(c.device, theme.contains(c.name.split('.').first) ? 'a' : 'b', reason: c.name);
+    }
+    expect(api.chunks.map((c) => c.device).toSet(), {'a', 'b'});
+    // The next round is the same, nothing asked again.
+    api.chunks.clear();
+    expect(await s.once(), SyncResult.same);
+    expect(api.chunks, isEmpty);
+  });
+
+  test('no export has a backdrop: the newest, no backdrop', () async {
+    final a = _make('2026-12-28T10:00:00Z', backdrop: false), b = _make('2026-12-28T11:00:00Z', backdrop: false);
+    final s = sync(_Api({'a': a, 'b': b}), ['a', 'b']);
+    expect(await s.once(), SyncResult.updated);
+    expect(s.from, 'b');
+    expect(s.themeFrom, isNull);
+    final index = (await cache.index())!;
+    expect(index['made_at'], '2026-12-28T11:00:00Z');
+    expect(index['theme'], isNull);
+    expect(json('routes.json').keys.where((k) => k.startsWith('theme/')), isEmpty);
+  });
+
+  test('both have a backdrop: the newest one\'s, all from it', () async {
+    final a = _make('2026-12-28T10:00:00Z', content: bg('a')), b = _make('2026-12-28T11:00:00Z', content: bg('b'));
+    final api = _Api({'a': a, 'b': b});
+    final s = sync(api, ['a', 'b']);
+    expect(await s.once(), SyncResult.updated);
+    expect((s.from, s.themeFrom), ('b', 'b'));
+    expect((await cache.index())!['theme'], b.index['theme']);
+    expect(json('routes.json')['theme/table-bg.png'], 'files/${_sha(b, 'theme/table-bg.png')}.png');
+    expect(api.chunks.map((c) => c.device).toSet(), {'b'});
+  });
+
+  test('the computer with the newest backdrop goes offline: the newest backdrop of the rest', () async {
+    final a = _make('2026-12-28T09:00:00Z', content: bg('a'));
+    final b = _make('2026-12-28T10:00:00Z', content: bg('b'));
+    final c = _make('2026-12-28T11:00:00Z', backdrop: false);
+    final online = ['a', 'b', 'c'];
+    final api = _Api({'a': a, 'b': b, 'c': c});
+    final s = CharTableSync(api: api, cache: cache, online: () => online);
+    expect(await s.once(), SyncResult.updated);
+    expect((s.from, s.themeFrom), ('c', 'b'));
+    expect((await cache.index())!['theme'], b.index['theme']);
+
+    online.remove('b');
+    api.chunks.clear();
+    expect(await s.once(), SyncResult.updated);
+    expect((s.from, s.themeFrom), ('c', 'a'));
+    expect((await cache.index())!['theme'], a.index['theme']);
+    expect(json('routes.json')['theme/table-bg.png'], 'files/${_sha(a, 'theme/table-bg.png')}.png');
+    expect(api.chunks.map((c) => c.device).toSet(), {'a'});
+
+    // None with a backdrop left online: the one in use stays (森·太一 12-31: a Mac offline for a while must not take the
+    // table away), and nothing is asked for.
+    online.remove('a');
+    api.chunks.clear();
+    expect(await s.once(), SyncResult.same);
+    expect((s.from, s.themeFrom), ('c', 'a'));
+    expect((await cache.index())!['theme'], a.index['theme']);
+    expect(api.chunks, isEmpty);
+  });
+
+  test('none online has a backdrop: the cached one stays, with the newest packs', () async {
+    final a = _make('2026-12-28T10:00:00Z', content: bg('a'));
+    expect(await sync(_Api({'a': a}), ['a']).once(), SyncResult.updated);
+    // A restart; the Mac with the backdrop is offline, a public one has a newer export.
+    final b = _make('2026-12-28T11:00:00Z', content: {'250068177/idle.png': utf8.encode('new outfit')}, backdrop: false);
+    final api = _Api({'b': b});
+    final s = sync(api, ['b']);
+    expect(await s.once(), SyncResult.updated);
+    expect(s.from, 'b');
+    final index = (await cache.index())!;
+    expect(index['made_at'], '2026-12-28T11:00:00Z');
+    expect(index['packs'], b.index['packs']);
+    expect(index['theme'], a.index['theme']);
+    expect(json('routes.json')['theme/table-bg.png'], 'files/${_sha(a, 'theme/table-bg.png')}.png');
+    expect(api.chunks.where((c) => c.name.startsWith(_sha(a, 'theme/table-bg.png'))), isEmpty);
+    api.chunks.clear();
+    expect(await s.once(), SyncResult.same);
+    expect(api.chunks, isEmpty);
+  });
+
+  test('a cached backdrop whose files are gone is not kept', () async {
+    final a = _make('2026-12-28T10:00:00Z', content: bg('a'));
+    expect(await sync(_Api({'a': a}), ['a']).once(), SyncResult.updated);
+    File('${root.path}/files/${_sha(a, 'theme/table-bg.png')}.png').deleteSync();
+    final b = _make('2026-12-28T11:00:00Z', backdrop: false);
+    final s = sync(_Api({'b': b}), ['b']);
+    expect(await s.once(), SyncResult.updated);
+    expect((await cache.index())!['theme'], isNull);
+  });
+
+  test('a half backdrop (one of the two pictures) counts as none', () async {
+    final a = _make('2026-12-28T10:00:00Z', content: bg('a'));
+    final b = _make('2026-12-28T11:00:00Z', content: bg('b'));
+    (b.index['theme']['files'] as Map).remove('table-fg.png');
+    final s = sync(_Api({'a': a, 'b': b}), ['a', 'b']);
+    expect(await s.once(), SyncResult.updated);
+    expect((s.from, s.themeFrom), ('b', 'a'));
+    expect((await cache.index())!['theme'], a.index['theme']);
   });
 
   test('a device silent for 3 s is skipped', () async {
