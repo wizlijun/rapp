@@ -1,25 +1,125 @@
 name: Windows Release Build
 
+# The Windows x64 package follows every release (owner 12-29: Windows follows the code, it does not hold up macOS/iOS).
+# - release published (a vX.Y.Z tag; the macOS release session undrafts it): build that tag, self-check, upload the
+#   setup.exe, zip and SHA256SUMS into the same release, then point the update-windows manifest at it.
+# - workflow_dispatch: the same for a version given by hand, e.g. a backfill of an older one (the manifest never goes
+#   back to an older version), or publish: false for a build-only artifact.
+# Nothing is uploaded unless the package self-check passed; a failed run is red and its summary says what stopped it.
+# Never moves Latest (that release carries the macOS latest.json). Steps for the release session: docs/superpowers/
+# plans/2026-12-30-rapp-windows-release-auto.md.
+
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (defaults to rust/Cargo.toml workspace version)"
+        description: "Version to build, e.g. 0.15.301 (its tag v0.15.301 is built). Empty: rust/Cargo.toml of the branch"
         required: false
         type: string
+      publish:
+        description: "Upload into the v<version> release and update the update-windows manifest"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: windows-release-${{ github.event.release.tag_name || inputs.version || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   build-windows:
     name: Build and self-check Windows x64 package
+    # A release that is not a version (update-windows itself) or a prerelease builds nothing.
+    if: github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease)
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
 
     steps:
-      - name: Checkout repository
+      - name: Resolve the version asked for
+        id: want
+        shell: pwsh
+        env:
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $v = if ($env:EVENT -eq 'release') { $env:RELEASE_TAG -replace '^v', '' } else { "$env:INPUT_VERSION".Trim() -replace '^v', '' }
+          if ($v -ne '' -and $v -notmatch '^\d+\.\d+\.\d+$') { throw "Not a version: '$v'" }
+          $ref = if ($v -ne '') { "refs/tags/v$v" } else { $env:GITHUB_SHA }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "ref=$ref" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Building ref $ref (version '$v')"
+          if ($v -eq '') { Write-Host '::notice::No version given: build-only, nothing is published' }
+
+      - name: Checkout the version to build
         uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.want.outputs.ref }}
+
+      # The release tools come from this workflow's own commit, so an older tag (a backfill) is shipped by today's rules.
+      - name: Checkout the release tools of this workflow
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .ci-tools
+          sparse-checkout: |
+            scripts/windows-manifest.mjs
+            scripts/publish-windows-release.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        env:
+          WANT: ${{ steps.want.outputs.version }}
+        run: |
+          $cargo = ''
+          $inPkg = $false
+          foreach ($line in Get-Content -LiteralPath 'rust/Cargo.toml') {
+            if ($line -match '^\s*\[') { $inPkg = ($line.Trim() -eq '[workspace.package]'); continue }
+            if ($inPkg -and $line -match '^\s*version\s*=\s*"([^"]+)"') { $cargo = $Matches[1]; break }
+          }
+          if ($cargo -eq '') { throw 'Unable to resolve version from rust/Cargo.toml' }
+          $v = if ($env:WANT -ne '') { $env:WANT } else { $cargo }
+          if ($cargo -ne $v) { throw "The tag says $v but its rust/Cargo.toml says $cargo: not building a package with the wrong version" }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "tag=v$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Resolved version: $v"
+
+      # Same notes and Host line as the macOS manifest of this release; without one, the release text and no Host line.
+      - name: Read notes and Host line of this release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          $notes = ''
+          $hostLine = ''
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/latest.json"
+          $tmp = Join-Path $env:RUNNER_TEMP 'mac-latest.json'
+          try {
+            Invoke-WebRequest -Uri $url -OutFile $tmp -TimeoutSec 60
+            $m = Get-Content -LiteralPath $tmp -Raw -Encoding utf8 | ConvertFrom-Json
+            if ($m.notes) { $notes = [string]$m.notes }
+            if ($m.host) { $hostLine = ([string]$m.host) -replace '[\r\n]+', ' ' }
+            Write-Host "Notes and Host line from $url"
+          } catch {
+            Write-Host "::warning::No macOS latest.json in $env:TAG ($($_.Exception.Message)); notes from the release text, no Host line"
+            $body = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json body --jq .body
+            if ($LASTEXITCODE -eq 0) { $notes = ($body -join "`n") }
+          }
+          $d = "EOF_$([guid]::NewGuid().ToString('N'))"
+          "RAPP_RELEASE_NOTES<<$d`n$notes`n$d" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "RAPP_HOST_NOTE=$hostLine" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Host line: $(if ($hostLine) { $hostLine } else { '(none)' })"
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -48,22 +148,6 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Resolve version
-        id: ver
-        shell: pwsh
-        run: |
-          $v = "${{ inputs.version }}".Trim()
-          if ($v -eq '') {
-            $inPkg = $false
-            foreach ($line in Get-Content -LiteralPath 'rust/Cargo.toml') {
-              if ($line -match '^\s*\[') { $inPkg = ($line.Trim() -eq '[workspace.package]'); continue }
-              if ($inPkg -and $line -match '^\s*version\s*=\s*"([^"]+)"') { $v = $Matches[1]; break }
-            }
-          }
-          if ($v -eq '') { throw 'Unable to resolve version from rust/Cargo.toml' }
-          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          Write-Host "Resolved version: $v"
-
       - name: Build Flutter Windows release
         shell: pwsh
         working-directory: gui
@@ -73,6 +157,7 @@ jobs:
           flutter pub get
           flutter build windows --release
 
+      # Reads RAPP_RELEASE_NOTES and RAPP_HOST_NOTE from the environment into latest.json.
       - name: Package Windows x64 installer and archive
         shell: pwsh
         run: |
@@ -80,6 +165,7 @@ jobs:
             -File scripts/package-windows.ps1 `
             -Version "${{ steps.ver.outputs.version }}" `
             -Out "${{ github.workspace }}\.build\windows-dist"
+          if ($LASTEXITCODE -ne 0) { throw "package-windows.ps1 exited $LASTEXITCODE" }
 
       - name: Run Windows package self-check
         shell: pwsh
@@ -87,16 +173,68 @@ jobs:
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
             -File scripts/test-windows-package.ps1 `
             -Dist "${{ github.workspace }}\.build\windows-dist"
+          if ($LASTEXITCODE -ne 0) { throw "test-windows-package.ps1 exited $LASTEXITCODE: nothing is uploaded" }
+
+      - name: Check latest.json the way installed Windows machines read it
+        shell: pwsh
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          node .ci-tools/scripts/windows-manifest.mjs check .build/windows-dist/latest.json --version $env:V --zip ".build/windows-dist/rapp-$env:V-windows-x64.zip"
+          if ($LASTEXITCODE -ne 0) { throw 'latest.json is not right: nothing is uploaded' }
+
+      - name: Gather the files to ship
+        shell: pwsh
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          $src = '.build/windows-dist'
+          $dst = '.build/windows-ship'
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          Copy-Item "$src/rapp-$env:V-windows-x64-setup.exe", "$src/rapp-$env:V-windows-x64.zip", "$src/latest.json", "$src/BUILD-INFO.json" $dst
+          Copy-Item "$src/SHA256SUMS" "$dst/rapp-$env:V-windows-x64-SHA256SUMS"
+          Get-ChildItem $dst | Format-Table Name, Length
 
       - name: Upload Windows x64 package artifact
-        id: upload
         uses: actions/upload-artifact@v4
         with:
           name: rapp-${{ steps.ver.outputs.version }}-windows-x64
-          path: |
-            .build/windows-dist/rapp-${{ steps.ver.outputs.version }}-windows-x64-setup.exe
-            .build/windows-dist/rapp-${{ steps.ver.outputs.version }}-windows-x64.zip
-            .build/windows-dist/SHA256SUMS
-            .build/windows-dist/BUILD-INFO.json
+          path: .build/windows-ship/
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    name: Publish into the release and the update-windows manifest
+    needs: build-windows
+    # By hand it publishes only with a version given: an empty one builds the branch, which is not a release's tag.
+    if: github.repository == 'wizlijun/rapp' && (github.event_name == 'release' || (inputs.publish && inputs.version != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    # One at a time, so two versions finishing together cannot leave the manifest on the older one.
+    concurrency:
+      group: update-windows-manifest
+      cancel-in-progress: false
+    steps:
+      - name: Checkout the release tools of this workflow
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/windows-manifest.mjs
+            scripts/publish-windows-release.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Download the built package
+        uses: actions/download-artifact@v4
+        with:
+          name: rapp-${{ needs.build-windows.outputs.version }}-windows-x64
+          path: ship
+
+      - name: Upload, compare, point update-windows at it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          V: ${{ needs.build-windows.outputs.version }}
+        run: bash scripts/publish-windows-release.sh ship "$V"

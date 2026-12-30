@@ -770,4 +770,11 @@ check "roundtable/put in Contents/Helpers" grep -qF 'ditto "$RT_STASH" "$APP/Con
 check "roundtable/its program is arch-checked" grep -qF '"$APP/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS" ${RT_BIN:+"$RT_BIN"}; do' "$PM"
 check "roundtable/signed before rapp.app" test "$(line_of '-i app.rapp.roundtable "$APP/Contents/Helpers/rapp-roundtable.app"')" -lt "$(line_of '"${SIGN[@]}" --entitlements gui/macos/Runner/Release.entitlements "$APP"')"
 
+# The Windows release tools (windows-manifest.mjs, publish-windows-release.sh with fake gh/curl, sync-windows-manifest.sh).
+if ! WINREL_OUT=$(node --test scripts/windows-release.test.mjs 2>&1); then
+    printf '%s\n' "$WINREL_OUT" | tail -40 >&2
+    echo "FAIL: windows release tools (node --test scripts/windows-release.test.mjs)" >&2
+    exit 1
+fi
+
 echo "ALL OK"
