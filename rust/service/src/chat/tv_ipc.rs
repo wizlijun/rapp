@@ -115,7 +115,7 @@ pub fn by_of(own: &str, caller: &Caller, as_owner: bool) -> Value {
 
 /// A title as it may be kept: no control characters, at most 20 characters.
 pub fn title_of(t: &str) -> String {
-    t.chars().filter(|c| !c.is_control()).take(tv::NAME_MAX).collect()
+    tv::title_of(t)
 }
 
 /// The audit line of a change (R6.5): who, which command, the title or name, the kind; never an address (A4).
