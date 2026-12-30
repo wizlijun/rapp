@@ -123,6 +123,21 @@ async fn the_same_card_twice_is_one_card() {
     assert_eq!(doc_of(&d).await["cards"].as_object().unwrap().len(), 1);
 }
 
+/// 老庇 is one of the seven the owner settled (`face::SETTLED`): near 小布, taken, and the card says so.
+#[tokio::test]
+async fn one_of_the_seven_near_xiaobu_is_taken_and_told() {
+    let t = tempfile::tempdir().unwrap();
+    let (d, _h) = center().await;
+    seed_xiaobu(&d).await;
+    let mut card = three();
+    card["color"] = json!("#1F9AA0");
+    let r = run(Some(&d), &place(t.path(), "462920235", false), &json!({"op": "draft", "card": card}), 10).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let said = r["card"]["drafted"]["noted"][0].as_str().unwrap();
+    assert!(said.starts_with("东家定过，照收：主色和小布太近"), "{said}");
+    assert_eq!(doc_of(&d).await["cards"].as_object().unwrap().len(), 2);
+}
+
 #[tokio::test]
 async fn a_draft_like_xiaobu_is_refused_and_says_which() {
     let t = tempfile::tempdir().unwrap();

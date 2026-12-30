@@ -115,6 +115,107 @@ fn the_seven_by_hue_or_lightness() {
     assert_eq!(near, ["小布×老庇", "小红B×高桥·健二", "高桥·健二×小三"]);
 }
 
+/// The seven of F0 as cards: each one's device, colour and the points that tell them apart (sotvault
+/// `2026-12-30-host-face/cards/`, shortened).
+fn the_seven() -> Vec<Value> {
+    [
+        ("183996212", "小布", "#2F6FB5", "spiky", "none", "a headset", "medium", "lean"),
+        ("250068177", "森·太一", "#2F5D3A", "swept back to one side", "none", "a tube on the back", "tallest", "lean"),
+        ("297283213", "老布", "#7A5230", "slicked back", "none", "brass keys", "medium", "stocky"),
+        ("343758121", "小红B", "#C0392B", "long waves", "white streak", "headphones", "short", "slim"),
+        ("462920235", "老庇", "#1F9AA0", "buzz", "none", "goggles", "tall", "burly"),
+        ("537063009", "高桥·健二", "#D9772B", "high bun", "big earring", "a drone", "medium-short", "athletic"),
+        ("785642303", "小三", "#D9A520", "chin bob", "none", "a pencil", "shortest", "petite"),
+    ]
+    .into_iter()
+    .map(|(device, name, color, hair, mark, emblem, height, build)| {
+        let mut c = draft_of(tony());
+        c["device"] = json!(device);
+        c["names"] = json!([{"name": name, "from": "2026-12-28"}]);
+        c["color"] = json!(color);
+        c["slow"]["hair"]["silhouette"] = json!(hair);
+        c["slow"]["mark"] = if mark == "none" { Value::Null } else { json!({"kind": mark}) };
+        c["slow"]["emblems"] = json!([emblem]);
+        (c["body"]["height"], c["body"]["build"]) = (json!(height), json!(build));
+        c
+    })
+    .collect()
+}
+
+/// 森·太一 12-31: the owner settled the seven of F0 (colours kept, told apart by marks and hair), so a colour too near
+/// between two of them is said, not refused; every two of them can be drafted, settled or still drafting.
+#[test]
+fn the_seven_draft_each_with_each() {
+    let seven = the_seven();
+    for a in &seven {
+        for b in &seven {
+            if a["device"] == b["device"] {
+                continue;
+            }
+            let mut there = b.clone();
+            (there["id"], there["status"]) = (json!(new_id(b["device"].as_str().unwrap().as_bytes())), json!("picked"));
+            let doc = put(&json!(null), &there);
+            let me = a["device"].as_str().unwrap();
+            let (_, card) = draft_into(&doc, a.clone(), me, &[], NOW, b"s").unwrap_or_else(|e| panic!("{} with {}: {e:?}", a["names"][0]["name"], b["names"][0]["name"]));
+            let noted = card["drafted"]["noted"].as_array().map(Vec::len).unwrap_or(0);
+            let near = color_clash("", a["color"].as_str().unwrap(), b["color"].as_str().unwrap()).is_some();
+            assert_eq!(noted, usize::from(near), "{card}");
+            if near {
+                let n = card["drafted"]["noted"][0].as_str().unwrap();
+                assert!(n.starts_with("东家定过，照收：主色和") && n.contains("色相只差"), "{n}");
+            }
+        }
+    }
+    // All seven one after another, the others still drafting: none refused, three pairs said.
+    let mut doc = json!(null);
+    let mut said = 0;
+    for (i, c) in seven.iter().enumerate() {
+        let (d, card) = draft_into(&doc, c.clone(), c["device"].as_str().unwrap(), &[], NOW, format!("s{i}").as_bytes()).unwrap();
+        said += card["drafted"]["noted"].as_array().map_or(0, Vec::len);
+        doc = d;
+    }
+    assert_eq!((cards(&doc).len(), said), (7, 3));
+    // Their packs' colours given by hand (`--avoid`) are the same seven colours.
+    let packs: Vec<(String, String)> = seven[1..].iter().map(|c| (name_of(c), c["color"].as_str().unwrap().to_string())).collect();
+    let (_, card) = draft_into(&json!(null), seven[0].clone(), "183996212", &packs, NOW, b"s").unwrap();
+    assert_eq!(card["drafted"]["noted"].as_array().unwrap().len(), 1, "小布 × 老庇");
+}
+
+/// Only the seven, each with the colour the owner settled: a new Host near one of them is refused as before, and one of
+/// the seven gone off its own colour is too.
+#[test]
+fn a_new_host_near_the_seven_is_refused() {
+    let seven = the_seven();
+    let mut doc = json!(null);
+    for (i, c) in seven.iter().enumerate() {
+        let mut c = c.clone();
+        (c["id"], c["status"]) = (json!(new_id(format!("{i}").as_bytes())), json!("sealed"));
+        doc = put(&doc, &c);
+    }
+    let mut new = draft_of(three());
+    new["color"] = json!("#3A78C0");
+    match draft_into(&doc, new, "591813612", &[], NOW, b"s") {
+        Err(Fail::Clash(why)) => {
+            assert!(why.iter().any(|w| w.contains("主色和小布太近")), "{why:?}");
+            assert!(!why.iter().any(|w| w.contains("东家定过")), "{why:?}");
+        }
+        r => panic!("{r:?}"),
+    }
+    // By hand too: a pack colour of the seven does not let a new Host near it.
+    let mut new = draft_of(three());
+    new["color"] = json!("#3A78C0");
+    assert!(matches!(draft_into(&json!(null), new, "591813612", &[("小布".into(), "#2F6FB5".into())], NOW, b"s"), Err(Fail::Clash(_))));
+    // 老庇 drafting a colour other than its own, near 小布: refused.
+    let mut off = seven[4].clone();
+    off["color"] = json!("#1F90A8");
+    let doc = put(&json!(null), &{
+        let mut b = seven[0].clone();
+        (b["id"], b["status"]) = (json!("hf-xiaobu22"), json!("sealed"));
+        b
+    });
+    assert!(matches!(draft_into(&doc, off, "462920235", &[], NOW, b"s"), Err(Fail::Clash(_))));
+}
+
 #[test]
 fn a_draft_like_xiaobu_is_told_what_clashes() {
     let others = vec![("小布".to_string(), xiaobu())];

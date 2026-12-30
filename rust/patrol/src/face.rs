@@ -19,6 +19,22 @@ pub const AWAY: f64 = 30.0;
 /// Two main colours this far apart in lightness (HSL L, 0..1) are told apart even when their hues are near (峻哥 12-30, F0:
 /// 老布's brown and 高桥's orange are one hue, one dark and one light).
 pub const LIGHT_AWAY: f64 = 0.12;
+/// The seven Hosts the owner settled in F0 (峻哥 12-30; 森·太一 12-31): device and the main colour settled for it. Three
+/// pairs of them are too near by [`color_clash`] (小布×老庇, 小红B×高桥·健二, 高桥·健二×小三); the owner kept the colours
+/// and told them apart by marks and hair. Between two of these, each with its own colour here, a colour too near is said
+/// and not refused ([`SETTLED_NOTE`]); a new Host, or one of them gone off its colour, is refused as anyone. Fixed: a Host
+/// who comes later is not added here.
+pub const SETTLED: [(&str, &str); 7] = [
+    ("183996212", "#2F6FB5"), // 小布
+    ("250068177", "#2F5D3A"), // 森·太一
+    ("297283213", "#7A5230"), // 老布
+    ("343758121", "#C0392B"), // 小红B
+    ("462920235", "#1F9AA0"), // 老庇
+    ("537063009", "#D9772B"), // 高桥·健二
+    ("785642303", "#D9A520"), // 小三
+];
+/// Before a colour too near between two of [`SETTLED`]: said, the draft taken.
+pub const SETTLED_NOTE: &str = "东家定过，照收：";
 /// Below this saturation a colour is grey: no colour to keep away from (`placeholder.ts`), and none to give.
 pub const GREY: f64 = 0.15;
 /// How many candidates at most (spec §3.2).
@@ -246,16 +262,32 @@ pub fn color_clash(name: &str, a: &str, b: &str) -> Option<String> {
     })
 }
 
-/// How `card` clashes with each of `others` (name, card) and with the colours `avoid` (name, colour; a character pack's
-/// colour, say) (spec §3.3): the main colour too near ([`color_clash`]), the same hair outline, and both the marks and the height and
-/// build the same. Empty: told apart from all.
-pub fn clashes(card: &Value, others: &[(String, Value)], avoid: &[(String, String)]) -> Vec<String> {
+/// Whether `color` is the colour the owner settled for a Host of [`SETTLED`]: on `device`; with no device (a pack's colour
+/// given by hand), on any of them.
+fn settled(device: Option<&str>, color: &str) -> bool {
+    SETTLED.iter().any(|(d, c)| c.eq_ignore_ascii_case(color) && device.is_none_or(|x| x == *d))
+}
+
+/// A colour to keep away from: whose (a name), the colour, and the device when it is a card's.
+type Near = (String, String, Option<String>);
+
+/// [`clashes`], and what is only said: the colours too near between two of [`SETTLED`].
+fn sort_clashes(card: &Value, others: &[(String, Value)], avoid: &[Near]) -> (Vec<String>, Vec<String>) {
     let me = points(card);
-    let mut out = Vec::new();
-    let near = |name: &str, color: &str, out: &mut Vec<String>| out.extend(color_clash(name, &me.color, color));
+    let mine = settled(card["device"].as_str(), &me.color);
+    let (mut out, mut said) = (Vec::new(), Vec::new());
+    let mut near = |name: &str, color: &str, device: Option<&str>, out: &mut Vec<String>| {
+        if let Some(why) = color_clash(name, &me.color, color) {
+            if mine && settled(device, color) {
+                said.push(format!("{SETTLED_NOTE}{why}"));
+            } else {
+                out.push(why);
+            }
+        }
+    };
     for (name, other) in others {
         let o = points(other);
-        near(name, &o.color, &mut out);
+        near(name, &o.color, Some(other["device"].as_str().unwrap_or_default()), &mut out);
         if !me.hair.is_empty() && me.hair == o.hair {
             out.push(format!("发型和{name}一样（{}）", me.hair));
         }
@@ -263,10 +295,18 @@ pub fn clashes(card: &Value, others: &[(String, Value)], avoid: &[(String, Strin
             out.push(format!("记号、标志物和身高体格都和{name}一样：至少改一样"));
         }
     }
-    for (name, color) in avoid {
-        near(name, color, &mut out);
+    for (name, color, device) in avoid {
+        near(name, color, device.as_deref(), &mut out);
     }
-    out
+    (out, said)
+}
+
+/// How `card` clashes with each of `others` (name, card) and with the colours `avoid` (name, colour; a character pack's
+/// colour, say) (spec §3.3): the main colour too near ([`color_clash`]), the same hair outline, and both the marks and the height and
+/// build the same. Empty: told apart from all.
+pub fn clashes(card: &Value, others: &[(String, Value)], avoid: &[(String, String)]) -> Vec<String> {
+    let avoid: Vec<Near> = avoid.iter().map(|(n, c)| (n.clone(), c.clone(), None)).collect();
+    sort_clashes(card, others, &avoid).0
 }
 
 /// The candidates of a draft as whole cards: each option over the card; the card itself when it has none.
@@ -437,8 +477,8 @@ pub fn draft_into(doc: &Value, mut card: Value, me: &str, avoid: &[(String, Stri
     // Compared with: those whose looks are settled (picked or later) in full; the others still drafting, by their colour.
     let rest: Vec<Value> = cards(doc).into_iter().filter(|c| c["id"] != card["id"] && c["status"] != "retired").collect();
     let others: Vec<(String, Value)> = rest.iter().filter(|c| !matches!(s(&c["status"]), "draft" | "candidates")).map(|c| (name_of(c), c.clone())).collect();
-    let mut avoid: Vec<(String, String)> = avoid.to_vec();
-    avoid.extend(rest.iter().filter(|c| matches!(s(&c["status"]), "draft" | "candidates")).filter_map(|c| Some((name_of(c), c["color"].as_str()?.to_string()))));
+    let mut avoid: Vec<Near> = avoid.iter().map(|(n, c)| (n.clone(), c.clone(), None)).collect();
+    avoid.extend(rest.iter().filter(|c| matches!(s(&c["status"]), "draft" | "candidates")).filter_map(|c| Some((name_of(c), c["color"].as_str()?.to_string(), c["device"].as_str().map(String::from)))));
     let avoid = avoid.as_slice();
     if card["color"].as_str().is_none() {
         let mut taken: Vec<String> = others.iter().filter_map(|(_, c)| c["color"].as_str().map(String::from)).collect();
@@ -446,11 +486,14 @@ pub fn draft_into(doc: &Value, mut card: Value, me: &str, avoid: &[(String, Stri
         card["color"] = json!(pick_color(&taken).ok_or(Fail::Code("no_color"))?);
     }
     let vs = variants(&card);
-    let mut clash = Vec::new();
+    let (mut clash, mut said) = (Vec::new(), Vec::new());
     for (n, v) in vs.iter().enumerate() {
         let head = if opts > 0 { format!("第 {} 个候选：", n + 1) } else { String::new() };
         check(v).map_err(|e| Fail::Usage(format!("{head}{e}")))?;
-        clash.extend(clashes(v, &others, avoid).into_iter().map(|c| format!("{head}{c}")));
+        let (no, say) = sort_clashes(v, &others, avoid);
+        clash.extend(no.into_iter().map(|c| format!("{head}{c}")));
+        // The same colour in each candidate: said once.
+        said.extend(say.into_iter().filter(|c| !said.contains(c)).collect::<Vec<_>>());
     }
     clash.extend(option_clashes(&card));
     if !clash.is_empty() {
@@ -465,6 +508,9 @@ pub fn draft_into(doc: &Value, mut card: Value, me: &str, avoid: &[(String, Stri
         card["brief"] = brief(&card);
     }
     card["drafted"] = json!({"by": me, "at": now});
+    if !said.is_empty() {
+        card["drafted"]["noted"] = json!(said);
+    }
     let mut doc = if doc["cards"].is_object() { doc.clone() } else { json!({"v": 1, "cards": {}}) };
     doc["v"] = json!(1);
     doc["cards"][&id] = card.clone();

@@ -183,7 +183,7 @@ rapp host look on|off [--all]         开、关这台 Host 的夜里换装回顾
 rapp host look lines <2级>,<3级>,<4级>,<5级>|off   定每级要多少件，比如 10,30,60,100（东家自己运行；没定之前谁都不升级）
 rapp host face ls [--json]             列出所有 Host 的身份卡和四个记忆点（发型、记号或标志物、身高体格、主色）
 rapp host face show [设备] [--json]    看一位的身份卡；不写是这台的；连不上中心服务时读本机的副本
-rapp host face draft <card.json> [--avoid 名字=#RRGGBB]…   这台的 Host 起草自己的身份卡（三个候选写在 options 里）；和在座的主色差不到 30°、发型一样就不收
+rapp host face draft <card.json> [--avoid 名字=#RRGGBB]…   这台的 Host 起草自己的身份卡（三个候选写在 options 里）；和在座的主色色相差不到 30° 又明度差不到 0.12、发型一样就不收
 rapp host face candidates <设备> <图>…  画师交候选，一个候选一张（PNG、JPEG、WebP）
 rapp host face sheets <设备> <face> <turn> <full>   画师交定妆稿
 rapp host face review <设备> pass|fail [--note 话]   第三位 Host 把关定妆稿

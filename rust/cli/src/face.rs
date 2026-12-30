@@ -256,6 +256,8 @@ pub fn card_lines(card: &Value) -> Vec<String> {
         if opts > 0 {
             out.push(format!("{opts} 个候选"));
         }
+        // Too near, but between two the owner settled (`rapp_patrol::face::SETTLED`): taken, and said.
+        out.extend(card["drafted"]["noted"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
     } else {
         out.push(format!("发型 {}（{}）", s(&card["slow"]["hair"]["silhouette"]), s(&card["slow"]["hair"]["color"])));
         out.push(format!("身高 {}，体格 {}", s(&card["body"]["height"]), s(&card["body"]["build"])));
@@ -368,6 +370,13 @@ mod tests {
 
     fn p(s: &str) -> Result<(Cmd, bool), String> {
         parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_draft_taken_says_what_the_owner_let_through() {
+        let say = "东家定过，照收：主色和小布太近：色相只差 29°，明度只差 0.07；要色相差 30° 以上，或者明度差 0.12 以上";
+        let card = json!({"names": [{"name": "老庇"}], "status": "draft", "color": "#1F9AA0", "id": "hf-abcdefgh", "drafted": {"noted": [say]}});
+        assert_eq!(card_lines(&card), ["老庇 · 在起草 · 主色 #1F9AA0 · hf-abcdefgh", say]);
     }
 
     #[test]
