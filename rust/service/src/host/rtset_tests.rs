@@ -29,7 +29,7 @@ fn webp(w: u32, h: u32, alpha: bool, fill: u8, len: usize) -> Value {
 
 fn config() -> Value {
     json!({"size": [3072, 1728], "rim": [[0, 0.7], [1, 0.7]], "span": [0.1, 0.9], "head": [0.5, 0.2],
-        "one": {"height": 0.5, "top": 0.2, "spacing": 0.2}, "two": {"height": 0.5, "top": 0.2, "spacing": 0.1}})
+        "one": {"height": 0.5, "top": 0.2, "spacing": 0.2}, "two": {"height": 0.5, "top": 0.2, "spacing": 0.1, "back": 0.7, "haze": [168, 198, 228, 0.1]}})
 }
 
 fn theme(op: &str, name: &str, fill: u8, len: usize) -> Value {
@@ -169,7 +169,7 @@ async fn now_is_what_every_device_shows() {
     let states = ["idle", "work", "report", "wait"];
     let files: serde_json::Map<String, Value> = states.iter().map(|s| (format!("{s}.webp"), webp(1536, 2048, true, 5, 900))).collect();
     let names: serde_json::Map<String, Value> = states.iter().map(|s| (s.to_string(), json!(format!("{s}.webp")))).collect();
-    let manifest = json!({"v": 1, "kind": "stills", "name": "新人", "color": "#8a8f98", "states": names, "framing": {"x": 0.5, "y": 0.1, "scale": 1}});
+    let manifest = json!({"v": 1, "kind": "stills", "name": "新人", "color": "#8a8f98", "states": names, "framing": {"x": 0.5, "y": 0.1, "scale": 1}, "source": {"rights": "测试用"}});
     let r = crate::host::wear::run(Some(&d), &host, &json!({"op": "add", "manifest": manifest, "files": files, "wear": true}), false, &at(0)).await;
     assert_eq!(r["ok"], true, "{r}");
     let of = r["outfit"].clone();

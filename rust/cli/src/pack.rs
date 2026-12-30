@@ -53,6 +53,10 @@ pub fn read(dir: &Path) -> Result<Pack, String> {
     if manifest["kind"].as_str().is_some_and(|k| k != "stills") {
         return Err("现在只存四张图的角色包（stills），会动的还存不了".into());
     }
+    let bad = rapp_patrol::rtset::character(&manifest);
+    if !bad.is_empty() {
+        return Err(bad.join("；"));
+    }
     let (mut files, mut size) = (BTreeMap::new(), None);
     let mut put = |name: String, bytes: Vec<u8>, what: String, lossless: bool| {
         let b = to_webp(&bytes, lossless).map_err(|e| format!("{what} {e}"))?;
@@ -119,7 +123,7 @@ pub(crate) mod tests {
             std::fs::write(dir.join(format!("tint/{st}.png")), png_of(48, 64, [255, 255, 255, 255])).unwrap();
         }
         let states: Value = STATES.iter().map(|s| (s.to_string(), json!(format!("{s}.png")))).collect::<serde_json::Map<_, _>>().into();
-        let mut m = json!({"v": 1, "kind": "stills", "name": "托尼", "color": "#112233", "states": states, "framing": {"x": 0.5, "y": 0.2, "scale": 1.0}, "source": {"made_at": made_at}});
+        let mut m = json!({"v": 1, "kind": "stills", "name": "托尼", "color": "#112233", "states": states, "framing": {"x": 0.5, "y": 0.2, "scale": 1.0}, "source": {"made_at": made_at, "rights": "测试用"}});
         if let Some((level, kind)) = outfit {
             m["outfit"] = json!({"level": level, "kind": kind});
         }
@@ -167,6 +171,7 @@ pub(crate) mod tests {
         assert_eq!(says(&|| std::fs::write(d.join("work.png"), png_of(60, 80, [1, 2, 3, 255])).unwrap()), "work 是 60×80，idle 是 48×64，要一样大");
         assert_eq!(says(&|| std::fs::remove_file(d.join("tint/work.png")).unwrap()), "蒙版要四张都有或都没有");
         assert_eq!(says(&|| std::fs::write(d.join("idle.png"), b"GIF89a").unwrap()), "idle 只收 PNG 和 WebP");
+        assert_eq!(says(&|| sub("测试用", "")), "character.json 要写 source.rights：图从哪来，谁有权用");
         assert_eq!(says(&|| sub("stills", "live")), "现在只存四张图的角色包（stills），会动的还存不了");
         assert!(says(&|| std::fs::remove_file(&at).unwrap()).starts_with("没有 "));
         #[cfg(unix)]

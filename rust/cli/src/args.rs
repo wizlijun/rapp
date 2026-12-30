@@ -189,7 +189,8 @@ rapp host face sheets <设备> <face> <turn> <full>   画师交定妆稿
 rapp host face review <设备> pass|fail [--note 话]   第三位 Host 把关定妆稿
 rapp host face pick <设备> <第几个> [--words 话]     东家挑一个候选（东家自己运行；Host 和它开的程序用不了，退出 5）
 rapp host face seal <设备>             东家定下来（东家自己运行；退出 5 同上）
-rapp host face get <设备> [--to 目录]  取那位的候选和定妆稿到本机
+rapp host face voice <设备> <文件>     存声音样本（WAV、MP3、M4A、OGG，最多 1 MB）；定下来以后只有东家能换
+rapp host face get <设备> [--to 目录]  取那位的候选、定妆稿和声音样本到本机
 rapp host wear ls [--on 设备] [--json]  看这台（或那台）Host 的衣橱：每一身、现穿的那身
 rapp host wear get [哪一身] [--on 设备] [--to 目录]   取一身到本机；不写是现穿的
 rapp host wear add <角色包目录> [--wear]   放进一身（PNG 会转成 WebP，一身最多 2 MB）；--wear 放好就换上

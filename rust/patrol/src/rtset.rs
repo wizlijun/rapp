@@ -191,6 +191,14 @@ fn edges(v: &Value) -> bool {
     fractions(v, 4).is_some_and(|e| e[0] < e[2] && e[1] < e[3])
 }
 
+/// What `light` is made of (`rapp-roundtable/web/src/look.ts`).
+const LIGHT: [&str; 13] =
+    ["white", "shadow_lift", "lift_tint", "gamma", "contrast", "saturation", "sun_gain", "sun_mix", "sun_wash", "back_tint", "back_mix", "rim_strength", "rim_color"];
+
+fn light_value(v: &Value) -> bool {
+    num(v).is_some() || v.as_array().is_some_and(|a| a.len() == 3 && a.iter().all(|x| num(x).is_some()))
+}
+
 /// The numbers of `theme.json`, as the window's page reads them (`rapp-roundtable/web/src/theme.ts`): every place a fraction
 /// of the background.
 fn theme_config(c: &Value, bad: &mut Vec<String>) {
@@ -211,10 +219,17 @@ fn theme_config(c: &Value, bad: &mut Vec<String>) {
         want(ok, &format!("{row} 要有 height、top、spacing，都在 0 到 1 之间"));
     }
     let two = &c["two"];
-    want(two["back"].is_null() || within(&two["back"], 0.1, 1.0), "two.back 要在 0.1 到 1 之间");
+    want(within(&two["back"], 0.1, 1.0), "two.back 要写，在 0.1 到 1 之间");
     let haze = two["haze"].as_array();
-    want(two["haze"].is_null() || haze.is_some_and(|h| h.len() == 4 && h[..3].iter().all(|x| within(x, 0.0, 255.0)) && within(&h[3], 0.0, 1.0)), "two.haze 要 [红, 绿, 蓝, 浓淡]，前三个 0 到 255，最后一个 0 到 1");
-    want(c["light"].is_null() || c["light"].is_object(), "light 要是一个对象");
+    want(haze.is_some_and(|h| h.len() == 4 && h[..3].iter().all(|x| within(x, 0.0, 255.0)) && within(&h[3], 0.0, 1.0)), "two.haze 要 [红, 绿, 蓝, 浓淡]，前三个 0 到 255，最后一个 0 到 1");
+    let light = &c["light"];
+    want(light.is_null() || light.is_object(), "light 要是一个对象");
+    if light.is_object() && light["on"] != false {
+        // One missing, and the window lights nobody.
+        for k in LIGHT {
+            want(light_value(&light[k]), &format!("light.{k} 要是一个数，或三个数；light 要写就写全"));
+        }
+    }
     want(c["sit"].is_null() || within(&c["sit"], 0.3, 1.0), "sit 要在 0.3 到 1 之间");
     want(c["near"].is_null() || within(&c["near"], 1.0, 1.3), "near 要在 1 到 1.3 之间");
     let screen = |v: &Value| fractions(v, 4).is_some_and(|s| s[2] > 0.01 && s[3] > 0.01 && s[0] + s[2] <= 1.0 && s[1] + s[3] <= 1.0);
@@ -239,8 +254,10 @@ fn theme_config(c: &Value, bad: &mut Vec<String>) {
     }
 }
 
-/// `character.json` as every character has it.
-fn recruit_config(c: &Value, files: &BTreeMap<String, Option<Size>>, bad: &mut Vec<String>) {
+/// What is wrong with a `character.json` whoever's it is, but for its pictures: what the window would not take
+/// (`rapp-roundtable/crates/pack/src/manifest.rs`).
+pub fn character(c: &Value) -> Vec<String> {
+    let mut bad = Vec::new();
     if c["kind"] != "stills" {
         bad.push("character.json 的 kind 要是 stills".into());
     }
@@ -251,9 +268,21 @@ fn recruit_config(c: &Value, files: &BTreeMap<String, Option<Size>>, bad: &mut V
         bad.push("character.json 的 color 要是 #RRGGBB".into());
     }
     let f = &c["framing"];
-    if !(within(&f["x"], 0.0, 1.0) && within(&f["y"], 0.0, 1.0) && within(&f["scale"], 0.1, 10.0)) {
-        bad.push("character.json 的 framing 要有 x、y（0 到 1）和 scale（0.1 到 10）".into());
+    if !(within(&f["x"], 0.0, 1.0) && within(&f["y"], 0.0, 1.0) && within(&f["scale"], 0.1, 4.0)) {
+        bad.push("character.json 的 framing 要有 x、y（0 到 1）和 scale（0.1 到 4）".into());
     }
+    if !c["source"]["rights"].as_str().is_some_and(|r| !r.is_empty()) {
+        bad.push("character.json 要写 source.rights：图从哪来，谁有权用".into());
+    }
+    let light = &c["light"];
+    if !(light.is_null() || light.as_object().is_some_and(|o| o.values().all(light_value))) {
+        bad.push("character.json 的 light 里每项要是一个数，或三个数".into());
+    }
+    bad
+}
+
+fn recruit_config(c: &Value, files: &BTreeMap<String, Option<Size>>, bad: &mut Vec<String>) {
+    bad.extend(character(c));
     for s in STATES {
         let name = format!("{s}.webp");
         if files.contains_key(&name) && c["states"][s] != name.as_str() {
@@ -394,7 +423,7 @@ mod tests {
     fn config() -> Value {
         json!({"v": 1, "size": [3072, 1728], "rim": [[0, 0.736], [0.5, 0.635], [1, 0.736]], "wood": [[0, 0.736], [1, 0.736]], "span": [0.12, 0.88], "head": [0.5, 0.18],
             "one": {"height": 0.579, "top": 0.194, "spacing": 0.16}, "two": {"height": 0.519, "top": 0.25, "spacing": 0.13, "back": 0.74, "haze": [168, 198, 228, 0.06]},
-            "light": {"on": true}, "sit": 0.8, "near": 1.06, "screen": [0.0599, 0.0301, 0.306, 0.2176]})
+            "light": LIGHT.iter().map(|k| (k.to_string(), json!(1))).collect::<Map<_, _>>(), "sit": 0.8, "near": 1.06, "screen": [0.0599, 0.0301, 0.306, 0.2176]})
     }
 
     fn put(path: &[&str], v: Value) -> Value {
@@ -449,7 +478,11 @@ mod tests {
             (&["one", "height"], json!(0), "one"),
             (&["two", "back"], json!(2), "two.back"),
             (&["two", "haze"], json!([1, 2, 3]), "two.haze"),
+            (&["two", "back"], Value::Null, "two.back"),
+            (&["two", "haze"], Value::Null, "two.haze"),
             (&["light"], json!(1), "light"),
+            (&["light", "gamma"], Value::Null, "light.gamma"),
+            (&["light", "white"], json!([1, 1]), "light.white"),
             (&["sit"], json!(0.1), "sit"),
             (&["near"], json!(2), "near"),
             (&["screen"], json!([0.8, 0, 0.3, 0.2]), "screen"),
@@ -466,6 +499,7 @@ mod tests {
             assert_eq!(bad.len(), 1, "{path:?} {v}: {bad:?}");
             assert!(bad[0].starts_with(&format!("theme.json 的 {what}")), "{bad:?}");
         }
+        assert_eq!(check(Kind::Theme, &put(&["light"], json!({"on": false})), &all_parts()), Vec::<String>::new());
         assert_eq!(check(Kind::Theme, &json!([]), &all_parts()), ["配置不是一个 JSON 对象"]);
         assert_eq!(check(Kind::Theme, &put(&["name"], json!("x".repeat(CONFIG_MAX))), &all_parts()), ["配置太大：最多 64 KB"]);
     }
@@ -475,8 +509,12 @@ mod tests {
         let fig = |alpha| Some(Size { w: 1536, h: 2048, alpha });
         let mut files: BTreeMap<String, Option<Size>> = STATES.iter().map(|s| (format!("{s}.webp"), fig(true))).collect();
         let states: Map<String, Value> = STATES.iter().map(|s| (s.to_string(), json!(format!("{s}.webp")))).collect();
-        let c = json!({"v": 1, "kind": "stills", "name": "新人", "color": "#8a8f98", "states": states, "framing": {"x": 0.5, "y": 0.12, "scale": 1.0}});
+        let c = json!({"v": 1, "kind": "stills", "name": "新人", "color": "#8a8f98", "states": states, "framing": {"x": 0.5, "y": 0.12, "scale": 1.0}, "source": {"rights": "我自己画的"}});
         assert_eq!(check(Kind::Recruit, &c, &files), Vec::<String>::new());
+        let mut dim = c.clone();
+        dim["light"] = json!({"gamma": "1"});
+        dim["framing"]["scale"] = json!(5);
+        assert_eq!(check(Kind::Recruit, &dim, &files).len(), 2);
         files.insert("tint/idle.webp".into(), fig(false));
         assert_eq!(check(Kind::Recruit, &c, &files), ["蒙版要四张都有，或者都没有"]);
         for s in STATES {
@@ -488,7 +526,7 @@ mod tests {
         files.insert("tint/face.webp".into(), fig(true));
         assert_eq!(check(Kind::Recruit, &c, &files), ["tint/face.webp 不是四种状态的图，也不是它们的蒙版", "work.webp 是 768×1024，要 1536×2048", "缺 wait.webp", "蒙版要四张都有，或者都没有"]);
         let bad = check(Kind::Recruit, &json!({"kind": "live", "color": "red", "states": {}}), &BTreeMap::from([("idle.webp".to_string(), fig(true))]));
-        assert_eq!(bad.len(), 3 + 1 + 3 + 1, "{bad:?}");
+        assert_eq!(bad.len(), 3 + 1 + 1 + 3 + 1, "{bad:?}");
     }
 
     const THEME_SPEC: &str = include_str!("../../../docs/roundtable/theme-spec.md");
