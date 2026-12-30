@@ -732,6 +732,18 @@ impl RelayRig {
         RelayRig { relay: Some(relay), data, key, addr }
     }
 
+    /// A relay with its `limits` as `tune` leaves them (the public relay's, say).
+    pub async fn start_limits(tune: impl FnOnce(&mut rapp_relay::config::Limits)) -> RelayRig {
+        let data = tempfile::tempdir().unwrap();
+        let mut config = rapp_relay::config::Config { listen: "127.0.0.1:0".parse().unwrap(), tcp: None, ..Default::default() };
+        tune(&mut config.limits);
+        let relay = Self::boot_config(data.path(), config).await;
+        let key = rapp_wire::Key::new_for_relay(&relay.fp);
+        relay.registry().set_join_hash(&rapp_wire::join_hash(&key.join())).unwrap();
+        let addr = relay.addr.to_string();
+        RelayRig { relay: Some(relay), data, key, addr }
+    }
+
     /// A relay whose enrollment is `enroll` (`Closed`: new devices are answered `closed`).
     pub async fn start_enroll(enroll: rapp_relay::config::Enroll) -> RelayRig {
         let data = tempfile::tempdir().unwrap();

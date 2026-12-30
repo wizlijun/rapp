@@ -6,7 +6,9 @@
 //! - **Held**: the relay said `unknown id` of a device twice running (`rapp_ports::misses`, as the hub's probes): for
 //!   an hour nothing about it goes through the relay; its LAN addresses are still tried.
 //! - **Failed a moment ago**: a request that can go out again (not `Op::once`) to a device the relay did not reach
-//!   within `FAIL_FOR` gets that answer, and is not sent.
+//!   within `FAIL_FOR` gets that answer, and is not sent. A forward (a port's connection, a KVM's datagrams) only
+//!   within `FORWARD_FAIL_FOR`: a player or a browser on this computer is trying again, and the relay's `offline`
+//!   costs this device nothing there (tv-relay-stream).
 //! - **At most `PER_MIN` a minute** of such requests through the relay to devices not reached last time, all devices
 //!   together; past that they get the last answer. Devices that answer are never held back.
 //! - **Merged**: the same read-only request to the same device while one is out takes its answer (`merges`).
@@ -21,6 +23,17 @@ use std::time::{Duration, Instant};
 
 /// How long a device that was not reached is answered so without asking again (a request that can go out again).
 pub const FAIL_FOR: Duration = Duration::from_secs(15);
+/// `FAIL_FOR` for a forward: a camera on the TV whose device was away for a moment plays again within this long of its
+/// coming back, not 15 s later. What goes through the relay to devices not reached is still at most `PER_MIN`.
+pub const FORWARD_FAIL_FOR: Duration = Duration::from_secs(2);
+
+/// How long the last `Offline` answers `op` for without asking again.
+pub fn fail_for(op: &Op) -> Duration {
+    match op {
+        Op::Forward { .. } | Op::KvmUdp { .. } => FORWARD_FAIL_FOR,
+        _ => FAIL_FOR,
+    }
+}
 /// Requests a minute through the relay to devices not reached last time, all together. A window that asks every 2 s
 /// about two such devices (three requests each) past `FAIL_FOR` needs about 24.
 pub const PER_MIN: usize = 30;
@@ -57,10 +70,15 @@ impl Guard {
     /// Before a request to `id` at `now`. `relay`: one is set; `again`: the request may go out again (not
     /// `Op::once`): what the user does once is sent whatever came before, though not through the relay while held.
     pub fn plan(&self, id: &str, relay: bool, again: bool, now: Instant) -> Plan {
+        self.plan_held(id, relay, again, FAIL_FOR, now)
+    }
+
+    /// `plan`, the last failure answering for `hold` (`fail_for` of the request).
+    pub fn plan_held(&self, id: &str, relay: bool, again: bool, hold: Duration, now: Instant) -> Plan {
         let mut g = self.inner.lock().unwrap();
         let relay = relay && !g.misses.held(id, now);
         let Some((at, why)) = g.failed.get(id).cloned().filter(|_| again) else { return Plan::Send { relay } };
-        if now.saturating_duration_since(at) < FAIL_FOR {
+        if now.saturating_duration_since(at) < hold {
             return Plan::Answered(why);
         }
         if relay && !g.take(now) {
@@ -213,6 +231,33 @@ mod tests {
         assert_eq!(g.plan(UNKNOWN, true, true, t0), Plan::Answered(PipeErr::Offline), "failed a moment ago");
         assert_eq!(g.plan(GOOD, true, false, t0), Plan::Send { relay: true });
         assert_eq!(g.plan(GOOD, false, true, t0), Plan::Send { relay: false }, "no relay set");
+    }
+
+    /// A forward to a device the relay did not reach is tried again after `FORWARD_FAIL_FOR`, not `FAIL_FOR`: the camera
+    /// on the TV plays again soon after its device is back (tv-relay-stream). Still within `PER_MIN`.
+    #[test]
+    fn a_forward_is_tried_again_sooner() {
+        let (g, t0, s) = (Guard::default(), Instant::now(), Duration::from_secs);
+        let fwd = fail_for(&Op::Forward { port: 8766 });
+        assert_eq!((fwd, fail_for(&Op::KvmUdp { port: 1 }), fail_for(&Op::Ping)), (FORWARD_FAIL_FOR, FORWARD_FAIL_FOR, FAIL_FOR));
+        assert!(FORWARD_FAIL_FOR < FAIL_FOR);
+        g.after(GOOD, true, Err(&PipeErr::Offline), Some("offline"), t0);
+        let at = |d| t0 + d;
+        assert_eq!(g.plan_held(GOOD, true, true, fwd, at(FORWARD_FAIL_FOR - Duration::from_millis(1))), Plan::Answered(PipeErr::Offline));
+        assert_eq!(g.plan_held(GOOD, true, true, fwd, at(FORWARD_FAIL_FOR)), Plan::Send { relay: true });
+        // Anything else is still answered from before.
+        assert_eq!(g.plan(GOOD, true, true, at(FORWARD_FAIL_FOR)), Plan::Answered(PipeErr::Offline));
+        // A player that keeps trying a device that stays away: at most PER_MIN go out in a minute.
+        let mut sent = 0;
+        for i in 0..120u64 {
+            let t = t0 + s(3) + Duration::from_millis(500) * i as u32;
+            if g.plan_held(GOOD, true, true, fwd, t) == (Plan::Send { relay: true }) {
+                sent += 1;
+                g.after(GOOD, true, Err(&PipeErr::Offline), Some("offline"), t);
+            }
+        }
+        assert!(sent <= PER_MIN, "{sent}");
+        assert!(sent >= 25, "about one every FORWARD_FAIL_FOR: {sent}");
     }
 
     #[test]

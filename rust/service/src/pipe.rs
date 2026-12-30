@@ -119,7 +119,8 @@ pub async fn unlease(state: &State, name: &str, port: u16) -> Result<bool, PipeE
 async fn ask(state: &State, name: &str, op: &Op) -> Result<(Pipe, Value, &'static str, Fp), PipeErr> {
     let id = target_id(name).ok_or(PipeErr::UnknownName)?;
     let (relay, key) = road(state);
-    let relay = match state.pipe_guard.plan(&id, relay.is_some(), !op.once(), Instant::now()) {
+    let hold = crate::pipe_guard::fail_for(op);
+    let relay = match state.pipe_guard.plan_held(&id, relay.is_some(), !op.once(), hold, Instant::now()) {
         Plan::Answered(e) => return Err(e),
         Plan::Send { relay: through } => relay.filter(|_| through),
     };
