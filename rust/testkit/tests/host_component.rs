@@ -1252,7 +1252,7 @@ async fn last_round(a: &Rig) -> u64 {
 /// A Host called `claude` (argv[0], what the component looks for): it notes its arguments in `args`, then runs as `host.sh`.
 /// With `no-resume` there, it takes up no conversation: it ends at once, as Claude Code does with an id it does not have.
 /// What the Host's start line puts ahead of a claude's own arguments: the table's default model (model-tier spec §3).
-const DEFAULT: &str = "--model claude-opus-5-5 --effort high";
+const DEFAULT: &str = "--model claude-opus-5-6 --effort high";
 
 fn claude(root: &Path) {
     let at = root.display();

@@ -945,7 +945,7 @@ mod tests {
         let v = get_at(t.path(), t.path(), &[]).unwrap();
         let m = &v["models"];
         assert_eq!((&m["file"], m["rows"].as_array().unwrap().len(), &m["draft"], &m["confirmed"]), (&json!("MODELS.md"), 16, &json!(true), &json!(false)), "{v}");
-        assert_eq!(m["rows"][1], json!({"vendor": "anthropic", "model": "claude-opus-5-5", "effort": "H", "tier": "strong"}));
+        assert_eq!(m["rows"][1], json!({"vendor": "anthropic", "model": "claude-opus-5-6", "effort": "H", "tier": "strong"}));
         assert!(m["uses"].as_str().unwrap().contains("写代码：强"), "{m}");
         assert_eq!(m["errors"], json!([]));
         // rapp-host.json is not touched.

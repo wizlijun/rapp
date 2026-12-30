@@ -1648,7 +1648,7 @@ mod tests {
         let c = cfg_of(json!({"start": ["claude", "--model", "x"]}));
         assert_eq!(c.line(), c.line_of(&c.start));
         let pinned = c.line_of(&["claude".into(), "--resume".into(), "id".into()]);
-        assert!(pinned.ends_with("'claude' '--model' 'claude-opus-5-5' '--effort' 'high' '--resume' 'id'") || cfg!(windows), "{pinned}");
+        assert!(pinned.ends_with("'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '--resume' 'id'") || cfg!(windows), "{pinned}");
     }
 
     /// The Host's AI CLI starts on the table's default when its start command names no model (model tier spec §3), also by
@@ -1657,7 +1657,7 @@ mod tests {
     #[test]
     fn the_host_starts_on_the_default_model() {
         let line = |start: Value| cfg_of(json!({"dir": "/h", "start": start})).line();
-        assert_eq!(line(json!(["claude"])), "cd '/h' && 'claude' '--model' 'claude-opus-5-5' '--effort' 'high'");
+        assert_eq!(line(json!(["claude"])), "cd '/h' && 'claude' '--model' 'claude-opus-5-6' '--effort' 'high'");
         assert_eq!(
             line(json!(["/usr/local/bin/codex", "--sandbox", "workspace-write"])),
             "cd '/h' && '/usr/local/bin/codex' '-m' 'gpt-6.2-sol' '-c' 'model_reasoning_effort=high' '--sandbox' 'workspace-write'"
@@ -1670,7 +1670,7 @@ mod tests {
         let c = cfg_of(json!({"dir": "/h", "start": ["claude"]}));
         let convo = rapp_term::pty::saved::Convo { prog: "claude".into(), how: "id".into(), value: "u-1".into() };
         let back = rapp_term::pty::resume::back_argv(&c.start, &convo).unwrap();
-        assert_eq!(c.line_of(&back), "cd '/h' && 'claude' '--model' 'claude-opus-5-5' '--effort' 'high' '--resume' 'u-1'");
+        assert_eq!(c.line_of(&back), "cd '/h' && 'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '--resume' 'u-1'");
     }
 
     /// A Host seen at `t0`, then woken at `t`.
@@ -2539,9 +2539,9 @@ mod tests {
     fn the_start_line_is_quoted() {
         let c = HostCfg { dir: "/a b/it's".into(), start: vec!["claude".into(), "$(x) 'y'".into(), String::new()], ..cfg() };
         #[cfg(windows)]
-        assert_eq!(c.line(), r"Set-Location -LiteralPath '/a b/it''s'; if ($?) { & 'claude' '--model' 'claude-opus-5-5' '--effort' 'high' '$(x) ''y''' '' }");
+        assert_eq!(c.line(), r"Set-Location -LiteralPath '/a b/it''s'; if ($?) { & 'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '$(x) ''y''' '' }");
         #[cfg(not(windows))]
-        assert_eq!(c.line(), r"cd '/a b/it'\''s' && 'claude' '--model' 'claude-opus-5-5' '--effort' 'high' '$(x) '\''y'\''' ''");
+        assert_eq!(c.line(), r"cd '/a b/it'\''s' && 'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '$(x) '\''y'\''' ''");
     }
     /// What the component did before its look, for `can_send_at` (times in seconds since it started).
     #[derive(Clone, Copy)]

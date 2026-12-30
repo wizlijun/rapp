@@ -1094,10 +1094,10 @@ class HostModelOption {
 
   Vendor? get known => vendorOf(vendor);
 
-  /// As a key and in tests: 「anthropic/claude-opus-5-5·H」.
+  /// As a key and in tests: 「anthropic/claude-opus-5-6·H」.
   String get id => '$vendor/$model·${effort.abbr}';
 
-  /// What it says: 「Opus 5.5 · H」.
+  /// What it says: 「Opus 5.6 · H」.
   String get label => '$name · ${effort.abbr}';
 
   HostModelRow row(Tier into) => HostModelRow(vendor, model, effort.abbr, into.name);
@@ -1132,7 +1132,7 @@ HostToolModels? hostToolModels(Object? v) {
 final _depthTail = RegExp(r'-(none|minimal|low|medium|high|xhigh|max)$');
 
 /// The table's model that [id] is exactly (its maker's prefix, `opencode/`, and a depth at its end, agy's `-high`,
-/// left out): not a family match, so 「claude-opus-4-5」 is not 「Opus 5.5」.
+/// left out): not a family match, so 「claude-opus-4-6」 is not 「Opus 5.6」.
 TableModel? hostTableModelOf(ModelTable? table, String id) {
   if (table == null) return null;
   final s = id.trim().toLowerCase();

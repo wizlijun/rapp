@@ -2744,7 +2744,7 @@ mod tests {
         let rows: Value = rapp_patrol::models::confirmed_rows(t.path()).unwrap().iter().map(rapp_patrol::models::Row::json).collect();
         let d = detail(&jobs, &rows);
         assert_eq!(d["cron_pending"], jobs);
-        assert_eq!(d["models"][1], json!({"vendor": "anthropic", "model": "claude-opus-5-5", "effort": "H", "tier": "strong"}));
+        assert_eq!(d["models"][1], json!({"vendor": "anthropic", "model": "claude-opus-5-6", "effort": "H", "tier": "strong"}));
         assert_eq!(detail(&Value::Null, &rows), json!({"models": rows}));
     }
 

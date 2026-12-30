@@ -88,7 +88,7 @@ fn a_hooked_shell_gets_the_ai_defaults() {
     assert_eq!(
         lines,
         [
-            "--model claude-opus-5-5 --effort high",
+            "--model claude-opus-5-6 --effort high",
             "Gemini 4 Neon · H",
             "这台电脑的 codex 用不了默认模型 GPT-6.2 Sol（套餐或版本不支持）。写明模型再开，比如：codex -m gpt-6-luna",
             // A stray one from outside is taken away.

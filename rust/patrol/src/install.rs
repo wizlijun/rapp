@@ -24,7 +24,7 @@ pub const SKILLS: [&str; 9] = [
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 77] = [
+const SHIPPED: [&str; 78] = [
     "dfe5331a0875b983",
     "b95be32fb11e9b09",
     "5a9e88a2c8694a98",
@@ -126,6 +126,8 @@ const SHIPPED: [&str; 77] = [
     "08a003bdea3dc574",
     // rapp-tv: the dispatch skill tells of the round table's TV.
     "d25236ec21e70872",
+    // model-defaults: the dispatch skill names Opus 5.6 as the default.
+    "546521d613ae55bd",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
