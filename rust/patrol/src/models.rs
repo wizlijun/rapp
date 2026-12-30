@@ -89,7 +89,7 @@ fn model_of(s: &str) -> Result<String, String> {
     if ok {
         Ok(m)
     } else {
-        Err("型号要写成 claude-opus-5-5 这样：字母、数字和 . - _ : /".into())
+        Err("型号要写成 claude-opus-5-6 这样：字母、数字和 . - _ : /".into())
     }
 }
 
@@ -548,7 +548,7 @@ mod tests {
     fn the_default_table_has_four_tiers_a_vendor() {
         let rows = draft_rows();
         assert_eq!(rows.len(), 16);
-        assert_eq!(rows[1], row("anthropic", "claude-opus-5-5", "H", "strong"));
+        assert_eq!(rows[1], row("anthropic", "claude-opus-5-6", "H", "strong"));
         assert_eq!(rows[4], row("openai", "gpt-6.2-astra", "H", "top"));
         assert_eq!(rows[12], row("deepseek", "deepseek-v4-pro", "MX", "top"));
         assert_eq!(rows[15], row("deepseek", "deepseek-v4.1-flash", "L", "light"));
@@ -558,7 +558,7 @@ mod tests {
     fn the_draft_reads_back_as_written() {
         let text = draft();
         assert!(text.starts_with("# 模型策略\n\n<!-- rApp 读下面这张表"), "{text}");
-        assert!(text.contains("| Anthropic | claude-opus-5-5 | H | 强 |\n"), "{text}");
+        assert!(text.contains("| Anthropic | claude-opus-5-6 | H | 强 |\n"), "{text}");
         let p = parse(&text);
         assert_eq!((p.rows, p.errors), (draft_rows(), vec![]));
         assert_eq!(p.uses.as_deref(), Some("- 设计、审查、排查难题：顶级\n- 写代码：强\n- 查资料、汇总：中\n- 批量改名、格式整理：轻"));
@@ -671,7 +671,7 @@ mod tests {
         let v = json(&read(t.path()).unwrap());
         assert_eq!(v["file"], "MODELS.md");
         assert_eq!(v["rev"], tag(draft().as_bytes()));
-        assert_eq!(v["rows"][1], serde_json::json!({"vendor": "anthropic", "model": "claude-opus-5-5", "effort": "H", "tier": "strong"}));
+        assert_eq!(v["rows"][1], serde_json::json!({"vendor": "anthropic", "model": "claude-opus-5-6", "effort": "H", "tier": "strong"}));
         assert_eq!((&v["confirmed"], &v["draft"], &v["errors"]), (&serde_json::json!(false), &serde_json::json!(true), &serde_json::json!([])));
         assert!(v["uses"].as_str().unwrap().starts_with("- 设计"));
         std::fs::write(t.path().join(FILE), "| x | y | H | 什么 |\n").unwrap();

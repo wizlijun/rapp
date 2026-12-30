@@ -666,7 +666,7 @@ fn fake_clis(stop: bool) -> (tempfile::TempDir, Vec<(&'static str, String)>) {
     (d, env)
 }
 
-const SAY_CLAUDE: &str = "rApp：这次用 Opus 5.5 · H（默认）";
+const SAY_CLAUDE: &str = "rApp：这次用 Opus 5.6 · H（默认）";
 
 /// Runs each line in `shell` started through the hook with the fake CLIs; what shows.
 fn ai_lines(shell: &[&str], rc: &[(&str, &str)], stop: bool, lines: &[&str]) -> String {
@@ -687,7 +687,7 @@ fn ai_defaults_in(shell: &[&str], rc: &[(&str, &str)]) {
         false,
         &["claude", "claude --model x hi", "claude mcp list", "claude --version", "codex -c model=y", "codex resume --last", "agy models", "agy"],
     );
-    assert!(o.contains("ARGV(claude):--model|claude-opus-5-5|--effort|high|\r\n"), "{o}");
+    assert!(o.contains("ARGV(claude):--model|claude-opus-5-6|--effort|high|\r\n"), "{o}");
     assert_eq!(o.matches(SAY_CLAUDE).count(), 1, "{o}");
     assert!(o.contains("ARGV(claude):--model|x|hi|"), "{o}");
     assert!(o.contains("ARGV(claude):mcp|list|"), "{o}");
@@ -779,7 +779,7 @@ fn ai_env_in(shell: &[&str], rc: &[(&str, &str)], set: fn(&str, &str) -> String,
     ];
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     let o = ai_lines(shell, rc, false, &lines);
-    assert_eq!(o.matches("ARGV(claude):--model|claude-opus-5-5|--effort|high|\r\n").count(), 2, "{o}");
+    assert_eq!(o.matches("ARGV(claude):--model|claude-opus-5-6|--effort|high|\r\n").count(), 2, "{o}");
     assert_eq!(o.matches("ARGV(claude):|\r\n").count(), 3, "{o}");
     assert_eq!(o.matches(SAY_CLAUDE).count(), 2, "{o}");
     // Claude's are claude's alone.
@@ -912,7 +912,7 @@ fn login_in(shell: &[&str], rc: &[(&str, &str)]) {
     // Not signed in: as typed, and one line that says so.
     let (o, _) = login_lines(shell, rc, "out", false, &three);
     for (want, say) in [
-        ("ARGV(claude):|", "rApp：claude 还没登录，先登录；登录后下次再用 Opus 5.5 · H"),
+        ("ARGV(claude):|", "rApp：claude 还没登录，先登录；登录后下次再用 Opus 5.6 · H"),
         ("ARGV(codex):|", "rApp：codex 还没登录，先登录；登录后下次再用 GPT-6.2 Sol · H"),
         ("ARGV(agy):hi|", "rApp：agy 还没登录，先登录；登录后下次再用 Gemini 4 Neon · H"),
     ] {
@@ -921,7 +921,7 @@ fn login_in(shell: &[&str], rc: &[(&str, &str)]) {
     assert!(!o.contains("（默认）"), "{o}");
     // Signed in: the default, as before.
     let (o, _) = login_lines(shell, rc, "in", false, &three);
-    assert!(o.contains("ARGV(claude):--model|claude-opus-5-5|--effort|high|"), "{o}");
+    assert!(o.contains("ARGV(claude):--model|claude-opus-5-6|--effort|high|"), "{o}");
     assert!(o.contains("ARGV(codex):-m|gpt-6.2-sol|") && o.contains("ARGV(agy):--model|gemini-4-neon-high|hi|"), "{o}");
     assert!(!o.contains("登录"), "{o}");
     // It cannot be told: a status command that hangs is given up, one that is not known is not taken for a no.

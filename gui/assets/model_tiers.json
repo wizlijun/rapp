@@ -1,6 +1,6 @@
 {
   "_about": "模型档位对照表（SF-261212-19，spec docs/superpowers/specs/2026-12-12-rapp-model-tier-marks-design.md 第二节）。各家换代时改这张表，并更新 date。GUI 和 rapp-term 读的都是这一份。",
-  "date": "2026-12-12",
+  "date": "2026-12-31",
   "vendors": [
     {
       "id": "anthropic",
@@ -15,15 +15,15 @@
           "match": "^(claude-)?fable"
         },
         {
-          "id": "claude-opus-5-5",
-          "name": "Opus 5.5",
+          "id": "claude-opus-5-6",
+          "name": "Opus 5.6",
           "short": "Op",
           "tier": "strong",
           "match": "^(claude-)?opus"
         },
         {
-          "id": "claude-sonnet-5-5",
-          "name": "Sonnet 5.5",
+          "id": "claude-sonnet-5-6",
+          "name": "Sonnet 5.6",
           "short": "So",
           "tier": "mid",
           "match": "^(claude-)?sonnet"
@@ -42,11 +42,11 @@
           "H"
         ],
         "strong": [
-          "claude-opus-5-5",
+          "claude-opus-5-6",
           "H"
         ],
         "mid": [
-          "claude-sonnet-5-5",
+          "claude-sonnet-5-6",
           "H"
         ],
         "light": [
@@ -84,13 +84,11 @@
           "match": "(^|-)sol($|-)"
         },
         {
-          "id": "gpt-luna",
-          "name": "GPT Luna",
+          "id": "gpt-6-luna",
+          "name": "GPT-6 Luna",
           "short": "Lu",
           "tier": "light",
-          "match": "(^|-)luna($|-)",
-          "_note": "Luna 的版本号没核对，id 只认名字"
-        }
+          "match": "(^|-)luna($|-)"        }
       ],
       "tiers": {
         "top": [
@@ -106,7 +104,7 @@
           "M"
         ],
         "light": [
-          "gpt-luna",
+          "gpt-6-luna",
           "M"
         ]
       },

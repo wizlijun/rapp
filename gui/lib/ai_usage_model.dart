@@ -486,7 +486,7 @@ String aiPlanName(String plan) => switch (plan) {
       _ => plan,
     };
 
-/// A model as a short word: 「opus」 for `claude-opus-5-5`, 「Pro」 (with [cap]) for `gemini-3-pro`, 「carbon」 for
+/// A model as a short word: 「opus」 for `claude-opus-5-6`, 「Pro」 (with [cap]) for `gemini-3-pro`, 「carbon」 for
 /// `gemini-4-carbon-high` or `Gemini 4 Carbon (High)`, 「hydrogen」 for `gemini-4-hydrogen-tiered-high`.
 String aiModelShort(String model, {bool cap = false}) {
   const drop = {

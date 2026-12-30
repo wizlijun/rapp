@@ -305,8 +305,8 @@ Map<String, dynamic> modelsFixture({List<Map<String, dynamic>>? rows, List<Map<S
       'rev': 'm1',
       'rows': rows ??
           [
-            {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'H', 'tier': 'strong'},
-            {'vendor': 'anthropic', 'model': 'claude-sonnet-5-5', 'effort': 'H', 'tier': 'mid'},
+            {'vendor': 'anthropic', 'model': 'claude-opus-5-6', 'effort': 'H', 'tier': 'strong'},
+            {'vendor': 'anthropic', 'model': 'claude-sonnet-5-6', 'effort': 'H', 'tier': 'mid'},
             {'vendor': 'openai', 'model': 'gpt-6.2-sol', 'effort': 'H', 'tier': 'strong'},
           ],
       'uses': '- 写代码：强\n- 查资料：中',
@@ -1770,10 +1770,10 @@ void main() {
       final link = FakeLink();
       await open(tester, link);
       expect(tester.takeException(), isNull);
-      expect(cellText('Opus 5.5 · H'), findsOneWidget);
+      expect(cellText('Opus 5.6 · H'), findsOneWidget);
       expect(cellText('GPT-6.2 Sol · H'), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('models-vendor-anthropic')), matching: find.byKey(const Key('vendor-mark-anthropic'))), findsOneWidget);
-      expect(find.descendant(of: cell('anthropic', Tier.mid), matching: row('anthropic/claude-sonnet-5-5·H')), findsOneWidget);
+      expect(find.descendant(of: cell('anthropic', Tier.mid), matching: row('anthropic/claude-sonnet-5-6·H')), findsOneWidget);
       // The four tiers' boxes head the columns; no box on a row any more.
       expect(find.byType(ModelTierBox), findsNWidgets(4));
       expect(find.text('- 写代码：强\n- 查资料：中'), findsOneWidget);
@@ -1793,7 +1793,7 @@ void main() {
     testWidgets('a model tapped picks a model (SF-261214-02): its maker\'s, its cell\'s tier first, it checked; the pick takes its place', (tester) async {
       final link = FakeLink();
       await open(tester, link);
-      await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
+      await tester.tap(row('anthropic/claude-sonnet-5-6·H'));
       await tester.pumpAndSettle();
       final dialog = find.byType(SimpleDialog);
       expect(find.descendant(of: dialog, matching: find.text('Anthropic · 中档')), findsOneWidget);
@@ -1802,20 +1802,20 @@ void main() {
           (w.key! as ValueKey<String>).value.substring('models-add-option-'.length),
       ];
       expect(options.where((o) => !o.startsWith('anthropic/')), isEmpty, reason: 'Anthropic\'s only: $options');
-      expect(options.first, 'anthropic/claude-sonnet-5-5·H', reason: 'what the table has in 中 first');
-      expect(options, isNot(contains('anthropic/claude-opus-5-5·H')), reason: 'in the table already');
+      expect(options.first, 'anthropic/claude-sonnet-5-6·H', reason: 'what the table has in 中 first');
+      expect(options, isNot(contains('anthropic/claude-opus-5-6·H')), reason: 'in the table already');
       // The tapped one is checked.
-      expect(find.descendant(of: find.byKey(const Key('models-add-option-anthropic/claude-sonnet-5-5·H')), matching: find.byKey(const Key('models-current'))), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('models-add-option-anthropic/claude-sonnet-5-6·H')), matching: find.byKey(const Key('models-current'))), findsOneWidget);
       expect(find.byKey(const Key('models-current')), findsOneWidget);
       // No tier box by the models: the column is the tier. The four boxes are 「放到别的档」.
       expect(find.descendant(of: dialog, matching: find.byType(ModelTierBox)), findsNWidgets(4));
       expect(find.text('放到别的档'), findsOneWidget);
-      expect(find.text('删掉 Sonnet 5.5 · H'), findsOneWidget);
+      expect(find.text('删掉 Sonnet 5.6 · H'), findsOneWidget);
       // The same one: nothing written.
-      await tester.tap(find.byKey(const Key('models-add-option-anthropic/claude-sonnet-5-5·H')));
+      await tester.tap(find.byKey(const Key('models-add-option-anthropic/claude-sonnet-5-6·H')));
       await tester.pumpAndSettle();
       expect(link.hostSets, isEmpty);
-      await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
+      await tester.tap(row('anthropic/claude-sonnet-5-6·H'));
       await tester.pumpAndSettle();
       final haiku = find.byKey(const Key('models-add-option-anthropic/claude-haiku-5-5·M'));
       await tester.ensureVisible(haiku);
@@ -1824,35 +1824,35 @@ void main() {
       expect(sent(link), {
         'rev': 'm1',
         'rows': [
-          {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'anthropic', 'model': 'claude-opus-5-6', 'effort': 'H', 'tier': 'strong'},
           {'vendor': 'anthropic', 'model': 'claude-haiku-5-5', 'effort': 'M', 'tier': 'mid'},
           {'vendor': 'openai', 'model': 'gpt-6.2-sol', 'effort': 'H', 'tier': 'strong'},
         ],
         'confirm': true,
       });
       expect(find.descendant(of: cell('anthropic', Tier.mid), matching: row('anthropic/claude-haiku-5-5·M')), findsOneWidget);
-      expect(row('anthropic/claude-sonnet-5-5·H'), findsNothing);
+      expect(row('anthropic/claude-sonnet-5-6·H'), findsNothing);
     });
 
     testWidgets('a model tapped: 放到别的档 moves it to that column; 删掉 drops it', (tester) async {
       final link = FakeLink();
       await open(tester, link);
-      await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
+      await tester.tap(row('anthropic/claude-sonnet-5-6·H'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('models-tier-top')));
       await tester.pumpAndSettle();
       expect(sent(link), {
         'rev': 'm1',
         'rows': [
-          {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'H', 'tier': 'strong'},
-          {'vendor': 'anthropic', 'model': 'claude-sonnet-5-5', 'effort': 'H', 'tier': 'top'},
+          {'vendor': 'anthropic', 'model': 'claude-opus-5-6', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'anthropic', 'model': 'claude-sonnet-5-6', 'effort': 'H', 'tier': 'top'},
           {'vendor': 'openai', 'model': 'gpt-6.2-sol', 'effort': 'H', 'tier': 'strong'},
         ],
         'confirm': true,
       });
       // It moved to the 顶级 column.
-      expect(find.descendant(of: cell('anthropic', Tier.top), matching: row('anthropic/claude-sonnet-5-5·H')), findsOneWidget);
-      expect(find.descendant(of: cell('anthropic', Tier.mid), matching: row('anthropic/claude-sonnet-5-5·H')), findsNothing);
+      expect(find.descendant(of: cell('anthropic', Tier.top), matching: row('anthropic/claude-sonnet-5-6·H')), findsOneWidget);
+      expect(find.descendant(of: cell('anthropic', Tier.mid), matching: row('anthropic/claude-sonnet-5-6·H')), findsNothing);
       await tester.tap(row('openai/gpt-6.2-sol·H'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('models-delete')));
@@ -1865,7 +1865,7 @@ void main() {
     testWidgets('opencode: the Host\'s tool lists its own models; the choosers offer those, by maker (SF-261214-02)', (tester) async {
       final link = FakeLink()
         ..models = modelsFixture(rows: [
-          {'vendor': 'anthropic', 'model': 'opencode/claude-opus-5-5', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'anthropic', 'model': 'opencode/claude-opus-5-6', 'effort': 'H', 'tier': 'strong'},
           {'vendor': 'glm', 'model': 'opencode/glm-5.3', 'effort': 'H', 'tier': 'mid'},
           {'vendor': 'qwen', 'model': 'qwen3-max', 'effort': 'H', 'tier': 'strong'},
         ])
@@ -1873,30 +1873,30 @@ void main() {
           'model_list': {
             'prog': 'opencode',
             'models': [
-              for (final id in ['opencode/claude-opus-5-5', 'opencode/claude-sonnet-5-5', 'opencode/claude-opus-4-5', 'opencode/glm-5.3', 'opencode/glm-5.3-flash'])
+              for (final id in ['opencode/claude-opus-5-6', 'opencode/claude-sonnet-5-6', 'opencode/claude-opus-4-5', 'opencode/glm-5.3', 'opencode/glm-5.3-flash'])
                 {'id': id, 'name': null},
             ],
           },
         };
       await open(tester, link);
       expect(tester.takeException(), isNull);
-      expect(cellText('Opus 5.5 · H'), findsOneWidget, reason: 'the table\'s name for opencode\'s id');
+      expect(cellText('Opus 5.6 · H'), findsOneWidget, reason: 'the table\'s name for opencode\'s id');
       expect(cellText('glm-5.3 · H'), findsOneWidget, reason: 'without its provider');
       // 「＋」 where the tool has a model of that maker, a maker the table does not know too; none for qwen, which it lacks.
       expect(find.byKey(const Key('models-add-glm-top')), findsOneWidget);
       expect(find.byKey(const Key('models-add-anthropic-top')), findsOneWidget);
       expect(find.byKey(const Key('models-add-qwen-top')), findsNothing);
-      await tester.tap(row('anthropic/opencode/claude-opus-5-5·H'));
+      await tester.tap(row('anthropic/opencode/claude-opus-5-6·H'));
       await tester.pumpAndSettle();
       final options = [
         for (final w in tester.widgetList(find.byWidgetPredicate((w) => '${w.key}'.contains('models-add-option-'))))
           (w.key! as ValueKey<String>).value.substring('models-add-option-'.length),
       ];
-      expect(options, ['anthropic/opencode/claude-opus-5-5·H', 'anthropic/opencode/claude-opus-4-5·H', 'anthropic/opencode/claude-sonnet-5-5·H'],
+      expect(options, ['anthropic/opencode/claude-opus-5-6·H', 'anthropic/opencode/claude-opus-4-5·H', 'anthropic/opencode/claude-sonnet-5-6·H'],
           reason: 'opencode\'s three, not the table\'s Fable or Haiku; 强 first');
-      await tester.tap(find.byKey(const Key('models-add-option-anthropic/opencode/claude-sonnet-5-5·H')));
+      await tester.tap(find.byKey(const Key('models-add-option-anthropic/opencode/claude-sonnet-5-6·H')));
       await tester.pumpAndSettle();
-      expect((sent(link)!['rows'] as List).first, {'vendor': 'anthropic', 'model': 'opencode/claude-sonnet-5-5', 'effort': 'H', 'tier': 'strong'});
+      expect((sent(link)!['rows'] as List).first, {'vendor': 'anthropic', 'model': 'opencode/claude-sonnet-5-6', 'effort': 'H', 'tier': 'strong'});
       await tester.tap(find.byKey(const Key('models-add-glm-top')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('models-add-option-glm/opencode/glm-5.3-flash·H')), findsOneWidget);
@@ -1907,8 +1907,8 @@ void main() {
       testWidgets('$size (a phone, an iPad portrait): a model tapped opens the same chooser, nothing over', (tester) async {
         final link = FakeLink();
         await open(tester, link, size: size);
-        await tester.ensureVisible(row('anthropic/claude-sonnet-5-5·H'));
-        await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
+        await tester.ensureVisible(row('anthropic/claude-sonnet-5-6·H'));
+        await tester.tap(row('anthropic/claude-sonnet-5-6·H'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: '$size');
         expect(find.byKey(const Key('models-current')), findsOneWidget);
@@ -1920,7 +1920,7 @@ void main() {
         }
         await tester.tap(find.byKey(const Key('models-tier-light')));
         await tester.pumpAndSettle();
-        expect(sent(link)!['rows'], anyElement({'vendor': 'anthropic', 'model': 'claude-sonnet-5-5', 'effort': 'H', 'tier': 'light'}));
+        expect(sent(link)!['rows'], anyElement({'vendor': 'anthropic', 'model': 'claude-sonnet-5-6', 'effort': 'H', 'tier': 'light'}));
       });
     }
 
@@ -1929,7 +1929,7 @@ void main() {
       await open(tester, link);
       await tester.tap(find.byKey(const Key('models-add')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('models-add-option-anthropic/claude-sonnet-5-5·XH')), findsOneWidget);
+      expect(find.byKey(const Key('models-add-option-anthropic/claude-sonnet-5-6·XH')), findsOneWidget);
       expect(find.byKey(const Key('models-add-more-google')), findsOneWidget);
     });
 
@@ -1945,7 +1945,7 @@ void main() {
         for (final w in tester.widgetList(find.byWidgetPredicate((w) => '${w.key}'.contains('models-add-option-anthropic/'))))
           (w.key! as ValueKey<String>).value.substring('models-add-option-'.length),
       ];
-      expect(keys.take(2), ['anthropic/claude-opus-5-5·H', 'anthropic/claude-sonnet-5-5·H']);
+      expect(keys.take(2), ['anthropic/claude-opus-5-6·H', 'anthropic/claude-sonnet-5-6·H']);
       expect(keys, isNot(contains('anthropic/claude-haiku-5-5·M')));
       expect(keys.where((k) => k.endsWith('·MX') || k.endsWith('·0') || k.endsWith('·L')), isEmpty);
       await tester.ensureVisible(find.byKey(const Key('models-add-more-anthropic')));
@@ -2010,7 +2010,7 @@ void main() {
       expect(find.text('第 9 行：| Anthropic | opus |（要有 4 格：厂家、型号、深度、档）'), findsOneWidget);
       expect(tester.widget<FilledButton>(find.byKey(const Key('models-confirm'))).onPressed, isNull);
       // Rows are not edited while lines are unread: writing them would drop those lines unseen.
-      expect(tester.widget<InkWell>(row('anthropic/claude-opus-5-5·H')).onTap, isNull);
+      expect(tester.widget<InkWell>(row('anthropic/claude-opus-5-6·H')).onTap, isNull);
       await tester.tap(find.byKey(const Key('models-drop-bad')));
       await tester.pump();
       await tester.pump();
@@ -2034,7 +2034,7 @@ void main() {
       await tester.pump();
       expect(find.text(hostModelsStaleText), findsOneWidget);
       expect(cellText('V4 Pro · H'), findsOneWidget);
-      expect(cellText('Opus 5.5 · H'), findsNothing);
+      expect(cellText('Opus 5.6 · H'), findsNothing);
       await tester.tap(find.byKey(const Key('models-confirm')));
       await tester.pump();
       await tester.pump();
@@ -2059,13 +2059,13 @@ void main() {
           {'vendor': 'deepseek', 'model': 'deepseek-v4-pro', 'effort': 'H', 'tier': 'strong'},
           {'vendor': 'deepseek', 'model': 'deepseek-v4.1-flash', 'effort': 'H', 'tier': 'mid'},
           {'vendor': 'anthropic', 'model': 'claude-fable-5-2', 'effort': 'H', 'tier': 'top'},
-          {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'H', 'tier': 'strong'},
-          {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'XH', 'tier': 'strong'},
-          {'vendor': 'anthropic', 'model': 'claude-sonnet-5-5', 'effort': 'H', 'tier': 'mid'},
+          {'vendor': 'anthropic', 'model': 'claude-opus-5-6', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'anthropic', 'model': 'claude-opus-5-6', 'effort': 'XH', 'tier': 'strong'},
+          {'vendor': 'anthropic', 'model': 'claude-sonnet-5-6', 'effort': 'H', 'tier': 'mid'},
           {'vendor': 'anthropic', 'model': 'claude-haiku-5-5', 'effort': 'M', 'tier': 'light'},
           {'vendor': 'openai', 'model': 'gpt-6.2-astra', 'effort': 'H', 'tier': 'top'},
           {'vendor': 'openai', 'model': 'gpt-6.2-sol', 'effort': 'H', 'tier': 'strong'},
-          {'vendor': 'openai', 'model': 'gpt-luna', 'effort': 'M', 'tier': 'light'},
+          {'vendor': 'openai', 'model': 'gpt-6-luna', 'effort': 'M', 'tier': 'light'},
           {'vendor': 'google', 'model': 'gemini-4-carbon', 'effort': 'H', 'tier': 'top'},
           {'vendor': 'google', 'model': 'gemini-4-neon', 'effort': 'H', 'tier': 'strong'},
           {'vendor': 'google', 'model': 'gemini-4-hydrogen', 'effort': 'H', 'tier': 'mid'},
@@ -2110,7 +2110,7 @@ void main() {
     testWidgets('two models in a cell: one over the other, the deeper on top, each tapped on its own', (tester) async {
       final link = FakeLink()..models = cases();
       await open(tester, link);
-      final xh = row('anthropic/claude-opus-5-5·XH'), h = row('anthropic/claude-opus-5-5·H');
+      final xh = row('anthropic/claude-opus-5-6·XH'), h = row('anthropic/claude-opus-5-6·H');
       expect(find.descendant(of: cell('anthropic', Tier.strong), matching: xh), findsOneWidget);
       expect(find.descendant(of: cell('anthropic', Tier.strong), matching: h), findsOneWidget);
       expect(tester.getRect(xh).bottom, lessThanOrEqualTo(tester.getRect(h).top), reason: 'XH over H, though MODELS.md has H first');
@@ -2118,8 +2118,8 @@ void main() {
       final m = row('google/gemini-3.5-flash-lite·M'), l = row('google/gemini-3.5-flash-lite·L');
       expect(tester.getRect(m).bottom, lessThanOrEqualTo(tester.getRect(l).top), reason: 'M over L');
       // The other cells of the line sit in its middle.
-      expect((tester.getCenter(row('anthropic/claude-sonnet-5-5·H')).dy - tester.getCenter(cell('anthropic', Tier.mid)).dy).abs(), lessThan(1));
-      for (final (which, id) in [(h, 'anthropic/claude-opus-5-5·H'), (xh, 'anthropic/claude-opus-5-5·XH')]) {
+      expect((tester.getCenter(row('anthropic/claude-sonnet-5-6·H')).dy - tester.getCenter(cell('anthropic', Tier.mid)).dy).abs(), lessThan(1));
+      for (final (which, id) in [(h, 'anthropic/claude-opus-5-6·H'), (xh, 'anthropic/claude-opus-5-6·XH')]) {
         await tester.tap(which);
         await tester.pumpAndSettle();
         expect(find.descendant(of: find.byKey(Key('models-add-option-$id')), matching: find.byKey(const Key('models-current'))), findsOneWidget);
@@ -2149,15 +2149,15 @@ void main() {
       expect(options.first, 'models-add-option-openai/gpt-6.2-sol·M', reason: 'what the table has in 中 first');
       expect(find.descendant(of: find.byType(SimpleDialog), matching: find.byType(ModelTierBox)), findsNothing);
       // A model the table has in another tier still goes where the 「＋」 was.
-      final luna = find.byKey(const Key('models-add-option-openai/gpt-luna·H'));
+      final luna = find.byKey(const Key('models-add-option-openai/gpt-6-luna·H'));
       await tester.ensureVisible(luna);
       await tester.tap(luna);
       await tester.pumpAndSettle();
       final rows = sent(link)!['rows'] as List;
-      expect(rows.last, {'vendor': 'openai', 'model': 'gpt-luna', 'effort': 'H', 'tier': 'mid'});
+      expect(rows.last, {'vendor': 'openai', 'model': 'gpt-6-luna', 'effort': 'H', 'tier': 'mid'});
       expect(rows.length, 18);
       expect(sent(link)!['confirm'], true);
-      expect(find.descendant(of: cell('openai', Tier.mid), matching: row('openai/gpt-luna·H')), findsOneWidget);
+      expect(find.descendant(of: cell('openai', Tier.mid), matching: row('openai/gpt-6-luna·H')), findsOneWidget);
       expect(find.byKey(const Key('models-add-openai-mid')), findsNothing);
     });
 
@@ -2165,20 +2165,20 @@ void main() {
       final link = FakeLink();
       final before = HostModels.from(link.models!).rows.map((r) => r.toJson()).toList();
       await open(tester, link);
-      await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
+      await tester.tap(row('anthropic/claude-sonnet-5-6·H'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('models-delete')), findsOneWidget);
       expect(find.descendant(of: find.byType(SimpleDialog), matching: find.byType(ModelTierBox)), findsNWidgets(4));
       await tester.tap(find.byKey(const Key('models-tier-light')));
       await tester.pumpAndSettle();
-      expect(find.descendant(of: cell('anthropic', Tier.light), matching: row('anthropic/claude-sonnet-5-5·H')), findsOneWidget);
+      expect(find.descendant(of: cell('anthropic', Tier.light), matching: row('anthropic/claude-sonnet-5-6·H')), findsOneWidget);
       // What went is what the device keeps, and what the page shows again.
       expect(link.models!['rows'], sent(link)!['rows']);
-      await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
+      await tester.tap(row('anthropic/claude-sonnet-5-6·H'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('models-tier-mid')));
       await tester.pumpAndSettle();
-      expect(find.descendant(of: cell('anthropic', Tier.mid), matching: row('anthropic/claude-sonnet-5-5·H')), findsOneWidget);
+      expect(find.descendant(of: cell('anthropic', Tier.mid), matching: row('anthropic/claude-sonnet-5-6·H')), findsOneWidget);
       expect(sent(link)!['rows'], before, reason: 'moved there and back: the same rows in the same order');
       expect(HostModels.from(link.models!).rows.map((r) => r.toJson()).toList(), before);
     });
