@@ -601,5 +601,11 @@
   "devicesIdGoneRemove": "删掉",
   "devicesIdGoneReadd": "重新添加",
   "secParen": "{text}（{note}）",
-  "secAlso": "{a}，{b}"
+  "secAlso": "{a}，{b}",
+  "secHand": "交给 Host",
+  "secHandSent": "已经交给 Host",
+  "secNoHost": "这台没有 Host。换到有 Host 的那台",
+  "secCrewOn": "安全巡检小弟：{name} 在当班",
+  "secCrewMissed": "安全巡检小弟：{name} 在当班，最近两次没回",
+  "pushSec": "{n, plural, other{安全巡检：有 {n} 件要你看}}"
 }

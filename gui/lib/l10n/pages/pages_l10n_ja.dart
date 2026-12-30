@@ -2089,4 +2089,33 @@ class PagesL10nJa extends PagesL10n {
   String secAlso(String a, String b) {
     return '$a、$b';
   }
+
+  @override
+  String get secHand => 'Host に任せる';
+
+  @override
+  String get secHandSent => 'Host に渡しました';
+
+  @override
+  String get secNoHost => 'このパソコンには Host がいません。Host がいるパソコンに切り替えてください';
+
+  @override
+  String secCrewOn(String name) {
+    return 'セキュリティ点検の子分：$name が当番です';
+  }
+
+  @override
+  String secCrewMissed(String name) {
+    return 'セキュリティ点検の子分：$name が当番です。最近 2 回、返事がありません';
+  }
+
+  @override
+  String pushSec(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'セキュリティ点検：見てほしいものが $n 件あります',
+    );
+    return '$_temp0';
+  }
 }

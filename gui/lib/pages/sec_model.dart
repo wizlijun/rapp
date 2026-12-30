@@ -256,6 +256,37 @@ class SecCounts {
   int get total => high + medium + low;
 }
 
+/// The patrol crew on duty (`crew` in `sec_status`, spec §5.3): its terminal and name, today's wakes ([used] of [max]),
+/// the rounds in a row it did not answer, and whether a round waits for it now.
+class SecCrew {
+  const SecCrew({this.term = '', this.name = '', this.used = 0, this.max = 0, this.missed = 0, this.waiting = false});
+
+  /// Null for what is not one (`null`, or not a map).
+  static SecCrew? fromJson(Object? v) {
+    if (v is! Map) return null;
+    final m = _map(v);
+    final w = m['waiting'];
+    return SecCrew(
+      term: _str(m['term']) ?? '',
+      name: _str(m['name']) ?? '',
+      used: _int(m['used']),
+      max: _int(m['max']),
+      missed: _int(m['missed']),
+      waiting: w == true || (w is num && w > 0),
+    );
+  }
+
+  final String term, name;
+  final int used, max, missed;
+  final bool waiting;
+
+  /// The last two rounds (or more) went unanswered.
+  bool get missedTwice => missed >= 2;
+}
+
+/// What 交给 Host sends this computer's Host (spec §5.3「谁开」): the Host opens the crew by its skill and registers it.
+const secHandWords = '开一个安全巡检小弟：这台在汇总安全巡检。照技能 rapp-host-sec 开一个常驻小弟，开好后跑 rapp sec crew <会话>。';
+
 /// `sec_status`, and `status` in `sec_ls` and `sec_scan`.
 class SecStatus {
   const SecStatus({
@@ -269,6 +300,8 @@ class SecStatus {
     this.yesterday,
     this.open,
     this.learning = false,
+    this.crew,
+    this.host,
   });
   factory SecStatus.fromJson(Object? v) {
     final m = _map(v);
@@ -283,6 +316,8 @@ class SecStatus {
       yesterday: SecCounts.fromJson(m['yesterday']),
       open: SecCounts.fromJson(m['open']),
       learning: _bool(m['learning']),
+      crew: SecCrew.fromJson(m['crew']),
+      host: m['host'] is bool ? m['host'] as bool : null,
     );
   }
 
@@ -312,6 +347,12 @@ class SecStatus {
 
   /// Still learning what is usual (spec §4.3).
   final bool learning;
+
+  /// The patrol crew on duty; null: none (or an older service).
+  final SecCrew? crew;
+
+  /// This device has a Host now; null: the service does not say (older than the third round).
+  final bool? host;
 
   /// Someone else sums up.
   bool get elsewhere => summarizer != null && !me;

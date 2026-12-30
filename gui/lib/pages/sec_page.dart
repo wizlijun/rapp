@@ -67,6 +67,10 @@ class _SecPageState extends State<SecPage> {
   List<SecFinding>? _history;
   bool _scanning = false, _switching = false, _historyOpen = false;
 
+  /// 交给 Host: on its way; taken by the Host; why it was not.
+  bool _handing = false, _handed = false;
+  String? _handFailed;
+
   @override
   void initState() {
     super.initState();
@@ -162,6 +166,23 @@ class _SecPageState extends State<SecPage> {
     }
   }
 
+  /// 交给 Host: the words to this computer's Host, which opens the crew and registers it (spec §5.3「谁开」).
+  Future<void> _hand() async {
+    final w = context.pagesWords;
+    setState(() {
+      _handing = true;
+      _handFailed = null;
+    });
+    try {
+      await widget.source.handToHost(secHandWords);
+      if (mounted) setState(() => _handed = true);
+    } catch (e) {
+      if (mounted) setState(() => _handFailed = w.secFailed('$e'));
+    } finally {
+      if (mounted) setState(() => _handing = false);
+    }
+  }
+
   Future<void> _open(SecFinding f) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SecDetail(source: widget.source, finding: f)));
     if (mounted) await _load();
@@ -223,8 +244,35 @@ class _SecPageState extends State<SecPage> {
           ]),
         ),
       ]),
+      ..._crew(s, t, w),
       const SizedBox(height: 12),
     ];
+  }
+
+  /// Who patrols with this one (spec §5.3): the crew on duty; else, where this one sums up, 交给 Host, or that there is
+  /// no Host here to hand it to. A phone has no Host of its own: only the crew line.
+  List<Widget> _crew(SecStatus s, RappTokens t, PagesL10n w) {
+    final muted = TextStyle(color: t.muted);
+    if (s.crew case final c?) {
+      return [
+        const SizedBox(height: 12),
+        Text(c.missedTwice ? w.secCrewMissed(c.name) : w.secCrewOn(c.name),
+            key: const Key('sec-crew'), style: TextStyle(color: c.missedTwice ? t.warn : t.text)),
+      ];
+    }
+    if (!widget.source.canSwitch || !s.me) return const [];
+    return switch (s.host) {
+      true => [
+          const SizedBox(height: 12),
+          Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            OutlinedButton(key: const Key('sec-hand'), onPressed: _handing ? null : _hand, child: Text(w.secHand)),
+            if (_handed && _handFailed == null) Text(w.secHandSent, key: const Key('sec-hand-sent'), style: muted),
+          ]),
+          if (_handFailed case final why?) alertText(context, why, key: const Key('sec-hand-failed')),
+        ],
+      false => [const SizedBox(height: 12), Text(w.secNoHost, key: const Key('sec-no-host'), style: muted)],
+      null => const [],
+    };
   }
 
   List<Widget> _body(SecList l, RappTokens t, PagesL10n w) {

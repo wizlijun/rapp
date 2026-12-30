@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/pages/sec_model.dart';
 import 'package:rapp/pages/sec_source.dart';
 import 'package:rapp/service_client.dart';
 
@@ -63,6 +64,9 @@ void main() {
             'sec_on' when c['take'] != true => {'ok': false, 'error': 'held', 'summarizer': {'device': '2', 'name': 'PodcastMan'}},
             'sec_on' || 'sec_off' => {'ok': true, ...(secLsFixture()['status'] as Map<String, dynamic>)},
             'sec_act' => {'ok': true, 'finding': {...((secLsFixture()['findings'] as List).first as Map), 'state': '正常'}},
+            'host_send' when c['text'] == 'queued' => {'ok': true, 'queued': true, 'id': 1, 'pos': 1},
+            'host_send' when c['text'] == 'none' => {'ok': false, 'error': 'no host', 'code': 'no host'},
+            'host_send' => {'ok': true, 'term': 'term:pty:00000000000000bb', 'name': 'Host'},
             _ => {'ok': false, 'error': 'unknown cmd'},
           };
       m.start();
@@ -97,6 +101,15 @@ void main() {
       expect(last('sec_act'), {'cmd': 'sec_act', 'device': '123456789', 'id': '6f04830ce915', 'act': 'ok'});
       await m.secAct(id: '6f04830ce915', act: 'ok');
       expect(last('sec_act'), {'cmd': 'sec_act', 'id': '6f04830ce915', 'act': 'ok'}, reason: 'no device: this one');
+    });
+
+    test('交给 Host: host_send with the words only; queued is taken, no Host throws', () async {
+      final src = LocalSecSource(m);
+      await src.handToHost(secHandWords);
+      expect(last('host_send'), {'cmd': 'host_send', 'text': secHandWords}, reason: 'no caller, no device: this computer\'s Host');
+      await m.hostSend('queued');
+      await expectLater(m.hostSend('none'), throwsA(isA<ServiceException>()));
+      expect(() => HubSecSource(HubClient(FakeTransport()), devices: () => []).handToHost('x'), throwsUnsupportedError);
     });
 
     test('summing up here, nothing names a device', () async {

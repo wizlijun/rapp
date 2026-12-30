@@ -2316,5 +2316,44 @@
         "type": "String"
       }
     }
+  },
+  "secHand": "Hand to Host",
+  "@secHand": {
+    "description": "安全巡检页的按钮：让本机 Host 开一个安全巡检小弟"
+  },
+  "secHandSent": "Sent to Host",
+  "@secHandSent": {
+    "description": "点了「交给 Host」以后，按钮旁边的字"
+  },
+  "secNoHost": "This computer has no Host. Switch to one that has",
+  "@secNoHost": {
+    "description": "这台在汇总安全巡检，但没有 Host"
+  },
+  "secCrewOn": "Security crew: {name} is on duty",
+  "@secCrewOn": {
+    "description": "当班的安全巡检小弟",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "secCrewMissed": "Security crew: {name} is on duty, but didn't answer the last two times",
+  "@secCrewMissed": {
+    "description": "当班的安全巡检小弟，连着两轮没交回说明",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "pushSec": "{n, plural, =1{Security check: 1 thing needs you} other{Security check: {n} things need you}}",
+  "@pushSec": {
+    "description": "安卓通知的正文：安全巡检有几件高的要看（只有件数）",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
   }
 }

@@ -1,7 +1,8 @@
 // A `sec_ls` reply as the plan's 「数据约定」 writes it, for the 安全巡检 page's tests and shots.
 
 /// A 中 finding like 12-28's (L1+L2, this home's iPhone), a 高 new device (L4), and a 低 one already dealt with.
-Map<String, dynamic> secLsFixture({bool both = false, bool me = true, bool learning = true}) => {
+/// [host] and [crew] as `sec_status` says them from the third round (left out when [host] is null: an older service).
+Map<String, dynamic> secLsFixture({bool both = false, bool me = true, bool learning = true, bool? host, Map<String, dynamic>? crew}) => {
       'ok': true,
       'findings': [
         {
@@ -81,5 +82,6 @@ Map<String, dynamic> secLsFixture({bool both = false, bool me = true, bool learn
         'yesterday': {'high': 0, 'medium': 2, 'low': 5},
         'open': {'high': 1, 'medium': 1, 'low': 0},
         'learning': learning,
+        if (host != null) ...{'host': host, 'crew': crew},
       },
     };

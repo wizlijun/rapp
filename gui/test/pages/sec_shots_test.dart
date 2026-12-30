@@ -128,6 +128,9 @@ class _Sec implements SecSource {
   Future<SecSwitch> setOn(bool on, {bool take = false}) async => SecSwitch(status: SecStatus(on: on, me: on));
 
   @override
+  Future<void> handToHost(String text) async {}
+
+  @override
   Future<SecFinding?> act(String id, String act, {int? days}) async {
     final f = (reply['findings'] as List).cast<Map<String, dynamic>>().firstWhere((f) => f['id'] == id);
     return SecFinding.fromJson({...f, 'state': act == 'seen' ? '已看' : '正常'});

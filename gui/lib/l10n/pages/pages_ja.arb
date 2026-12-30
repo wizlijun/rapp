@@ -602,5 +602,11 @@
   "devicesIdGoneRemove": "削除",
   "devicesIdGoneReadd": "もう一度追加",
   "secParen": "{text}（{note}）",
-  "secAlso": "{a}、{b}"
+  "secAlso": "{a}、{b}",
+  "secHand": "Host に任せる",
+  "secHandSent": "Host に渡しました",
+  "secNoHost": "このパソコンには Host がいません。Host がいるパソコンに切り替えてください",
+  "secCrewOn": "セキュリティ点検の子分：{name} が当番です",
+  "secCrewMissed": "セキュリティ点検の子分：{name} が当番です。最近 2 回、返事がありません",
+  "pushSec": "{n, plural, other{セキュリティ点検：見てほしいものが {n} 件あります}}"
 }

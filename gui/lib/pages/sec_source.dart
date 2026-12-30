@@ -22,6 +22,10 @@ abstract class SecSource {
 
   /// A button of finding [id] ([act]: `ok`, `quiet`, `mine`, `seen`); the finding after it, when the reply has it.
   Future<SecFinding?> act(String id, String act, {int? days});
+
+  /// 交给 Host (spec §5.3「谁开」): [text] to this computer's Host; throws when it did not take it. Only where
+  /// [canSwitch]: a phone has no Host of its own.
+  Future<void> handToHost(String text);
 }
 
 /// This computer, through its service. When another device sums up, the findings and the allow list are read from
@@ -75,6 +79,9 @@ class LocalSecSource implements SecSource {
   @override
   Future<SecFinding?> act(String id, String act, {int? days}) =>
       monitor.secAct(device: _elsewhere, id: id, act: act, days: days);
+
+  @override
+  Future<void> handToHost(String text) => monitor.hostSend(text);
 }
 
 /// A phone's (or a computer without a service of its own): asks the devices [devices] names, in order, until one
@@ -132,6 +139,9 @@ class HubSecSource implements SecSource {
     final to = _to;
     return to == null ? null : hub.secAct(to, id, act, days: days);
   }
+
+  @override
+  Future<void> handToHost(String text) => throw UnsupportedError('a phone has no Host of its own');
 }
 
 /// The page's source for [state]: this computer's service where it has one, else the devices the hub knows (online

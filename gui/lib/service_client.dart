@@ -975,6 +975,18 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   Future<SecFinding?> secAct({String? device, required String id, required String act, int? days}) async =>
       SecFinding.fromJson((await _remoteRequest({'cmd': 'sec_act', 'device': ?device, 'id': id, 'act': act, 'days': ?days}))['finding']);
 
+  /// `host_send` (`rapp host send`'s IPC): [text] to this computer's Host, from the app (no terminal of its own). Sent
+  /// or queued behind someone typing is taken; anything else (no Host, refused) throws, with the service's code.
+  Future<void> hostSend(String text) async {
+    final c = await ownConnection();
+    try {
+      final r = await c.requestRaw({'cmd': 'host_send', 'text': text});
+      if (r['ok'] != true) throw ServiceException.of(r);
+    } finally {
+      c.close();
+    }
+  }
+
   /// This machine's last [days] daily rows, newest first.
   Future<AiDaily> aiUsageDaily(int days) async => AiDaily.fromJson(await _remoteRequest({'cmd': 'ai_usage_daily', 'days': days}));
 

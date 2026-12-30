@@ -37,6 +37,26 @@ void main() {
     expect(s.learning, isTrue);
   });
 
+  test('the crew on duty and whether this one has a Host (sec_status, third round)', () {
+    final old = SecList.fromJson(secLsFixture()).status;
+    expect((old.host, old.crew), (null, null), reason: 'an older service says neither');
+    final none = SecList.fromJson(secLsFixture(host: true)).status;
+    expect((none.host, none.crew), (true, null));
+    final s = SecList.fromJson(secLsFixture(
+        host: true,
+        crew: {'term': 'term:pty:00000000000000aa', 'name': '小安', 'used': 2, 'max': 6, 'missed': 1, 'waiting': true})).status;
+    final c = s.crew!;
+    expect((c.term, c.name, c.used, c.max, c.missed, c.waiting), ('term:pty:00000000000000aa', '小安', 2, 6, 1, true));
+    expect(c.missedTwice, isFalse);
+    final odd = SecStatus.fromJson({
+      'host': 'yes',
+      'crew': {'name': 7, 'used': 'x', 'waiting': 3, 'missed': 2},
+    });
+    expect(odd.host, isNull, reason: 'not a bool: not said');
+    expect((odd.crew!.name, odd.crew!.used, odd.crew!.max, odd.crew!.waiting, odd.crew!.missedTwice), ('', 0, 0, true, true));
+    expect(SecStatus.fromJson({'crew': 'x'}).crew, isNull);
+  });
+
   test('missing or odd fields read as empty, never a failure', () {
     final l = SecList.fromJson({
       'findings': [

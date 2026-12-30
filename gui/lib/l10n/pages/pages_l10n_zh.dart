@@ -2089,4 +2089,33 @@ class PagesL10nZh extends PagesL10n {
   String secAlso(String a, String b) {
     return '$a，$b';
   }
+
+  @override
+  String get secHand => '交给 Host';
+
+  @override
+  String get secHandSent => '已经交给 Host';
+
+  @override
+  String get secNoHost => '这台没有 Host。换到有 Host 的那台';
+
+  @override
+  String secCrewOn(String name) {
+    return '安全巡检小弟：$name 在当班';
+  }
+
+  @override
+  String secCrewMissed(String name) {
+    return '安全巡检小弟：$name 在当班，最近两次没回';
+  }
+
+  @override
+  String pushSec(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '安全巡检：有 $n 件要你看',
+    );
+    return '$_temp0';
+  }
 }

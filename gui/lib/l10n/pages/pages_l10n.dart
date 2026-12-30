@@ -3708,6 +3708,42 @@ abstract class PagesL10n {
   /// In en, this message translates to:
   /// **'{a}, {b}'**
   String secAlso(String a, String b);
+
+  /// 安全巡检页的按钮：让本机 Host 开一个安全巡检小弟
+  ///
+  /// In en, this message translates to:
+  /// **'Hand to Host'**
+  String get secHand;
+
+  /// 点了「交给 Host」以后，按钮旁边的字
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to Host'**
+  String get secHandSent;
+
+  /// 这台在汇总安全巡检，但没有 Host
+  ///
+  /// In en, this message translates to:
+  /// **'This computer has no Host. Switch to one that has'**
+  String get secNoHost;
+
+  /// 当班的安全巡检小弟
+  ///
+  /// In en, this message translates to:
+  /// **'Security crew: {name} is on duty'**
+  String secCrewOn(String name);
+
+  /// 当班的安全巡检小弟，连着两轮没交回说明
+  ///
+  /// In en, this message translates to:
+  /// **'Security crew: {name} is on duty, but didn\'t answer the last two times'**
+  String secCrewMissed(String name);
+
+  /// 安卓通知的正文：安全巡检有几件高的要看（只有件数）
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{Security check: 1 thing needs you} other{Security check: {n} things need you}}'**
+  String pushSec(int n);
 }
 
 class _PagesL10nDelegate extends LocalizationsDelegate<PagesL10n> {

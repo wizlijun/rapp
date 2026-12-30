@@ -2153,4 +2153,34 @@ class PagesL10nEn extends PagesL10n {
   String secAlso(String a, String b) {
     return '$a, $b';
   }
+
+  @override
+  String get secHand => 'Hand to Host';
+
+  @override
+  String get secHandSent => 'Sent to Host';
+
+  @override
+  String get secNoHost => 'This computer has no Host. Switch to one that has';
+
+  @override
+  String secCrewOn(String name) {
+    return 'Security crew: $name is on duty';
+  }
+
+  @override
+  String secCrewMissed(String name) {
+    return 'Security crew: $name is on duty, but didn\'t answer the last two times';
+  }
+
+  @override
+  String pushSec(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'Security check: $n things need you',
+      one: 'Security check: 1 thing needs you',
+    );
+    return '$_temp0';
+  }
 }

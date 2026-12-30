@@ -45,6 +45,15 @@ class FakeSec implements SecSource {
     return SecSwitch(status: SecStatus(on: on, me: on));
   }
 
+  /// What 交给 Host answers: nothing, or this thrown.
+  Object? handError;
+
+  @override
+  Future<void> handToHost(String text) async {
+    asked.add('host $text');
+    if (handError case final e?) throw e;
+  }
+
   @override
   Future<SecFinding?> act(String id, String act, {int? days}) async {
     asked.add('$id $act');
@@ -181,5 +190,71 @@ void main() {
     expect(find.byKey(const Key('sec-scan')), findsOneWidget);
     expect(find.text('定时巡检在电脑上打开'), findsOneWidget);
     expect(find.text('现在是 Brece M4 在查'), findsOneWidget);
+  });
+
+  group('交给 Host (spec §5.3「谁开」)', () {
+    // A page of its own each time: the same one would keep what it read first.
+    Future<void> again(WidgetTester tester, FakeSec f) async {
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, f);
+    }
+
+    const crew = {'term': 'term:pty:00000000000000aa', 'name': '小安', 'used': 2, 'max': 6, 'missed': 0, 'waiting': false};
+
+    testWidgets('this one sums up and has a Host, no crew yet: the button sends the Host the words', (tester) async {
+      final f = FakeSec(reply: secLsFixture(host: true));
+      await pump(tester, f);
+      expect(find.text('交给 Host'), findsOneWidget);
+      expect(find.byKey(const Key('sec-hand-sent')), findsNothing);
+      f.asked.clear();
+      await tester.tap(find.byKey(const Key('sec-hand')));
+      await tester.pumpAndSettle();
+      expect(f.asked, ['host $secHandWords']);
+      expect(secHandWords, '开一个安全巡检小弟：这台在汇总安全巡检。照技能 rapp-host-sec 开一个常驻小弟，开好后跑 rapp sec crew <会话>。');
+      expect(find.text('已经交给 Host'), findsOneWidget);
+    });
+
+    testWidgets('the Host did not take it: said why, and the button is there to try again', (tester) async {
+      final f = FakeSec(reply: secLsFixture(host: true))..handError = Exception('no host');
+      await pump(tester, f);
+      await tester.tap(find.byKey(const Key('sec-hand')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('sec-hand-sent')), findsNothing);
+      expect(find.textContaining('没做成'), findsOneWidget);
+      expect(tester.widget<ButtonStyleButton>(find.byKey(const Key('sec-hand'))).onPressed, isNotNull);
+    });
+
+    testWidgets('no Host on this one: no button, says to switch', (tester) async {
+      await pump(tester, FakeSec(reply: secLsFixture(host: false)));
+      expect(find.byKey(const Key('sec-hand')), findsNothing);
+      expect(find.text('这台没有 Host。换到有 Host 的那台'), findsOneWidget);
+    });
+
+    testWidgets('a crew on duty: its line instead of the button; two missed are said', (tester) async {
+      await pump(tester, FakeSec(reply: secLsFixture(host: true, crew: crew)));
+      expect(find.byKey(const Key('sec-hand')), findsNothing);
+      expect(find.text('安全巡检小弟：小安 在当班'), findsOneWidget);
+      await again(tester, FakeSec(reply: secLsFixture(host: true, crew: {...crew, 'missed': 2})));
+      expect(find.text('安全巡检小弟：小安 在当班，最近两次没回'), findsOneWidget);
+    });
+
+    testWidgets('another device sums up, or an older service: none of it', (tester) async {
+      await pump(tester, FakeSec(reply: secLsFixture(me: false, host: true)));
+      expect(find.byKey(const Key('sec-hand')), findsNothing);
+      expect(find.byKey(const Key('sec-crew')), findsNothing);
+      await again(tester, FakeSec());
+      expect(find.byKey(const Key('sec-hand')), findsNothing);
+      expect(find.byKey(const Key('sec-crew')), findsNothing);
+    });
+
+    testWidgets('the phone: never the button nor the no-Host line, only the crew on duty', (tester) async {
+      await pump(tester, FakeSec(canSwitch: false, reply: secLsFixture(host: true)));
+      expect(find.byKey(const Key('sec-hand')), findsNothing);
+      await again(tester, FakeSec(canSwitch: false, reply: secLsFixture(host: false)));
+      expect(find.byKey(const Key('sec-crew')), findsNothing);
+      await again(tester, FakeSec(canSwitch: false, reply: secLsFixture(host: true, crew: {...crew, 'missed': 3})));
+      expect(find.byKey(const Key('sec-hand')), findsNothing);
+      expect(find.text('安全巡检小弟：小安 在当班，最近两次没回'), findsOneWidget);
+    });
   });
 }
