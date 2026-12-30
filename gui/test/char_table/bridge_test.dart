@@ -173,7 +173,7 @@ void main() {
   group('view', () {
     test('opens only a path or an http(s) address', () async {
       final b = _bridge(a);
-      for (final ok in ['https://e.test/a?b=1', 'http://localhost:5173/', '/Users/me/notes/a.md', '~/sotvault/x.md', r'C:\Users\me\a.md']) {
+      for (final ok in ['https://e.test/a?b=1', 'http://localhost:5173/', '/Users/me/notes/a.md', '~/sotvault/x.md', r'C:\Users\me\a.md', 'notes/a.md']) {
         expect(await b.call('view', {'target': ok, 'device': 'd1'}), {'ok': true, 'shown': 'browser'}, reason: ok);
       }
       for (final no in [
@@ -182,6 +182,7 @@ void main() {
         'rapp-do:open?key=summary',
         'rapp-chars://table/index.html',
         'data:text/html,x',
+        // Relative, without the device whose Host wrote it (rt-doc-open: with it, it is one).
         'notes/a.md',
         '//e.test/x',
         ' /Users/me/a.md',
@@ -192,7 +193,7 @@ void main() {
         await expectLater(b.call('view', {'target': no}), throwsA(isA<CharRtRefused>()), reason: no);
       }
       await expectLater(b.call('view', {'target': 7}), throwsA(isA<CharRtRefused>()));
-      expect(a.calls.length, 5);
+      expect(a.calls.length, 6);
       expect(a.calls.first, ('view', ('https://e.test/a?b=1', 'd1')));
     });
 
@@ -227,6 +228,18 @@ void main() {
       expect(charRtTargetOf(r'D:/a'), CharRtTarget.path);
       expect(charRtTargetOf('ftp://e.test'), isNull);
       expect(charRtTargetOf('https://e.test/a b'), isNull);
+      // What a Host wrote, of its device (rt-doc-open): relative, Windows, with a blank or Chinese in it.
+      for (final p in ['docs/周 报.md', './a.md', '../a.md', 'a.md', '~/a.md', r'C:\w\a.md', r'\\?\C:\w\a.md']) {
+        expect(charRtTargetOf(p), CharRtTarget.path, reason: p);
+      }
+      for (final p in ['//server/a', r'\\server\a', '-a.md', 'javascript:alert(1)', 'rapp-copy:x', ' a.md', 'a\nb']) {
+        expect(charRtTargetOf(p), isNull, reason: p);
+      }
+    });
+
+    test('why a path a Host said was not found there (rt-doc-open)', () {
+      expect([for (final e in ['offline', 'denied', 'not handed over', 'gone', 'no session', 'unknown op', 'old version', 'x']) charRtSaidCode(e)],
+          ['offline', 'denied', 'denied', 'not_found', 'not_found', 'unsupported', 'unsupported', 'failed']);
     });
   });
 

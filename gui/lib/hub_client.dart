@@ -2329,7 +2329,7 @@ class HubLeases implements LeaseApi {
 }
 
 /// The files of sessions on a phone or tablet, which has no service: the hub asks the other device itself.
-class HubFiles implements FilesApi, LinkApi {
+class HubFiles implements FilesApi, LinkApi, SaidFiles {
   HubFiles(this.hub);
   final HubClient hub;
 
@@ -2352,6 +2352,15 @@ class HubFiles implements FilesApi, LinkApi {
   Future<DirListing> listDir(String device, String addr) async {
     try {
       return DirListing.from(await hub._request({'cmd': 'res_dir', 'id': device, 'addr': addr}, 'res_dir'));
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    }
+  }
+
+  @override
+  Future<TermFile> find(String device, String term, String written) async {
+    try {
+      return foundIn(await hub._request({'cmd': 'res_find', 'id': device, 'term': term, 'path': written}, 'res_find'), written);
     } on HubException catch (e) {
       throw FileError(e.message);
     }

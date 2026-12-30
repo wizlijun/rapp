@@ -77,7 +77,7 @@ final _trace = RegExp(r'^[A-Za-z0-9-]{1,32}$');
   return (device: device, term: term, path: path);
 }
 
-/// A web address or a path: what `view` opens. Null for anything else (another scheme, a relative path, a blank).
+/// A web address or a path: what `view` opens. Null for anything else (another scheme, a share, a blank).
 enum CharRtTarget { url, path }
 
 CharRtTarget? charRtTargetOf(String s) {
@@ -86,9 +86,17 @@ CharRtTarget? charRtTargetOf(String s) {
     final uri = Uri.tryParse(s);
     return uri != null && uri.host.isNotEmpty && !s.contains(' ') ? CharRtTarget.url : null;
   }
-  final path = (s.startsWith('/') && !s.startsWith('//')) || s.startsWith('~/') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(s);
-  return path ? CharRtTarget.path : null;
+  // A path as the Host wrote it, of its device (rt-doc-open): absolute, from home, a drive of Windows (with the `\\?\` that
+  // following links puts before it, too), or relative to where the Host works. Not a share (`//x`, `\\x`), nothing that
+  // reads as a flag, nothing with a scheme.
+  final drive = RegExp(r'^(\\\\\?\\)?[A-Za-z]:[\\/]');
+  if (drive.hasMatch(s)) return CharRtTarget.path;
+  if (RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:').hasMatch(s) || s.startsWith('//') || s.startsWith(r'\\') || s.startsWith('-')) return null;
+  return CharRtTarget.path;
 }
+
+/// Whether [s], a path, is relative: it means something only on the device of the Host that wrote it.
+bool charRtRelative(String s) => !(s.startsWith('/') || s.startsWith('~/') || s.startsWith('~\\') || RegExp(r'^(\\\\\?\\)?[A-Za-z]:[\\/]').hasMatch(s));
 
 CharRtAnswer charRtFailed(String error, String message, [Map<String, dynamic> more = const {}]) =>
     {...more, 'ok': false, 'error': error, 'message': message};
@@ -162,6 +170,8 @@ class CharTableBridge {
         if (target is! String || charRtTargetOf(target) == null) throw CharRtRefused('target');
         final d = args['device'];
         final device = d == null ? null : _device(d);
+        // From where the Host works: without its device, no file at all.
+        if (device == null && charRtTargetOf(target) == CharRtTarget.path && charRtRelative(target)) throw CharRtRefused('device');
         final v = view;
         if (v == null) return charRtFailed('unsupported', phoneWordsNow.viewLinkLeadsOut);
         return v(target, device);
