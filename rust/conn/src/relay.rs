@@ -232,14 +232,15 @@ impl RelayConn {
     }
 
     /// Claims `id` for this device, saying it is `kind` (the relay keeps the first kind it hears). A relay from
-    /// before kinds answers `bad request`: then it is sent again without, and so from then on on this connection.
+    /// before kinds answers `bad request`: then it is sent again without, and when that goes through, so from then on
+    /// on this connection (a `bad request` without `kind` too was about something else).
     pub async fn register(&self, id: &str, lan: &[String], kind: Option<DeviceKind>) -> Result<()> {
         let kind = kind.filter(|_| !self.no_kind.load(Ordering::Acquire));
         let req = |kind| Req::Register { id: id.into(), lan: lan.to_vec(), kind };
         match self.request_enrolling(&req(kind)).await {
             Err(e) if kind.is_some() && relay_said_no(&e) && e.to_string() == "bad request" => {
-                self.no_kind.store(true, Ordering::Release);
                 self.request_enrolling(&req(None)).await?;
+                self.no_kind.store(true, Ordering::Release);
             }
             r => {
                 r?;

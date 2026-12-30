@@ -363,6 +363,21 @@ async fn an_unreadable_revoked_push_closes_the_connection() {
 /// A relay from before `kind` and `revoke`: it takes `enroll` and a `register` without `kind`, answers anything
 /// else `bad request` (its `deny_unknown_fields`), and keeps every request line it got.
 async fn old_relay() -> (String, Key, Arc<Mutex<Vec<serde_json::Value>>>, tokio::task::JoinHandle<()>) {
+    fake_relay(|v| {
+        let fields = v.as_object().map(|o| o.len()).unwrap_or(0);
+        match v["op"].as_str() {
+            Some("enroll") => "{\"ok\":true}\n",
+            Some("register") if fields == 3 => "{\"ok\":true,\"id\":\"123456789\"}\n",
+            _ => "{\"ok\":false,\"error\":\"bad request\"}\n",
+        }
+    })
+    .await
+}
+
+/// A relay that answers each request line `answer`'s answer, and keeps every line it got.
+async fn fake_relay(
+    answer: fn(&serde_json::Value) -> &'static str,
+) -> (String, Key, Arc<Mutex<Vec<serde_json::Value>>>, tokio::task::JoinHandle<()>) {
     let sid = Identity::generate().unwrap();
     let sc = rapp_wire::tls::server_config(&sid, rapp_wire::tls::ALPN_RELAY, 8).unwrap();
     let srv = quinn::Endpoint::server(sc, "127.0.0.1:0".parse().unwrap()).unwrap();
@@ -375,12 +390,7 @@ async fn old_relay() -> (String, Key, Arc<Mutex<Vec<serde_json::Value>>>, tokio:
             let mut line = String::new();
             tokio::io::BufReader::new(recv).read_line(&mut line).await.unwrap();
             let v: serde_json::Value = serde_json::from_str(&line).unwrap();
-            let fields = v.as_object().map(|o| o.len()).unwrap_or(0);
-            let answer = match v["op"].as_str() {
-                Some("enroll") => "{\"ok\":true}\n",
-                Some("register") if fields == 3 => "{\"ok\":true,\"id\":\"123456789\"}\n",
-                _ => "{\"ok\":false,\"error\":\"bad request\"}\n",
-            };
+            let answer = answer(&v);
             got.lock().unwrap().push(v);
             send.write_all(answer.as_bytes()).await.unwrap();
             let _ = send.finish();
@@ -411,6 +421,28 @@ async fn an_old_relay_is_sent_register_without_kind() {
     let e = a.revoke("223456789").await.unwrap_err();
     assert_eq!(e.to_string(), "bad request");
     assert!(relay_said_no(&e));
+    serve.abort();
+}
+
+/// A `bad request` that is not about `kind` (a new relay that refuses the `register` for something else: without `kind`
+/// it is refused too) does not make the connection stop saying it.
+#[tokio::test]
+async fn a_bad_request_not_about_kind_keeps_kind() {
+    let (addr, key, seen, serve) = fake_relay(|v| match v["op"].as_str() {
+        Some("enroll") => "{\"ok\":true}\n",
+        _ => "{\"ok\":false,\"error\":\"bad request\"}\n",
+    })
+    .await;
+    let a = tokio::time::timeout(WAIT, RelayConn::dial(&endpoint(), &addr, &key, &Identity::generate().unwrap()))
+        .await
+        .unwrap()
+        .unwrap();
+    for _ in 0..2 {
+        let e = a.register(A_ID, &[], Some(DeviceKind::Computer)).await.unwrap_err();
+        assert_eq!(e.to_string(), "bad request");
+    }
+    let kinds: Vec<bool> = seen.lock().unwrap().iter().filter(|v| v["op"] == "register").map(|v| v.get("kind").is_some()).collect();
+    assert_eq!(kinds, vec![true, false, true, false]);
     serve.abort();
 }
 
