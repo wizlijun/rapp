@@ -65,6 +65,15 @@ pub fn system_update_cache_dir() -> PathBuf {
     base.join("rapp").join("update")
 }
 
+/// The prelogin security event ledger (`%ProgramData%\rapp\sec`, security patrol spec §7.2.7).
+pub fn system_sec_dir() -> PathBuf {
+    let base = std::env::var_os("ProgramData")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    layout::sec_dir_of(&base)
+}
+
 /// Prelogin `LOCALAPPDATA` directory (`%ProgramData%\rapp\prelogin`).
 pub fn prelogin_local_appdata() -> PathBuf {
     let base = std::env::var_os("ProgramData")
@@ -84,11 +93,13 @@ pub fn prelogin_env(owner_sid: &str) -> Option<Vec<(String, String)>> {
     let appdata = profile.join("AppData").join("Roaming");
     let local_appdata = prelogin_local_appdata();
     let log_dir = system_log_dir();
+    let sec_dir = system_sec_dir();
     Some(vec![
         ("USERPROFILE".into(), profile.to_string_lossy().into_owned()),
         ("APPDATA".into(), appdata.to_string_lossy().into_owned()),
         ("LOCALAPPDATA".into(), local_appdata.to_string_lossy().into_owned()),
         ("RAPP_LOG_DIR".into(), log_dir.to_string_lossy().into_owned()),
+        ("RAPP_SEC_EVENTS_DIR".into(), sec_dir.to_string_lossy().into_owned()),
     ])
 }
 
@@ -376,6 +387,15 @@ impl ServiceRuntime {
                     );
                     return Err("owner profile missing".into());
                 };
+                // Its security event ledger: the owner's service reads it (security patrol spec §7.2.7).
+                let sec_dir = system_sec_dir();
+                if let Err(e) = guard::prepare_sec_dir(&sec_dir, Some(owner)) {
+                    self.log.event(
+                        Lvl::Warn,
+                        "svc_sec_dir_error",
+                        json!({"dir": sec_dir.to_string_lossy(), "error": e.to_string()}),
+                    );
+                }
                 let mut args = service_args(Mode::System, true);
                 if *occupied {
                     args.push("--occupied".into());

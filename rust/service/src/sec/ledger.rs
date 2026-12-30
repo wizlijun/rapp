@@ -8,9 +8,11 @@
 
 use crate::state::Peer;
 use rapp_sec::event::{cut, parse_lines, tier_of, Event, Tier};
+use rapp_sec::finding::{merge, rank};
+use rapp_sec::local::{local, Count, Local};
 use rapp_sec::time;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -25,6 +27,31 @@ pub const LOGS_EVERY: u64 = 600;
 const DAY: u64 = 86_400;
 /// Above this many remembered `logs` readers, the ones not seen within `LOGS_EVERY` are forgotten.
 const LOGS_KEEP: usize = 1024;
+
+/// The evidence source of what this machine's own ledger shows.
+pub const SOURCE: &str = "本机";
+/// The evidence source of what Windows' prelogin ledger shows (spec §7.2.7).
+pub const PRELOGIN_SOURCE: &str = "登录前那份账";
+/// In the coverage when the prelogin ledger is there but cannot be read.
+pub const PRELOGIN_UNREADABLE: &str = "登录前那份账读不到";
+/// The `src` of events out of the prelogin ledger.
+pub const PRELOGIN: &str = "prelogin";
+
+/// Where the service before anyone logs in keeps its ledger on Windows (`%ProgramData%\rapp\sec`, readable by the
+/// owner; `rapp-svc` points it there with `RAPP_SEC_EVENTS_DIR`).
+#[cfg(windows)]
+pub fn prelogin_dir() -> PathBuf {
+    let base = std::env::var_os("ProgramData").filter(|v| !v.is_empty()).map(PathBuf::from);
+    base.unwrap_or_else(|| PathBuf::from(r"C:\ProgramData")).join("rapp").join("sec")
+}
+
+/// The prelogin ledger a new `Ledger` reads besides its own: Windows' (never in unit tests, which inject theirs).
+fn default_prelogin() -> Option<PathBuf> {
+    #[cfg(all(windows, not(test)))]
+    return Some(prelogin_dir());
+    #[cfg(not(all(windows, not(test))))]
+    None
+}
 
 /// `RAPP_SEC_EVENTS_DIR` when set, else `<home>/sec` (`home` is the service's `<RAPP_HOME>/local`).
 pub fn dir(home: &Path) -> PathBuf {
@@ -62,9 +89,88 @@ struct Inner {
     logs: HashMap<String, u64>,
 }
 
+/// The ledger read besides this one.
+enum Prelogin {
+    None,
+    /// Another directory, read only.
+    Other(PathBuf),
+    /// This ledger is the prelogin one (the service before anyone logs in).
+    Own,
+}
+
 pub struct Ledger {
     dir: PathBuf,
+    prelogin: Prelogin,
     inner: Mutex<Inner>,
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b || (cfg!(windows) && a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()))
+}
+
+/// The events of `dir` from `since` on, oldest file first, and whether some of it could not be read (a missing
+/// directory is only empty).
+fn read_from(dir: &Path, since: u64) -> (Vec<Event>, bool) {
+    let first = time::day(since);
+    let list = match fs::read_dir(dir) {
+        Ok(l) => l,
+        Err(e) => return (Vec::new(), e.kind() != std::io::ErrorKind::NotFound),
+    };
+    let mut days: Vec<(String, PathBuf)> = list
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let day = day_of_file(&name)?.to_string();
+            (day >= first).then(|| (day, e.path()))
+        })
+        .collect();
+    days.sort();
+    let (mut out, mut unreadable) = (Vec::new(), false);
+    for (_, path) in days {
+        match fs::read_to_string(&path) {
+            Ok(text) => out.extend(parse_lines(&text).into_iter().filter(|e| time::parse(&e.t).is_some_and(|t| t >= since))),
+            Err(e) => unreadable |= e.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
+    (out, unreadable)
+}
+
+fn mark_prelogin(events: &mut [Event]) {
+    for e in events {
+        e.src = Some(PRELOGIN.into());
+    }
+}
+
+type CountKey = (String, String, String, String, String);
+
+/// `b`'s findings and counts added to `a`'s: a finding of the same id is one (`finding::merge`), counts of the same
+/// hour, device, range, kind and result are summed.
+fn join(a: &mut Local, b: Local) {
+    for f in b.findings {
+        match a.findings.iter().position(|o| o.id == f.id) {
+            Some(i) => {
+                let o = a.findings.swap_remove(i);
+                a.findings.push(merge(o, f));
+            }
+            None => a.findings.push(f),
+        }
+    }
+    a.findings.sort_by(|x, y| rank(&y.level).cmp(&rank(&x.level)).then(x.first.cmp(&y.first)).then(x.id.cmp(&y.id)));
+    let mut counts: BTreeMap<CountKey, Count> = BTreeMap::new();
+    for c in a.counts.drain(..).chain(b.counts) {
+        let key = (c.hour.clone(), c.fp8.clone(), c.ip2.clone(), c.kind.clone(), c.result.clone());
+        match counts.get_mut(&key) {
+            Some(o) => {
+                o.n = o.n.saturating_add(c.n);
+                o.name = o.name.take().or(c.name);
+            }
+            None => {
+                counts.insert(key, c);
+            }
+        }
+    }
+    a.counts = counts.into_values().collect();
+    a.coverage.extend(b.coverage);
 }
 
 /// Appends `text` to `path`, made `0600` when it is new.
@@ -94,7 +200,18 @@ fn logs_key(e: &Event) -> Option<String> {
 
 impl Ledger {
     pub fn new(dir: PathBuf) -> Ledger {
-        Ledger { dir, inner: Mutex::default() }
+        Ledger { dir, prelogin: Prelogin::None, inner: Mutex::default() }.with_prelogin(default_prelogin())
+    }
+
+    /// Reads the prelogin ledger in `dir` besides this one (`None`: no other); `dir` being this ledger's own makes
+    /// this the prelogin ledger.
+    pub fn with_prelogin(mut self, dir: Option<PathBuf>) -> Ledger {
+        self.prelogin = match dir {
+            None => Prelogin::None,
+            Some(d) if same_dir(&d, &self.dir) => Prelogin::Own,
+            Some(d) => Prelogin::Other(d),
+        };
+        self
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -176,24 +293,47 @@ impl Ledger {
         self.write_dropped(&mut inner);
     }
 
-    /// The events from `since` (Unix seconds) on, oldest file first, the counted ones included.
-    pub fn read(&self, since: u64) -> Vec<Event> {
+    /// From `since` on: this ledger's events, the prelogin ones (`src` = `prelogin`), and whether the prelogin
+    /// ledger is there but could not be read.
+    fn gather(&self, since: u64) -> (Vec<Event>, Vec<Event>, bool) {
         self.flush();
-        let first = time::day(since);
-        let Ok(list) = fs::read_dir(&self.dir) else { return Vec::new() };
-        let mut days: Vec<(String, PathBuf)> = list
-            .flatten()
-            .filter_map(|e| {
-                let name = e.file_name().into_string().ok()?;
-                let day = day_of_file(&name)?.to_string();
-                (day >= first).then(|| (day, e.path()))
-            })
-            .collect();
-        days.sort();
-        let mut out = Vec::new();
-        for (_, path) in days {
-            let Ok(text) = fs::read_to_string(&path) else { continue };
-            out.extend(parse_lines(&text).into_iter().filter(|e| time::parse(&e.t).is_some_and(|t| t >= since)));
+        let (mut own, _) = read_from(&self.dir, since);
+        match &self.prelogin {
+            Prelogin::None => (own, Vec::new(), false),
+            Prelogin::Own => {
+                mark_prelogin(&mut own);
+                (Vec::new(), own, false)
+            }
+            Prelogin::Other(dir) => {
+                let (mut pre, unreadable) = read_from(dir, since);
+                mark_prelogin(&mut pre);
+                (own, pre, unreadable)
+            }
+        }
+    }
+
+    /// The events from `since` (Unix seconds) on, oldest first, the counted ones and the prelogin ledger's
+    /// (`src` = `prelogin`) included.
+    pub fn read(&self, since: u64) -> Vec<Event> {
+        let (mut out, pre, _) = self.gather(since);
+        if !pre.is_empty() {
+            out.extend(pre);
+            out.sort_by_key(|e| time::parse(&e.t).unwrap_or(0));
+        }
+        out
+    }
+
+    /// What this machine answers `sec_findings` with: `rapp_sec::local::local` of its ledger (evidence `SOURCE`)
+    /// and of the prelogin one (evidence `PRELOGIN_SOURCE`) together; a prelogin ledger that cannot be read is in
+    /// the coverage (`PRELOGIN_UNREADABLE`). The caller fills in `device`.
+    pub fn local(&self, since: u64) -> Local {
+        let (own, pre, unreadable) = self.gather(since);
+        let mut out = local(&own, since, SOURCE);
+        if !pre.is_empty() {
+            join(&mut out, local(&pre, since, PRELOGIN_SOURCE));
+        }
+        if unreadable {
+            out.coverage.push(PRELOGIN_UNREADABLE.into());
         }
         out
     }
@@ -377,6 +517,74 @@ mod tests {
         let e = request(&peer("b"), &json!({"op": "open_term", "port": 3000}), "no such terminal").unwrap();
         assert_eq!((e.ev.as_str(), e.tier, e.result.as_deref(), e.port), ("request", Some(Tier::Term), Some("no such terminal"), Some(3000)));
         assert_eq!((e.peer.as_deref(), e.path.as_deref(), e.id.as_deref()), (Some("27.38.1.2:5000"), Some("relay"), Some("938893344")));
+    }
+
+    fn bad(t: u64) -> Event {
+        let mut e = at(t, "trust");
+        (e.fp8, e.peer, e.result, e.reason) = (Some("deadbeef".into()), Some("112.97.1.1:7000".into()), Some("refused".into()), Some("bad password".into()));
+        e
+    }
+
+    #[test]
+    fn prelogin_events_are_read_with_their_source() {
+        let t = tempfile::tempdir().unwrap();
+        let (own_dir, pre_dir) = (t.path().join("sec"), t.path().join("prelogin"));
+        // What the service before anyone logs in wrote: three wrong passwords in ten minutes.
+        let pre = Ledger::new(pre_dir.clone());
+        for s in [0, 120, 300] {
+            pre.add(bad(T0 + s));
+        }
+        drop(pre);
+        let l = Ledger::new(own_dir.clone()).with_prelogin(Some(pre_dir.clone()));
+        l.add(at(T0 + 60, "share"));
+        l.add(bad(T0 + 400));
+
+        let got: Vec<(String, Option<String>)> = l.read(T0).into_iter().map(|e| (e.ev, e.src)).collect();
+        let pre_src = || Some(PRELOGIN.to_string());
+        let want = [("trust", pre_src()), ("share", None), ("trust", pre_src()), ("trust", pre_src()), ("trust", None)];
+        assert_eq!(got, want.map(|(a, b)| (a.to_string(), b)));
+        // Its own file is not touched.
+        assert_eq!(files(&own_dir), ["events-2026-12-30.jsonl"]);
+        assert!(fs::read_to_string(own_dir.join("events-2026-12-30.jsonl")).unwrap().lines().all(|l| !l.contains("prelogin")));
+
+        // The findings out of the prelogin ledger say so; the counts of both are summed.
+        let loc = l.local(T0);
+        let f = loc.findings.iter().find(|f| f.rule.contains(&"L7".to_string())).expect("L7");
+        assert_eq!(f.evidence.iter().map(|e| e.source.as_str()).collect::<Vec<_>>(), [PRELOGIN_SOURCE]);
+        let refused: u64 = loc.counts.iter().filter(|c| c.kind == "trust" && c.fp8 == "deadbeef").map(|c| c.n).sum();
+        assert_eq!(refused, 4);
+        assert_eq!(loc.counts.iter().filter(|c| c.kind == "trust" && c.fp8 == "deadbeef").count(), 1, "{:?}", loc.counts);
+        assert!(loc.coverage.is_empty(), "{:?}", loc.coverage);
+
+        // Only its own wrong password: the evidence is this machine's.
+        let mine = Ledger::new(t.path().join("mine")).with_prelogin(Some(t.path().join("none")));
+        for s in [0, 120, 300] {
+            mine.add(bad(T0 + s));
+        }
+        let loc = mine.local(T0);
+        assert_eq!(loc.findings[0].evidence[0].source, SOURCE);
+        // No prelogin ledger at all is nothing to say.
+        assert!(loc.coverage.is_empty(), "{:?}", loc.coverage);
+
+        // The service before login reads its own ledger as the prelogin one.
+        let same = Ledger::new(pre_dir.clone()).with_prelogin(Some(pre_dir.clone()));
+        assert!(same.read(T0).iter().all(|e| e.src.as_deref() == Some(PRELOGIN)));
+        assert_eq!(same.read(T0).len(), 3);
+        assert_eq!(same.local(T0).findings[0].evidence[0].source, PRELOGIN_SOURCE);
+
+        // There but not readable: said in the coverage, nothing fails.
+        let not_a_dir = t.path().join("a-file");
+        fs::write(&not_a_dir, "x").unwrap();
+        let l = Ledger::new(own_dir).with_prelogin(Some(not_a_dir));
+        let loc = l.local(T0);
+        assert_eq!(loc.coverage, [PRELOGIN_UNREADABLE]);
+        assert_eq!(l.read(T0).len(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn prelogin_dir_is_under_program_data() {
+        assert!(prelogin_dir().ends_with(r"rapp\sec"), "{:?}", prelogin_dir());
     }
 
     #[test]

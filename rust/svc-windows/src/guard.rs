@@ -217,3 +217,56 @@ pub fn align(dir: &Path) -> io::Result<bool> {
     };
     res
 }
+
+/// Replaces the DACL of `dir` by the protected one in `sddl` (a `D:P…` string; the owner is left as it is).
+fn set_dacl(dir: &Path, sddl: &str) -> io::Result<()> {
+    let sddl_w = wide_null(OsStr::new(sddl))?;
+    let mut path_w = wide_null(dir.as_os_str())?;
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: parses the SDDL into an OS-allocated security descriptor, freed below on every path.
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl_w.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        )
+    } == 0
+        || sd.is_null()
+    {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `dacl` points into `sd`, which outlives its use; `path_w` is NUL-terminated.
+    unsafe {
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let (mut present, mut defaulted) = (0i32, 0i32);
+        let out = if GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted) != 0 && present != 0 {
+            let rc = SetNamedSecurityInfoW(
+                path_w.as_mut_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                dacl,
+                std::ptr::null_mut(),
+            );
+            if rc == ERROR_SUCCESS {
+                Ok(())
+            } else {
+                Err(io::Error::from_raw_os_error(rc as i32))
+            }
+        } else {
+            Err(io::Error::last_os_error())
+        };
+        LocalFree(sd as HLOCAL);
+        out
+    }
+}
+
+/// Makes the prelogin security event ledger directory (security patrol spec §7.2.7) and gives it
+/// `layout::sec_dir_sddl`: SYSTEM and Administrators full control, `owner` read only. Its files
+/// inherit the same. Without a valid owner only SYSTEM and Administrators keep access.
+pub fn prepare_sec_dir(dir: &Path, owner: Option<&str>) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    set_dacl(dir, &crate::layout::sec_dir_sddl(owner))
+}
