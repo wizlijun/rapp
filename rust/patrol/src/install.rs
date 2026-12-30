@@ -24,7 +24,7 @@ pub const SKILLS: [&str; 9] = [
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 77] = [
+const SHIPPED: [&str; 78] = [
     "dfe5331a0875b983",
     "b95be32fb11e9b09",
     "5a9e88a2c8694a98",
@@ -126,6 +126,8 @@ const SHIPPED: [&str; 77] = [
     "08a003bdea3dc574",
     // rapp-tv: the dispatch skill tells of the round table's TV.
     "d25236ec21e70872",
+    // The face skill with the onboard task and the voice requests (host-onboard spec §6), the sheets sealed on a pass (§8).
+    "0cd8de57d653a503",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
@@ -755,7 +757,7 @@ mod tests {
         }
         assert!(maze.contains("定脸单") && maze.contains("例外只有两件事"), "the maze lets the face orders go too");
         let face = by("rapp-host-face");
-        for must in ["捏脸：", "三个候选", "rapp host face draft", "定脸请求：", "只有东家能定", "rapp host face ls --json", "重抽", "我来说", "rapp host face pick", "rapp host face seal", "90 天", "不写任何真人的信息", "画成人"] {
+        for must in ["捏脸：", "三个候选", "rapp host face draft", "定脸请求：", "只有东家能定", "rapp host face ls --json", "重抽", "我来说", "rapp host face pick", "rapp host face seal", "90 天", "不写任何真人的信息", "画成人", "rapp host onboard task", "定声请求：", "rapp host face voices", "只接受「按描述造」", "onboard:<你的设备号>"] {
             assert!(face.contains(must), "face: {must}");
         }
     }
