@@ -102,8 +102,8 @@ flowchart TD
 ### 4.1 Mac（第一步已经做好）
 
 - 「需要你」列表：「圆桌骑士 ›」在「圆桌 ›」（rt-ios-ra 改名后叫「圆桌画布」）上面，电脑上才有（`state.phoneForm` 为假，且是 macOS / Windows / Linux）。点了先收起列表，再开窗口。
-- 找的顺序：`~/Applications/rapp-roundtable.app` → `/Applications/rapp-roundtable.app` → rApp 自己带的 `Contents/Helpers/rapp-roundtable.app`。前两个是人自己装的那份（峻哥的几台），先用它。
-- 已经开着（按 bundle id `app.rapp.roundtable` 找到正在跑的，不管是哪一份）：`unhide` + `activate`，带到前面，不再开第二个。
+- 找的顺序（rt-update 12-30 改，见 §12）：rApp 自己带的 `Contents/Helpers/rapp-roundtable.app` → `~/Applications/rapp-roundtable.app` → `/Applications/rapp-roundtable.app`。后两个只在 rApp 没带（自己编的包）时用。
+- 已经开着：开着的就是带的那份 → 带到前面（LaunchServices reopen）；开着的是另一份（升级前的旧版、自己另装的）→ 先问「先用开着的」还是「关掉，换成新的」，不问就不关（§12）。
 - 开的时候环境里加 `RAPP_ROUNDTABLE_RAPP=<rapp.app>/Contents/MacOS/rapp-cli`（文件在才加）：窗口用的 rapp 和这个 rApp 同一个版本，不靠 `/usr/local/bin/rapp` 那条链接。
 - 代码：Dart `gui/lib/roundtable/knights_window.dart`（找哪几处、环境、结果），Swift `gui/macos/Runner/MainFlutterWindow.swift` 的 `KnightsWindow`（`rapp/knights` 通道：找正在跑的、开、回结果）。只在主进程注册，连接管理器那个进程不注册。
 
@@ -200,3 +200,13 @@ Windows、Linux 的打包变量等 zsh-5 的 Windows、Linux 版出来再加（�
 - [ ] 圆桌公开版打包（zsh-5，§9 第 1 条）；有了以后在沙箱外打一次真的包，核对签名、公证、点开
 - [ ] Windows、Linux 的打包（等圆桌的 Windows、Linux 版）
 - [ ] 版本钉住文件（§7，等公开版产物定了）
+
+## 12. 升级以后打开的一定是新的那份（rt-update，12-30）
+
+峻哥 12-30：「rapp update 指令，除了更新安装包里的 rapp 外，rapp 圆桌也要一起更新」。
+
+- 换包本来就换了圆桌：升级把整个 rapp.app 换掉，Helpers 里的圆桌跟着换。没跟上的是另外两处：
+  1. 打开时先找 `~/Applications`、`/Applications` 里自己装的那份，它不跟着 rApp 升级。改成先开 Helpers 那份。底图已经从 `~/.rapp-roundtable/theme/` 读（§9 第 3 条，圆桌那边做了），只少了自己那份的图标。
+  2. 窗口开着时：Helpers 里的圆桌算「rApp 的进程」，手动升级等它关、等不到就失败，自动升级一直等。改成不等它（`NEVER_BLOCK` 加 `rapp-roundtable`）：旧窗口接着跑，打的字不丢；rApp 重开后看到开着的不是带的那份，底下一行字「换成新的」，点了先问再关。
+- `update_status` 多 `roundtable`（带的那份 `{path, version}`）和 `roundtable_others`（自己另装的）。`rapp update` 装完多一行「圆桌骑士：新版（原来 旧版）」；旧窗口还开着、另装的那份，各说一句。不删用户的文件。
+- 认「开着的是哪一份」：用 `proc_pidpath`（程序现在的路径，升级把旧 rapp.app 挪到 previous/ 以后路径跟着变），版本从那个路径的 Info.plist 读。

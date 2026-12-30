@@ -616,4 +616,30 @@ class ChatL10nEn extends ChatL10n {
   String charTableOpenFailed(String why) {
     return 'Round table knights didn\'t open: $why';
   }
+
+  @override
+  String get charTableOtherTitle => 'Another Round table knights is open';
+
+  @override
+  String charTableOldBody(String old, String now) {
+    return 'The open one is version $old. rApp includes version $now. To switch, the open one closes first, and anything you haven\'t sent in it is lost.';
+  }
+
+  @override
+  String get charTableOtherBody => 'The open one isn\'t the one rApp includes, so it doesn\'t update with rApp. To switch, the open one closes first, and anything you haven\'t sent in it is lost.';
+
+  @override
+  String get charTableKeepOpen => 'Keep using it';
+
+  @override
+  String get charTableSwitch => 'Close it and switch';
+
+  @override
+  String get charTableOtherLine => 'The open Round table knights isn\'t the one rApp includes';
+
+  @override
+  String get charTableSwitchShort => 'Switch';
+
+  @override
+  String get charTableNotClosed => 'The open Round table knights didn\'t close. Close its window, then open Round table knights again';
 }

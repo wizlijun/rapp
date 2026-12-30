@@ -96,6 +96,8 @@ mod term;
 mod term_cmd;
 mod trust_cmd;
 #[cfg(feature = "full")]
+mod roundtable;
+#[cfg(feature = "full")]
 mod update;
 #[cfg(feature = "full")]
 mod who;

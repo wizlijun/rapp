@@ -213,6 +213,33 @@ async fn update_installs_and_reports() {
     assert!(r.stderr.contains("安装中"), "{}", r.stderr);
 }
 
+/// rt-update: the install says which round table window rApp carries now, and names a copy put in by hand.
+#[tokio::test]
+async fn update_says_the_round_table_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = |v: &str| json!({"path": "/Applications/rapp.app/Contents/Helpers/rapp-roundtable.app", "version": v});
+    let mine = json!([{"path": "/Users/x/Applications/rapp-roundtable.app", "version": "0.2.0"}]);
+    let f = Fake::new(dir.path(), with(ready(), json!({"roundtable": rt("0.3.5"), "roundtable_others": []}))).await;
+    f.then(
+        "update_apply",
+        vec![(100, json!({"current": "0.15.36", "state": "idle", "roundtable": rt("0.3.6"), "roundtable_others": mine}))],
+    );
+    let r = rapp(dir.path(), "update").await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let lines: Vec<&str> = r.stdout.trim().lines().collect();
+    assert_eq!(lines[..2], ["已升级到 0.15.36（原来 0.15.35）", "圆桌骑士：0.3.6（原来 0.3.5）"]);
+    assert!(lines[2].starts_with("另外装的圆桌骑士：/Users/x/Applications/rapp-roundtable.app（0.2.0）"), "{lines:?}");
+
+    let f2 = Fake::new(dir.path(), with(ready(), json!({"roundtable": rt("0.3.5")}))).await;
+    f2.then("update_apply", vec![(100, json!({"current": "0.15.36", "state": "idle", "roundtable": rt("0.3.6")}))]);
+    let r = rapp(dir.path(), "update --json").await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(
+        r.json()["roundtable"],
+        json!({"version": "0.3.6", "from": "0.3.5", "old_window_open": false, "others": []})
+    );
+}
+
 #[tokio::test]
 async fn update_survives_restart_with_new_token() {
     let dir = tempfile::tempdir().unwrap();
