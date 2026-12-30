@@ -134,7 +134,10 @@ impl HubPorts {
         let way = Way { out: &self.out, home: &self.home, relay: s.relay.as_deref(), key: s.key.as_ref() };
         let leased = tokio::time::timeout(rapp_ports::LEASE_WAIT, rapp_ports::lease(&way, id, port, proto, term)).await.map_err(|_| PipeErr::Offline)??;
         let avoid: Vec<u16> = self.seen.lock().unwrap().values().flatten().copied().collect();
-        if let Some(local) = rapp_ports::place_lease(&self.maps, id, &leased, &avoid, &[], &self.serve()).await {
+        let before = self.maps.snapshot();
+        let placed = rapp_ports::place_lease(&self.maps, id, &leased, &avoid, &[], &self.serve()).await;
+        self.log_moves(&before, "lease");
+        if let Some(local) = placed {
             return Ok((local, leased.temp));
         }
         self.maps.forget(id, port);
@@ -158,7 +161,9 @@ impl HubPorts {
         let s = rapp_conn::settings::load(&self.home);
         let way = Way { out: &self.out, home: &self.home, relay: s.relay.as_deref(), key: s.key.as_ref() };
         let got = rapp_ports::unlease(&way, id, port).await;
+        let before = self.maps.snapshot();
         self.maps.forget(id, port);
+        self.log_moves(&before, "unlease");
         got
     }
 }
@@ -215,6 +220,13 @@ impl HubPorts {
             }
         });
         rapp_ports::serve(self.clone(), Some(on_dead))
+    }
+
+    /// Logs what a placement round changed since `before` (`rapp_ports::moved`, owner feedback 2026-12-31 problem 2).
+    fn log_moves(&self, before: &[rapp_ports::Was], at: &str) {
+        for (ev, v) in rapp_ports::moved(before, &self.maps, &[], at) {
+            self.log.event(if ev == "map_yielded" { Lvl::Warn } else { Lvl::Info }, ev, v);
+        }
     }
 
     fn taken(&self, failed: Vec<Map>) {
@@ -310,8 +322,12 @@ impl HubPorts {
                 }
             }
             let wants = rapp_ports::wants(&items);
+            let before = self.maps.snapshot();
             self.maps.refresh(&id, &wants.iter().map(|(port, _)| *port).collect::<Vec<u16>>(), &rapp_ports::leased(&items), listed);
+            self.log_moves(&before, "refresh");
+            let before = self.maps.snapshot();
             rapp_ports::ensure_all(&self.maps, &id, &wants, &avoid, &[], &serve).await;
+            self.log_moves(&before, "ensure");
         }
         if self.paused() {
             return; // cut short by the pause: not a round to tell of
@@ -319,7 +335,9 @@ impl HubPorts {
         let avoid: Vec<u16> = self.seen.lock().unwrap().values().flatten().copied().collect();
         for (id, port) in centers.iter().filter(|(id, _)| !hosts.iter().any(|h| h.id == *id)) {
             self.kinds.lock().unwrap().insert((id.clone(), *port), "state".into());
+            let before = self.maps.snapshot();
             rapp_ports::ensure_all(&self.maps, id, &[(*port, None)], &avoid, &[], &serve).await;
+            self.log_moves(&before, "ensure");
         }
         self.log.event(Lvl::Info, "ports_asked", json!({"asked": asked, "answered": answered}));
     }

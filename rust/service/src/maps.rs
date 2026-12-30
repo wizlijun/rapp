@@ -3,7 +3,8 @@
 //! (LAN, direct or relay). The service listens for the whole system on a PC.
 
 use crate::state::State;
-use rapp_net::log::Log;
+use rapp_net::log::{Log, Lvl};
+use serde_json::json;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -44,14 +45,76 @@ impl rapp_ports::Carrier for State {
 /// service: away from the numbers seen on other devices and this device's own.
 pub async fn ensure_all(state: &Arc<State>, id: &str, wants: &[(u16, Option<u16>)]) -> Vec<Option<u16>> {
     let (avoid, mine) = numbers(state);
-    rapp_ports::ensure_all(&state.maps, id, wants, &avoid, &mine, &serve(state)).await
+    let before = state.maps.snapshot();
+    let got = rapp_ports::ensure_all(&state.maps, id, wants, &avoid, &mine, &serve(state)).await;
+    log_moves(state, &before, "ensure").await;
+    got
 }
 
 /// `rapp_ports::place_lease` for a port of the device `id` that `pipe::lease` got, away from the
 /// same numbers as `ensure_all`: its local port here, None when none could be had.
 pub async fn place_lease(state: &Arc<State>, id: &str, leased: &Leased) -> Option<u16> {
     let (avoid, mine) = numbers(state);
-    rapp_ports::place_lease(&state.maps, id, leased, &avoid, &mine, &serve(state)).await
+    let before = state.maps.snapshot();
+    let got = rapp_ports::place_lease(&state.maps, id, leased, &avoid, &mine, &serve(state)).await;
+    log_moves(state, &before, "lease").await;
+    got
+}
+
+/// Logs what a placement round changed since `before` (`rapp_ports::moved`, owner feedback 2026-12-31 problem 2): a
+/// map off its number and what holds that number (on macOS also the program listening there, by pid and name), one
+/// back on it, a map for a lease made or gone. `at` is the step (`ensure`, `lease`, `refresh`, `unlease`).
+pub async fn log_moves(state: &State, before: &[rapp_ports::Was], at: &str) {
+    let (_, mine) = numbers(state);
+    for (ev, mut v) in rapp_ports::moved(before, &state.maps, &mine, at) {
+        #[cfg(target_os = "macos")]
+        if v["by"] == "program" {
+            if let Some((pid, comm)) = listener_of(state, v["wanted"].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(0)).await {
+                v["pid"] = json!(pid);
+                v["comm"] = json!(comm);
+            }
+        }
+        let lvl = if ev == "map_yielded" { Lvl::Warn } else { Lvl::Info };
+        state.log.event(lvl, ev, v);
+    }
+}
+
+/// macOS: the process of this user that listens on TCP `port` (`lsof` sees no other account's), by pid and name.
+#[cfg(target_os = "macos")]
+async fn listener_of(state: &State, port: u16) -> Option<(u32, String)> {
+    if port == 0 {
+        return None;
+    }
+    let args: Vec<String> = vec!["-nP".into(), format!("-iTCP:{port}"), "-sTCP:LISTEN".into(), "-Fpc".into()];
+    let runner = state.runner.clone();
+    let out = tokio::time::timeout(LSOF_WAIT, tokio::task::spawn_blocking(move || runner.run("/usr/sbin/lsof", &args))).await;
+    lsof_listener(&out.ok()?.ok()?.ok()?.stdout)
+}
+
+/// How long `lsof` gets to say who listens on a port.
+#[cfg(target_os = "macos")]
+const LSOF_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The first process in `lsof -Fpc` output: its `p` (pid) line and the `c` (command name) line after it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn lsof_listener(out: &str) -> Option<(u32, String)> {
+    let mut lines = out.lines();
+    let pid = lines.find_map(|l| l.strip_prefix('p')?.parse::<u32>().ok())?;
+    let comm = lines.find_map(|l| l.strip_prefix('c')).unwrap_or("").to_string();
+    Some((pid, comm))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lsof_listener_reads_the_first_process() {
+        assert_eq!(lsof_listener("p812\ncnode\nf23\np900\ncvite\n"), Some((812, "node".into())));
+        assert_eq!(lsof_listener("p812\n"), Some((812, String::new())));
+        assert_eq!(lsof_listener(""), None);
+        assert_eq!(lsof_listener("lsof: WARNING\n"), None);
+    }
 }
 
 /// The numbers a map keeps away from (those seen on other devices, and this device's own), and

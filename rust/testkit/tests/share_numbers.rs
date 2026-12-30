@@ -258,6 +258,13 @@ async fn a_visitor_uses_the_share_number_and_a_second_one_yields() {
     let s = their_row(&c, &a, port).await;
     assert_eq!((&s["local"], &s["wanted"], &s["addr"]), (&json!(29601), &json!(29600), &json!("tcp://localhost:29601")), "{s}");
     assert_eq!(through(29601, b"too").await, b"too");
+    // The yield is in the log, with what has the number: b's service, another program to c.
+    let l = wait_log(c.home.path(), "map_yielded", |v| v["port"] == port).await;
+    assert_eq!((&l["id"], &l["wanted"], &l["local"], &l["by"], &l["lease"], &l["at"]), (&json!(a.id), &json!(29600), &json!(29601), &json!("program"), &json!(false), &json!("ensure")), "{l}");
+    // Asked again, the table is as it was: nothing more is written.
+    their_row(&c, &a, port).await;
+    let yields = read_log(c.home.path(), "service.log").into_iter().filter(|v| v["ev"] == "map_yielded").count();
+    assert_eq!(yields, 1);
 }
 
 #[tokio::test]
@@ -275,6 +282,8 @@ async fn the_yielded_visitor_moves_back() {
     assert!(s.get("wanted").is_none(), "{s}");
     assert_eq!(through(29610, b"back").await, b"back");
     refuses(29611).await;
+    let l = wait_log(c.home.path(), "map_number_back", |v| v["port"] == port).await;
+    assert_eq!((&l["local"], &l["from"]), (&json!(29610), &json!(29611)), "{l}");
 }
 
 #[tokio::test]

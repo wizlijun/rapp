@@ -262,6 +262,9 @@ async fn a_taken_number_falls_back_to_the_range() {
     assert_eq!((&r["ok"], &r["port"], &r["temp"]), (&json!(true), &json!(port), &json!(true)), "{r}");
     let local = r["local"].as_u64().unwrap_or_else(|| panic!("{r}"));
     assert!((29400..29410).contains(&local), "{r}");
+    // The echo has the sharer's port here too (one machine): the lease yielded, and the log says to what.
+    let l = wait_log(b.home.path(), "map_yielded", |v| v["port"] == port).await;
+    assert_eq!((&l["wanted"], &l["local"], &l["lease"], &l["by"], &l["at"]), (&json!(port), &json!(local), &json!(true), &json!("program"), &json!("lease")), "{l}");
     let mut c = tokio::net::TcpStream::connect(("127.0.0.1", local as u16)).await.unwrap();
     c.write_all(b"hi").await.unwrap();
     c.shutdown().await.unwrap();
@@ -290,8 +293,12 @@ async fn b_unleases() {
     let (a, b, _, _) = a_and_b_key().await;
     let r = b_ipc(&b, lease_cmd(&a.id, port)).await;
     assert_eq!(r, json!({"ok":true,"port":port,"local":port,"temp":true}));
+    let l = wait_log(b.home.path(), "lease_mapped", |v| v["port"] == port).await;
+    assert_eq!((&l["id"], &l["local"], &l["at"]), (&json!(a.id), &json!(port), &json!("lease")), "{l}");
     let r = b_ipc(&b, json!({"cmd":"unlease","to":a.id,"port":port})).await;
     assert_eq!(r, json!({"ok":true,"was":true}));
+    let l = wait_log(b.home.path(), "lease_map_gone", |v| v["port"] == port).await;
+    assert_eq!((&l["local"], &l["at"]), (&json!(port), &json!("unlease")), "{l}");
     assert_eq!(saved_port(a.home.path(), port), Value::Null);
     until("the lease map is closed", || !connects(port)).await;
     let r = b_ipc(&b, json!({"cmd":"unlease","to":a.id,"port":port})).await;
