@@ -743,6 +743,7 @@ mkrt() {
     printf '{\n  "default/idle.webp": "%s",\n  "theme/table-bg.webp": "%s"\n}\n' "$(printf idle | shasum -a 256 | cut -d' ' -f1)" "$(printf bg | shasum -a 256 | cut -d' ' -f1)" >"$T/rt/art.json"
     ROUNDTABLE_ART=$T/rt/art.json
     echo '{}' >"$RT/Contents/Resources/theme/theme.json"
+    echo licence >"$RT/Contents/Resources/LICENSE-PICTURES.md"
     echo icns >"$RT/Contents/Resources/icon.icns"
 }
 mkrt
@@ -753,6 +754,10 @@ check "roundtable/a backdrop not the default one is refused" not roundtable_app_
 mkrt && rm "$RT/Contents/Resources/theme/table-bg.webp"
 check "roundtable/an older build without the default theme passes" eq "$(roundtable_app_check "$RT" 2>/dev/null)" 0.1.0
 check "roundtable/and it is said" grep -q '少了 1 张' <(roundtable_app_check "$RT" 2>&1 >/dev/null || true)
+mkrt && rm "$RT/Contents/Resources/LICENSE-PICTURES.md"
+check "roundtable/pictures without their licence are refused" not roundtable_app_check "$RT" 2>/dev/null
+rm "$RT/Contents/Resources/default/idle.webp" "$RT/Contents/Resources/theme/table-bg.webp"
+check "roundtable/no picture needs no licence" eq "$(roundtable_app_check "$RT" 2>/dev/null)" 0.1.0
 mkrt && echo png >"$RT/Contents/Resources/theme/table-bg.png"
 check "roundtable/a picture not on the list is refused" not roundtable_app_check "$RT" 2>/dev/null
 check "roundtable/the refusal says it is private" grep -q 私有素材 <(roundtable_app_check "$RT" 2>&1 >/dev/null || true)

@@ -44,8 +44,15 @@ const _states = ['idle', 'work', 'report', 'wait'];
 
 final _deviceRe = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 
+const rtBareRecruit = '@recruit', rtBareTheme = '@theme';
+
+/// Whether [index] (the center service's) says that [what] was taken off.
+bool rtBare(Map<String, Object?>? index, Object? what) => (index?['bare'] as List?)?.contains(what) ?? false;
+
 /// The export-like index of what [all] has for the round table: "packs" (one for each Host with something on), "recruit"
 /// and "theme" (null: none in use there). Null when it has none of them. One that is not whole as listed is left out.
+/// "bare" names what was in use there and was taken off since ([rtBareRecruit], [rtBareTheme], a device): the app's own is
+/// shown for it, never what a computer still has. Not there or never chosen is not bare: it may not have moved there yet.
 Map<String, Object?>? rtCenterIndex(Map<String, Object?> all) {
   Map<Object?, Object?>? data(String name) {
     final d = all[name];
@@ -53,6 +60,7 @@ Map<String, Object?>? rtCenterIndex(Map<String, Object?> all) {
   }
 
   final packs = <Map<String, Object?>>[];
+  final bare = <String>[];
   final cards = data('host-face')?['cards'];
   if (cards is Map) {
     final seen = <String>{};
@@ -64,6 +72,7 @@ Map<String, Object?>? rtCenterIndex(Map<String, Object?> all) {
       final wear = data('host-wear-$id');
       final worn = wear?['worn'], outfits = wear?['outfits'];
       final outfit = worn is Map && outfits is Map ? outfits[worn['outfit']] : null;
+      if (worn is Map && worn['outfit'] == null) bare.add(device);
       if (outfit is! Map) continue;
       final p = _pack(device, id, outfit['manifest'], outfit['files']);
       if (p != null) packs.add(p);
@@ -88,8 +97,12 @@ Map<String, Object?>? rtCenterIndex(Map<String, Object?> all) {
     (final id, final doc, final name) => _theme(id, name, doc['config'], doc['files']),
     null => null,
   };
-  if (packs.isEmpty && recruit == null && theme == null) return null;
-  return {'v': 1, 'recruit': recruit, 'packs': packs, 'theme': theme};
+  for (final (name, what) in [('rt-recruit', rtBareRecruit), ('rt-theme', rtBareTheme)]) {
+    final list = data(name), log = list?['log'];
+    if (list != null && list['use'] == null && log is List && log.any((l) => l is Map && l['what'] == 'use')) bare.add(what);
+  }
+  if (packs.isEmpty && recruit == null && theme == null && bare.isEmpty) return null;
+  return {'v': 1, 'recruit': recruit, 'packs': packs, 'theme': theme, 'bare': bare};
 }
 
 /// The files of a list of item [id] as an index has them; null when one is not as it must be.
@@ -162,7 +175,7 @@ Future<Uint8List?> rtCenterFile(RtCenter center, RtFile f) async {
   }
 }
 
-/// [center]'s items, and from the computers' [export] what [center] has not. Either may be null.
+/// [center]'s items, and from the computers' [export] what [center] has not (nor says was taken off). Either may be null.
 Map<String, Object?>? rtMerge(Map<String, Object?>? center, Map<String, Object?>? export) {
   if (center == null) return export;
   final rest = rtRest(center, export);
@@ -182,11 +195,11 @@ Map<String, Object?>? rtRest(Map<String, Object?>? center, Map<String, Object?>?
   final packs = export['packs'];
   return {
     ...export,
-    'recruit': center['recruit'] == null ? export['recruit'] : null,
+    'recruit': center['recruit'] == null && !rtBare(center, rtBareRecruit) ? export['recruit'] : null,
     'packs': [
       if (packs is List)
-        for (final p in packs) if (p is! Map || !has.contains(p['device'])) p,
+        for (final p in packs) if (p is! Map || !has.contains(p['device']) && !rtBare(center, p['device'])) p,
     ],
-    'theme': center['theme'] == null ? export['theme'] : null,
+    'theme': center['theme'] == null && !rtBare(center, rtBareTheme) ? export['theme'] : null,
   };
 }

@@ -77,6 +77,7 @@
 装好新版以后，按这个顺序，前一条没做不做后一条：
 
 - [ ] 搬家：在有角色包的那台 Mac 上，东家在自己的终端里跑一次 `rapp host wear import`，把本机 `~/.rapp-roundtable/` 里七位的衣服存进中心服务。还没跑过
+- [ ] 搬家：东家把现在这张底图存成第一套主题并用上：照 `docs/roundtable/theme-spec.md` 备好文件夹，`rapp rt theme save <文件夹> --name <名字> --use`。还没跑过
 - [ ] 会读中心服务的圆桌窗口装好、看到衣服和主题都对，才把技能 `rapp-host-look`、`rapp-host-draw` 里的 `rapp-roundtable wardrobe` 换成 `rapp host wear`（用词有测试钉着：`rust/patrol/src/install.rs`）。换早了，Host 换的衣服窗口看不见
 - [ ] 手机也装了新版、不再问电脑要导出以后，才退掉 `rt_index`、`rt_file` 和 `rapp-roundtable export`
 

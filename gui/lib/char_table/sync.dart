@@ -165,7 +165,8 @@ class CharTableSync {
         themeFrom = _themeFrom;
         export = {...?export, 'theme': kept['theme']};
       }
-      if (its?['theme'] != null) themeFrom = null;
+      final noTheme = its?['theme'] != null || rtBare(its, rtBareTheme);
+      if (noTheme) themeFrom = null;
       export = rtRest(its, export);
       var failed = broken;
       if (best != null && !await _fetchAll(export!, best.device, themeFrom)) {
@@ -173,13 +174,14 @@ class CharTableSync {
         if (its == null) return SyncResult.failed;
         failed = true;
         export = rtRest(its, kept);
-        themeFrom = its['theme'] == null ? _themeFrom : null;
+        themeFrom = noTheme ? null : _themeFrom;
       }
       final index = rtMerge(its, export);
       if (index == null) return failed ? SyncResult.failed : SyncResult.none;
       final old = await cache.index();
       final same = old != null && jsonEncode(old) == jsonEncode(index);
-      if (!same) {
+      // What was taken off there shows in no index: kept all the same, for when it is out of reach.
+      if (!same || jsonEncode(parts.center) != jsonEncode(its)) {
         await cache.commit(index, from: best?.device ?? _from, at: DateTime.now(), center: its, export: export);
         await cache.prune();
       }
@@ -223,8 +225,9 @@ class CharTableSync {
       for (final p in from['packs'] as List) ?await item('packs', p, last[(p as Map)['device']]),
     ];
     final theme = await item('theme', from['theme'], kept?['theme']);
-    if (recruit == null && packs.isEmpty && theme == null) return (null, broken);
-    return ({'v': 1, 'recruit': recruit, 'packs': packs, 'theme': theme}, broken);
+    final bare = (from['bare'] as List?) ?? const [];
+    if (recruit == null && packs.isEmpty && theme == null && bare.isEmpty) return (null, broken);
+    return ({'v': 1, 'recruit': recruit, 'packs': packs, 'theme': theme, 'bare': bare}, broken);
   }
 
   /// Gets the files of [index] not here yet from the center service; false when one did not come whole.

@@ -197,11 +197,12 @@ system_mode_on() {
 # app.rapp.roundtable, its program there, Contents/Resources/rapp-public.json saying "public": true (written by the
 # round table's public build), and no picture or live model anywhere in Resources but the default theme's and the
 # Recruit's, byte for byte as scripts/roundtable-art.json lists them (a copy of the round table's
-# scripts/default-art.json; owner, 2026-12-31). A listed one that is missing is only said: older builds carry fewer.
+# scripts/default-art.json; owner, 2026-12-31). With a picture in it, the pictures' licence must be too (LICENSE-PICTURES.md).
+# A listed one that is missing is only said: older builds carry fewer.
 # Prints the round table's version on success.
 ROUNDTABLE_ART=${ROUNDTABLE_ART:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/roundtable-art.json}
 roundtable_app_check() {
-    local app=${1%/} id ver res f rel want lacks
+    local app=${1%/} id ver res f rel want lacks pics=0
     if [ ! -d "$app" ] || [ "$(basename "$app")" != rapp-roundtable.app ]; then
         echo "圆桌的包要是一个 rapp-roundtable.app 目录，现在是：$app" >&2
         return 1
@@ -236,7 +237,12 @@ roundtable_app_check() {
             echo "圆桌的包里 $rel 和名单上的不一样（scripts/roundtable-art.json）" >&2
             return 1
         fi
+        pics=$((pics + 1))
     done < <(find "$res" \( -type f -o -type l \) \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.avif' -o -iname '*.heic' -o -iname '*.tif' -o -iname '*.tiff' -o -iname '*.bmp' -o -iname '*.p2lrt' \) 2>/dev/null)
+    if [ "$pics" != 0 ] && [ ! -s "$res/LICENSE-PICTURES.md" ]; then
+        echo "圆桌的包里有图，却没有图的许可文件：Contents/Resources/LICENSE-PICTURES.md" >&2
+        return 1
+    fi
     lacks=$(sed -n 's/^ *"\([^"]*\)": *"[0-9a-f]\{64\}".*/\1/p' "$ROUNDTABLE_ART" | while IFS= read -r rel; do [ -f "$res/$rel" ] || echo "$rel"; done | wc -l | tr -d ' ')
     if [ "$lacks" != 0 ]; then
         echo "注意：圆桌的包里少了 $lacks 张自带的图（老的公开版不带默认主题）" >&2

@@ -347,15 +347,86 @@ void main() {
     expect(at('packs/@default/idle.png'), 'mac @default');
   });
 
-  test('the theme no longer in use there: the computer\'s again', () async {
+  /// The owner is back to the app's own [name] ('rt-theme' or 'rt-recruit').
+  void own(String name) => center.docs[name] = {
+        'v': 1,
+        'use': null,
+        'items': <String, Object?>{},
+        'log': [
+          {'at': '2026-12-31T10:00:00Z', 'what': 'use', 'id': null},
+        ],
+      };
+  void off(String card) => (center.docs['host-wear-$card'] as Map)['worn'] = {'outfit': null, 'since': '', 'by': 'owner'};
+
+  test('back to the app\'s own and an outfit taken off: the app\'s, though a computer still has them', () async {
     two();
+    center.recruit('rc-dddddddd', 'plain');
     final s = sync(online: ['mac']);
     await s.once();
-    center.docs['rt-theme'] = {'v': 1, 'use': null, 'items': <String, Object?>{}};
+    own('rt-theme');
+    own('rt-recruit');
+    off('hf-aaaaaaaa');
+    void bare() {
+      expect(at('theme/table-bg.png'), isNull);
+      expect(at('theme/theme.json'), isNull);
+      expect(at('packs/@default/idle.webp') ?? at('packs/@default/idle.png'), isNull);
+      expect(devices(), isNot(contains('d1')));
+      expect(at('packs/d2/idle.png'), 'mac d2');
+      expect(at('packs/d3/idle.webp'), 'two idle');
+    }
+
     expect(await s.once(), SyncResult.updated);
+    bare();
+    expect(await s.once(), SyncResult.same);
+    // Out of reach, also after a restart and with a newer export.
+    center.down = true;
+    api.madeAt = '2026-12-31T11:00:00Z';
+    await sync(online: ['mac']).once();
+    bare();
+  });
+
+  test('all of it back to the app\'s own, no computer: nothing of it stays', () async {
+    center
+      ..card('hf-aaaaaaaa', 'd1')
+      ..wears('hf-aaaaaaaa', 'one')
+      ..theme('th-cccccccc', 'terrace')
+      ..recruit('rc-dddddddd', 'plain');
+    final s = sync();
+    await s.once();
+    own('rt-theme');
+    own('rt-recruit');
+    off('hf-aaaaaaaa');
+    expect(await s.once(), SyncResult.updated);
+    expect(json('routes.json'), isEmpty);
+    expect(devices(), isEmpty);
+    expect(await s.once(), SyncResult.same);
+  });
+
+  test('taken off there when nothing of it shows here: known all the same out of reach', () async {
+    center.docs['rt-theme'] = {'v': 1, 'use': null, 'items': <String, Object?>{}, 'log': <Object?>[]};
+    center.recruit('rc-dddddddd', 'plain');
+    await sync().once();
+    own('rt-theme');
+    expect(await sync().once(), SyncResult.same);
+    center.down = true;
+    await sync(online: ['mac']).once();
+    expect(at('theme/table-bg.png'), isNull);
+    expect(at('packs/d1/idle.png'), 'mac d1');
+  });
+
+  test('candidates only, none chosen yet: the computer\'s', () async {
+    center.docs['rt-theme'] = {
+      'v': 1,
+      'use': null,
+      'items': {
+        'th-cccccccc': {'name': 'x', 'status': 'candidate'},
+      },
+      'log': [
+        {'at': '2026-12-31T10:00:00Z', 'what': 'submit', 'id': 'th-cccccccc'},
+      ],
+    };
+    await sync(online: ['mac']).once();
     expect(at('theme/table-bg.png'), 'mac bg');
-    expect(at('theme/table-bg.webp'), isNull);
-    expect(at('theme/theme.json'), isNull);
   });
 
   group('rtCenterIndex', () {
