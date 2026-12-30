@@ -198,6 +198,8 @@ pub(crate) struct Hub {
     ports: std::sync::OnceLock<Arc<ports::HubPorts>>,
     /// Ids the relay said another device holds, in this run: not registered again (`register`).
     taken: register::Taken,
+    /// The relay's list of revoked fingerprints changed on file: `register::tell_revoked` sends the hosts again.
+    revoked: Arc<tokio::sync::Notify>,
     /// The files being got from other devices and sent to them (`res`).
     runs: res::Runs,
     /// The open documents that are followed (`docs`).
@@ -226,6 +228,7 @@ where
     let upgrade = tokio::spawn(upgrade::run(hub.clone()));
     let netmon = tokio::spawn(netmon::run(hub.clone()));
     let register = tokio::spawn(register::at_start(hub.clone()));
+    let revoked = tokio::spawn(register::tell_revoked(hub.clone()));
     let left = tokio::spawn(docs_out::start(hub.clone()));
     let mut lines = BufReader::new(input).lines();
     let read = async {
@@ -264,6 +267,8 @@ where
     let _ = netmon.await;
     register.abort();
     let _ = register.await;
+    revoked.abort();
+    let _ = revoked.await;
     if let Some(m) = maps {
         m.abort();
         let _ = m.await;
@@ -362,6 +367,7 @@ where
         folded_known: tokio::sync::watch::channel(!opts.wait_folded).0,
         ports: Default::default(),
         taken: Default::default(),
+        revoked: Default::default(),
         runs: Default::default(),
         docs: Default::default(),
         docs_out: Default::default(),
