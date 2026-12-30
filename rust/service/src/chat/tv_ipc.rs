@@ -153,6 +153,8 @@ fn own(state: &State) -> Result<String, Value> {
 async fn answer(state: &Arc<State>, doc: &Value, mut extra: Value) -> Value {
     let names = names(state).await;
     extra["tv"] = tv::listing(doc, now_ms(), &names);
+    // Which device "this one" is, for the words of the command line.
+    extra["me"] = json!(crate::sink::own_id(state));
     ok(extra)
 }
 
