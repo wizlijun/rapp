@@ -10,7 +10,7 @@ pub struct Fmt {
 }
 
 impl Fmt {
-    fn block(self) -> usize {
+    pub fn block(self) -> usize {
         usize::from(self.channels) * usize::from(self.bits / 8)
     }
 }
@@ -23,33 +23,61 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// The format, where the samples start and the length the `data` chunk declares; None when `b` is not a PCM WAV.
-pub fn header(b: &[u8]) -> Option<(Fmt, usize, u32)> {
-    if b.get(0..4)? != b"RIFF" || b.get(8..12)? != b"WAVE" {
-        return None;
+/// How far the start of a stream has come as a WAV header (speak-empty).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Head {
+    /// So far it could be one: more bytes are needed.
+    More,
+    /// It is not a PCM WAV, whatever comes next.
+    Bad,
+    /// The format, where the samples start and the length the `data` chunk declares.
+    Ok(Fmt, usize, u32),
+}
+
+/// A header longer than this is not one the gateway sends.
+const HEAD_CAP: usize = 4096;
+
+/// What the first bytes `b` of a stream are: told apart are a header not yet whole (`More`) and one that never will be.
+pub fn head(b: &[u8]) -> Head {
+    // "RIFF", any length, "WAVE".
+    for (i, want) in b"RIFF\0\0\0\0WAVE".iter().enumerate() {
+        match b.get(i) {
+            None => return Head::More,
+            Some(c) if !(4..8).contains(&i) && c != want => return Head::Bad,
+            Some(_) => {}
+        }
     }
     let mut at = 12usize;
     let mut fmt = None;
     loop {
-        let id = b.get(at..at + 4)?;
-        let size = u32_at(b, at + 4)?;
+        if at > HEAD_CAP {
+            return Head::Bad;
+        }
+        let (Some(id), Some(size)) = (b.get(at..at + 4), u32_at(b, at + 4)) else { return Head::More };
         let body = at + 8;
         if id == b"data" {
-            return fmt.map(|f| (f, body, size));
+            return fmt.map_or(Head::Bad, |f| Head::Ok(f, body, size));
         }
         if id == b"fmt " {
+            let (Some(kind), Some(channels), Some(sample_rate), Some(bits)) = (u16_at(b, body), u16_at(b, body + 2), u32_at(b, body + 4), u16_at(b, body + 14)) else {
+                return Head::More;
+            };
             // 1: integer PCM, the only kind the gateway sends.
-            if u16_at(b, body)? != 1 {
-                return None;
+            if kind != 1 || channels == 0 || sample_rate == 0 || bits == 0 || !bits.is_multiple_of(8) {
+                return Head::Bad;
             }
-            let f = Fmt { channels: u16_at(b, body + 2)?, sample_rate: u32_at(b, body + 4)?, bits: u16_at(b, body + 14)? };
-            if f.channels == 0 || f.sample_rate == 0 || f.bits == 0 || !f.bits.is_multiple_of(8) {
-                return None;
-            }
-            fmt = Some(f);
+            fmt = Some(Fmt { channels, sample_rate, bits });
         }
-        let size = usize::try_from(size).ok()?;
-        at = body.checked_add(size)?.checked_add(size & 1)?;
+        let Some(next) = usize::try_from(size).ok().and_then(|s| body.checked_add(s)?.checked_add(s & 1)) else { return Head::Bad };
+        at = next;
+    }
+}
+
+/// The format, where the samples start and the length the `data` chunk declares; None when `b` is not a PCM WAV.
+pub fn header(b: &[u8]) -> Option<(Fmt, usize, u32)> {
+    match head(b) {
+        Head::Ok(f, start, declared) => Some((f, start, declared)),
+        Head::More | Head::Bad => None,
     }
 }
 
@@ -147,6 +175,27 @@ mod tests {
         b.extend_from_slice(&[5, 6]);
         let (out, f) = finish(&b).unwrap();
         assert_eq!((f, &out[44..]), (MONO, &[5u8, 6][..]));
+    }
+
+    #[test]
+    fn head_tells_more_from_bad() {
+        let h = streamed_header(24000);
+        for n in [0, 1, 4, 11, 12, 20, 35, 43] {
+            assert_eq!(head(&h[..n]), Head::More, "{n} bytes");
+        }
+        assert_eq!(head(&h), Head::Ok(MONO, 44, u32::MAX));
+        assert_eq!(head(b"{"), Head::Bad);
+        assert_eq!(head(b"RIFX"), Head::Bad);
+        assert_eq!(head(b"RIFF\xff\xff\xff\xffWAVX"), Head::Bad);
+        assert_eq!(head(&[b'A'; 200]), Head::Bad);
+        let mut float = h.clone();
+        float[20] = 3;
+        assert_eq!(head(&float), Head::Bad);
+        // A chunk that would end past the cap: never a header.
+        let mut big = h[..12].to_vec();
+        big.extend_from_slice(b"LIST");
+        big.extend_from_slice(&5000u32.to_le_bytes());
+        assert_eq!(head(&big), Head::Bad);
     }
 
     #[test]

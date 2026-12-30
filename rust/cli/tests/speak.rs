@@ -23,6 +23,8 @@ enum Step {
     Hang,
     /// A chunk every 100 ms until the other end is gone.
     Forever(Vec<u8>),
+    /// The connection reset (RST), not closed: a relay that broke under the gateway.
+    Reset,
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +123,11 @@ async fn gateway(answer: impl Fn(&Req) -> Vec<Step> + Send + Sync + 'static) -> 
                             // Hangs until the other end closes.
                             while matches!(s.read(&mut b).await, Ok(n) if n > 0) {}
                             f.gone.store(true, Ordering::SeqCst);
+                            return;
+                        }
+                        Step::Reset => {
+                            #[allow(deprecated)]
+                            let _ = s.set_linger(Some(Duration::ZERO));
                             return;
                         }
                         Step::Forever(b) => loop {
@@ -303,7 +310,7 @@ async fn out_failure_leaves_no_file() {
     std::fs::create_dir(&out).unwrap();
     let r = run(rapp(&local, &["785642303", "--out", out.join("a.wav").to_str().unwrap(), "--", "你好"])).await;
     assert_eq!(r.code, Some(1));
-    assert_eq!(r.stderr.trim(), "大模型网关的回答断在半中间。");
+    assert_eq!(r.stderr.trim(), "大模型网关的回答断在半中间：收到不到 0.1 秒的声音后，连接被关掉了。");
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
 }
 
@@ -372,6 +379,142 @@ async fn refusals_end_with_1() {
         assert_eq!(r.stderr.trim(), message);
         assert!(!f.exists());
     }
+}
+
+/// speak-empty (12-31): what the program says for each way the sound can come in less than whole. `stdout` is the bytes it
+/// may have let out before it knew; `code` and `message` the one JSON line on stderr with --json.
+struct Short {
+    name: &'static str,
+    steps: Vec<Step>,
+    stdout: usize,
+    code: &'static str,
+    message: &'static str,
+}
+
+fn head_then(rest: &[u8]) -> Vec<u8> {
+    let mut b = wav_head();
+    b.extend_from_slice(rest);
+    b
+}
+
+fn shorts() -> Vec<Short> {
+    let ok = || Step::Send(OK_HEAD.to_vec());
+    let sound = head_then(&pcm(4800, 1)); // 0.1 s at 24 kHz, 16-bit mono
+    vec![
+        Short { name: "200 and no body", steps: vec![ok(), Step::Send(END.to_vec())], stdout: 0, code: "bad_audio", message: "大模型网关回了空的声音。" },
+        Short {
+            name: "half a WAV header, ended as if whole",
+            steps: vec![ok(), Step::Send(chunk(&wav_head()[..20])), Step::Send(END.to_vec())],
+            stdout: 0,
+            code: "bad_audio",
+            message: "大模型网关回的声音不完整：WAV 文件头只有 20 字节。",
+        },
+        Short {
+            name: "the header alone",
+            steps: vec![ok(), Step::Send(chunk(&wav_head())), Step::Send(END.to_vec())],
+            stdout: 44,
+            code: "bad_audio",
+            message: "大模型网关回了空的声音：只有 WAV 文件头。",
+        },
+        Short {
+            name: "closed inside the header",
+            steps: vec![ok(), Step::Send(chunk(&wav_head()[..20]))],
+            stdout: 0,
+            code: "gateway_error",
+            message: "大模型网关的回答断在 WAV 文件头里：收到 20 字节后，连接被关掉了。",
+        },
+        Short {
+            name: "closed between two chunks",
+            steps: vec![ok(), Step::Send(chunk(&sound))],
+            stdout: sound.len(),
+            code: "gateway_error",
+            message: "大模型网关的回答断在半中间：收到 0.1 秒的声音后，连接被关掉了。",
+        },
+        Short {
+            name: "closed inside a chunk",
+            steps: vec![ok(), Step::Send(chunk(&sound)), Step::Send([b"1000\r\n".as_slice(), &pcm(100, 2)].concat())],
+            stdout: sound.len() + 100,
+            code: "gateway_error",
+            message: "大模型网关的回答断在半中间：收到 0.1 秒的声音后，连接被关掉了。",
+        },
+        Short {
+            name: "reset",
+            steps: vec![ok(), Step::Send(chunk(&sound)), Step::Wait(300), Step::Reset],
+            stdout: sound.len(),
+            code: "gateway_error",
+            message: "大模型网关的回答断在半中间：收到 0.1 秒的声音后，连接被重置了。",
+        },
+        Short {
+            name: "less than its Content-Length",
+            steps: vec![Step::Send(b"HTTP/1.1 200 OK\r\ncontent-type: audio/wav\r\ncontent-length: 100000\r\n\r\n".to_vec()), Step::Send(sound.clone())],
+            stdout: sound.len(),
+            code: "gateway_error",
+            message: "大模型网关的回答断在半中间：收到 0.1 秒的声音后，连接被关掉了。",
+        },
+        Short {
+            name: "no length and not chunked: a cut cannot be told from the end",
+            steps: vec![Step::Send(b"HTTP/1.1 200 OK\r\ncontent-type: audio/wav\r\nconnection: close\r\n\r\n".to_vec()), Step::Send(sound.clone())],
+            stdout: 0,
+            code: "gateway_error",
+            message: "大模型网关回的声音没写长度也没分块，听不出说完了没有。",
+        },
+        Short {
+            name: "half a sample at the end",
+            steps: vec![ok(), Step::Send(chunk(&head_then(&pcm(4801, 1)))), Step::Send(END.to_vec())],
+            stdout: 44 + 4801,
+            code: "gateway_error",
+            message: "大模型网关的回答断在半中间：收到 0.1 秒的声音，最后一个采样只有一半。",
+        },
+        Short {
+            name: "not a WAV",
+            steps: vec![ok(), Step::Send(chunk(&[b'A'; 200])), Step::Send(END.to_vec())],
+            stdout: 0,
+            code: "bad_audio",
+            message: "大模型网关回的不是 WAV 声音。",
+        },
+    ]
+}
+
+/// speak-empty: no whole sound, never 0 (spec R3.9, §10.8). Each way it can come short: exit 1, its code, words that say where it
+/// broke, and on stdout never more than what came; with --out no file.
+#[tokio::test]
+async fn short_sound_is_never_0() {
+    for s in shorts() {
+        let steps = s.steps.clone();
+        let fake = gateway(move |_| steps.clone()).await;
+        let (d, local) = root(Some(fake.port));
+        let r = run(rapp(&local, &["785642303", "--json", "--", "你好"])).await;
+        assert_eq!(r.code, Some(1), "{}: {}", s.name, r.stderr);
+        assert_eq!(r.stdout.len(), s.stdout, "{}: what went to stdout", s.name);
+        assert_eq!(r.stderr.lines().count(), 1, "{}: {}", s.name, r.stderr);
+        let v: Value = serde_json::from_str(r.stderr.trim()).unwrap_or_else(|_| panic!("{}: {}", s.name, r.stderr));
+        assert_eq!(v, json!({"ok": false, "error": s.code, "message": s.message}), "{}", s.name);
+        let f = d.path().join("a.wav");
+        let r = run(rapp(&local, &["785642303", "--out", f.to_str().unwrap(), "--", "你好"])).await;
+        assert_eq!((r.code, r.stderr.trim()), (Some(1), s.message), "{} with --out", s.name);
+        assert!(r.stdout.is_empty() && !f.exists(), "{} with --out", s.name);
+    }
+}
+
+/// speak-empty: a whole answer by Content-Length is whole, and the header split over many pieces still streams.
+#[tokio::test]
+async fn whole_by_length_and_header_in_pieces() {
+    let sound = head_then(&pcm(4800, 1));
+    let s = sound.clone();
+    let fake = gateway(move |_| {
+        let mut v = vec![Step::Send(format!("HTTP/1.1 200 OK\r\ncontent-type: audio/wav\r\ncontent-length: {}\r\n\r\n", s.len()).into_bytes())];
+        for b in s[..44].chunks(5) {
+            v.push(Step::Send(b.to_vec()));
+            v.push(Step::Wait(20));
+        }
+        v.push(Step::Send(s[44..].to_vec()));
+        v
+    })
+    .await;
+    let (_d, local) = root(Some(fake.port));
+    let r = run(rapp(&local, &["785642303", "--", "你好"])).await;
+    assert_eq!(r.code, Some(0), "{}", r.stderr);
+    assert_eq!(r.stdout, sound);
 }
 
 /// T7: no llm.json, a broken one, one this program may not read.
