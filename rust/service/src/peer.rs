@@ -516,6 +516,11 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         // `rapp chat` from a phone or tablet (round-table spec §7): a paired key-trusted device only.
         #[cfg(feature = "full")]
         Ok(op @ Op::Chat { .. }) => crate::chat::request(state, s, &peer, op).await,
+        // The security check (security patrol spec §7.2): a paired key-trusted device only, never a guest.
+        Ok(op @ (Op::SecFindings { .. } | Op::SecScan | Op::SecLs { .. } | Op::SecAct { .. })) => {
+            let r = crate::sec::ops::request(state, &peer, op).await;
+            reply_and_finish(&mut s, r).await
+        }
         _ => reply_and_finish(&mut s, err("unknown op")).await,
     }
 }

@@ -7,6 +7,7 @@
 
 pub mod ledger;
 pub mod notify;
+pub mod ops;
 
 use crate::state::State;
 use rapp_net::line::{err, ok};

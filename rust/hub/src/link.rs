@@ -163,6 +163,8 @@ fn reply_wait(op: &Op) -> Duration {
         Op::Diag { act, .. } if act == "start" => DIAG_START_WAIT,
         // `chat ls` asks every device; `say` waits as long as `rapp host send` may.
         Op::Chat { .. } => HOST_ACT_WAIT,
+        // 现在查一次 asks every computer of the family, each given 20 s (security patrol spec §7.2).
+        Op::SecScan => HOST_ACT_WAIT,
         // Each restored terminal may queue for its own open.
         Op::RestoreTerms { keys, .. } => OPEN_TERM_WAIT * u32::try_from(keys.len().max(1)).unwrap_or(u32::MAX),
         _ => REPLY_WAIT,
@@ -181,6 +183,8 @@ fn reply_limit(op: &Op) -> usize {
         Op::Chat { .. } => FILES_LINE,
         Op::CanvasList { .. } | Op::CanvasFiles { .. } | Op::ProjectFile { .. } => FILES_LINE,
         Op::DocNotes { .. } | Op::DocLog { .. } | Op::DocAsks { .. } | Op::DocList => FILES_LINE,
+        // Up to 90 days of the security check's findings.
+        Op::SecLs { .. } | Op::SecScan | Op::SecAct { .. } => FILES_LINE,
         _ => MAX_LINE,
     }
 }
