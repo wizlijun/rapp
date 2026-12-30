@@ -67,7 +67,7 @@ rapp.app/
 1. 设了 `RAPP_ROUNDTABLE_APP=<rapp-roundtable.app>` 时，清空 `dist/` 之前先查（`scripts/lib/release.sh` 的 `roundtable_app_check`），过了拷到一边：
    - 目录名是 `rapp-roundtable.app`，bundle id 是 `app.rapp.roundtable`，有 `Contents/MacOS/rapp-roundtable`；
    - `Contents/Resources/rapp-public.json` 里 `"public": true`（圆桌那边的公开版打包写的，见 §9 清单第 1 条）；
-   - `Resources/theme/` 里没有图（底图是私有的）；
+   - `Resources/theme/` 里没有图（底图是私有的）；（12-31 改：公开版带默认主题和新人，图只认 `scripts/roundtable-art.json` 里的，见 `2026-12-31-rapp-roundtable-data-design.md`）
    - `Resources/` 里除了 `default/`（新人）以外没有 png / jpg / webp / p2lrt。
    不过就停下、不打包。这台上现在那份（带底图、没有 rapp-public.json）实测被拒。
 2. 拷进 `Contents/Helpers/rapp-roundtable.app`；它的程序和别的程序一起查架构（`lipo -archs`），x86_64 的 rApp 要 x86_64 的圆桌。

@@ -195,10 +195,13 @@ system_mode_on() {
 # roundtable_app_check <rapp-roundtable.app>: the round table's window that rapp.app carries in Contents/Helpers (rt-mac-pack
 # spec §3). It is the public build: rApp is published, the owner's pictures are not. So: the bundle id
 # app.rapp.roundtable, its program there, Contents/Resources/rapp-public.json saying "public": true (written by the
-# round table's public build), no backdrop in Resources/theme/, and no picture anywhere in Resources but the Recruit's
-# (default/). Prints the round table's version on success.
+# round table's public build), and no picture or live model anywhere in Resources but the default theme's and the
+# Recruit's, byte for byte as scripts/roundtable-art.json lists them (a copy of the round table's
+# scripts/default-art.json; owner, 2026-12-31). A listed one that is missing is only said: older builds carry fewer.
+# Prints the round table's version on success.
+ROUNDTABLE_ART=${ROUNDTABLE_ART:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/roundtable-art.json}
 roundtable_app_check() {
-    local app=${1%/} id ver res stray
+    local app=${1%/} id ver res f rel want lacks
     if [ ! -d "$app" ] || [ "$(basename "$app")" != rapp-roundtable.app ]; then
         echo "圆桌的包要是一个 rapp-roundtable.app 目录，现在是：$app" >&2
         return 1
@@ -217,14 +220,26 @@ roundtable_app_check() {
         echo "圆桌的包不是公开版：Contents/Resources/rapp-public.json 没有，或者没写 \"public\": true（要用圆桌那边的公开版打包）" >&2
         return 1
     fi
-    if [ -n "$(find "$res/theme" -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.webp' \) 2>/dev/null | head -1)" ]; then
-        echo "圆桌的包里带着底图（Contents/Resources/theme/ 里有图）：那是私有素材，公开版不能带" >&2
+    if ! plutil -convert xml1 -o /dev/null "$ROUNDTABLE_ART" 2>/dev/null; then
+        echo "读不了自带图的名单：$ROUNDTABLE_ART" >&2
         return 1
     fi
-    stray=$(find "$res" -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.webp' -o -name '*.p2lrt' \) -not -path "$res/default/*" 2>/dev/null | head -1)
-    if [ -n "$stray" ]; then
-        echo "圆桌的包里有新人以外的图：${stray#"$res/"}" >&2
-        return 1
+    while IFS= read -r f; do
+        rel=${f#"$res/"}
+        # a dot in a name is a level to plutil, so the list is read as text
+        want=$(sed -n "s|^ *\"$(printf '%s' "$rel" | sed 's/[][\\.*^$|]/\\&/g')\": *\"\([0-9a-f]\{64\}\)\".*|\1|p" "$ROUNDTABLE_ART")
+        if [ -z "$want" ]; then
+            echo "圆桌的包里有自带主题和新人以外的图：$rel（那可能是私有素材，公开版不能带）" >&2
+            return 1
+        fi
+        if [ -L "$f" ] || [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" != "$want" ]; then
+            echo "圆桌的包里 $rel 和名单上的不一样（scripts/roundtable-art.json）" >&2
+            return 1
+        fi
+    done < <(find "$res" \( -type f -o -type l \) \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.avif' -o -iname '*.heic' -o -iname '*.tif' -o -iname '*.tiff' -o -iname '*.bmp' -o -iname '*.p2lrt' \) 2>/dev/null)
+    lacks=$(sed -n 's/^ *"\([^"]*\)": *"[0-9a-f]\{64\}".*/\1/p' "$ROUNDTABLE_ART" | while IFS= read -r rel; do [ -f "$res/$rel" ] || echo "$rel"; done | wc -l | tr -d ' ')
+    if [ "$lacks" != 0 ]; then
+        echo "注意：圆桌的包里少了 $lacks 张自带的图（老的公开版不带默认主题）" >&2
     fi
     ver=$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist" 2>/dev/null || true)
     echo "${ver:-?}"
