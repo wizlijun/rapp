@@ -1,7 +1,10 @@
 //! The security event ledger (spec 2026-12-28-rapp-security-patrol-design §7.2.1): what devices did on this machine
 //! that matters for the security check, one JSON line each (`rapp_sec::event::Event`), in `<dir>/events-YYYY-MM-DD.jsonl`
 //! by UTC day. Kept for `KEEP_DAYS`; a day holds at most `DAY_MAX`, after which its events are only counted (a
-//! `dropped` line). Written beside the `service.log` lines it mirrors, never parsed out of them. Writing is best
+//! `dropped` line, which the coverage says), bar what matters most (`kept_past_cap`), which has `RESERVE` more. Wrong
+//! passwords and other refused trusts are summed: past `AGG_AFTER` of one device (or address range) in an hour, they
+//! are one line with `n`, written when the hour ends or the ledger is read, so a flood of them neither fills the day
+//! nor hides a later login. The day's file stays open. Written beside the `service.log` lines it mirrors, never parsed out of them. Writing is best
 //! effort: a ledger that cannot be written never stops a request.
 //!
 //! The lines name addresses, device names and fingerprints: they stay on this machine (spec §6.6).
@@ -20,6 +23,12 @@ use std::sync::Mutex;
 
 /// A day's file is not written past this many bytes (bar its last `dropped` line).
 pub const DAY_MAX: u64 = 2 * 1024 * 1024;
+/// What matters most (`kept_past_cap`) is still written this many bytes past `DAY_MAX`.
+pub const RESERVE: u64 = 512 * 1024;
+/// Refused trusts of one device (or address range) in an hour written each as it is; the rest are summed in one line.
+pub const AGG_AFTER: u32 = 20;
+/// The most devices (or ranges) an hour's refused trusts are summed for; past it they are written as they are.
+const AGG_KEYS: usize = 4096;
 /// Files of days further back than this are removed.
 pub const KEEP_DAYS: u64 = 30;
 /// A successful `logs` read is polled: one line per device in this many seconds.
@@ -84,13 +93,21 @@ fn day_start(day: &str) -> Option<u64> {
     time::parse(&format!("{day}T00:00:00Z"))
 }
 
+/// What refused trusts are summed by: the event, the reason, the device (or address range).
+type AggKey = (String, String, String);
+
 #[derive(Default)]
 struct Inner {
-    /// The UTC day written to now (blank before the first event) and the size of its file.
+    /// The UTC day written to now (blank before the first event), the size of its file, and the file, open.
     day: String,
     size: u64,
-    /// The day's file reached `DAY_MAX`: its events are only counted.
+    file: Option<fs::File>,
+    /// The day's file reached `DAY_MAX`: its events are only counted, bar what matters most.
     full: bool,
+    /// The hour (its start) of the refused trusts summed now; how many of each key it saw, and the sums not written.
+    hour: u64,
+    seen: HashMap<AggKey, u32>,
+    agg: BTreeMap<AggKey, Event>,
     /// Events counted since the last `dropped` line, and the time of the last of them.
     dropped: u64,
     last_t: String,
@@ -182,13 +199,49 @@ fn join(a: &mut Local, b: Local) {
     a.coverage.extend(b.coverage);
 }
 
-/// Appends `text` to `path`, made `0600` when it is new.
-fn append(path: &Path, text: &str) -> std::io::Result<()> {
+/// `path` opened to append, made `0600` when it is new.
+fn open_append(path: &Path) -> std::io::Result<fs::File> {
     let mut open = fs::OpenOptions::new();
     open.create(true).append(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    open.open(path)?.write_all(text.as_bytes())
+    open.open(path)
+}
+
+/// What is still written when the day is full (up to `RESERVE` more): a trust that went through, a session, a
+/// forward, the password locked or changed, what the relay said.
+pub fn kept_past_cap(e: &Event) -> bool {
+    match e.ev.as_str() {
+        "trust" => e.result.as_deref() != Some("refused"),
+        "session_start" | "forward_open" | "password_locked" | "password_changed" => true,
+        ev => ev.starts_with("relay_"),
+    }
+}
+
+/// What a refused trust is summed by; None for any other event.
+fn agg_key(e: &Event) -> Option<AggKey> {
+    if e.ev != "trust" || e.result.as_deref() != Some("refused") {
+        return None;
+    }
+    let who = e.fp8.clone().filter(|f| !f.is_empty()).unwrap_or_else(|| e.peer.as_deref().map(|p| rapp_sec::digest::ip2(&rapp_sec::digest::ip_of(p))).unwrap_or_default());
+    Some((e.ev.clone(), e.reason.clone().unwrap_or_default(), who))
+}
+
+/// The coverage of the `dropped` lines in `events`: a line per day, `what` (the ledger's name) and how many went
+/// uncounted; `today` (`YYYY-MM-DD`) is said so.
+pub fn dropped_lines(events: &[Event], today: &str, what: &str) -> Vec<String> {
+    let mut by: BTreeMap<String, u64> = BTreeMap::new();
+    for e in events.iter().filter(|e| e.ev == "dropped") {
+        let Some(t) = time::parse(&e.t) else { continue };
+        let n = by.entry(time::day(t)).or_default();
+        *n = n.saturating_add(e.n);
+    }
+    by.into_iter()
+        .map(|(day, n)| match day.as_str() {
+            d if d == today => format!("{what}今天满了，有 {n} 条没记"),
+            d => format!("{what} {} 满了，有 {n} 条没记", d.get(5..).unwrap_or(d)),
+        })
+        .collect()
 }
 
 fn make_dir(dir: &Path) -> std::io::Result<()> {
@@ -240,22 +293,69 @@ impl Ledger {
             }
             inner.logs.insert(key, secs);
         }
+        let hour = secs - secs % 3600;
+        if inner.hour != hour {
+            self.write_agg(&mut inner);
+            inner.hour = hour;
+        }
         let day = time::day(secs);
         if inner.day != day {
             self.write_dropped(&mut inner);
             self.start_day(&mut inner, &day, secs);
         }
-        if inner.full {
-            return Self::count(&mut inner, e);
+        if let Some(key) = agg_key(&e) {
+            if inner.seen.len() < AGG_KEYS || inner.seen.contains_key(&key) {
+                let seen = inner.seen.entry(key.clone()).or_default();
+                *seen = seen.saturating_add(1);
+                if *seen > AGG_AFTER {
+                    match inner.agg.get_mut(&key) {
+                        Some(sum) => sum.n = sum.n.saturating_add(e.n.max(1)),
+                        None => {
+                            inner.agg.insert(key, e);
+                        }
+                    }
+                    return;
+                }
+            }
         }
+        self.put(&mut inner, e);
+    }
+
+    /// Writes `e` into the day's file, or only counts it when the day is full.
+    fn put(&self, inner: &mut Inner, e: Event) {
         let Ok(mut line) = serde_json::to_string(&e) else { return };
         line.push('\n');
-        if inner.size + line.len() as u64 > DAY_MAX {
-            inner.full = true;
-            return Self::count(&mut inner, e);
+        let kept = kept_past_cap(&e);
+        if inner.full && !kept {
+            return Self::count(inner, e);
         }
-        if append(&file_of(&self.dir, &day), &line).is_ok() {
+        if inner.size + line.len() as u64 > if kept { DAY_MAX + RESERVE } else { DAY_MAX } {
+            inner.full |= !kept;
+            return Self::count(inner, e);
+        }
+        if self.write(inner, &line) {
             inner.size += line.len() as u64;
+        }
+    }
+
+    /// Appends `line` to the day's file, opened when it is not yet.
+    fn write(&self, inner: &mut Inner, line: &str) -> bool {
+        if inner.file.is_none() && !inner.day.is_empty() {
+            inner.file = open_append(&file_of(&self.dir, &inner.day)).ok();
+        }
+        let Some(f) = inner.file.as_mut() else { return false };
+        if f.write_all(line.as_bytes()).is_ok() {
+            return true;
+        }
+        inner.file = None;
+        false
+    }
+
+    /// The hour's sums of refused trusts, written; the hour's tally starts again.
+    fn write_agg(&self, inner: &mut Inner) {
+        inner.seen.clear();
+        for e in std::mem::take(&mut inner.agg).into_values() {
+            self.put(inner, e);
         }
     }
 
@@ -269,6 +369,7 @@ impl Ledger {
         let _ = make_dir(&self.dir);
         inner.day = day.to_string();
         inner.size = fs::metadata(file_of(&self.dir, day)).map_or(0, |m| m.len());
+        inner.file = open_append(&file_of(&self.dir, day)).ok();
         inner.full = false;
         let oldest = (secs - secs % DAY).saturating_sub(KEEP_DAYS * DAY);
         let Ok(list) = fs::read_dir(&self.dir) else { return };
@@ -290,15 +391,20 @@ impl Ledger {
         e.n = inner.dropped;
         let Ok(mut line) = serde_json::to_string(&e) else { return };
         line.push('\n');
-        if append(&file_of(&self.dir, &inner.day), &line).is_ok() {
+        if self.write(inner, &line) {
             inner.size += line.len() as u64;
             inner.dropped = 0;
         }
     }
 
-    /// Writes what was only counted so far (when the service stops).
+    /// Writes what was only summed or counted so far (before a read, when the service stops).
     pub fn flush(&self) {
         let mut inner = self.lock();
+        let mut agg = std::mem::take(&mut inner.agg);
+        // The hour's tally goes on: what comes later this hour is summed again.
+        for e in std::mem::take(&mut agg).into_values() {
+            self.put(&mut inner, e);
+        }
         self.write_dropped(&mut inner);
     }
 
@@ -325,10 +431,9 @@ impl Ledger {
     /// (`src` = `prelogin`) included.
     pub fn read(&self, since: u64) -> Vec<Event> {
         let (mut out, pre, _) = self.gather(since);
-        if !pre.is_empty() {
-            out.extend(pre);
-            out.sort_by_key(|e| time::parse(&e.t).unwrap_or(0));
-        }
+        out.extend(pre);
+        // Sums are written after the lines of their hour: oldest first all the same.
+        out.sort_by_key(|e| time::parse(&e.t).unwrap_or(0));
         out
     }
 
@@ -344,6 +449,9 @@ impl Ledger {
         if unreadable {
             out.coverage.push(PRELOGIN_UNREADABLE.into());
         }
+        let today = time::day(time::now());
+        out.coverage.extend(dropped_lines(&own, &today, "本机的账"));
+        out.coverage.extend(dropped_lines(&pre, &today, PRELOGIN_SOURCE));
         out
     }
 }
@@ -458,9 +566,10 @@ mod tests {
         let l = Ledger::new(t.path().to_path_buf());
         let reason = "x".repeat(1000);
         let n = 3 * 1024;
+        // Each from a key of its own (an attacker that makes a new one each time): none are summed.
         for i in 0..n {
             let mut e = at(T0 + i, "trust");
-            (e.result, e.reason) = (Some("refused".into()), Some(reason.clone()));
+            (e.fp8, e.result, e.reason) = (Some(format!("{i:08x}")), Some("refused".into()), Some(reason.clone()));
             l.add(e);
         }
         let got = l.read(T0);
@@ -480,6 +589,85 @@ mod tests {
         // The next day starts afresh.
         l.add(at(T0 + DAY, "share"));
         assert_eq!(l.read(T0 + DAY).len(), 1);
+    }
+
+    #[test]
+    fn what_matters_is_kept_after_the_cap() {
+        let t = tempfile::tempdir().unwrap();
+        let l = Ledger::new(t.path().to_path_buf());
+        let reason = "x".repeat(1000);
+        for i in 0..3 * 1024 {
+            let mut e = at(T0 + i, "trust");
+            (e.fp8, e.result, e.reason) = (Some(format!("{i:08x}")), Some("refused".into()), Some(reason.clone()));
+            l.add(e);
+        }
+        let later = T0 + 3600;
+        let mut ok = at(later, "trust");
+        (ok.fp8, ok.peer, ok.result) = (Some("cafebabe".into()), Some("27.38.1.2:5000".into()), Some("logged_in".into()));
+        let mut keep = vec![ok];
+        for ev in ["session_start", "forward_open", "password_locked", "password_changed", "relay_revoked", "relay_bad_key"] {
+            keep.push(at(later + 1, ev));
+        }
+        for e in keep.iter().cloned() {
+            l.add(e);
+        }
+        l.add(at(later + 2, "share"));
+        let got = l.read(later);
+        let evs: Vec<&str> = got.iter().map(|e| e.ev.as_str()).collect();
+        assert_eq!(evs[..keep.len()], keep.iter().map(|e| e.ev.as_str()).collect::<Vec<_>>()[..], "{evs:?}");
+        assert_eq!(got[0].fp8.as_deref(), Some("cafebabe"), "with who and from where");
+        assert_eq!(got.last().unwrap().ev, "dropped", "the rest is only counted");
+        assert!(!evs.contains(&"share"));
+        let size = fs::metadata(t.path().join("events-2026-12-30.jsonl")).unwrap().len();
+        assert!(size <= DAY_MAX + RESERVE + 1024, "{size}");
+        // What went uncounted reaches the coverage.
+        let loc = l.local(T0);
+        assert!(loc.coverage.iter().any(|c| c.starts_with("本机的账") && c.contains("满了，有 ") && c.ends_with(" 条没记")), "{:?}", loc.coverage);
+    }
+
+    #[test]
+    fn dropped_lines_say_the_day() {
+        let mut d = at(T0 + 60, "dropped");
+        d.n = 7;
+        let mut e = at(T0 - DAY + 60, "dropped");
+        e.n = 3;
+        let mut f = at(T0 - DAY + 120, "dropped");
+        f.n = 2;
+        let lines = dropped_lines(&[e, f, at(T0, "share"), d], "2026-12-30", "本机的账");
+        assert_eq!(lines, ["本机的账 12-29 满了，有 5 条没记", "本机的账今天满了，有 7 条没记"]);
+        assert!(dropped_lines(&[at(T0, "share")], "2026-12-30", "本机的账").is_empty());
+    }
+
+    #[test]
+    fn refused_trusts_are_summed_by_device_and_hour() {
+        let t = tempfile::tempdir().unwrap();
+        let l = Ledger::new(t.path().to_path_buf());
+        // An attacker guessing once a second for an hour and a bit, and another device's three.
+        for i in 0..4000 {
+            l.add(bad(T0 + i));
+        }
+        for s in [10, 20, 30] {
+            let mut e = bad(T0 + s);
+            e.fp8 = Some("cafebabe".into());
+            l.add(e);
+        }
+        let got = l.read(T0);
+        let of = |fp8: &str| got.iter().filter(|e| e.fp8.as_deref() == Some(fp8)).collect::<Vec<_>>();
+        let n: u64 = of("deadbeef").iter().map(|e| e.n).sum();
+        assert_eq!(n, 4000, "every one is counted");
+        assert!(of("deadbeef").len() <= 2 * (AGG_AFTER as usize + 1), "{} lines", of("deadbeef").len());
+        assert!(of("deadbeef").iter().all(|e| e.peer.as_deref() == Some("112.97.1.1:7000") && e.reason.as_deref() == Some("bad password")));
+        assert_eq!(of("cafebabe").len(), 3, "a few are written as they are");
+        assert!(!got.iter().any(|e| e.ev == "dropped"));
+        // Still an L7, of both.
+        let loc = l.local(T0);
+        let l7 = loc.findings.iter().filter(|f| f.rule.iter().any(|r| r == "L7")).count();
+        assert_eq!(l7, 2, "{:?}", loc.findings);
+        // Nothing is lost when the service stops.
+        l.add(bad(T0 + 4001));
+        drop(l);
+        let n: u64 = Ledger::new(t.path().to_path_buf()).read(T0).iter().filter(|e| e.fp8.as_deref() == Some("deadbeef")).map(|e| e.n).sum();
+        assert_eq!(n, 4001);
     }
 
     #[test]
