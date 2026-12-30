@@ -25,6 +25,7 @@ import '../l10n/language.dart';
 import '../state/state_link.dart';
 import '../term/files_api.dart' show FileError, FileTooBig, GotPreview;
 import 'bridge.dart' show CharRtAnswer, charRtAddrOf, charRtFailed;
+import 'char_table_pane.dart' show charTableIosBase;
 
 /// The center service's `tv` document, as the app reads and writes it.
 abstract class TvCenter {
@@ -125,8 +126,11 @@ String tvGotWhy(String e) => switch (e) {
 /// [HubFiles] and the hub's share maps: what [CharTableTv] needs on a phone or tablet. Files are served from
 /// [cache]`/tv/` (the page's `rapp-chars://table/tv/<name>`), the one on now only.
 class HubTvHere implements TvHere {
-  HubTvHere(this.hub, {required this.cache, required this.isOnline});
+  HubTvHere(this.hub, {required this.cache, required this.isOnline, this.base = charTableIosBase});
   final HubClient hub;
+
+  /// The page's own address ([charTableBase]): a file served is under its `tv/`.
+  final String base;
 
   /// `Application Support/rapp/char-table`, which the shell's scheme handler serves from.
   final Directory cache;
@@ -160,15 +164,16 @@ class HubTvHere implements TvHere {
   }
 
   @override
-  Future<String> serve(String path, String addr) => tvServe(cache, path, addr);
+  Future<String> serve(String path, String addr) => tvServe(cache, path, addr, base: base);
 }
 
 /// The kinds of file the page's TV plays from `rapp-chars://table/tv/` (the shell serves only these).
 const tvServedKinds = {'png', 'jpg', 'jpeg', 'webp', 'gif', 'heic', 'bmp', 'mp4', 'mov', 'm4v'};
 
 /// Puts [path] (the file of [addr]) in [cache]`/tv/` as `<sha256 of addr>.<ext>`, and takes away any other there: the page
-/// plays only what is on. Its address for the page. Throws [TvGetFailed] (`unsupported`: a kind it does not play).
-Future<String> tvServe(Directory cache, String path, String addr) async {
+/// plays only what is on. Its address for the page, under [base] (the page's own, [charTableBase]). Throws [TvGetFailed]
+/// (`unsupported`: a kind it does not play).
+Future<String> tvServe(Directory cache, String path, String addr, {String base = charTableIosBase}) async {
   final dot = path.lastIndexOf('.');
   final ext = dot < 0 ? '' : path.substring(dot + 1).toLowerCase();
   if (!tvServedKinds.contains(ext)) throw const TvGetFailed('unsupported');
@@ -189,7 +194,7 @@ Future<String> tvServe(Directory cache, String path, String addr) async {
   } on FileSystemException {
     throw const TvGetFailed('gone');
   }
-  return 'rapp-chars://table/tv/$name';
+  return '${base}tv/$name';
 }
 
 /// `tv` (rt-ios-parity §2): `now`, `show`, `meeting`, answered as `rapp tv … --owner --json`.
