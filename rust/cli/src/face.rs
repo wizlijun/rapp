@@ -370,6 +370,8 @@ pub fn card_lines(card: &Value) -> Vec<String> {
         if opts > 0 {
             out.push(format!("{opts} 个候选"));
         }
+        // Too near, but between two the owner settled (`rapp_patrol::face::SETTLED`): taken, and said.
+        out.extend(card["drafted"]["noted"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
     } else {
         out.push(format!("发型 {}（{}）", s(&card["slow"]["hair"]["silhouette"]), s(&card["slow"]["hair"]["color"])));
         out.push(format!("身高 {}，体格 {}", s(&card["body"]["height"]), s(&card["body"]["build"])));
@@ -495,6 +497,13 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_taken_says_what_the_owner_let_through() {
+        let say = "东家定过，照收：主色和小布太近：色相只差 29°，明度只差 0.07；要色相差 30° 以上，或者明度差 0.12 以上";
+        let card = json!({"names": [{"name": "老庇"}], "status": "draft", "color": "#1F9AA0", "id": "hf-abcdefgh", "drafted": {"noted": [say]}});
+        assert_eq!(card_lines(&card), ["老庇 · 在起草 · 主色 #1F9AA0 · hf-abcdefgh", say]);
+    }
+
+    #[test]
     fn face_parses() {
         assert_eq!(p("ls --json").unwrap(), (Cmd::Ls, true));
         assert_eq!(p("show").unwrap().0, Cmd::Show(None));
@@ -550,7 +559,7 @@ mod tests {
         assert_eq!(line_of(&json!({"error": "voice_picked"})), "没交 · 这位的声音东家已经挑定了；东家说「再来三个」以后才收新的一轮");
         assert_eq!(line_of(&json!({"error": "no_recording", "picked": false})), "没挑 · 中心服务里找不到这一段录音：让管念字的那台重交这一轮");
         assert_eq!(line_of(&json!({"error": "no_recording", "picked": true})), "东家挑的记下了，但中心服务里找不到这一段录音：东家说「再来三个」重出一轮");
-        assert_eq!(line_of(&json!({"error": "clash", "reasons": ["主色和小布太近：色相只差 8°，要差 30° 以上"]})), "没交 · 和在座的分不开：\n- 主色和小布太近：色相只差 8°，要差 30° 以上");
+        assert_eq!(line_of(&json!({"error": "clash", "reasons": ["主色和小布太近：色相只差 8°，明度只差 0.03；要色相差 30° 以上，或者明度差 0.12 以上"]})), "没交 · 和在座的分不开：\n- 主色和小布太近：色相只差 8°，明度只差 0.03；要色相差 30° 以上，或者明度差 0.12 以上");
     }
 
     /// The owner's token there: the owner's command. None to be had: this device's Host's, for the service to look at.

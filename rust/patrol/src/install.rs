@@ -24,7 +24,7 @@ pub const SKILLS: [&str; 9] = [
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 82] = [
+const SHIPPED: [&str; 83] = [
     "dfe5331a0875b983",
     "b95be32fb11e9b09",
     "5a9e88a2c8694a98",
@@ -135,6 +135,9 @@ const SHIPPED: [&str; 82] = [
     "c8e22bfa8703f3c8",
     "ab038f2f20edc4b3",
     "453b52aa608c5fd8",
+    // host-onboard + face-color: the face skill with the onboard and voice sections, the main colour told apart by hue
+    // or lightness, the owner's seven only noted.
+    "b135d9a318d63545",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
