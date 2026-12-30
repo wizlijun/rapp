@@ -53,6 +53,9 @@ mod tests {
     fn the_fields_go_along_as_the_commands() {
         let v = json!({"cmd": "chat", "id": "d", "act": "say", "device": "d", "text": "发吧", "queue": true});
         assert_eq!(op_of(&v).unwrap(), Op::Chat { act: "say".into(), args: json!({"device": "d", "text": "发吧", "queue": true}) });
+        // spoken-say: the phone's round table with its speaker on; the device's service makes the line.
+        let v = json!({"cmd": "chat", "id": "d", "act": "say", "device": "d", "text": "几点了", "spoken": true});
+        assert_eq!(op_of(&v).unwrap(), Op::Chat { act: "say".into(), args: json!({"device": "d", "text": "几点了", "spoken": true}) });
         assert_eq!(op_of(&json!({"cmd": "chat", "id": "d", "act": "ls"})).unwrap(), Op::Chat { act: "ls".into(), args: Value::Null });
         assert!(op_of(&json!({"id": "d"})).is_err());
         let v = json!({"cmd": "chat", "id": "d", "act": "metric_ls"});
