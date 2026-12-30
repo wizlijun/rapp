@@ -1,7 +1,9 @@
-// Pictures of 安全巡检 for a person to look at (security patrol spec §6.3–§6.4): not a check, skipped unless asked for with
+// Pictures of 安全巡检 for a person to look at (security patrol spec §5.3, §6.3–§6.4): not a check, skipped unless asked for with
 //   flutter test test/pages/sec_shots_test.dart --dart-define=RAPP_SHOTS_DIR=<an existing directory>
 // Dark (matrix) and light (paper): the page's list, the 中 finding's detail (sketch 1), and the daily line as the phone's
-// home message card. The IPs are documentation ones (203.0.113.x, 198.51.100.x, 192.0.2.x), not real homes.
+// home message card. Third round: 交给 Host (dark and light), the crew on duty, and Android's lock-screen notification of
+// the 高 count (a likeness drawn here, dark in Chinese and light in English). The IPs are documentation ones (203.0.113.x,
+// 198.51.100.x, 192.0.2.x), not real homes.
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -9,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/l10n/pages/pages_l10n.dart';
 import 'package:rapp/pages/sec_model.dart';
 import 'package:rapp/pages/sec_page.dart';
 import 'package:rapp/pages/sec_source.dart';
@@ -95,8 +98,8 @@ List<Map<String, dynamic>> _lows() => [
 
 /// The fixture's 12-28 case and new device, with documentation IPs, and the 低 above; learnt, so the daily line is
 /// only the numbers.
-Map<String, dynamic> _reply() {
-  final r = secLsFixture(learning: false);
+Map<String, dynamic> _reply({bool? host, Map<String, dynamic>? crew}) {
+  final r = secLsFixture(learning: false, host: host, crew: crew);
   final f = (r['findings'] as List).cast<Map<String, dynamic>>();
   final medium = f.firstWhere((x) => x['id'] == '6f04830ce915');
   medium['from'] = {'ip': '203.0.113.20', 'ip2': '203.0.x.x', 'seen': true};
@@ -113,7 +116,8 @@ Map<String, dynamic> _reply() {
 
 /// Answers the page from [_reply]; a button only changes the state, as the service would.
 class _Sec implements SecSource {
-  final reply = _reply();
+  _Sec({bool? host, Map<String, dynamic>? crew}) : reply = _reply(host: host, crew: crew);
+  final Map<String, dynamic> reply;
 
   @override
   bool get canSwitch => true;
@@ -222,5 +226,94 @@ void main() {
       expect(find.text('安全巡检：昨天 0 件高、2 件中、5 件低'), findsOneWidget);
       await shot(tester, 'sec-daily-$look');
     });
+
+    testWidgets('交给 Host ($look)', skip: skip != null, (tester) async {
+      await size(tester, const Size(560, 520));
+      await tester.pumpWidget(app(theme, SecPage(source: _Sec(host: true))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sec-hand')));
+      await tester.pumpAndSettle();
+      expect(find.text('已经交给 Host'), findsOneWidget);
+      await shot(tester, 'sec-hand-$look');
+    });
+  }
+
+  testWidgets('the crew on duty (dark)', skip: skip != null, (tester) async {
+    await size(tester, const Size(560, 520));
+    const crew = {'term': 'term:pty:00000000000000aa', 'name': '小安', 'used': 2, 'max': 6, 'missed': 0, 'waiting': false};
+    await tester.pumpWidget(app(RappTheme.matrix, SecPage(source: _Sec(host: true, crew: crew))));
+    await tester.pumpAndSettle();
+    expect(find.text('安全巡检小弟：小安 在当班'), findsOneWidget);
+    await shot(tester, 'sec-crew-dark');
+  });
+
+  for (final (dark, lang) in [(true, 'zh'), (false, 'en')]) {
+    testWidgets('Android lock screen: the 高 count (${dark ? 'dark' : 'light'}, $lang)', skip: skip != null, (tester) async {
+      await size(tester, const Size(390, 300));
+      final w = lookupPagesL10n(Locale(lang));
+      await tester.pumpWidget(RepaintBoundary(
+        key: const Key('shot'),
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          home: _LockScreen(
+              dark: dark,
+              title: w.pushTitle,
+              text: w.pushSec(2),
+              when: lang == 'zh' ? '现在' : 'now',
+              date: lang == 'zh' ? '12月30日 星期三' : 'Wed, Dec 30'),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text(lang == 'zh' ? '安全巡检：有 2 件要你看' : 'Security check: 2 things need you'), findsOneWidget);
+      await shot(tester, 'sec-android-lock-${dark ? 'dark' : 'light'}');
+    });
+  }
+}
+
+/// A likeness of Android's lock screen with rApp's notification on it (Alerts.kt: the small icon, the title, the text; the
+/// channel of needs): the clock and one card, as the system draws them in dark or light.
+class _LockScreen extends StatelessWidget {
+  const _LockScreen({required this.dark, required this.title, required this.text, required this.when, required this.date});
+  final bool dark;
+  final String title, text, when, date;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = dark ? const Color(0xFFE6E1E5) : const Color(0xFF1C1B1F);
+    final sub = dark ? const Color(0xFFCAC4D0) : const Color(0xFF49454F);
+    final card = dark ? const Color(0xFF2B2930) : const Color(0xFFF3EDF7);
+    return Scaffold(
+      backgroundColor: dark ? const Color(0xFF0F1115) : const Color(0xFFDCE3EA),
+      body: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 28, 16, 16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('09:41', textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Roboto', fontSize: 64, fontWeight: FontWeight.w300, color: fg)),
+          Text(date, textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Roboto', fontSize: 15, color: sub)),
+          const SizedBox(height: 28),
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(22)),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
+                decoration: const BoxDecoration(color: Color(0xFF2E7D32), shape: BoxShape.circle),
+                child: const Text('r', style: TextStyle(fontFamily: 'Roboto', fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('rApp · $when', style: TextStyle(fontFamily: 'Roboto', fontSize: 12, color: sub)),
+                  const SizedBox(height: 2),
+                  Text(title, style: TextStyle(fontFamily: 'Roboto', fontSize: 15, fontWeight: FontWeight.w600, color: fg)),
+                  Text(text, style: TextStyle(fontFamily: 'Roboto', fontSize: 14, color: fg)),
+                ]),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    );
   }
 }
