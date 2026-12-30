@@ -1,11 +1,13 @@
 //! Onboarding a Host (onboard spec 2026-12-31 §5, §7, §8.4): the owner starts it in the round table, rApp writes the task
 //! sheet into the center service and tells that Host; a Host that is away is told by its own device's component once it
-//! is back ([`pending`], [`delivered`]), which also says so itself when an hour went by with no word from it.
+//! is back ([`claim`], [`delivered`], [`unclaim`]), which also says so itself when an hour went by with no word from it.
 //!
 //! - `host-onboard`: `{"v": 1, "tasks": {"<device>": rec}}`, rec `{"state": "queued|sent", "want", "note", "task"` (the
 //!   sheet, Markdown), `"at", "by"` (the device that started it), `"name", "pending"` (the lines not delivered yet, as they
-//!   are to go), `"sent_at", "sent_at_ms", "reminded", "again": {"face"|"voice": at}, "words": [{"which", "words", "at"}]}`.
-//!   Starting again replaces the record. `waiting_owner` and `done` are never kept: they are read from the card and the
+//!   are to go: `{"line", "claimed_at_ms"?}`, a plain string read as one not claimed), `"sent_at", "sent_at_ms", "reminded",
+//!   "again": {"face"|"voice": at}, "words": [{"which", "words", "at"}]}`. Starting again replaces the record.
+//! - A line is claimed before it is sent and taken off after: whoever sends it (`start`, `again`, the Host's device) writes
+//!   first. A claim older than [`CLAIM_STALE_MS`] may have gone: it is dropped, never sent again. `waiting_owner` and `done` are never kept: they are read from the card and the
 //!   voice (`rapp_patrol::onboard::state_of`).
 //! - Starting and asking for three more are the owner's (`ipc::OWNER_ONLY`). With no center service reached nothing is
 //!   written and nothing sent (T13).
@@ -29,6 +31,8 @@ pub const DOC: &str = "host-onboard";
 pub(crate) const PEER_WAIT: Duration = Duration::from_secs(4);
 /// How long `chat ls` uses the records it read last.
 const TASKS_EVERY: u64 = 30;
+/// How long a line claimed for sending is left to whoever claimed it; older, it is taken for sent.
+pub(crate) const CLAIM_STALE_MS: u64 = 10 * 60 * 1000;
 /// The center service's latest events, as `chat::asks` reads them.
 const PAGE: &str = "/v1/queue?limit=200";
 const PAGE_MAX: usize = 8 << 20;
@@ -169,8 +173,8 @@ fn hold(doc: &Value) {
 }
 
 /// The owner starts the onboarding of the Host on `device` (spec R5.1): `note`, their words (at most `NOTE_MAX`), and
-/// `only` one half. The cards and the records are read first: no center service, nothing more. Then the sheet, the line
-/// to the Host now (not delivered: kept for its device to send, `queued`), the record.
+/// `only` one half. The cards and the records are read first: no center service, nothing more. Then the sheet and the
+/// record with its line claimed, then the line to the Host (not delivered: let go for its device to send, `queued`).
 pub(crate) async fn start<D: Dial, W: Ways>(d: Option<&D>, w: &W, at: &Place, cmd: &Value, now_ms: u64) -> Value {
     let device = cmd["device"].as_str().unwrap_or(&at.me).to_string();
     let note = cmd["note"].as_str().map(str::trim).filter(|n| !n.is_empty());
@@ -202,22 +206,83 @@ pub(crate) async fn start<D: Dial, W: Ways>(d: Option<&D>, w: &W, at: &Place, cm
     let name = name_of(w, &device, card.as_ref(), who.as_ref());
     let now = at_text(now_ms);
     let task = ob::task_md(&name, &device, &now, &params, note, &want);
-    let went = w.send(&device, ob::START_LINE).await.went();
-    let mut rec = json!({"state": "queued", "want": want, "note": note, "task": task, "at": now, "by": at.me, "name": name,
-        "pending": [], "reminded": false, "again": {}, "words": []});
-    if went {
-        (rec["state"], rec["sent_at"], rec["sent_at_ms"]) = (json!("sent"), json!(now), json!(now_ms));
-    } else {
-        rec["pending"] = json!([w.line(ob::START_LINE)]);
-    }
+    let line = w.line(ob::START_LINE);
+    let rec = json!({"state": "queued", "want": want, "note": note, "task": task, "at": now, "by": at.me, "name": name,
+        "pending": [{"line": line, "claimed_at_ms": now_ms}], "reminded": false, "again": {}, "words": []});
     match try_edit_with(&mut c, DOC, now_ms, &|doc| Ok::<_, ()>(put_rec(&doc, &device, rec.clone()))).await {
-        Err(e) => fail(e),
-        Ok(Err(())) => fail("state"),
-        Ok(Ok(doc)) => {
-            hold(&doc);
-            json!({"ok": true, "device": device, "name": name, "task": {"state": rec["state"], "at": now, "note": note, "want": want}})
-        }
+        Err(e) => return fail(e),
+        Ok(Err(())) => return fail("state"),
+        Ok(Ok(doc)) => hold(&doc),
     }
+    let went = w.send(&device, ob::START_LINE).await.went();
+    let state = settle_after(&mut c, &device, &line, now_ms, went).await;
+    json!({"ok": true, "device": device, "name": name, "task": {"state": state, "at": now, "note": note, "want": want}})
+}
+
+/// After `start` or `again` sent `line` it had claimed: taken off and the sheet sent from now when it `went`, else let
+/// go for the Host's device. The state then; a write that fails leaves the claim to age (never sent twice).
+async fn settle_after(c: &mut crate::outbox::send::Conn, device: &str, line: &str, now_ms: u64, went: bool) -> &'static str {
+    let now = at_text(now_ms);
+    let r = try_edit_with(c, DOC, now_ms, &|doc| {
+        let mut rec = rec_of(&doc, device).ok_or(())?;
+        let mut left = pending_of(&rec);
+        let Some(i) = left.iter().position(|e| e["line"] == line && e["claimed_at_ms"] == now_ms) else { return Err(()) };
+        if went {
+            left.remove(i);
+            (rec["state"], rec["sent_at"], rec["sent_at_ms"], rec["reminded"]) = (json!("sent"), json!(now), json!(now_ms), json!(false));
+        } else {
+            left[i] = json!({"line": line});
+            rec["state"] = json!("queued");
+        }
+        rec["pending"] = json!(left);
+        Ok(put_rec(&doc, device, rec))
+    })
+    .await;
+    if let Ok(Ok(doc)) = &r {
+        hold(doc);
+    }
+    if went {
+        "sent"
+    } else {
+        "queued"
+    }
+}
+
+/// The lines waiting in `rec`, each `{"line", "claimed_at_ms"?}`.
+fn pending_of(rec: &Value) -> Vec<Value> {
+    let a = rec["pending"].as_array().cloned().unwrap_or_default();
+    a.into_iter()
+        .filter_map(|e| match e {
+            Value::String(s) => Some(json!({"line": s})),
+            Value::Object(_) if e["line"].is_string() => Some(e),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `rec` as a tick of the Host's device at `now_ms` leaves it, and the line it is to send: claims older than
+/// [`CLAIM_STALE_MS`] dropped (they may have gone: sent from the claim, spec R5.2), then the first line claimed unless it is
+/// claimed already (being sent). None when there is nothing to write.
+fn claim_in(mut rec: Value, now_ms: u64) -> Option<(Value, Option<String>)> {
+    let had = pending_of(&rec);
+    let stale = |e: &Value| e["claimed_at_ms"].as_u64().is_some_and(|t| now_ms.saturating_sub(t) >= CLAIM_STALE_MS);
+    let gone = had.iter().filter_map(|e| e["claimed_at_ms"].as_u64().filter(|_| stale(e))).min();
+    let mut left: Vec<Value> = had.iter().filter(|e| !stale(e)).cloned().collect();
+    let line = match left.first_mut() {
+        Some(e) if e["claimed_at_ms"].is_null() => {
+            e["claimed_at_ms"] = json!(now_ms);
+            e["line"].as_str().map(String::from)
+        }
+        _ => None,
+    };
+    if gone.is_none() && line.is_none() {
+        return None;
+    }
+    if let Some(t) = gone.filter(|_| rec["state"] != "sent") {
+        (rec["state"], rec["sent_at"], rec["sent_at_ms"]) = (json!("sent"), json!(at_text(t)), json!(t));
+    }
+    rec["pending"] = json!(left);
+    Some((rec, line))
 }
 
 /// The owner wants three more of `which` (`face` or `voice`) for the Host on `device`, with their `words` (spec R5.4):
@@ -241,35 +306,53 @@ pub(crate) async fn again<D: Dial, W: Ways>(d: Option<&D>, w: &W, at: &Place, cm
     if !rec["want"].as_array().is_some_and(|a| a.iter().any(|x| x == which)) {
         return fail("not_wanted");
     }
+    if which == "face" {
+        let faces = match get_with(&mut c, FACE_DOC).await {
+            Ok((_, doc)) => doc,
+            Err(e) => return fail(e),
+        };
+        if face::card_of(&faces, &device).is_some_and(|c| matches!(c["status"].as_str(), Some("picked" | "sheets" | "sealed"))) {
+            return fail("face_picked");
+        }
+    }
     let line = ob::again_line(which, words);
-    let behind = rec["pending"].as_array().is_some_and(|p| !p.is_empty());
-    let went = !behind && w.send(&device, &line).await.went();
     let now = at_text(now_ms);
     let tagged = w.line(&line);
+    // Claimed when no line waits before it: then it is sent now; else it waits behind them.
+    let first = std::sync::atomic::AtomicBool::new(false);
     let r = try_edit_with(&mut c, DOC, now_ms, &|doc| {
         let mut rec = rec_of(&doc, &device).ok_or("no_task")?;
         let mut said = rec["words"].as_array().cloned().unwrap_or_default();
         said.push(json!({"which": which, "words": words, "at": now}));
         rec["words"] = json!(said);
         rec["again"][which] = json!(now);
-        if went {
-            (rec["state"], rec["sent_at"], rec["sent_at_ms"], rec["reminded"]) = (json!("sent"), json!(now), json!(now_ms), json!(false));
+        let mut pending = pending_of(&rec);
+        let alone = pending.is_empty();
+        first.store(alone, std::sync::atomic::Ordering::Relaxed);
+        if alone {
+            pending.push(json!({"line": tagged, "claimed_at_ms": now_ms}));
         } else {
-            let mut pending = rec["pending"].as_array().cloned().unwrap_or_default();
-            pending.push(json!(tagged));
-            (rec["pending"], rec["state"]) = (json!(pending), json!("queued"));
+            pending.push(json!({"line": tagged}));
+            rec["state"] = json!("queued");
         }
+        rec["pending"] = json!(pending);
         Ok(put_rec(&doc, &device, rec))
     })
     .await;
-    match r {
-        Err(e) | Ok(Err(e)) => fail(e),
+    let rec = match r {
+        Err(e) | Ok(Err(e)) => return fail(e),
         Ok(Ok(doc)) => {
             hold(&doc);
-            let rec = rec_of(&doc, &device).unwrap_or_default();
-            json!({"ok": true, "device": device, "name": rec["name"], "task": {"state": rec["state"], "at": rec["at"], "note": rec["note"], "want": rec["want"]}})
+            rec_of(&doc, &device).unwrap_or_default()
         }
-    }
+    };
+    let state = if first.load(std::sync::atomic::Ordering::Relaxed) {
+        let went = w.send(&device, &line).await.went();
+        settle_after(&mut c, &device, &tagged, now_ms, went).await
+    } else {
+        "queued"
+    };
+    json!({"ok": true, "device": device, "name": rec["name"], "task": {"state": state, "at": rec["at"], "note": rec["note"], "want": rec["want"]}})
 }
 
 /// The records as the center service has them; null when it is not reached.
@@ -335,23 +418,39 @@ pub(crate) async fn task<D: Dial>(d: Option<&D>, at: &Place) -> Value {
     json!({"ok": true, "task": rec["task"], "state": ob::state_of(Some(&rec), card.as_ref(), v.as_ref()), "at": rec["at"], "want": rec["want"]})
 }
 
-/// The lines that wait for this device's Host (`me`) to be sent by its component, in order (spec R5.2); none when the
-/// center service does not answer.
-pub(crate) async fn pending<D: Dial>(d: &D, me: &str) -> Vec<String> {
-    let Ok(mut c) = open(d).await else { return Vec::new() };
-    let Ok((_, doc)) = get_with(&mut c, DOC).await else { return Vec::new() };
-    rec_of(&doc, me).and_then(|r| r["pending"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(String::from)).collect())).unwrap_or_default()
+/// The next line to send to this device's Host (`me`), claimed for its component (spec R5.2): none when there is none, the
+/// first is being sent, or the center service does not answer. Claims gone stale are dropped on the way ([`claim_in`]).
+pub(crate) async fn claim<D: Dial>(d: &D, me: &str, now_ms: u64) -> Option<String> {
+    let mut c = open(d).await.ok()?;
+    let got = Mutex::new(None);
+    let r = try_edit_with(&mut c, DOC, now_ms, &|doc| {
+        let (rec, line) = claim_in(rec_of(&doc, me).ok_or(())?, now_ms).ok_or(())?;
+        *got.lock().unwrap_or_else(|e| e.into_inner()) = line;
+        Ok::<_, ()>(put_rec(&doc, me, rec))
+    })
+    .await;
+    match r {
+        Ok(Ok(_)) => got.into_inner().unwrap_or_else(|e| e.into_inner()),
+        _ => None,
+    }
+}
+
+/// The first entry of `left` for `line`, claimed ones first.
+fn entry_for(left: &[Value], line: &str) -> Option<usize> {
+    let is = |e: &Value| e["line"] == line;
+    left.iter().position(|e| is(e) && !e["claimed_at_ms"].is_null()).or_else(|| left.iter().position(is))
 }
 
 /// `line` went to this device's Host, or may have: taken off the record (that one line, once), the sheet sent from then
-/// if it was not yet. False when that could not be written: the component sends nothing more this time, never twice.
+/// if it was not yet. False when that could not be written: the component sends nothing more this time, and the claim
+/// ages out (never twice).
 pub(crate) async fn delivered<D: Dial>(d: &D, me: &str, line: &str, now_ms: u64) -> bool {
     let Ok(mut c) = open(d).await else { return false };
     let now = at_text(now_ms);
     let r = try_edit_with(&mut c, DOC, now_ms, &|doc| {
         let mut rec = rec_of(&doc, me).ok_or(())?;
-        let mut left = rec["pending"].as_array().cloned().unwrap_or_default();
-        if let Some(i) = left.iter().position(|l| l == line) {
+        let mut left = pending_of(&rec);
+        if let Some(i) = entry_for(&left, line) {
             left.remove(i);
         }
         rec["pending"] = json!(left);
@@ -362,6 +461,20 @@ pub(crate) async fn delivered<D: Dial>(d: &D, me: &str, line: &str, now_ms: u64)
     })
     .await;
     matches!(r, Ok(Ok(_)))
+}
+
+/// `line` did not go: let go, to be claimed again next time.
+pub(crate) async fn unclaim<D: Dial>(d: &D, me: &str, line: &str) {
+    let Ok(mut c) = open(d).await else { return };
+    let _ = try_edit_with(&mut c, DOC, rapp_net::audit::now_ms(), &|doc| {
+        let mut rec = rec_of(&doc, me).ok_or(())?;
+        let mut left = pending_of(&rec);
+        let i = left.iter().position(|e| e["line"] == line && !e["claimed_at_ms"].is_null()).ok_or(())?;
+        left[i] = json!({"line": line});
+        rec["pending"] = json!(left);
+        Ok::<_, ()>(put_rec(&doc, me, rec))
+    })
+    .await;
 }
 
 /// The nudge to say now for this device's Host (spec R5.6), once: the sheet sent an hour ago with some half wanted not
@@ -381,14 +494,17 @@ pub(crate) async fn nudge<D: Dial, W: Ways>(d: &D, w: &W, me: &str, now_ms: u64)
     if !ob::needs_nudge(&rec, card.as_ref(), v.as_ref(), now_ms, spoke) {
         return None;
     }
-    let r = try_edit_with(&mut c, DOC, now_ms, &|doc| {
-        let mut rec = rec_of(&doc, me).filter(|r| r["reminded"] != true).ok_or(())?;
-        rec["reminded"] = json!(true);
-        Ok::<_, ()>(put_rec(&doc, me, rec))
-    })
-    .await;
+    let r = try_edit_with(&mut c, DOC, now_ms, &|doc| nudged(&doc, me, &rec, card.as_ref(), v.as_ref(), now_ms, spoke).ok_or(())).await;
     let name = rec["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(me);
     matches!(r, Ok(Ok(_))).then(|| json!({"level": "ask", "text": ob::nudge_line(name)}))
+}
+
+/// `doc` with the record of `me` marked nudged, when it is still the one the nudge was `decided` on (sent at the same time)
+/// and still wants it; none otherwise.
+fn nudged(doc: &Value, me: &str, decided: &Value, card: Option<&Value>, v: Option<&Value>, now_ms: u64, spoke: bool) -> Option<Value> {
+    let mut rec = rec_of(doc, me).filter(|r| r["sent_at_ms"] == decided["sent_at_ms"] && ob::needs_nudge(r, card, v, now_ms, spoke))?;
+    rec["reminded"] = json!(true);
+    Some(put_rec(doc, me, rec))
 }
 
 /// After the owner picked, the onboarding of the Host on `device` is done (spec R8.4): its newest word under the

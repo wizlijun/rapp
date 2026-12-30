@@ -50,6 +50,11 @@ struct Fake {
     /// The other device does not answer at all.
     hang: bool,
     events: Mutex<Option<Vec<Value>>>,
+    /// The center service looked at while a line is sent: the record then, and what a tick of the Host's device would claim.
+    peek: Option<To>,
+    seen: Mutex<Vec<(Option<Value>, Option<String>)>>,
+    /// The center service gone once the line is sent.
+    cut: bool,
 }
 
 impl Fake {
@@ -61,6 +66,9 @@ impl Fake {
             settings: Some(json!({"ok": true, "program": "claude", "soul": {"rev": "r", "levels": {"humor": 4, "candor": 5, "brevity": null}}})),
             hang: false,
             events: Mutex::new(Some(Vec::new())),
+            peek: None,
+            seen: Mutex::default(),
+            cut: false,
         }
     }
 
@@ -72,6 +80,14 @@ impl Fake {
 impl Ways for Fake {
     async fn send(&self, device: &str, text: &str) -> Delivered {
         self.sent.lock().unwrap().push((device.into(), text.into()));
+        if let Some(p) = &self.peek {
+            let rec = rec_of(&doc_of(p, DOC).await, device);
+            let claimed = claim(p, device, T0 + 1).await;
+            self.seen.lock().unwrap().push((rec, claimed));
+            if self.cut {
+                *p.0.lock().unwrap() = None;
+            }
+        }
         *self.answer.lock().unwrap()
     }
 
@@ -151,23 +167,26 @@ async fn rec(d: &To, device: &str) -> Value {
 struct HostDevice {
     answers: Vec<Delivered>,
     went: Vec<String>,
+    /// The line goes, then writing that it went fails.
+    lose: bool,
 }
 
 impl HostDevice {
     fn new(answers: &[Delivered]) -> HostDevice {
-        HostDevice { answers: answers.to_vec(), went: Vec::new() }
+        HostDevice { answers: answers.to_vec(), went: Vec::new(), lose: false }
     }
 }
 
 /// What the Host component does once a minute: the lines that wait, then the nudge.
 async fn tick_with(d: &To, w: &Fake, me: &str, now_ms: u64, b: &mut HostDevice) -> Option<Value> {
-    for line in pending(d, me).await {
+    while let Some(line) = claim(d, me, now_ms).await {
         let a = if b.answers.is_empty() { Delivered::Sent } else { b.answers.remove(0) };
         if !a.went() {
+            unclaim(d, me, &line).await;
             return None;
         }
         b.went.push(line.clone());
-        if !delivered(d, me, &line, now_ms).await {
+        if b.lose || !delivered(d, me, &line, now_ms).await {
             return None;
         }
     }
@@ -234,7 +253,7 @@ async fn away_host_is_queued_then_sent_once() {
     assert_eq!(r["task"]["state"], "queued", "{r}");
     let line = format!("{}{TAG}", ob::START_LINE);
     let got = rec(&d, XIAOJING).await;
-    assert_eq!((got["pending"].clone(), got.get("sent_at_ms")), (json!([line]), None), "{got}");
+    assert_eq!((got["pending"].clone(), got.get("sent_at_ms")), (json!([{"line": line}]), None), "{got}");
     assert_eq!(got["name"], "Studio", "no card, no entry: the device's name");
 
     // Still away: it stays.
@@ -407,4 +426,153 @@ async fn after_pick_marks_the_ask_when_done() {
     assert_eq!(handled(&d, &format!("{}:e1:1", "f".repeat(64))).await, Value::Null);
     // No record, nothing to mark.
     assert_eq!(mark_done(&d, XIAOJING).await, Ok(None));
+}
+
+/// A record put straight in for `device`.
+async fn rec_on(d: &To, device: &str, rec: Value) {
+    let mut c = open(d).await.unwrap();
+    try_edit_with(&mut c, DOC, 1, &|doc| Ok::<_, ()>(put_rec(&doc, device, rec.clone()))).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_line_that_went_is_never_sent_again() {
+    let t = tempfile::tempdir().unwrap();
+    let (d, _h) = center().await;
+    let w = Fake::new(Delivered::Not);
+    start(Some(&d), &w, &place(t.path(), OWNER), &json!({"device": XIAOJING}), T0).await;
+    let line = format!("{}{TAG}", ob::START_LINE);
+    // It goes, but writing that it went fails: claimed, so the next tick does not send it again.
+    let mut b = HostDevice::new(&[]);
+    b.lose = true;
+    tick_with(&d, &w, XIAOJING, T0 + 60_000, &mut b).await;
+    assert_eq!(b.went, vec![line.clone()]);
+    assert_eq!(rec(&d, XIAOJING).await["pending"], json!([{"line": line, "claimed_at_ms": T0 + 60_000}]));
+    let mut b = HostDevice::new(&[]);
+    tick_with(&d, &w, XIAOJING, T0 + 5 * 60_000, &mut b).await;
+    assert!(b.went.is_empty(), "claimed a moment ago: being sent");
+    // Ten minutes on, the claim is taken for sent.
+    tick_with(&d, &w, XIAOJING, T0 + 12 * 60_000, &mut b).await;
+    assert!(b.went.is_empty(), "never twice");
+    let got = rec(&d, XIAOJING).await;
+    assert_eq!((got["pending"].clone(), got["state"].clone(), got["sent_at_ms"].clone()), (json!([]), json!("sent"), json!(T0 + 60_000)), "{got}");
+
+    // A line not taken is let go again, and goes next time.
+    again(Some(&d), &w, &place(t.path(), OWNER), &json!({"device": XIAOJING, "which": "face"}), T0 + HOUR).await;
+    let mut b = HostDevice::new(&[Delivered::Not]);
+    tick_with(&d, &w, XIAOJING, T0 + HOUR + 60_000, &mut b).await;
+    assert_eq!(rec(&d, XIAOJING).await["pending"], json!([{"line": format!("入职：东家要长相再来三个{TAG}")}]));
+    tick_with(&d, &w, XIAOJING, T0 + HOUR + 120_000, &mut b).await;
+    assert_eq!(b.went, vec![format!("入职：东家要长相再来三个{TAG}")]);
+    assert_eq!(rec(&d, XIAOJING).await["pending"], json!([]));
+}
+
+#[tokio::test]
+async fn lines_kept_as_plain_text_still_go() {
+    let t = tempfile::tempdir().unwrap();
+    let (d, _h) = center().await;
+    let _ = t;
+    rec_on(&d, XIAOJING, json!({"state": "queued", "want": ["face"], "pending": ["一", "二"]})).await;
+    let w = Fake::new(Delivered::Sent);
+    let mut b = HostDevice::new(&[]);
+    tick_with(&d, &w, XIAOJING, T0, &mut b).await;
+    tick_with(&d, &w, XIAOJING, T0 + 60_000, &mut b).await;
+    assert_eq!(b.went, ["一", "二"]);
+    assert_eq!((rec(&d, XIAOJING).await["pending"].clone(), rec(&d, XIAOJING).await["state"].clone()), (json!([]), json!("sent")));
+}
+
+#[tokio::test]
+async fn start_writes_the_record_before_it_sends() {
+    let t = tempfile::tempdir().unwrap();
+    let (d, _h) = center().await;
+    let mut w = Fake::new(Delivered::Sent);
+    w.peek = Some(d.clone());
+    let r = start(Some(&d), &w, &place(t.path(), OWNER), &json!({"device": XIAOJING}), T0).await;
+    assert_eq!(r["task"]["state"], "sent", "{r}");
+    let line = format!("{}{TAG}", ob::START_LINE);
+    let seen = w.seen.lock().unwrap().clone();
+    let (then, claimed) = &seen[0];
+    let then = then.clone().expect("written before it was sent");
+    assert_eq!((then["state"].clone(), then["pending"].clone()), (json!("queued"), json!([{"line": line, "claimed_at_ms": T0}])), "{then}");
+    assert_eq!(claimed, &None, "the Host's device does not send it too");
+    let got = rec(&d, XIAOJING).await;
+    assert_eq!((got["state"].clone(), got["pending"].clone(), got["sent_at_ms"].clone()), (json!("sent"), json!([]), json!(T0)));
+
+    // Not taken: let go, queued for the Host's device.
+    let mut w = Fake::new(Delivered::Not);
+    w.peek = Some(d.clone());
+    let r = start(Some(&d), &w, &place(t.path(), OWNER), &json!({"device": XIAOBU}), T0).await;
+    assert_eq!(r["task"]["state"], "queued", "{r}");
+    assert_eq!(rec(&d, XIAOBU).await["pending"], json!([{"line": line}]));
+
+    // Three more: the same, written first.
+    let mut w = Fake::new(Delivered::Sent);
+    w.peek = Some(d.clone());
+    let r = again(Some(&d), &w, &place(t.path(), OWNER), &json!({"device": XIAOJING, "which": "voice", "words": "低一点"}), T0 + HOUR).await;
+    assert_eq!(r["task"]["state"], "sent", "{r}");
+    let (then, claimed) = w.seen.lock().unwrap()[0].clone();
+    let then = then.unwrap();
+    assert_eq!(then["pending"], json!([{"line": format!("入职：东家要声音再来三个：低一点{TAG}"), "claimed_at_ms": T0 + HOUR}]), "{then}");
+    assert_eq!((then["again"]["voice"].clone(), claimed), (json!(at_text(T0 + HOUR)), None));
+    let got = rec(&d, XIAOJING).await;
+    assert_eq!((got["state"].clone(), got["pending"].clone(), got["sent_at_ms"].clone()), (json!("sent"), json!([]), json!(T0 + HOUR)));
+}
+
+#[tokio::test]
+async fn a_lost_record_after_the_start_sends_nothing_twice() {
+    let t = tempfile::tempdir().unwrap();
+    let (d, _h) = center().await;
+    let addr = *d.0.lock().unwrap();
+    let mut w = Fake::new(Delivered::Sent);
+    (w.peek, w.cut) = (Some(d.clone()), true);
+    let r = start(Some(&d), &w, &place(t.path(), OWNER), &json!({"device": XIAOJING}), T0).await;
+    assert_eq!((r["ok"].clone(), r["task"]["state"].clone()), (json!(true), json!("sent")), "it went: {r}");
+    *d.0.lock().unwrap() = addr;
+    let w = Fake::new(Delivered::Sent);
+    let mut b = HostDevice::new(&[]);
+    tick_with(&d, &w, XIAOJING, T0 + 60_000, &mut b).await;
+    tick_with(&d, &w, XIAOJING, T0 + 11 * 60_000, &mut b).await;
+    assert!(b.went.is_empty(), "{:?}", b.went);
+    let got = rec(&d, XIAOJING).await;
+    assert_eq!((got["state"].clone(), got["pending"].clone(), got["sent_at_ms"].clone()), (json!("sent"), json!([]), json!(T0)), "{got}");
+}
+
+#[tokio::test]
+async fn again_after_the_picks() {
+    let t = tempfile::tempdir().unwrap();
+    let (d, _h) = center().await;
+    let owner = place(t.path(), OWNER);
+    let w = Fake::new(Delivered::Sent);
+    // The face picked: no three more faces through onboarding.
+    card_on(&d, XIAOJING, "小静", "picked").await;
+    start(Some(&d), &w, &owner, &json!({"device": XIAOJING}), T0).await;
+    let r = again(Some(&d), &w, &owner, &json!({"device": XIAOJING, "which": "face"}), T0 + HOUR).await;
+    assert_eq!(r["error"], "face_picked", "{r}");
+    assert_eq!(w.sent().len(), 1, "nothing said");
+    assert!(rec(&d, XIAOJING).await["again"].get("face").is_none());
+
+    // The voice picked, then three more asked: not done until the new one is picked.
+    card_on(&d, XIAOBU, "小布", "sealed").await;
+    voice_on(&d, XIAOBU, "picked").await;
+    start(Some(&d), &w, &owner, &json!({"device": XIAOBU}), T0).await;
+    assert_eq!(task(Some(&d), &place(t.path(), XIAOBU)).await["state"], "done");
+    let r = again(Some(&d), &w, &owner, &json!({"device": XIAOBU, "which": "voice"}), T0 + 3 * HOUR).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(task(Some(&d), &place(t.path(), XIAOBU)).await["state"], "sent");
+}
+
+#[test]
+fn the_nudge_is_marked_only_on_the_record_it_was_decided_on() {
+    let decided = json!({"state": "sent", "want": ["face"], "sent_at_ms": T0, "reminded": false, "name": "小静"});
+    let doc = put_rec(&json!(null), XIAOJING, decided.clone());
+    let now = T0 + HOUR;
+    let marked = nudged(&doc, XIAOJING, &decided, None, None, now, false).unwrap();
+    assert_eq!(rec_of(&marked, XIAOJING).unwrap()["reminded"], true);
+    // The owner asked again meanwhile: sent anew, no nudge yet.
+    let mut later = decided.clone();
+    later["sent_at_ms"] = json!(T0 + HOUR - 1000);
+    assert_eq!(nudged(&put_rec(&json!(null), XIAOJING, later), XIAOJING, &decided, None, None, now, false), None);
+    let mut once = decided.clone();
+    once["reminded"] = json!(true);
+    assert_eq!(nudged(&put_rec(&json!(null), XIAOJING, once), XIAOJING, &decided, None, None, now, false), None);
+    assert_eq!(nudged(&json!(null), XIAOJING, &decided, None, None, now, false), None, "no record");
 }

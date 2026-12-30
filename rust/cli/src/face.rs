@@ -190,6 +190,9 @@ pub fn line_of(r: &Value) -> String {
         "no_sheets" => "还没交定妆稿".into(),
         "no card" => "这位 Host 还没有身份卡（它自己先 rapp host face draft）".into(),
         "no voice" => "这位还没有声音候选".into(),
+        "voice_picked" => "没交 · 这位的声音东家已经挑定了；东家说「再来三个」以后才收新的一轮".into(),
+        "no_recording" if r["picked"] == true => "东家挑的记下了，但中心服务里找不到这一段录音：东家说「再来三个」重出一轮".into(),
+        "no_recording" => "没挑 · 中心服务里找不到这一段录音：让管念字的那台重交这一轮".into(),
         "not_voice_maker" => "没交 · 这台在名录里没有登记「念字」服务（tts），只收管念字的那台交的声音".into(),
         "not_wav" => match r["n"].as_u64() {
             Some(n) => format!("没交 · 第 {n} 段：{}", r["message"].as_str().unwrap_or("不是能收的 WAV")),
@@ -510,6 +513,9 @@ mod tests {
         assert_eq!(line_of(&json!({"error": "owner only"})), OWNER_LINE);
         assert_eq!((exit_of("center_down"), exit_of("no_center"), exit_of("clash")), (4, 4, 1));
         assert_eq!(line_of(&json!({"error": "center_down"})), "中心服务连不上，什么也没写；过一会再来");
+        assert_eq!(line_of(&json!({"error": "voice_picked"})), "没交 · 这位的声音东家已经挑定了；东家说「再来三个」以后才收新的一轮");
+        assert_eq!(line_of(&json!({"error": "no_recording", "picked": false})), "没挑 · 中心服务里找不到这一段录音：让管念字的那台重交这一轮");
+        assert_eq!(line_of(&json!({"error": "no_recording", "picked": true})), "东家挑的记下了，但中心服务里找不到这一段录音：东家说「再来三个」重出一轮");
         assert_eq!(line_of(&json!({"error": "clash", "reasons": ["主色和小布太近：色相只差 8°，要差 30° 以上"]})), "没交 · 和在座的分不开：\n- 主色和小布太近：色相只差 8°，要差 30° 以上");
     }
 

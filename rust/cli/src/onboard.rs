@@ -138,6 +138,7 @@ pub fn line_of(cmd: &Cmd, r: &Value) -> String {
             Cmd::Again { which, .. } => which,
             _ => "",
         })),
+        "face_picked" => "长相已经挑定了，不能再来三个（要改定了的脸，不走入职）".into(),
         "owner only" => OWNER_LINE.into(),
         "unknown cmd" => OLD_SERVICE.into(),
         "not_running" => "rApp 服务没在运行".into(),
@@ -348,6 +349,7 @@ mod tests {
         assert_eq!(line_of(&start, &json!({"error": "no_center"})), "没做 · 这台没有接中心服务：入职记录放在中心服务里");
         assert_eq!(line_of(&start, &json!({"error": "usage", "message": "这位没有 Host"})), "没做 · 这位没有 Host");
         assert_eq!(line_of(&again, &json!({"error": "not_wanted"})), "没做 · 这次入职没要声音");
+        assert_eq!(line_of(&again, &json!({"error": "face_picked"})), "长相已经挑定了，不能再来三个（要改定了的脸，不走入职）");
         assert_eq!(line_of(&again, &json!({"error": "no_task"})), "还没有给这位发过入职任务单：先 rapp host onboard start");
         assert_eq!(line_of(&Cmd::Task, &json!({"error": "no_task"})), "东家还没有给你发入职任务单");
         assert_eq!(line_of(&Cmd::Task, &json!({"error": "unknown cmd"})), "没做 · 本机的 rApp 服务太旧，不认 host onboard；先升级");

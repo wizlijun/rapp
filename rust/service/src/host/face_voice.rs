@@ -99,11 +99,16 @@ pub(crate) async fn voices<D: Dial>(d: Option<&D>, at: &Place, device: &str, cmd
     let (text, desc, note) = (cmd["text"].as_str().unwrap_or(""), cmd["desc"].as_str().unwrap_or(""), cmd["note"].as_str());
     let cands: Vec<(String, Wav, Value)> = wavs.iter().zip(meta).map(|((_, sha, w), m)| (sha.clone(), w.clone(), m)).collect();
     let (me, now, at_now) = (at.me.clone(), now_text(), local_at(now_ms));
+    // When the owner last asked for three more voices (`rapp host onboard again`): a picked voice takes a round only after.
+    let asked_again = match get_with(&mut c, super::onboard::DOC).await {
+        Ok((_, doc)) => doc["tasks"][device]["again"]["voice"].as_str().map(String::from),
+        Err(e) => return fail(e),
+    };
     let change = |before: Option<Value>| {
         if backfill {
             voice::backfill_into(before, &cands[0].0, &cands[0].1, text, desc, device, &me, at_now, note)
         } else {
-            voice::voices_into(before, &cands, text, desc, &me, &now)
+            voice::voices_into(before, &cands, text, desc, &me, &now, asked_again.as_deref())
         }
     };
     // Looked at first: no recording goes up for a voice that would refuse it.
@@ -114,31 +119,21 @@ pub(crate) async fn voices<D: Dial>(d: Option<&D>, at: &Place, device: &str, cmd
     if let Err(f) = change(before.clone()) {
         return fail_of(f);
     }
-    let (_, list) = match get_with(&mut c, &voice_files_doc(device)).await {
-        Ok(x) => x,
-        Err(e) => return fail(e),
-    };
-    let old = list["files"].as_object().cloned().unwrap_or_default();
-    let mut files = old.clone();
-    files.retain(|k, _| !is_round(k));
     let entry = |b: &[u8], sha: &str| json!({"mime": "audio/wav", "sha256": sha, "size": b.len(), "parts": b.len().div_ceil(CHUNK)});
-    if backfill {
-        files.insert("voice".into(), entry(&wavs[0].0, &wavs[0].1));
+    let new: Vec<(String, Value)> = if backfill {
+        vec![("voice".into(), entry(&wavs[0].0, &wavs[0].1))]
     } else {
-        // The pick before goes into the history under its version, its pieces kept.
-        if voice::status(before.as_ref()) == "picked" {
-            if let Some(f) = files.remove("voice") {
-                let version = before.as_ref().and_then(|b| b["version"].as_u64()).unwrap_or(1);
-                files.insert(format!("vh{version}"), f);
+        wavs.iter().enumerate().map(|(n, (b, sha, _))| (format!("v{}", n + 1), entry(b, sha))).collect()
+    };
+    // The pick before goes into the history under its version, its pieces kept.
+    let moved = (!backfill && voice::status(before.as_ref()) == "picked").then(|| before.as_ref().and_then(|b| b["version"].as_u64()).unwrap_or(1));
+    match get_with(&mut c, &voice_files_doc(device)).await {
+        Ok((_, list)) => {
+            if let Err(e) = files_after(&list, moved, &new) {
+                return fail(e);
             }
         }
-        for (n, (b, sha, _)) in wavs.iter().enumerate() {
-            files.insert(format!("v{}", n + 1), entry(b, sha));
-        }
-    }
-    let counted: usize = files.iter().filter(|(k, _)| !k.starts_with("vh")).map(|(_, f)| f["size"].as_u64().unwrap_or(0) as usize).sum();
-    if counted > VOICE_FILES_MAX {
-        return fail("too_big");
+        Err(e) => return fail(e),
     }
     for (b, sha, _) in &wavs {
         for (k, piece) in b.chunks(CHUNK).enumerate() {
@@ -148,10 +143,18 @@ pub(crate) async fn voices<D: Dial>(d: Option<&D>, at: &Place, device: &str, cmd
             }
         }
     }
-    let new_list = json!({"v": 1, "device": device, "files": files});
-    if let Err(e) = try_edit_with(&mut c, &voice_files_doc(device), now_ms, &|_| Ok::<_, ()>(new_list.clone())).await {
-        return fail(e);
-    }
+    // Made from the list as it is when written: a pick that came meanwhile is kept.
+    let old = std::sync::Mutex::new(Value::Null);
+    let r = try_edit_with(&mut c, &voice_files_doc(device), now_ms, &|list: Value| {
+        let files = files_after(&list, moved, &new)?;
+        *old.lock().unwrap_or_else(|e| e.into_inner()) = list;
+        Ok(json!({"v": 1, "device": device, "files": files}))
+    })
+    .await;
+    let written = match r {
+        Err(e) | Ok(Err(e)) => return fail(e),
+        Ok(Ok(list)) => list,
+    };
     let r = try_edit_with(&mut c, DOC, now_ms, &|doc: Value| Ok::<_, Fail>(voice::put_voice(&doc, device, &change(voice::voice_of(&doc, device))?))).await;
     let doc = match r {
         Err(e) => return fail(e),
@@ -159,15 +162,14 @@ pub(crate) async fn voices<D: Dial>(d: Option<&D>, at: &Place, device: &str, cmd
         Ok(Ok(doc)) => doc,
     };
     keep_cards(at, &doc);
-    // The recordings no longer listed (the round before, not picked): cleared.
-    let kept: Vec<&str> = files.values().filter_map(|f| f["sha256"].as_str()).collect();
-    for sha in old.values().filter_map(|f| f["sha256"].as_str()).filter(|s| !kept.contains(s)) {
-        clear_pieces(&mut c, sha, voice::VOICE_MAX.div_ceil(CHUNK), now_ms).await;
+    // The recordings no longer listed (the round before, not picked): cleared; never the pick nor one in the history.
+    let old = old.into_inner().unwrap_or_else(|e| e.into_inner());
+    for sha in to_clear(&old, &written, voice::voice_of(&doc, device).as_ref()) {
+        clear_pieces(&mut c, &sha, voice::VOICE_MAX.div_ceil(CHUNK), now_ms).await;
     }
     let owner = json!({"device": device});
-    for (n, (b, _, _)) in wavs.iter().enumerate() {
-        let name = if backfill { "voice".to_string() } else { format!("v{}", n + 1) };
-        keep_pic(at, &voice_dir(device), &name, "audio/wav", b, &owner);
+    for ((name, _), (b, _, _)) in new.iter().zip(&wavs) {
+        keep_pic(at, &voice_dir(device), name, "audio/wav", b, &owner);
     }
     let mut out = json!({"ok": true, "voice": voice::voice_of(&doc, device), "center": true});
     if backfill {
@@ -176,27 +178,77 @@ pub(crate) async fn voices<D: Dial>(d: Option<&D>, at: &Place, device: &str, cmd
     out
 }
 
-/// The owner picked candidate `n` of the voice of `device`: the section, then the list (`voice` is the candidate's
-/// entry: nothing goes up again).
+/// The list of recordings after a round (or the backfill), `new` by name, from the list `list` as it is: the candidates
+/// before dropped; with `moved` the pick under `vh<moved>`. `too_big` when the round and its pick are past
+/// [`VOICE_FILES_MAX`].
+pub(crate) fn files_after(list: &Value, moved: Option<u64>, new: &[(String, Value)]) -> Result<serde_json::Map<String, Value>, &'static str> {
+    let mut files = list["files"].as_object().cloned().unwrap_or_default();
+    files.retain(|k, _| !is_round(k));
+    if let Some(version) = moved {
+        if let Some(f) = files.remove("voice") {
+            files.insert(format!("vh{version}"), f);
+        }
+    }
+    for (name, e) in new {
+        files.insert(name.clone(), e.clone());
+    }
+    let counted: usize = files.iter().filter(|(k, _)| !k.starts_with("vh")).map(|(_, f)| f["size"].as_u64().unwrap_or(0) as usize).sum();
+    if counted > VOICE_FILES_MAX {
+        return Err("too_big");
+    }
+    Ok(files)
+}
+
+/// The recordings to clear once `new` replaced `old` (both lists): those of `old` not in `new`, and never the pick of
+/// the `section` nor one in its history.
+pub(crate) fn to_clear(old: &Value, new: &Value, section: Option<&Value>) -> Vec<String> {
+    let shas = |l: &Value| -> Vec<String> { l["files"].as_object().map(|f| f.values().filter_map(|e| e["sha256"].as_str().map(String::from)).collect()).unwrap_or_default() };
+    let mut kept = shas(new);
+    if let Some(s) = section {
+        kept.extend(s["picked"]["sha256"].as_str().map(String::from));
+        kept.extend(s["history"].as_array().into_iter().flatten().filter_map(|h| h["sha256"].as_str().map(String::from)));
+    }
+    let mut out: Vec<String> = shas(old).into_iter().filter(|s| !kept.contains(s)).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The owner picked candidate `n` of the voice of `device`: the section, then the list (`voice` is the entry with the
+/// candidate's sum: nothing goes up again). A candidate whose recording is not listed is not picked (`no_recording`).
 pub(crate) async fn pick<D: Dial>(d: Option<&D>, at: &Place, device: &str, n: usize, now_ms: u64) -> Value {
     let mut c = match writer(d).await {
         Ok(c) => c,
         Err(e) => return e,
     };
     let now = now_text();
-    let r = try_edit_with(&mut c, DOC, now_ms, &|doc: Value| {
-        let v = voice::voice_of(&doc, device).ok_or(Fail::Code("no voice"))?;
-        Ok(voice::put_voice(&doc, device, &voice::pick_voice_into(v, n, &now)?))
-    })
-    .await;
+    let change = |doc: &Value| -> Result<Value, Fail> {
+        let v = voice::voice_of(doc, device).ok_or(Fail::Code("no voice"))?;
+        voice::pick_voice_into(v, n, &now)
+    };
+    let sha = match get_with(&mut c, DOC).await {
+        Ok((_, doc)) => match change(&doc) {
+            Ok(v) => v["picked"]["sha256"].clone(),
+            Err(f) => return fail_of(f),
+        },
+        Err(e) => return fail(e),
+    };
+    let listed = |list: &Value, sha: &Value| list["files"].as_object().and_then(|f| f.values().find(|e| e["sha256"] == *sha && sha.is_string()).cloned());
+    match get_with(&mut c, &voice_files_doc(device)).await {
+        Ok((_, list)) if listed(&list, &sha).is_some() => {}
+        Ok(_) => return json!({"ok": false, "error": "no_recording", "picked": false}),
+        Err(e) => return fail(e),
+    }
+    let r = try_edit_with(&mut c, DOC, now_ms, &|doc: Value| Ok(voice::put_voice(&doc, device, &change(&doc)?))).await;
     let doc = match r {
         Err(e) => return fail(e),
         Ok(Err(f)) => return fail_of(f),
         Ok(Ok(doc)) => doc,
     };
     keep_cards(at, &doc);
-    let name = format!("v{n}");
-    let r = try_edit_with(&mut c, &voice_files_doc(device), now_ms, &|mut list: Value| match list["files"].get(&name).cloned() {
+    let v = voice::voice_of(&doc, device);
+    let sha = v.as_ref().map_or(Value::Null, |v| v["picked"]["sha256"].clone());
+    let r = try_edit_with(&mut c, &voice_files_doc(device), now_ms, &|mut list: Value| match listed(&list, &sha) {
         Some(f) => {
             list["files"]["voice"] = f;
             Ok(list)
@@ -204,10 +256,12 @@ pub(crate) async fn pick<D: Dial>(d: Option<&D>, at: &Place, device: &str, n: us
         None => Err(()),
     })
     .await;
-    if let Err(e) = r {
-        return fail(e);
+    match r {
+        Err(e) => fail(e),
+        // The pick is written, its recording not listed: said so, as it is left.
+        Ok(Err(())) => json!({"ok": false, "error": "no_recording", "picked": true, "voice": v}),
+        Ok(Ok(_)) => json!({"ok": true, "voice": v, "center": true}),
     }
-    json!({"ok": true, "voice": voice::voice_of(&doc, device), "center": true})
 }
 
 /// The audit line of a backfill that was taken (`host_voice_backfill`): whose voice, the device that gave it, the
@@ -215,6 +269,13 @@ pub(crate) async fn pick<D: Dial>(d: Option<&D>, at: &Place, device: &str, n: us
 pub(crate) fn backfill_event(device: &str, by: &str, r: &Value) -> Value {
     let p = &r["voice"]["picked"];
     json!({"device": device, "by": by, "sha256": p["sha256"], "at": p["at"], "wx": p["wx"], "note": p["note"]})
+}
+
+/// The audit line of a backfill refused (`host_voice_backfill_refused`): whose voice, the device that gave it, why.
+pub(crate) fn backfill_refused(device: &str, by: &str, cmd: &Value, r: &Value) -> Option<Value> {
+    let refused = ["backfill_device", "backfill_done", "backfill_closed", "not_voice_maker"];
+    let e = r["error"].as_str().filter(|e| refused.contains(e))?;
+    (cmd["op"] == "voices" && cmd["backfill"] == true && r["ok"] != true).then(|| json!({"device": device, "by": by, "error": e}))
 }
 
 #[cfg(test)]

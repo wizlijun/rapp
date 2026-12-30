@@ -28,7 +28,7 @@
 
 - **声音一节按设备号存，不挂在卡上**：`host-face` 文档多一个键 `voices: {"<设备号>": voice}`；录音的文件表是 `host-voice-<设备号>`（`{"v":1,"device","files":{"v1".."v5","voice","vh<版本>": {"mime":"audio/wav","sha256","size","parts"}}}`），切块照旧是 `hfb-<sha 前 16>-<k>`。`show`、`get` 把它并进卡（`card.voice`）给出去。原因：七位补录时不一定有卡；`--only voice` 可以没有卡；Host 重新起草（`draft_into` 拿新卡整个替掉）不会把声音冲掉。
 - 声音的文件总量另算：`VOICE_FILES_MAX = 12 MB`（5 段候选 + 挑定的 1 段），`vh*` 不算；图的 `FILES_MAX` 3 MB 不动（V4）。
-- 入职记录：中心服务文档 `host-onboard`：`{"v":1,"tasks":{"<设备号>": rec}}`，`rec = {"state":"queued|sent","want":["face","voice"],"note","task","at","by","pending":[line…],"sent_at","reminded","again":{"face":at,"voice":at}}`。`waiting_owner`、`done` 不存，读的时候推算。
+- 入职记录：中心服务文档 `host-onboard`：`{"v":1,"tasks":{"<设备号>": rec}}`，`rec = {"state":"queued|sent","want":["face","voice"],"note","task","at","by","pending":[{"line","claimed_at_ms"?}…],"sent_at","reminded","again":{"face":at,"voice":at}}`。`waiting_owner`、`done` 不存，读的时候推算。
 - 送话：`start`/`again` 先读中心服务（连不上就停），再当场送一次（本机走 `send::here_unless`，别的设备走 `rapp chat say --owner` 那条路，`From::Desk`），送到（或「可能送到了」）记 `sent`，没送到把那一句放进 `pending`、记 `queued`。Host 那台的组件每分钟看一次自己的记录，有 `pending` 就 `deliver`，送到一条删一条（T3：只送一次）。
 
 ## Review Focus
@@ -53,7 +53,7 @@
 - `face::voice::voice_of(doc: &Value, device: &str) -> Option<Value>`；`face::voice::put_voice(doc: &Value, device: &str, v: &Value) -> Value`。
 - `face::voice::voices_into(before: Option<Value>, cands: &[(String /*sha*/, Wav, Value /*meta*/)], text: &str, desc: &str, me: &str, now: &str) -> Result<Value, Fail>`：新一轮；`before` 是 `picked` 时 `version+1`、原来挑定的 `{version, sha256, at}` 进 `history`；`candidates_at = now`。
 - `face::voice::pick_voice_into(v: Value, n: usize, now: &str) -> Result<Value, Fail>`：`candidates`/`picked` 才能挑；`picked = {n, sha256, at, by: "owner"}`。
-- `face::voice::backfill_into(before: Option<Value>, sha: &str, w: &Wav, text, desc, device, me, now: chrono::DateTime<FixedOffset>, note: Option<&str>) -> Result<Value, Fail>`；`BACKFILL: [(&str /*device*/, &str /*at*/, &str /*wx*/); 7]`；`BACKFILL_UNTIL: &str = "2027-01-15T00:00:00+09:00"`；拒的码：`backfill_device`、`backfill_done`、`backfill_closed`。
+- `face::voice::backfill_into(before: Option<Value>, sha: &str, w: &Wav, text, desc, device, me, now: chrono::DateTime<FixedOffset>, note: Option<&str>) -> Result<Value, Fail>`；`BACKFILL: [(&str /*device*/, &str /*at*/, &str /*wx*/); 7]`；`BACKFILL_UNTIL: &str = "2027-01-15T00:00:00+09:00"`；拒的码：`backfill_device`、`backfill_done`（声音定过一次就算：有 picked、history 非空、version > 1）、`backfill_closed`。`voices_into` 多一个 `asked_again: Option<&str>`：已挑定的声音只有东家「再来三个」的时间比 picked.at 新才收新一轮，否则 `voice_picked`。
 - `face::voice::status(v: Option<&Value>) -> &'static str`：`none|candidates|picked`。
 - `face::seal_into` 不变；新 `face::review_into` 通过且 `card.picked` 是对象时接着封存，`sealed = {at, by: "owner", via: "pick"}`，历史行 `by: "owner"`。
 - `onboard::want_of(card: Option<&Value>, only: Option<&str>) -> Vec<&'static str>`（卡 `sealed` 只要 `voice`）。

@@ -78,6 +78,22 @@ fn round(device: &str, wavs: &[Vec<u8>]) -> Value {
     json!({"op": "voices", "device": device, "files": wavs.iter().map(|w| data(w)).collect::<Vec<_>>(), "text": TEXT, "desc": "二十出头的男声，明亮，语速偏快"})
 }
 
+/// The owner asked for three more voices for `device` at `at`, as `rapp host onboard again` keeps it.
+async fn asked_again(d: &To, device: &str, at: &str) {
+    let mut c = open(d).await.unwrap();
+    try_edit_with(&mut c, crate::host::onboard::DOC, 1, &|doc: Value| {
+        let mut doc = if doc.is_object() { doc } else { json!({"v": 1, "tasks": {}}) };
+        doc["tasks"][device]["again"]["voice"] = json!(at);
+        Ok::<_, ()>(doc)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+}
+
+/// Long after any pick in these tests.
+const LATER: &str = "2099-01-01T00:00:00+09:00";
+
 async fn doc_of(d: &To, name: &str) -> Value {
     get_with(&mut open(d).await.unwrap(), name).await.unwrap().1
 }
@@ -204,6 +220,7 @@ async fn a_new_round_keeps_the_picked_and_history_pieces() {
     assert_eq!(r["voice"]["status"], "picked", "{r}");
 
     // The owner wants another: a new round, version 2; the first pick kept as vh1, its pieces too.
+    asked_again(&d, XIAOSAN, LATER).await;
     let second: Vec<Vec<u8>> = (21..=23).map(|n| wav(5.0, n)).collect();
     let r = run(Some(&d), &tts, &round(XIAOSAN, &second), 30).await;
     assert_eq!((r["voice"]["version"].clone(), r["voice"]["history"][0]["sha256"].clone()), (json!(2), json!(sha_of(&first[1]))), "{r}");
@@ -354,4 +371,107 @@ async fn center_down_writes_nothing() {
     let g = run(Some(&d), &owner, &json!({"op": "get", "device": XIAOSAN}), 40).await;
     assert_eq!((g["center"].clone(), got(&g, "v2")), (json!(false), ws[1].clone()), "{g}");
     assert_eq!(snap(&cards), a, "nothing written here either");
+}
+
+#[tokio::test]
+async fn a_picked_voice_takes_no_round_until_asked_again() {
+    let t = tempfile::tempdir().unwrap();
+    let (d, _h) = center().await;
+    tts_on(&d, TTS).await;
+    let (tts, owner) = (place(t.path(), TTS), place(t.path(), OWNER));
+    let first: Vec<Vec<u8>> = (1..=3).map(|n| wav(8.0, n)).collect();
+    run(Some(&d), &tts, &round(XIAOSAN, &first), 10).await;
+    assert_eq!(run(Some(&d), &owner, &json!({"op": "pick", "voice": true, "device": XIAOSAN, "n": 2}), 20).await["ok"], true);
+    let before = (doc_of(&d, DOC).await, doc_of(&d, &voice_files_doc(XIAOSAN)).await);
+    let second: Vec<Vec<u8>> = (41..=43).map(|n| wav(5.0, n)).collect();
+    // The owner's pick stays: no new round, nothing goes up.
+    let r = run(Some(&d), &tts, &round(XIAOSAN, &second), 30).await;
+    assert_eq!(r["error"], "voice_picked", "{r}");
+    assert_eq!((doc_of(&d, DOC).await, doc_of(&d, &voice_files_doc(XIAOSAN)).await), before.clone());
+    assert!(!has_pieces(&d, &second[0]).await);
+    // Nor a backfill over it.
+    let mut fill = round(XIAOSAN, &[wav(9.0, 44)]);
+    fill["backfill"] = json!(true);
+    assert_eq!(run(Some(&d), &tts, &fill, NOON).await["error"], "backfill_done");
+    // Asked again before the pick: still the pick's.
+    asked_again(&d, XIAOSAN, "2000-01-01T00:00:00+09:00").await;
+    assert_eq!(run(Some(&d), &tts, &round(XIAOSAN, &second), 40).await["error"], "voice_picked");
+    assert_eq!(doc_of(&d, &voice_files_doc(XIAOSAN)).await, before.1);
+    // Asked again after it: the new round, version 2.
+    asked_again(&d, XIAOSAN, LATER).await;
+    let r = run(Some(&d), &tts, &round(XIAOSAN, &second), 50).await;
+    assert_eq!((r["ok"].clone(), r["voice"]["version"].clone(), r["voice"]["status"].clone()), (json!(true), json!(2), json!("candidates")), "{r}");
+    // Once settled, never backfilled: not even with the pick gone into the history.
+    let r = run(Some(&d), &tts, &fill, NOON).await;
+    assert_eq!(r["error"], "backfill_done", "{r}");
+    assert_eq!(voices_doc(&doc_of(&d, DOC).await)[XIAOSAN]["candidates"][0]["sha256"], sha_of(&second[0]));
+}
+
+#[tokio::test]
+async fn pick_copies_the_recording_by_its_sum() {
+    let t = tempfile::tempdir().unwrap();
+    let (d, _h) = center().await;
+    tts_on(&d, TTS).await;
+    let (tts, owner) = (place(t.path(), TTS), place(t.path(), OWNER));
+    let ws: Vec<Vec<u8>> = (1..=3).map(|n| wav(8.0, n)).collect();
+    run(Some(&d), &tts, &round(TONY, &ws), 10).await;
+    // The list's names are not the candidates' numbers: v1 and v2 swapped, v3 gone.
+    let mut c = open(&d).await.unwrap();
+    try_edit_with(&mut c, &voice_files_doc(TONY), 15, &|mut list: Value| {
+        let (a, b) = (list["files"]["v1"].clone(), list["files"]["v2"].clone());
+        (list["files"]["v1"], list["files"]["v2"]) = (b, a);
+        list["files"].as_object_mut().unwrap().remove("v3");
+        Ok::<_, ()>(list)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let r = run(Some(&d), &owner, &json!({"op": "pick", "voice": true, "device": TONY, "n": 2}), 20).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(doc_of(&d, &voice_files_doc(TONY)).await["files"]["voice"]["sha256"], sha_of(&ws[1]), "the one picked, by its sum");
+    // A candidate whose recording is not listed: not picked, nothing written.
+    let before = (doc_of(&d, DOC).await, doc_of(&d, &voice_files_doc(TONY)).await);
+    let r = run(Some(&d), &owner, &json!({"op": "pick", "voice": true, "device": TONY, "n": 3}), 30).await;
+    assert_eq!((r["ok"].clone(), r["error"].clone()), (json!(false), json!("no_recording")), "{r}");
+    assert_eq!((doc_of(&d, DOC).await, doc_of(&d, &voice_files_doc(TONY)).await), before);
+}
+
+#[test]
+fn the_pieces_cleared_after_a_round() {
+    let e = |sha: &str| json!({"mime": "audio/wav", "sha256": sha, "size": 10, "parts": 1});
+    let old = json!({"files": {"v1": e("aaaaaaaaaaaaaaaa1"), "v2": e("aaaaaaaaaaaaaaaa2"), "voice": e("aaaaaaaaaaaaaaaa2"), "vh1": e("aaaaaaaaaaaaaaaa9"), "v3": e("aaaaaaaaaaaaaaaa3")}});
+    let new = json!({"files": {"v1": e("bbbbbbbbbbbbbbbb1"), "vh1": e("aaaaaaaaaaaaaaaa9")}});
+    // The pick is the section's even when the list written no longer has it (a pick that came between).
+    let section = json!({"status": "candidates", "picked": {"sha256": "aaaaaaaaaaaaaaaa2"}, "history": [{"sha256": "aaaaaaaaaaaaaaaa3"}]});
+    let mut cleared = to_clear(&old, &new, Some(&section));
+    cleared.sort();
+    assert_eq!(cleared, ["aaaaaaaaaaaaaaaa1"]);
+    let mut cleared = to_clear(&old, &new, None);
+    cleared.sort();
+    assert_eq!(cleared, ["aaaaaaaaaaaaaaaa1", "aaaaaaaaaaaaaaaa2", "aaaaaaaaaaaaaaaa3"]);
+
+    // The list after a round, from the list as it is now: a pick under its version, the candidates replaced.
+    let now = json!({"files": {"v1": e("aaaaaaaaaaaaaaaa1"), "v2": e("aaaaaaaaaaaaaaaa2"), "voice": e("aaaaaaaaaaaaaaaa2")}});
+    let f = files_after(&now, Some(1), &[("v1".into(), e("c1"))]).unwrap();
+    let mut names: Vec<&String> = f.keys().collect();
+    names.sort();
+    assert_eq!(names, ["v1", "vh1"]);
+    assert_eq!(f["v1"]["sha256"], "c1");
+    // No pick moved: a pick that came between stays where it is.
+    let f = files_after(&now, None, &[("v1".into(), e("c1"))]).unwrap();
+    assert_eq!(f["voice"]["sha256"], "aaaaaaaaaaaaaaaa2");
+    let big = json!({"mime": "audio/wav", "sha256": "x", "size": VOICE_FILES_MAX + 1, "parts": 1});
+    assert_eq!(files_after(&now, None, &[("v1".into(), big)]).unwrap_err(), "too_big");
+}
+
+#[test]
+fn refused_backfills_are_logged() {
+    let fill = json!({"op": "voices", "backfill": true});
+    for e in ["backfill_device", "backfill_done", "backfill_closed", "not_voice_maker"] {
+        let r = json!({"ok": false, "error": e});
+        assert_eq!(backfill_refused(XIAOSAN, TONY, &fill, &r), Some(json!({"device": XIAOSAN, "by": TONY, "error": e})), "{e}");
+    }
+    assert_eq!(backfill_refused(XIAOSAN, TTS, &fill, &json!({"ok": true, "backfilled": true})), None, "taken");
+    assert_eq!(backfill_refused(XIAOSAN, TTS, &fill, &json!({"ok": false, "error": "center_down"})), None, "not a refusal");
+    assert_eq!(backfill_refused(XIAOSAN, TTS, &json!({"op": "voices"}), &json!({"ok": false, "error": "not_voice_maker"})), None, "not a backfill");
 }

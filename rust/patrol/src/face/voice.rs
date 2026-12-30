@@ -140,11 +140,24 @@ fn carry(before: Option<&Value>) -> (Value, Vec<Value>) {
     (json!(version), history)
 }
 
+/// Whether the time `t` is after the time `than` (both RFC 3339, compared as instants); no when either cannot be read.
+fn after(t: &str, than: &Value) -> bool {
+    let read = |v: &str| DateTime::parse_from_rfc3339(v).ok();
+    matches!((read(t), than.as_str().and_then(read)), (Some(t), Some(than)) if t > than)
+}
+
 /// A new round of candidates by the device `me` (spec §4 `face voices`): each its sum, what its header says and the voice
-/// service's `meta` (`made_by`, `closest`, `too_close`; empty when not given). The round before is dropped.
-pub fn voices_into(before: Option<Value>, cands: &[(String, Wav, Value)], text: &str, desc: &str, me: &str, now: &str) -> Result<Value, Fail> {
+/// service's `meta` (`made_by`, `closest`, `too_close`; empty when not given). The round before is dropped. A voice the
+/// owner picked takes no new round (`voice_picked`) unless they asked for three more after the pick (`asked_again`, the
+/// time in the onboarding record).
+pub fn voices_into(before: Option<Value>, cands: &[(String, Wav, Value)], text: &str, desc: &str, me: &str, now: &str, asked_again: Option<&str>) -> Result<Value, Fail> {
     if !(1..=VOICES_MAX).contains(&cands.len()) {
         return Err(Fail::Usage(format!("一轮交 1 到 {VOICES_MAX} 段")));
+    }
+    if let Some(b) = before.as_ref().filter(|b| status(Some(b)) == "picked") {
+        if !asked_again.is_some_and(|t| after(t, &b["picked"]["at"])) {
+            return Err(Fail::Code("voice_picked"));
+        }
     }
     let (text, desc) = (said(text, "参考句")?, said(desc, "声音描述")?);
     let (version, history) = carry(before.as_ref());
@@ -174,8 +187,8 @@ pub fn pick_voice_into(mut v: Value, n: usize, now: &str) -> Result<Value, Fail>
 
 /// The voice the owner locked in rapp-tts before the cards had any, given once by the voice service's device `me` for one
 /// of the seven (12-31): picked by the owner at the hour and in the message of [`BACKFILL`], no candidates. Refused for any
-/// other device (`backfill_device`), from [`BACKFILL_UNTIL`] on (`backfill_closed`), and once there is a pick
-/// (`backfill_done`).
+/// other device (`backfill_device`), from [`BACKFILL_UNTIL`] on (`backfill_closed`), and once the voice was ever settled: a
+/// pick, one in the history, a version on (`backfill_done`).
 #[allow(clippy::too_many_arguments)]
 pub fn backfill_into(before: Option<Value>, sha: &str, w: &Wav, text: &str, desc: &str, device: &str, me: &str, now: DateTime<FixedOffset>, note: Option<&str>) -> Result<Value, Fail> {
     let Some((_, at, wx)) = BACKFILL.iter().find(|b| b.0 == device) else { return Err(Fail::Code("backfill_device")) };
@@ -183,7 +196,8 @@ pub fn backfill_into(before: Option<Value>, sha: &str, w: &Wav, text: &str, desc
     if now >= until {
         return Err(Fail::Code("backfill_closed"));
     }
-    if before.as_ref().is_some_and(|b| b["picked"].is_object()) {
+    let settled = |b: &Value| b["picked"].is_object() || b["history"].as_array().is_some_and(|h| !h.is_empty()) || b["version"].as_u64().is_some_and(|v| v > 1);
+    if before.as_ref().is_some_and(settled) {
         return Err(Fail::Code("backfill_done"));
     }
     let (text, desc) = (said(text, "参考句")?, said(desc, "声音描述")?);
@@ -268,11 +282,11 @@ mod tests {
 
     #[test]
     fn voice_rounds() {
-        assert!(matches!(voices_into(None, &[], TEXT, "明亮的女声", "537063009", NOW), Err(Fail::Usage(_))), "none");
-        assert!(matches!(voices_into(None, &round_of(6, "a"), TEXT, "明亮的女声", "537063009", NOW), Err(Fail::Usage(_))), "six");
-        assert!(matches!(voices_into(None, &round_of(3, "a"), " ", "明亮的女声", "537063009", NOW), Err(Fail::Usage(_))), "no text");
-        assert!(matches!(voices_into(None, &round_of(3, "a"), TEXT, "", "537063009", NOW), Err(Fail::Usage(_))), "no description");
-        let v = voices_into(None, &round_of(3, "a"), TEXT, "明亮的女声", "537063009", NOW).unwrap();
+        assert!(matches!(voices_into(None, &[], TEXT, "明亮的女声", "537063009", NOW, None), Err(Fail::Usage(_))), "none");
+        assert!(matches!(voices_into(None, &round_of(6, "a"), TEXT, "明亮的女声", "537063009", NOW, None), Err(Fail::Usage(_))), "six");
+        assert!(matches!(voices_into(None, &round_of(3, "a"), " ", "明亮的女声", "537063009", NOW, None), Err(Fail::Usage(_))), "no text");
+        assert!(matches!(voices_into(None, &round_of(3, "a"), TEXT, "", "537063009", NOW, None), Err(Fail::Usage(_))), "no description");
+        let v = voices_into(None, &round_of(3, "a"), TEXT, "明亮的女声", "537063009", NOW, None).unwrap();
         assert_eq!(status(Some(&v)), "candidates");
         assert_eq!(status(None), "none");
         assert_eq!((v["version"].clone(), v["candidates_at"].clone(), v["candidates_by"].clone()), (json!(1), json!(NOW), json!("537063009")));
@@ -286,17 +300,22 @@ mod tests {
         let v = pick_voice_into(v, 2, NOW).unwrap();
         assert_eq!(status(Some(&v)), "picked");
         assert_eq!(v["picked"], json!({"n": 2, "sha256": "a-s2", "at": NOW, "by": "owner"}));
-        // The owner wants another voice: a new round, version 2, the first pick in the history.
+        // Picked: no new round until the owner asks again, after the pick.
         let later = "2027-01-02T09:00:00+09:00";
-        let v = voices_into(Some(v), &round_of(3, "b"), TEXT, "低一点", "537063009", later).unwrap();
+        assert_eq!(voices_into(Some(v.clone()), &round_of(3, "b"), TEXT, "低一点", "537063009", later, None).unwrap_err(), Fail::Code("voice_picked"));
+        assert_eq!(voices_into(Some(v.clone()), &round_of(3, "b"), TEXT, "低一点", "537063009", later, Some("2026-12-31T09:00:00+09:00")).unwrap_err(), Fail::Code("voice_picked"), "asked before the pick");
+        assert_eq!(voices_into(Some(v.clone()), &round_of(3, "b"), TEXT, "低一点", "537063009", later, Some(NOW)).unwrap_err(), Fail::Code("voice_picked"), "the same second is not after");
+        assert_eq!(voices_into(Some(v.clone()), &round_of(3, "b"), TEXT, "低一点", "537063009", later, Some("not a time")).unwrap_err(), Fail::Code("voice_picked"));
+        // The owner wants another voice: a new round, version 2, the first pick in the history.
+        let v = voices_into(Some(v), &round_of(3, "b"), TEXT, "低一点", "537063009", later, Some("2026-12-31T01:00:01Z")).unwrap();
         assert_eq!((status(Some(&v)), v["version"].clone(), v["picked"].clone()), ("candidates", json!(2), Value::Null));
         assert_eq!(v["history"], json!([{"version": 1, "sha256": "a-s2", "at": NOW}]));
         assert_eq!(v["candidates"][0]["sha256"], "b-s1", "the first round is gone");
         // A round not picked from is dropped by the next: the same version, the history kept.
-        let v = voices_into(Some(v), &round_of(1, "c"), TEXT, "再低一点", "537063009", later).unwrap();
+        let v = voices_into(Some(v), &round_of(1, "c"), TEXT, "再低一点", "537063009", later, None).unwrap();
         assert_eq!((v["version"].clone(), v["history"].as_array().unwrap().len(), v["candidates"].as_array().unwrap().len()), (json!(2), 1, 1));
         let v = pick_voice_into(v, 1, later).unwrap();
-        let v = voices_into(Some(v), &round_of(2, "d"), TEXT, "换一个", "537063009", later).unwrap();
+        let v = voices_into(Some(v), &round_of(2, "d"), TEXT, "换一个", "537063009", later, Some("2027-01-02T10:00:00+09:00")).unwrap();
         assert_eq!((v["version"].clone(), v["history"][1]["sha256"].clone()), (json!(3), json!("c-s1")));
     }
 
@@ -304,7 +323,7 @@ mod tests {
     fn pick_voice_needs_candidates() {
         assert_eq!(pick_voice_into(json!({}), 1, NOW).unwrap_err(), Fail::Code("state"));
         assert_eq!(pick_voice_into(json!({"status": "draft"}), 1, NOW).unwrap_err(), Fail::Code("state"));
-        let v = voices_into(None, &round_of(3, "a"), TEXT, "明亮的女声", "537063009", NOW).unwrap();
+        let v = voices_into(None, &round_of(3, "a"), TEXT, "明亮的女声", "537063009", NOW, None).unwrap();
         assert!(matches!(pick_voice_into(v.clone(), 0, NOW), Err(Fail::Usage(_))));
         assert!(matches!(pick_voice_into(v.clone(), 4, NOW), Err(Fail::Usage(_))));
         // Picked, the owner may pick another of the same round.
@@ -337,10 +356,17 @@ mod tests {
         assert_eq!((p["at"].clone(), p["wx"].clone(), p["note"].clone()), (json!("2026-12-30T21:50:00+09:00"), json!("wx-1798634827-036936"), json!("和高桥 c1 相似 0.9877，东家定的")));
         assert_eq!(p["backfilled"], json!({"by": "537063009", "at": "2026-12-31T12:00:00+09:00"}));
         assert_eq!(fill(Some(v), "785642303", now).unwrap_err(), Fail::Code("backfill_done"), "once");
-        // A round given but not picked from may still be filled: its version and history kept.
-        let open = json!({"status": "candidates", "version": 2, "picked": null, "history": [{"version": 1, "sha256": "old", "at": "x"}], "candidates": [{"n": 1}]});
+        // A first round given but not picked from may still be filled.
+        let open = json!({"status": "candidates", "version": 1, "picked": null, "history": [], "candidates": [{"n": 1}]});
         let v = fill(Some(open), "785642303", now).unwrap();
-        assert_eq!((v["version"].clone(), v["history"][0]["sha256"].clone(), v["candidates"].clone()), (json!(2), json!("old"), json!([])));
+        assert_eq!((v["version"].clone(), v["history"].clone(), v["candidates"].clone()), (json!(1), json!([]), json!([])));
+        // Once the voice was ever settled, never: a pick in the history, or a version on.
+        let had = json!({"status": "candidates", "version": 2, "picked": null, "history": [{"version": 1, "sha256": "old", "at": "x"}], "candidates": [{"n": 1}]});
+        assert_eq!(fill(Some(had), "785642303", now).unwrap_err(), Fail::Code("backfill_done"), "a pick before");
+        let on = json!({"status": "candidates", "version": 2, "picked": null, "history": [], "candidates": [{"n": 1}]});
+        assert_eq!(fill(Some(on), "785642303", now).unwrap_err(), Fail::Code("backfill_done"), "version 2");
+        let hist = json!({"status": "candidates", "version": 1, "picked": null, "history": [{"version": 1, "sha256": "old", "at": "x"}]});
+        assert_eq!(fill(Some(hist), "785642303", now).unwrap_err(), Fail::Code("backfill_done"), "a history");
 
         // The seven, each with the owner's time and message.
         let first = ["537063009", "250068177", "183996212"];

@@ -1147,7 +1147,8 @@ impl Host {
         let Some(term) = terms.iter().find(|r| r.host_agent).map(|r| r.id.clone()) else { return Some(()) };
         let (Some(me), Some(d)) = (crate::sink::own_id(&self.state), crate::center_doc::dest(&self.state)) else { return Some(()) };
         self.onboard_at = Some(Instant::now());
-        for line in onboard::pending(&d, &me).await {
+        // Each line claimed before it is sent: one that went but was not written off is not sent again.
+        while let Some(line) = onboard::claim(&d, &me, rapp_net::audit::now_ms()).await {
             match self.deliver(ctx, &line, &|| None, false, false, false).await? {
                 // Went, or may have: never twice.
                 Ok(_) | Err((_, true)) => {
@@ -1155,7 +1156,10 @@ impl Host {
                         return Some(());
                     }
                 }
-                Err((_, false)) => return Some(()),
+                Err((_, false)) => {
+                    onboard::unclaim(&d, &me, &line).await;
+                    return Some(());
+                }
             }
         }
         let state = self.state.clone();

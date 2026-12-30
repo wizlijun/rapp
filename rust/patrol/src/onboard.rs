@@ -137,19 +137,19 @@ fn not_older(t: &Value, since: &Value) -> bool {
     matches!((t.as_str().and_then(read), read(since)), (Some(t), Some(s)) if t >= s)
 }
 
-/// How far one half (`face` or `voice`) of an onboarding is: `done` (the owner picked), `candidates` (there are some,
-/// come after the owner last asked for three more), or `none`.
+/// How far one half (`face` or `voice`) of an onboarding is: `done` (the owner picked, not before they last asked for
+/// three more), `candidates` (there are some, come after the owner last asked for three more), or `none`.
 pub fn half_of(rec: &Value, which: &str, card: Option<&Value>, voice: Option<&Value>) -> &'static str {
     let again = &rec["again"][which];
     if which == "face" {
         match card.and_then(|c| c["status"].as_str()) {
-            Some("picked" | "sheets" | "sealed") => "done",
+            Some("picked" | "sheets" | "sealed") if not_older(&card.map_or(Value::Null, |c| c["picked"]["at"].clone()), again) => "done",
             Some("candidates") if not_older(&card.map_or(Value::Null, |c| c["candidates_by"]["at"].clone()), again) => "candidates",
             _ => "none",
         }
     } else {
         match super::face::voice::status(voice) {
-            "picked" => "done",
+            "picked" if not_older(&voice.map_or(Value::Null, |v| v["picked"]["at"].clone()), again) => "done",
             "candidates" if not_older(&voice.map_or(Value::Null, |v| v["candidates_at"].clone()), again) => "candidates",
             _ => "none",
         }
@@ -302,10 +302,34 @@ mod tests {
         assert_eq!(state_of(Some(&r), Some(&newer), None), "sent");
         r["again"]["voice"] = json!("2026-12-31T12:00:00+09:00");
         assert_eq!(state_of(Some(&r), None, Some(&voice("candidates"))), "sent");
-        assert_eq!(state_of(Some(&r), Some(&card("picked")), Some(&voice("picked"))), "done", "picked is picked");
+        let (mut c, mut v) = (card("picked"), voice("picked"));
+        c["picked"] = json!({"n": 1, "at": "2026-12-31T12:10:00+09:00"});
+        v["picked"] = json!({"n": 1, "at": "2026-12-31T12:10:00+09:00", "by": "owner"});
+        assert_eq!(state_of(Some(&r), Some(&c), Some(&v)), "done", "picked after the owner asked again");
         let mut v = voice("candidates");
         v["candidates_at"] = json!("2026-12-31T12:00:00+09:00");
         assert_eq!(state_of(Some(&r), None, Some(&v)), "waiting_owner", "the same time counts");
+    }
+
+    #[test]
+    fn a_pick_before_again_is_not_done() {
+        let mut r = rec("sent");
+        let mut v = voice("picked");
+        v["picked"] = json!({"n": 1, "at": "2026-12-31T12:00:00+09:00", "by": "owner"});
+        let mut c = card("picked");
+        c["picked"] = json!({"n": 2, "at": "2026-12-31T12:00:00+09:00"});
+        assert_eq!((half_of(&r, "voice", None, Some(&v)), half_of(&r, "face", Some(&c), None)), ("done", "done"), "never asked again");
+        r["again"] = json!({"voice": "2026-12-31T13:00:00+09:00", "face": "2026-12-31T13:00:00+09:00"});
+        assert_eq!(half_of(&r, "voice", None, Some(&v)), "none", "the owner asked for another voice after picking");
+        assert_eq!(half_of(&r, "face", Some(&c), None), "none");
+        assert_eq!(state_of(Some(&r), Some(&c), Some(&v)), "sent");
+        r["again"] = json!({"voice": "2026-12-31T12:00:00+09:00", "face": "2026-12-31T02:00:00Z"});
+        assert_eq!((half_of(&r, "voice", None, Some(&v)), half_of(&r, "face", Some(&c), None)), ("done", "done"), "the pick not older than the again");
+        // Asked again, the new round came, then picked: done.
+        v["picked"]["at"] = json!("2026-12-31T14:00:00+09:00");
+        r["again"]["voice"] = json!("2026-12-31T13:00:00+09:00");
+        assert_eq!(half_of(&r, "voice", None, Some(&v)), "done");
+        assert!(needs_nudge(&json!({"state": "sent", "want": ["voice"], "sent_at_ms": 1, "again": {"voice": "2026-12-31T13:00:00+09:00"}}), None, Some(&json!({"status": "picked", "picked": {"at": "2026-12-31T12:00:00+09:00"}})), u64::MAX, false), "nothing come since the again");
     }
 
     #[test]

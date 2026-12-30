@@ -466,6 +466,8 @@ pub(crate) async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
         } else if r["backfilled"] == true {
             state.log.event(Lvl::Info, "host_voice_backfill", face_voice::backfill_event(&device, &at.me, &r));
         }
+    } else if let Some(e) = face_voice::backfill_refused(&device, &at.me, &cmd, &r) {
+        state.log.event(Lvl::Warn, "host_voice_backfill_refused", e);
     }
     r
 }
