@@ -66,15 +66,57 @@ pub fn target_of(target: &str, names: &HashMap<String, String>) -> Result<String
     }
 }
 
-/// The answer to the relay's reply (or its refusal) for `asked`.
-pub fn answer_of(asked: &str, got: anyhow::Result<Value>) -> Value {
+/// What this machine calls the devices it knows: names by ID (`super::known`), and IDs and names by fingerprint (the
+/// devices paired here, the hosts added here).
+#[derive(Default)]
+pub struct Labels {
+    pub names: HashMap<String, String>,
+    pub ids: HashMap<String, String>,
+    pub fp_names: HashMap<String, String>,
+}
+
+/// The labels of this machine's devices.
+fn labels(state: &State) -> Labels {
+    let mut l = Labels { names: super::known(state).names, ..Labels::default() };
+    for (fp, name) in state.paired.list() {
+        if let Some(id) = state.paired.id_of(&fp) {
+            l.ids.insert(fp.to_string(), id);
+        }
+        l.fp_names.insert(fp.to_string(), name);
+    }
+    for h in crate::pipe::known_hosts(&state.home) {
+        if let Some(fp) = h.fp {
+            l.ids.insert(fp.to_string(), h.id);
+        }
+    }
+    l
+}
+
+/// How the answer names the device asked for (`asked`, as sent to the relay) whose fingerprint is `fp`: its name, else
+/// 「编号 <ID>」, else 「指纹 <first 8 digits>」. Never the whole fingerprint.
+pub fn label_of(asked: &str, fp: &str, l: &Labels) -> String {
+    let id = Some(asked).filter(|a| is_valid_id(a)).map(str::to_string).or_else(|| l.ids.get(fp).cloned());
+    let name = id.as_ref().and_then(|i| l.names.get(i)).or_else(|| l.fp_names.get(fp)).map(|n| n.trim()).filter(|n| !n.is_empty());
+    match (name, id) {
+        (Some(n), _) => n.to_string(),
+        (None, Some(id)) => format!("编号 {id}"),
+        (None, None) => {
+            let f8: String = if fp.is_empty() { asked } else { fp }.chars().take(8).collect();
+            format!("指纹 {f8}")
+        }
+    }
+}
+
+/// The answer to the relay's reply (or its refusal) for `asked` (the ID or fingerprint sent to the relay).
+pub fn answer_of(asked: &str, got: anyhow::Result<Value>, labels: &Labels) -> Value {
     let e = match got {
         Ok(v) => {
             let (changed, fp) = (v["changed"] == true, v["fp"].as_str().unwrap_or_default().to_string());
+            let who = label_of(asked, &fp, labels);
             let msg = if changed {
-                format!("已吊销 {asked}。它要重新添加才能再用")
+                format!("已吊销 {who}。它要重新添加才能再用")
             } else {
-                format!("{asked} 已经吊销过了")
+                format!("{who} 已经吊销过了")
             };
             return json!({"ok": true, "changed": changed, "fp": fp, "msg": msg});
         }
@@ -103,10 +145,13 @@ pub async fn ipc(state: &State, cmd: &Value) -> Value {
     let target = cmd["target"].as_str().unwrap_or_default();
     let v = match super::road(state) {
         None => no("no_relay", "没有设中继，吊销不了"),
-        Some((addr, key)) => match target_of(target, &super::known(state).names) {
-            Err(v) => v,
-            Ok(t) => answer_of(target.trim(), state.outbound.revoke(&addr, &key, &t).await),
-        },
+        Some((addr, key)) => {
+            let labels = labels(state);
+            match target_of(target, &labels.names) {
+                Err(v) => v,
+                Ok(t) => answer_of(&t, state.outbound.revoke(&addr, &key, &t).await, &labels),
+            }
+        }
     };
     // The fingerprint's first 8 digits and the outcome only.
     let fp8: Option<String> = v["fp"].as_str().map(|f| f.chars().take(8).collect());
@@ -143,7 +188,7 @@ mod tests {
 
     #[test]
     fn an_old_relay_says_it_is_not_upgraded() {
-        let v = answer_of("Duo", said("bad request"));
+        let v = answer_of("Duo", said("bad request"), &Labels::default());
         assert_eq!((v["ok"].clone(), v["error"].clone()), (false.into(), "old_relay".into()));
         assert_eq!(v["msg"], OLD_RELAY);
         assert!(OLD_RELAY.starts_with("中继还没升级，吊销不了"));
@@ -159,18 +204,43 @@ mod tests {
             ("limit", "limit"),
             ("moved", "failed"),
         ] {
-            let v = answer_of("Duo", said(text));
+            let v = answer_of("Duo", said(text), &Labels::default());
             assert_eq!(v["error"], code, "{text}");
             assert!(v["msg"].as_str().is_some_and(|m| !m.is_empty()), "{text}");
         }
-        assert!(answer_of("Duo", said("not a computer"))["msg"].as_str().unwrap().contains("72 小时"));
+        assert!(answer_of("Duo", said("not a computer"), &Labels::default())["msg"].as_str().unwrap().contains("72 小时"));
         // Not the relay saying it: the connection failed.
-        let v = answer_of("Duo", Err(anyhow::anyhow!("unknown device")));
+        let v = answer_of("Duo", Err(anyhow::anyhow!("unknown device")), &Labels::default());
         assert_eq!(v["error"], "failed");
-        let v = answer_of("Duo", Ok(json!({"ok": true, "changed": true, "fp": "ab".repeat(32)})));
+        let v = answer_of("Duo", Ok(json!({"ok": true, "changed": true, "fp": "ab".repeat(32)})), &Labels::default());
         assert_eq!((v["ok"].clone(), v["changed"].clone(), v["fp"].clone()), (true.into(), true.into(), "ab".repeat(32).into()));
         assert!(v["msg"].as_str().unwrap().contains("重新添加"));
-        assert_eq!(answer_of("Duo", Ok(json!({"ok": true, "changed": false, "fp": "x"})))["changed"], false);
+        assert_eq!(answer_of("Duo", Ok(json!({"ok": true, "changed": false, "fp": "x"})), &Labels::default())["changed"], false);
+    }
+
+    /// The answer names the device as this machine calls it: its name (by the ID asked for, or by the fingerprint the
+    /// relay gave back), else its ID, else its fingerprint's first 8 digits; never the whole fingerprint.
+    #[test]
+    fn the_answer_names_the_device() {
+        let fp = "90b4b70c".to_string() + &"ab".repeat(28);
+        let other = "cd".repeat(32);
+        let labels = Labels {
+            names: [("111111111".to_string(), "Duo".to_string())].into(),
+            ids: [(other.clone(), "222222222".to_string())].into(),
+            fp_names: [("ef".repeat(32), "iPad".to_string())].into(),
+        };
+        let done = |asked: &str, fp: &str, changed: bool| {
+            answer_of(asked, Ok(json!({"ok": true, "changed": changed, "fp": fp})), &labels)["msg"].as_str().unwrap().to_string()
+        };
+        assert_eq!(done("111111111", &fp, true), "已吊销 Duo。它要重新添加才能再用");
+        assert_eq!(done("111111111", &fp, false), "Duo 已经吊销过了");
+        assert_eq!(done(&fp, &fp, true), "已吊销 指纹 90b4b70c。它要重新添加才能再用", "no name, no ID");
+        assert_eq!(done("90b4b70c", &fp, false), "指纹 90b4b70c 已经吊销过了");
+        assert_eq!(done("333333333", &fp, true), "已吊销 编号 333333333。它要重新添加才能再用", "an ID with no name");
+        assert_eq!(done("cdcdcdcd", &other, true), "已吊销 编号 222222222。它要重新添加才能再用", "the ID by its fingerprint");
+        assert_eq!(done("efefefef", &"ef".repeat(32), true), "已吊销 iPad。它要重新添加才能再用", "the name by its fingerprint");
+        assert!(!done(&fp, &fp, true).contains(&fp));
+        assert_eq!(label_of("abcdef0123", "", &labels), "指纹 abcdef01", "no fingerprint back: what was asked");
     }
 
     #[test]
