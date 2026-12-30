@@ -92,6 +92,16 @@ pub fn share(state: &State, req: &Value, allow: Allow, by: &By) -> Result<Vec<Sh
     Ok(done)
 }
 
+/// A `share` of `port` into the security event ledger (security patrol spec §7.2.1): by the device, or by this machine.
+fn ledger_share(state: &State, by: &By, port: u16) {
+    let mut e = match by {
+        By::Local => crate::sec::ledger::now_event("share"),
+        By::Remote(peer) => crate::sec::ledger::event_of(peer, "share"),
+    };
+    e.port = Some(port);
+    state.sec_ledger.add(e);
+}
+
 /// What follows each share `share_all` just made or changed, then `sync_own`.
 fn after_share(state: &State, done: &[Shared], by: &By) {
     for d in done {
@@ -101,6 +111,7 @@ fn after_share(state: &State, done: &[Shared], by: &By) {
         // And it is detected again (`settle`), as what listens there may have changed.
         state.probed.forget(port);
         state.log.event(Lvl::Info, "share", by.fields(share_fields(&d.share)));
+        ledger_share(state, by, port);
         if d.allow_changed {
             state.forwards.cut(port);
         }
@@ -307,6 +318,7 @@ pub fn let_in(state: &State, ports: &[u16], fp: &Fp, by: &By) -> Result<Vec<Shar
     let done = state.shares.let_in(ports, fp, &|used| crate::numbers::pick(state, used))?;
     for s in &done {
         state.log.event(Lvl::Info, "share", by.fields(share_fields(s)));
+        ledger_share(state, by, s.port);
     }
     sync_own(state);
     Ok(done)
@@ -324,6 +336,7 @@ pub fn let_out(state: &State, ports: &[u16], fp: &Fp, by: &By) -> Result<Vec<(u1
             LetOut::Less => {
                 let fields = state.shares.get(port).map_or_else(|| json!({"port": port, "allow": 0}), |s| share_fields(&s));
                 state.log.event(Lvl::Info, "share", by.fields(fields));
+                ledger_share(state, by, port);
             }
             LetOut::Open => continue,
             LetOut::Not => {}

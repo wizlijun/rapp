@@ -85,7 +85,8 @@ async fn serve_conn(state: Arc<State>, conn: Connection) {
 async fn serve_device(state: Arc<State>, conn: Connection, mut peer: Peer) {
     let remote = conn.remote_address();
     let refuse = |peer: &Peer, reason: &str| {
-        state.log.event(Lvl::Warn, "trust", peer.fields(json!({"result": "refused", "reason": reason})));
+        state.log.event(Lvl::Warn, "trust", peer.with_fp8(peer.fields(json!({"result": "refused", "reason": reason}))));
+        state.sec_ledger.add(crate::sec::ledger::refused(peer, reason));
     };
     let facts = match quic_facts(&conn, &state.identity.fp, Role::Server) {
         Ok(f) => f,
@@ -150,6 +151,9 @@ pub(crate) async fn greet(state: &State, pipe: &mut Pipe, facts: &Facts, peer: &
             if e.is::<LockStarted>() {
                 let lock = rapp_conn::TRY_LOCK.as_secs();
                 state.log.event(Lvl::Warn, "password_locked", peer.fields(json!({"fp": facts.peer.to_string(), "misses": rapp_conn::TRY_MAX, "lock_secs": lock})));
+                let mut e = crate::sec::ledger::event_of(peer, "password_locked");
+                e.fp8 = Some(facts.peer.short());
+                state.sec_ledger.add(e);
             }
             return Err(e);
         }
@@ -165,6 +169,9 @@ pub(crate) async fn greet(state: &State, pipe: &mut Pipe, facts: &Facts, peer: &
         "known"
     };
     state.log.event(Lvl::Info, "trust", peer.fields(json!({"fp": greeted.fp.to_string(), "result": result})));
+    let mut e = crate::sec::ledger::event_of(peer, "trust");
+    (e.fp8, e.result) = (Some(greeted.fp.short()), Some(result.into()));
+    state.sec_ledger.add(e);
     Ok(())
 }
 
@@ -361,9 +368,12 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
                 Ok(v) => ok(v),
                 Err(e) => err(&e.to_string()),
             };
-            // Read-only and polled: a success writes nothing (like ping); failures stay visible.
+            // Read-only and polled: a success writes nothing (like ping); failures stay visible. The security event ledger
+            // keeps a success too, once per device per `LOGS_EVERY` (security patrol spec §7.2.1).
             if r["ok"] != true {
                 log_request(state, &peer, json!({"op": "logs"}), &r);
+            } else if let Some(e) = crate::sec::ledger::request(&peer, &json!({"op": "logs"}), "ok") {
+                state.sec_ledger.add(e);
             }
             reply_and_finish(&mut s, r).await
         }
@@ -510,13 +520,18 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
     }
 }
 
-/// `request {peer, name?, path, op, app?, side?, result}`; result is "ok" or the error text.
+/// `request {peer, name?, id?, path, op, app?, side?, fp8?, result}`; result is "ok" or the error text. Into the security
+/// event ledger too, unless it only lists (security patrol spec §7.2.1).
 pub(crate) fn log_request(state: &State, peer: &Peer, what: Value, reply: &Value) {
     let result = reply["error"].as_str().unwrap_or("ok");
     let lvl = if result == "ok" { Lvl::Info } else { Lvl::Warn };
-    let mut fields = peer.fields(what);
+    let kept = crate::sec::ledger::request(peer, &what, result);
+    let mut fields = peer.with_fp8(peer.fields(what));
     fields["result"] = json!(result);
     state.log.event(lvl, "request", fields);
+    if let Some(e) = kept {
+        state.sec_ledger.add(e);
+    }
 }
 
 /// `{"app","side"?,"follow"?}` for the open's log lines.
@@ -589,6 +604,7 @@ async fn splice_session(
     }
     let mut fields = peer.session_fields(app, side, sid);
     state.log.event(Lvl::Info, "session_start", fields.clone());
+    state.sec_ledger.add(crate::sec::ledger::event_of(peer, "session_start"));
     let (meter, began) = (Meter::default(), Instant::now());
     let reason = match write_json(s, &reply).await {
         Err(e) => format!("{e:#}"),

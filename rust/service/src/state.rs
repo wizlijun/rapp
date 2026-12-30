@@ -38,13 +38,22 @@ pub struct Peer {
 
 impl Peer {
     /// `{"peer","name"?,"path"}` plus `more` (an object), for log events.
-    /// `session_start` / `session_end` fields (observability spec §4.1).
+    /// `session_start` / `session_end` fields (observability spec §4.1), with `fp8` when there is one (security patrol
+    /// spec §7.2.2).
     pub fn session_fields(&self, app: &str, side: bool, sid: u64) -> Value {
         let mut more = json!({"app": app, "sid": sid});
         if side {
             more["side"] = json!(true);
         }
-        self.fields(more)
+        self.with_fp8(self.fields(more))
+    }
+
+    /// `v` plus `"fp8"`, the first 8 hex digits of the device's fingerprint, when there is one.
+    pub fn with_fp8(&self, mut v: Value) -> Value {
+        if let Some(fp) = self.fp {
+            v["fp8"] = json!(fp.short());
+        }
+        v
     }
 
     pub fn fields(&self, more: Value) -> Value {
@@ -136,6 +145,8 @@ pub struct State {
     pub relay_settings: watch::Sender<u64>,
     /// The access record of forwarded connections.
     pub forward_log: crate::forward_log::ForwardLog,
+    /// The security event ledger (security patrol spec §7.2.1), `<home>/sec/`.
+    pub sec_ledger: Arc<crate::sec::ledger::Ledger>,
     /// The ports this device shares (`shares.json`).
     pub shares: crate::shares::Shares,
     /// The KVM sessions of the shares (rapp-edge design §4): one per share, and what the last one found.

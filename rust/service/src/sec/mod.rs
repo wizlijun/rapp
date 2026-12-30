@@ -5,6 +5,8 @@
 //! The report names IP addresses, device names and fingerprints: it goes to the local IPC only, never to the center,
 //! an emit, the group chat or the who directory (spec §6.6). Phase 1 sends nothing anywhere.
 
+pub mod ledger;
+
 use crate::state::State;
 use rapp_net::line::{err, ok};
 use rapp_sec::digest::{Digest, MAX_SINCE_MIN};

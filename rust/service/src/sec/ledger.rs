@@ -1,0 +1,393 @@
+//! The security event ledger (spec 2026-12-28-rapp-security-patrol-design §7.2.1): what devices did on this machine
+//! that matters for the security check, one JSON line each (`rapp_sec::event::Event`), in `<dir>/events-YYYY-MM-DD.jsonl`
+//! by UTC day. Kept for `KEEP_DAYS`; a day holds at most `DAY_MAX`, after which its events are only counted (a
+//! `dropped` line). Written beside the `service.log` lines it mirrors, never parsed out of them. Writing is best
+//! effort: a ledger that cannot be written never stops a request.
+//!
+//! The lines name addresses, device names and fingerprints: they stay on this machine (spec §6.6).
+
+use crate::state::Peer;
+use rapp_sec::event::{cut, parse_lines, tier_of, Event, Tier};
+use rapp_sec::time;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// A day's file is not written past this many bytes (bar its last `dropped` line).
+pub const DAY_MAX: u64 = 2 * 1024 * 1024;
+/// Files of days further back than this are removed.
+pub const KEEP_DAYS: u64 = 30;
+/// A successful `logs` read is polled: one line per device in this many seconds.
+pub const LOGS_EVERY: u64 = 600;
+const DAY: u64 = 86_400;
+/// Above this many remembered `logs` readers, the ones not seen within `LOGS_EVERY` are forgotten.
+const LOGS_KEEP: usize = 1024;
+
+/// `RAPP_SEC_EVENTS_DIR` when set, else `<home>/sec` (`home` is the service's `<RAPP_HOME>/local`).
+pub fn dir(home: &Path) -> PathBuf {
+    match std::env::var_os("RAPP_SEC_EVENTS_DIR").filter(|d| !d.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => home.join("sec"),
+    }
+}
+
+fn file_of(dir: &Path, day: &str) -> PathBuf {
+    dir.join(format!("events-{day}.jsonl"))
+}
+
+/// The day of a ledger file's name: `events-2026-12-30.jsonl` → `2026-12-30`.
+fn day_of_file(name: &str) -> Option<&str> {
+    name.strip_prefix("events-")?.strip_suffix(".jsonl").filter(|d| d.len() == 10)
+}
+
+/// The Unix seconds of a day's start.
+fn day_start(day: &str) -> Option<u64> {
+    time::parse(&format!("{day}T00:00:00Z"))
+}
+
+#[derive(Default)]
+struct Inner {
+    /// The UTC day written to now (blank before the first event) and the size of its file.
+    day: String,
+    size: u64,
+    /// The day's file reached `DAY_MAX`: its events are only counted.
+    full: bool,
+    /// Events counted since the last `dropped` line, and the time of the last of them.
+    dropped: u64,
+    last_t: String,
+    /// When each device's successful `logs` read was last kept, by fp8 (or address).
+    logs: HashMap<String, u64>,
+}
+
+pub struct Ledger {
+    dir: PathBuf,
+    inner: Mutex<Inner>,
+}
+
+/// Appends `text` to `path`, made `0600` when it is new.
+fn append(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut open = fs::OpenOptions::new();
+    open.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    open.open(path)?.write_all(text.as_bytes())
+}
+
+fn make_dir(dir: &Path) -> std::io::Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)
+}
+
+/// A successful `logs` read: kept once per device per `LOGS_EVERY`.
+fn logs_key(e: &Event) -> Option<String> {
+    if e.ev != "request" || e.op.as_deref() != Some("logs") || e.result.as_deref() != Some("ok") {
+        return None;
+    }
+    e.fp8.clone().or_else(|| e.peer.clone())
+}
+
+impl Ledger {
+    pub fn new(dir: PathBuf) -> Ledger {
+        Ledger { dir, inner: Mutex::default() }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Writes `e` into the file of its day. Events without a readable `t` are left out.
+    pub fn add(&self, e: Event) {
+        let Some(secs) = time::parse(&e.t) else { return };
+        let mut inner = self.lock();
+        if let Some(key) = logs_key(&e) {
+            if inner.logs.get(&key).is_some_and(|&last| secs >= last && secs - last < LOGS_EVERY) {
+                return;
+            }
+            if inner.logs.len() >= LOGS_KEEP {
+                inner.logs.retain(|_, last| secs.saturating_sub(*last) < LOGS_EVERY);
+            }
+            inner.logs.insert(key, secs);
+        }
+        let day = time::day(secs);
+        if inner.day != day {
+            self.write_dropped(&mut inner);
+            self.start_day(&mut inner, &day, secs);
+        }
+        if inner.full {
+            return Self::count(&mut inner, e);
+        }
+        let Ok(mut line) = serde_json::to_string(&e) else { return };
+        line.push('\n');
+        if inner.size + line.len() as u64 > DAY_MAX {
+            inner.full = true;
+            return Self::count(&mut inner, e);
+        }
+        if append(&file_of(&self.dir, &day), &line).is_ok() {
+            inner.size += line.len() as u64;
+        }
+    }
+
+    fn count(inner: &mut Inner, e: Event) {
+        inner.dropped = inner.dropped.saturating_add(e.n.max(1));
+        inner.last_t = e.t;
+    }
+
+    /// The first event of `day` in this run: its file's size so far, and the files past `KEEP_DAYS` removed.
+    fn start_day(&self, inner: &mut Inner, day: &str, secs: u64) {
+        let _ = make_dir(&self.dir);
+        inner.day = day.to_string();
+        inner.size = fs::metadata(file_of(&self.dir, day)).map_or(0, |m| m.len());
+        inner.full = false;
+        let oldest = (secs - secs % DAY).saturating_sub(KEEP_DAYS * DAY);
+        let Ok(list) = fs::read_dir(&self.dir) else { return };
+        for entry in list.flatten() {
+            let name = entry.file_name();
+            let old = name.to_str().and_then(day_of_file).and_then(day_start).is_some_and(|d| d < oldest);
+            if old {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// The events counted and not written go in one `dropped` line at the end of their day's file.
+    fn write_dropped(&self, inner: &mut Inner) {
+        if inner.dropped == 0 || inner.day.is_empty() {
+            return;
+        }
+        let mut e = Event::new(&inner.last_t, "dropped");
+        e.n = inner.dropped;
+        let Ok(mut line) = serde_json::to_string(&e) else { return };
+        line.push('\n');
+        if append(&file_of(&self.dir, &inner.day), &line).is_ok() {
+            inner.size += line.len() as u64;
+            inner.dropped = 0;
+        }
+    }
+
+    /// Writes what was only counted so far (when the service stops).
+    pub fn flush(&self) {
+        let mut inner = self.lock();
+        self.write_dropped(&mut inner);
+    }
+
+    /// The events from `since` (Unix seconds) on, oldest file first, the counted ones included.
+    pub fn read(&self, since: u64) -> Vec<Event> {
+        self.flush();
+        let first = time::day(since);
+        let Ok(list) = fs::read_dir(&self.dir) else { return Vec::new() };
+        let mut days: Vec<(String, PathBuf)> = list
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let day = day_of_file(&name)?.to_string();
+                (day >= first).then(|| (day, e.path()))
+            })
+            .collect();
+        days.sort();
+        let mut out = Vec::new();
+        for (_, path) in days {
+            let Ok(text) = fs::read_to_string(&path) else { continue };
+            out.extend(parse_lines(&text).into_iter().filter(|e| time::parse(&e.t).is_some_and(|t| t >= since)));
+        }
+        out
+    }
+}
+
+impl Drop for Ledger {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+/// An event of `ev` now, by nobody in particular (this machine, the relay).
+pub fn now_event(ev: &str) -> Event {
+    Event::new(&time::format(time::now()), ev)
+}
+
+/// An event of `ev` now by `peer`: its fp8, address, path, ID and name (cut to `NAME_MAX`).
+pub fn event_of(peer: &Peer, ev: &str) -> Event {
+    let mut e = now_event(ev);
+    e.fp8 = peer.fp.map(|f| f.short());
+    e.peer = Some(peer.addr.clone());
+    e.path = Some(peer.path.to_string());
+    e.id = peer.id.as_deref().map(cut);
+    e.name = peer.name.as_deref().map(cut);
+    e
+}
+
+/// A `trust` refused for `reason` (cut to `NAME_MAX`).
+pub fn refused(peer: &Peer, reason: &str) -> Event {
+    let mut e = event_of(peer, "trust");
+    (e.result, e.reason) = (Some("refused".into()), Some(cut(reason)));
+    e
+}
+
+/// A `request` of `what` (`{"op",…}`, as `peer::log_request` writes it) that ended in `result` ("ok" or the error);
+/// None for what only lists (`Tier::List`), which is not kept.
+pub fn request(peer: &Peer, what: &Value, result: &str) -> Option<Event> {
+    let op = what["op"].as_str()?;
+    let tier = tier_of(op);
+    if tier == Tier::List {
+        return None;
+    }
+    let mut e = event_of(peer, "request");
+    (e.op, e.tier, e.result) = (Some(cut(op)), Some(tier), Some(cut(result)));
+    e.port = what["port"].as_u64().and_then(|p| u16::try_from(p).ok());
+    Some(e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rapp_wire::Fp;
+    use serde_json::json;
+
+    /// 2026-12-30T00:00:00Z.
+    const T0: u64 = 1_798_588_800;
+    const FP: &str = "90b4b70c00000000000000000000000000000000000000000000000000000000";
+
+    fn peer(name: &str) -> Peer {
+        Peer { addr: "27.38.1.2:5000".into(), name: Some(name.into()), id: Some("938893344".into()), path: "relay", fp: Some(FP.parse::<Fp>().unwrap()), guest: false }
+    }
+
+    fn at(t: u64, ev: &str) -> Event {
+        Event::new(&time::format(t), ev)
+    }
+
+    fn logs(t: u64, fp8: &str, result: &str) -> Event {
+        let mut e = at(t, "request");
+        (e.fp8, e.op, e.tier, e.result) = (Some(fp8.into()), Some("logs".into()), Some(Tier::Files), Some(result.into()));
+        e
+    }
+
+    fn files(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn ledger_writes_one_file_a_day_and_reads_back() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("sec");
+        let l = Ledger::new(dir.clone());
+        l.add(at(T0 + 60, "password_changed"));
+        l.add(at(T0 + 120, "share"));
+        l.add(at(T0 + DAY + 5, "relay_bad_key"));
+        assert_eq!(files(&dir), ["events-2026-12-30.jsonl", "events-2026-12-31.jsonl"]);
+        let evs: Vec<String> = l.read(T0).into_iter().map(|e| e.ev).collect();
+        assert_eq!(evs, ["password_changed", "share", "relay_bad_key"]);
+        let evs: Vec<String> = l.read(T0 + 100).into_iter().map(|e| e.ev).collect();
+        assert_eq!(evs, ["share", "relay_bad_key"]);
+        assert_eq!(l.read(T0 + DAY).len(), 1);
+        // A new service reads what the last one wrote.
+        drop(l);
+        assert_eq!(Ledger::new(dir.clone()).read(T0).len(), 3);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dir.join("events-2026-12-30.jsonl")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // Somewhere it cannot write: nothing breaks.
+        let file = t.path().join("a-file");
+        fs::write(&file, "x").unwrap();
+        let l = Ledger::new(file.join("sec"));
+        l.add(at(T0, "share"));
+        assert!(l.read(T0).is_empty());
+    }
+
+    #[test]
+    fn ledger_caps_a_day_at_2mb() {
+        let t = tempfile::tempdir().unwrap();
+        let l = Ledger::new(t.path().to_path_buf());
+        let reason = "x".repeat(1000);
+        let n = 3 * 1024;
+        for i in 0..n {
+            let mut e = at(T0 + i, "trust");
+            (e.result, e.reason) = (Some("refused".into()), Some(reason.clone()));
+            l.add(e);
+        }
+        let got = l.read(T0);
+        let last = got.last().unwrap();
+        assert_eq!(last.ev, "dropped");
+        let kept = got.iter().filter(|e| e.ev == "trust").count() as u64;
+        assert_eq!(kept + last.n, n, "every event is either kept or counted");
+        assert!(last.n > 900, "{}", last.n);
+        let size = fs::metadata(t.path().join("events-2026-12-30.jsonl")).unwrap().len();
+        let dropped_line = serde_json::to_string(last).unwrap().len() as u64 + 1;
+        assert!(size <= DAY_MAX + dropped_line, "{size}");
+        // Reading again writes no second line; more drops come in one more line.
+        assert_eq!(l.read(T0).len(), got.len());
+        l.add(at(T0 + n, "share"));
+        let again = l.read(T0);
+        assert_eq!((again.len(), again.last().unwrap().n), (got.len() + 1, 1));
+        // The next day starts afresh.
+        l.add(at(T0 + DAY, "share"));
+        assert_eq!(l.read(T0 + DAY).len(), 1);
+    }
+
+    #[test]
+    fn ledger_drops_files_older_than_30_days() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().to_path_buf();
+        for back in [31, 30, 29, 1] {
+            fs::write(dir.join(format!("events-{}.jsonl", time::day(T0 - back * DAY))), "").unwrap();
+        }
+        fs::write(dir.join("other.json"), "").unwrap();
+        let l = Ledger::new(dir.clone());
+        l.add(at(T0, "share"));
+        assert_eq!(
+            files(&dir),
+            ["events-2026-11-30.jsonl", "events-2026-12-01.jsonl", "events-2026-12-29.jsonl", "events-2026-12-30.jsonl", "other.json"]
+        );
+    }
+
+    #[test]
+    fn logs_reads_are_kept_once_per_ten_minutes() {
+        let t = tempfile::tempdir().unwrap();
+        let l = Ledger::new(t.path().to_path_buf());
+        l.add(logs(T0, "aaaaaaaa", "ok"));
+        l.add(logs(T0 + 300, "aaaaaaaa", "ok"));
+        l.add(logs(T0 + 300, "bbbbbbbb", "ok"));
+        // A failure is always kept.
+        l.add(logs(T0 + 301, "aaaaaaaa", "busy"));
+        l.add(logs(T0 + LOGS_EVERY - 1, "aaaaaaaa", "ok"));
+        l.add(logs(T0 + LOGS_EVERY, "aaaaaaaa", "ok"));
+        let got: Vec<(String, String, u64)> =
+            l.read(T0).into_iter().map(|e| (e.fp8.unwrap(), e.result.unwrap(), time::parse(&e.t).unwrap() - T0)).collect();
+        let want = [("aaaaaaaa", "ok", 0), ("bbbbbbbb", "ok", 300), ("aaaaaaaa", "busy", 301), ("aaaaaaaa", "ok", LOGS_EVERY)];
+        assert_eq!(got, want.map(|(a, b, c)| (a.to_string(), b.to_string(), c)));
+        // What `logs` asks is counted as such.
+        let e = request(&peer("b"), &json!({"op": "logs"}), "ok").unwrap();
+        assert_eq!((e.op.as_deref(), e.tier, e.fp8.as_deref()), (Some("logs"), Some(Tier::Files), Some("90b4b70c")));
+    }
+
+    #[test]
+    fn list_requests_are_not_kept() {
+        assert_eq!(rapp_sec::tier_of("list_apps"), Tier::List);
+        assert!(request(&peer("b"), &json!({"op": "list_apps"}), "ok").is_none());
+        assert!(request(&peer("b"), &json!({}), "ok").is_none());
+        let e = request(&peer("b"), &json!({"op": "open_term", "port": 3000}), "no such terminal").unwrap();
+        assert_eq!((e.ev.as_str(), e.tier, e.result.as_deref(), e.port), ("request", Some(Tier::Term), Some("no such terminal"), Some(3000)));
+        assert_eq!((e.peer.as_deref(), e.path.as_deref(), e.id.as_deref()), (Some("27.38.1.2:5000"), Some("relay"), Some("938893344")));
+    }
+
+    #[test]
+    fn names_are_cut_to_64() {
+        let e = event_of(&peer(&"忽".repeat(3000)), "trust");
+        assert_eq!(e.name.unwrap().chars().count(), rapp_sec::event::NAME_MAX);
+        let e = refused(&peer("b"), &"y".repeat(500));
+        assert_eq!((e.result.as_deref(), e.reason.unwrap().chars().count()), (Some("refused"), rapp_sec::event::NAME_MAX));
+        let mut p = peer("b");
+        (p.name, p.fp) = (None, None);
+        let e = event_of(&p, "trust");
+        assert_eq!((e.name, e.fp8), (None, None));
+    }
+}

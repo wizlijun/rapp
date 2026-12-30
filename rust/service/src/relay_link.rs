@@ -103,6 +103,7 @@ async fn run(state: Arc<State>, lan: Option<Vec<String>>) {
                 continue;
             }
             End::Revoked => {
+                state.sec_ledger.add(crate::sec::ledger::now_event("relay_revoked"));
                 state.set_relay_status("error", Some("revoked".into()));
                 (backoff, last_err) = (BACKOFF_START, None);
                 if settings.changed().await.is_err() {
@@ -120,6 +121,9 @@ async fn run(state: Arc<State>, lan: Option<Vec<String>>) {
                         "key changed"
                     }
                 };
+                let mut e = crate::sec::ledger::now_event("relay_bad_key");
+                e.reason = Some(err.into());
+                state.sec_ledger.add(e);
                 state.set_relay_status("error", Some(err.into()));
                 (backoff, last_err) = (BACKOFF_START, None);
                 if settings.changed().await.is_err() {
@@ -129,6 +133,9 @@ async fn run(state: Arc<State>, lan: Option<Vec<String>>) {
             }
             End::BadKey => {
                 state.log.event(Lvl::Warn, "relay_bad_key", json!({}));
+                let mut e = crate::sec::ledger::now_event("relay_bad_key");
+                e.reason = Some("bad key".into());
+                state.sec_ledger.add(e);
                 state.set_relay_status("error", Some(BAD_KEY.into()));
                 (backoff, last_err) = (BACKOFF_START, None);
                 if settings.changed().await.is_err() {
@@ -456,7 +463,8 @@ async fn serve_relayed(state: Arc<State>, stream: Pipe, from: String, prio: Prio
                 // `greet` has recorded the trust decision; only the request is missing.
                 state.log.msg(Lvl::Warn, format!("{}: {reason}", peer.addr));
             } else {
-                state.log.event(Lvl::Warn, "trust", peer.fields(json!({"result": "refused", "reason": reason})));
+                state.log.event(Lvl::Warn, "trust", peer.with_fp8(peer.fields(json!({"result": "refused", "reason": reason}))));
+                state.sec_ledger.add(crate::sec::ledger::refused(&peer, &reason));
             }
             return;
         }

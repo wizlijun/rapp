@@ -613,6 +613,7 @@ pub async fn open<S: AsyncRead + AsyncWrite + Unpin + Send>(
     log_request(state, &peer, what, &reply);
     let mut fields = peer.session_fields(app, false, sid);
     state.log.event(Lvl::Info, "session_start", fields.clone());
+    state.sec_ledger.add(crate::sec::ledger::event_of(&peer, "session_start"));
     let (meter, began, closed) = (Meter::default(), Instant::now(), Notify::new());
     let reason = match write_json(s, &reply).await {
         Err(e) => format!("{e:#}"),

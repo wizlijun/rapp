@@ -844,6 +844,7 @@ fn set_password(state: &State, password: &str) -> Value {
     }
     let closed = state.conns.close_all();
     state.log.event(Lvl::Info, "password_changed", json!({"closed": closed, "cleared": cleared}));
+    state.sec_ledger.add(crate::sec::ledger::now_event("password_changed"));
     state.notify();
     match unwritten {
         None => ok(json!({})),
