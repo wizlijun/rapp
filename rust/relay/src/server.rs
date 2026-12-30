@@ -619,7 +619,12 @@ impl Shared {
             self.limit("digest_per_min", Some(&peer.fp), peer.from);
             return err("limit");
         }
+        // The tenant the registry has this device in now, not the one this connection enrolled in: a connection left
+        // over from before the device moved reads nothing of its old tenant.
         let tenant = peer.tenant();
+        if self.registry.get(&peer.fp).map(|d| d.tenant).as_deref() != Some(tenant.as_str()) {
+            return err("moved");
+        }
         let from = SystemTime::now() - Duration::from_secs(u64::from(since) * 60);
         let mut d = self.audit.digest(&tenant, from, cursor, DIGEST_PAGE);
         if cursor.is_none() {
@@ -846,12 +851,29 @@ impl Shared {
         Ok(Some(gone.len()))
     }
 
-    /// A device that was enrolled in `from` enrolled in `to`: the devices of `from` that are online
-    /// are told it is revoked for them, both tenants' center lists are refreshed, and both audits
-    /// record it.
+    /// A device that was enrolled in `from` enrolled in `to`: its other connections, still `from`'s, are taken out
+    /// of the tables and closed (code 0, `moved`: the device is not revoked, its new connection stays), the devices
+    /// of `from` that are online are told it is revoked for them, both tenants' center lists are refreshed, and both
+    /// audits record it.
     fn moved(&self, peer: &Arc<Peer>, from: &str, to: &str) {
-        let rest: Vec<Arc<Peer>> =
-            self.online().all.values().filter(|p| p.fp != peer.fp && p.tenant() == from).cloned().collect();
+        let (old, rest): (Vec<Arc<Peer>>, Vec<Arc<Peer>>) = {
+            let mut on = self.online();
+            let old: Vec<Arc<Peer>> = on
+                .all
+                .values()
+                .filter(|p| p.fp == peer.fp && p.key() != peer.key() && p.tenant() == from)
+                .cloned()
+                .collect();
+            let keys: HashSet<usize> = old.iter().map(|p| p.key()).collect();
+            on.all.retain(|k, _| !keys.contains(k));
+            on.by_id.retain(|_, r| !keys.contains(&r.peer.key()));
+            on.centers.retain(|k, _| !keys.contains(k));
+            let rest = on.all.values().filter(|p| p.fp != peer.fp && p.tenant() == from).cloned().collect();
+            (old, rest)
+        };
+        for p in &old {
+            p.conn.close(CLOSE_NORMAL, b"moved");
+        }
         self.push_revoked(rest);
         self.push_centers(from, None);
         self.push_centers(to, None);

@@ -176,3 +176,37 @@ async fn digest_survives_restart() {
     let v = digest(&phone, 60).await;
     assert_eq!(fails_of(&v, &phone.id.fp.to_string()), 3, "{v}");
 }
+
+#[tokio::test]
+async fn moved_device_old_connection_is_closed_and_reads_no_old_digest() {
+    // Device X is in A with two connections; on the second it brings B's key and moves (security check spec §7.1):
+    // the first one, still A's, is closed and never reads A's digest again.
+    let r = start_relay_without_key(|_| {}).await;
+    let (ka, kb) = (new_user(&r, &new_tenant()).await, new_user(&r, &new_tenant()).await);
+    let stay = FakeDevice::enrolled_with(&r, &ka).await;
+    let id = Identity::generate().unwrap();
+    let old = FakeDevice::dial_as(&r, same_identity(&id)).await.unwrap();
+    assert_eq!(old.enroll(&ka).await["ok"], true);
+    let new = FakeDevice::dial_as(&r, id).await.unwrap();
+    assert_eq!(new.enroll(&ka).await["ok"], true);
+    assert_eq!(new.enroll(&kb).await["ok"], true);
+    let fa = stay.id.fp.to_string();
+    let closed = timeout(WAIT, old.conn.closed()).await.expect("the old connection is closed");
+    match closed {
+        quinn::ConnectionError::ApplicationClosed(c) => assert_eq!(&c.reason[..], b"moved"),
+        e => panic!("closed by the relay, not {e:?}"),
+    }
+    let mut line = serde_json::to_vec(&Req::AuditDigest { since: 60, cursor: None }).unwrap();
+    line.push(b'\n');
+    if let Ok(v) = old.raw(&line).await {
+        assert_ne!(v["ok"], true, "{v}");
+        assert!(!v.to_string().contains(&fa), "{v}");
+    }
+    // The new connection reads B's digest: nothing of A's.
+    let v = digest(&new, 60).await;
+    assert_eq!(v["ok"], true, "{v}");
+    assert!(!fps_in(&v).contains(&fa) && !v.to_string().contains(&fa), "{v}");
+    assert!(fps_in(&v).contains(&new.id.fp.to_string()), "{v}");
+    // A's device stays up.
+    assert_eq!(digest(&stay, 60).await["ok"], true);
+}
