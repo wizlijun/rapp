@@ -49,7 +49,7 @@ pub(crate) fn with_owner_in(mut cmd: Value, local: &Path) -> Result<Value, Strin
 /// [with_owner] or the service said no: in the Host, or what it started.
 pub(crate) const OWNER_ONLY_LINE: &str = "这件事只能你自己在 rApp 里或自己的终端里做：它给得出设备密码和钥匙，Host 和它开的程序不能碰";
 /// No `owner.token` at all: a service from before it.
-const OWNER_OLD_SERVICE: &str = "先升级本机的 rApp 服务";
+pub(crate) const OWNER_OLD_SERVICE: &str = "先升级本机的 rApp 服务";
 /// The service's answer to a command only the owner may give, without the owner's token.
 pub(crate) const OWNER_REFUSED: &str = "owner only";
 

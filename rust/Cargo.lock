@@ -2143,6 +2143,7 @@ dependencies = [
  "rapp-update",
  "rapp-who",
  "rpassword",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

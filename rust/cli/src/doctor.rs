@@ -36,7 +36,7 @@ impl Level {
         }
     }
 
-    fn mark(self) -> &'static str {
+    pub(crate) fn mark(self) -> &'static str {
         match self {
             Level::Ok => "✓",
             Level::Warn => "!",

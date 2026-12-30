@@ -119,6 +119,8 @@ flowchart LR
 
 ## 7. 装进 Claude 应用
 
+**已被 `docs/superpowers/specs/2026-12-30-rapp-mcp-install-check-design.md` 换掉**（东家 2026-12-30 选定：rapp 自己改 Claude 的配置）。现在是：`rapp mcp install [--dry-run]` 只加 `mcpServers.rapp` 一项、改前留 `.rapp-backup`；`rapp mcp check [--json]` 六项检查；`rapp mcp uninstall`；`rapp mcp config [--all]` 打印手工粘贴用的那一段（默认只打本系统的）。下面是第一期的原文，留作对照：
+
 `rapp mcp config` 打印两段，东家自己粘进 Claude 应用的配置文件（Claude → 设置 → 开发者 → 编辑配置），然后完全退出 Claude 再打开：
 
 - macOS：`~/Library/Application Support/Claude/claude_desktop_config.json`，命令是 `/usr/local/bin/rapp`（pkg 装的链接；没有就用这个程序自己的路径）。
@@ -139,10 +141,10 @@ flowchart LR
 
 ## 8. 测试
 
-- `rust/cli/src/mcp.rs` 单元测试：`initialize`（版本协商）、`tools/list`（正好 4 个、schema 不收多余参数）、错误码、`ping` 和通知、整个 `serve` 循环；4 个工具各自对 IPC 桩的请求和回答；边界：每个工具塞 `term`、`keys`、`allow_once`、`answer`、`caller`、`device` 都被拒且什么都没问、所有调用只问 `ASKS` 里的命令、`host_send` 只带那 5 个键、只读/只等 Host 的终端、长度上限；`rapp mcp config` 两段都能解析回 JSON。
-- `rust/cli/tests/mcp.rs`：真跑 `rapp-cli mcp`，对一个 TCP 上的假 service：一整轮对话、stdout 每行都是 JSON；外部风险卡片里退出 6 且 stdout 为空；没有 service 时工具回 `not_running`；`rapp mcp config` 不写文件。
+- `rust/cli/src/mcp.rs` 单元测试：`initialize`（版本协商）、`tools/list`（正好 4 个、schema 不收多余参数）、错误码、`ping` 和通知、整个 `serve` 循环；4 个工具各自对 IPC 桩的请求和回答；边界：每个工具塞 `term`、`keys`、`allow_once`、`answer`、`caller`、`device` 都被拒且什么都没问、所有调用只问 `ASKS` 里的命令、`host_send` 只带那 5 个键、只读/只等 Host 的终端、长度上限；`rapp mcp config` 的那段能解析回 JSON（install/check 的测试见 2026-12-30 规格 §13）。
+- `rust/cli/tests/mcp.rs`：真跑 `rapp-cli mcp`，对一个 TCP 上的假 service：一整轮对话、stdout 每行都是 JSON；外部风险卡片里退出 6 且 stdout 为空；没有 service 时工具回 `not_running`；`rapp mcp config` 不写文件；stderr 第一行是启动记号（2026-12-30 规格 §11）。
 - service：`From::Mcp` 的话尾和长度上限、往返存取；IPC 带 `from: mcp` 的话审计记成 `via mcp`；跨设备时 `from` 跟着走、对方记成「来自 X 的 Claude 应用」；卡片关口不放行带 `from` 的 `host_send`。
-- `rapp audit` 的显示、`rapp help` 里有 `rapp mcp` 和 `rapp mcp config`。
+- `rapp audit` 的显示、`rapp help` 里有 `rapp mcp` 和它的四个子命令。
 
 ## 9. 以后
 

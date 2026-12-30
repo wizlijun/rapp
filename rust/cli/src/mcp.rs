@@ -18,7 +18,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWrite
 
 /// The MCP version this follows, and the older ones it answers in when a client asks for them.
 pub const PROTOCOL: &str = "2025-11-25";
-const PROTOCOLS: [&str; 4] = [PROTOCOL, "2025-06-18", "2025-03-26", "2024-11-05"];
+pub const PROTOCOLS: [&str; 4] = [PROTOCOL, "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// JSON-RPC 2.0's error codes.
 pub mod code {
@@ -82,13 +82,57 @@ impl Ipc for Local {
     }
 }
 
-/// `rapp mcp` (or `rapp mcp config`): never in a card marked 外部风险 (§6), which ends with 6 as for any other command there.
-pub async fn run(config: bool) -> ! {
-    if config {
-        print!("{}", config_text(&mac_command(), &windows_command()));
-        std::process::exit(0)
+/// What `rapp mcp …` asks for (install/check spec §5.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    /// The server itself, on stdio.
+    Serve,
+    Config { all: bool },
+    Install { dry: bool },
+    Uninstall { dry: bool },
+    Check { json: bool },
+}
+
+/// The words after `mcp`: these five lines and nothing else (R5.1).
+pub fn parse(rest: &[String]) -> Result<What, String> {
+    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+    match rest[..] {
+        [] => Ok(What::Serve),
+        ["config"] => Ok(What::Config { all: false }),
+        ["config", "--all"] => Ok(What::Config { all: true }),
+        ["install"] => Ok(What::Install { dry: false }),
+        ["install", "--dry-run"] => Ok(What::Install { dry: true }),
+        ["uninstall"] => Ok(What::Uninstall { dry: false }),
+        ["uninstall", "--dry-run"] => Ok(What::Uninstall { dry: true }),
+        ["check"] => Ok(What::Check { json: false }),
+        ["check", "--json"] => Ok(What::Check { json: true }),
+        [w, ..] if !["config", "install", "uninstall", "check"].contains(&w) => Err(format!("不认识的命令：mcp {w}")),
+        [w, f] => Err(format!("mcp {w} 没有 {f}")),
+        [w, _, extra, ..] => Err(format!("多写了：mcp {w} … {extra}")),
+        [_] => Err("不认识的命令：mcp".into()),
     }
-    crate::ipc::risk_check().await;
+}
+
+/// The start mark on stderr (§11): read by `rapp mcp check` in the Claude app's log; its keys never change.
+pub fn start_mark(version: &str, up: bool, at: chrono::DateTime<chrono::Utc>) -> String {
+    format!("rapp-mcp start version={version} service={} at={}", if up { "up" } else { "down" }, at.format("%Y-%m-%dT%H:%M:%SZ"))
+}
+
+/// `rapp mcp …`: never in a card marked 外部风险 (§6), which ends with 6 as for any other command there.
+pub async fn run(what: What) -> ! {
+    match what {
+        What::Serve => {}
+        What::Config { all } => {
+            print!("{}", crate::mcp_conf::config_here(all));
+            std::process::exit(0)
+        }
+        What::Install { dry } => std::process::exit(crate::mcp_conf::run(true, dry).await),
+        What::Uninstall { dry } => std::process::exit(crate::mcp_conf::run(false, dry).await),
+        What::Check { json } => std::process::exit(crate::mcp_check::run(json).await),
+    }
+    // A card marked 外部风险 ends here with 6 (in `ipc::reply`); any answer at all is the service being there (R11.2).
+    let up = crate::ipc::call(json!({"cmd": "risk_check"}), Duration::from_secs(5)).await.is_ok();
+    eprintln!("{}", start_mark(env!("CARGO_PKG_VERSION"), up, chrono::Utc::now()));
     serve(Arc::new(Local), tokio::io::stdin(), tokio::io::stdout()).await;
     // Stdin is read on a thread of its own, which must not keep the program.
     std::process::exit(0)
@@ -539,49 +583,6 @@ async fn wait<I: Ipc>(ipc: &I, args: &Value) -> Done {
     }
 }
 
-/// The command the Claude app runs on macOS: the link the pkg installs, else this program.
-fn mac_command() -> String {
-    const LINK: &str = "/usr/local/bin/rapp";
-    if cfg!(target_os = "macos") && std::path::Path::new(LINK).exists() {
-        return LINK.into();
-    }
-    if cfg!(target_os = "macos") {
-        if let Ok(p) = std::env::current_exe() {
-            return p.display().to_string();
-        }
-    }
-    LINK.into()
-}
-
-/// On Windows: `bin\rapp.exe` of the install, which updates keep where it is; else this program.
-fn windows_command() -> String {
-    const INSTALLED: &str = r"C:\Program Files\rapp\bin\rapp.exe";
-    if cfg!(windows) && !std::path::Path::new(INSTALLED).exists() {
-        if let Ok(p) = std::env::current_exe() {
-            return p.display().to_string();
-        }
-    }
-    INSTALLED.into()
-}
-
-/// The `mcpServers` entry of the Claude app's configuration for `command`.
-pub fn snippet(command: &str) -> Value {
-    json!({"mcpServers": {"rapp": {"command": command, "args": ["mcp"]}}})
-}
-
-/// What `rapp mcp config` prints (§7): one piece for macOS, one for Windows. Nothing is written anywhere.
-pub fn config_text(mac: &str, windows: &str) -> String {
-    let pretty = |c: &str| serde_json::to_string_pretty(&snippet(c)).unwrap_or_default();
-    format!(
-        "把下面这段加进 Claude 应用的配置文件（Claude → 设置 → 开发者 → 编辑配置）。文件里已经有 \"mcpServers\" 的，只把其中的 \"rapp\" 一项加进去，别的不动。\n\
-         改完要完全退出 Claude 再打开（macOS 按 ⌘Q），它只在启动时读这个文件。rapp 不替你改这个文件。\n\n\
-         macOS（~/Library/Application Support/Claude/claude_desktop_config.json）：\n{}\n\n\
-         Windows（%APPDATA%\\Claude\\claude_desktop_config.json）：\n{}\n",
-        pretty(mac),
-        pretty(windows)
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -940,22 +941,5 @@ mod tests {
         }
         assert_eq!(to_of(&json!({"to": 5})).map_err(|e| e.0), Err("usage".to_string()));
         assert_eq!(to_of(&json!({"to": " "})), Ok(None));
-    }
-
-    // ---- rapp mcp config ----
-
-    #[test]
-    fn config_has_a_piece_for_each_and_writes_nothing() {
-        let t = config_text("/usr/local/bin/rapp", r"C:\Program Files\rapp\bin\rapp.exe");
-        assert!(t.contains("~/Library/Application Support/Claude/claude_desktop_config.json"), "{t}");
-        assert!(t.contains(r"%APPDATA%\Claude\claude_desktop_config.json"), "{t}");
-        assert!(t.contains(r#""command": "/usr/local/bin/rapp""#), "{t}");
-        assert!(t.contains(r#""command": "C:\\Program Files\\rapp\\bin\\rapp.exe""#), "JSON escapes the backslashes: {t}");
-        assert_eq!(t.matches(r#""mcp""#).count(), 2, "{t}");
-        // Each piece is JSON that parses back.
-        let pieces: Vec<Value> = t.split("：\n").skip(1).map(|p| serde_json::from_str(p.split("\n\n").next().unwrap().trim()).unwrap()).collect();
-        assert_eq!(pieces, [snippet("/usr/local/bin/rapp"), snippet(r"C:\Program Files\rapp\bin\rapp.exe")]);
-        assert!(mac_command().starts_with('/'));
-        assert!(windows_command().contains("rapp"));
     }
 }
