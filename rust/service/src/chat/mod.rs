@@ -684,7 +684,8 @@ async fn host_row(state: &Arc<State>, dev: &Dev) -> Result<Value, Value> {
 /// `chat_say` (round-table spec §9, §11): `{"device"?, "text", "queue"?, "caller"?}`, by `rapp host send`. A Host that waits
 /// for the owner takes nothing (`blocked`), and the answer has what it asks (`ask`), for the answer to go the way answers go.
 /// `queue` while it is at work needs a way of its program to put a line behind the turn (`plan::TOOLS`); none: `working`,
-/// nothing sent. Sent: `{"result": "sent", "when", "sent_at", …}`; `unsure`: it may have gone.
+/// nothing sent. Sent: `{"result": "sent", "when", "sent_at", "sent_here", …}` ([`stamp`]: `sent_at` by the clock of the
+/// Host's device); `unsure`: it may have gone.
 /// `owner`: it is the owner's (`host::send::Owner`): from that paired device (`chat::request`), with no source; or in the
 /// round-table window here (the IPC's `chat_say_owner`, the owner's token checked), with its mark. Neither `caller` nor the
 /// process is looked at then.
@@ -758,8 +759,19 @@ async fn say_to(
     } else {
         r["result"] = json!("failed");
     }
-    r["sent_at"] = json!(sent_at);
+    stamp(&mut r, sent_at);
     named(r, &dev)
+}
+
+/// When a line went, `sent_at` (Unix seconds by this clock), as the answer `r` of `chat_say` has it: `sent_at` by the clock
+/// of the Host's device, whose chat's times are by that clock, and `sent_here` by this one. Whoever finds the line among
+/// the turns by when it went compares those two (chat-agy-reply 12-30: a Host on a device whose clock is behind seemed to
+/// answer before it was asked, and the round table waited for ever). Another device's clock is what its ping told
+/// (`skew_ms`, `term_cmd::far::host_send`); not told, this one's.
+fn stamp(r: &mut Value, sent_at: u64) {
+    let skew = r["skew_ms"].as_i64().unwrap_or(0);
+    r["sent_at"] = json!(sent_at.saturating_add_signed((skew as f64 / 1000.0).round() as i64));
+    r["sent_here"] = json!(sent_at);
 }
 
 /// A line's number as the asker gave it (`trace`): letters, digits and `-`, at most 32; anything else, none.
@@ -1025,6 +1037,30 @@ mod tests {
         let f = found(vec![said(30, Who::Term { device: Some(String::new()), label: "Elsewhere 阿远".into(), num: String::new() }, "好")]);
         let v = entry(&f, Some(0), &s, &json!({}), &[], &devs);
         assert_eq!((v["last"].clone(), v["from_host"]["device"].clone(), v["unseen"].clone()), (Value::Null, json!(""), json!(0)));
+    }
+
+    /// chat-agy-reply 12-30: a line said to a Host whose device's clock is behind this one's. When it went, by that clock,
+    /// finds it among the Host's turns and has its answer after it; by this clock it was never there, and the round table
+    /// waited for its answer for ever.
+    #[test]
+    fn when_a_line_went_is_by_the_clock_of_the_hosts_device() {
+        // Sent at 1000 here; that device is 40.4 s behind: it took the line at 961 by its clock, and answered at 975.
+        let rows = vec![json!({"kind": "turn", "at": 961, "who": {"kind": "me"}, "text": "翻译一下", "answer": {"at": 975, "text": "好"}})];
+        let mut r = json!({"ok": true, "skew_ms": -40_400});
+        stamp(&mut r, 1000);
+        assert_eq!((&r["sent_at"], &r["sent_here"]), (&json!(960), &json!(1000)));
+        let at = r["sent_at"].as_u64().unwrap();
+        assert_eq!(deliver::read_at(&rows, "翻译一下", at), Some(961));
+        assert!(rows[0]["answer"]["at"].as_u64().unwrap() >= at);
+        assert_eq!(deliver::read_at(&rows, "翻译一下", 1000), None, "by this clock it never went in");
+        // Ahead of this one: later.
+        let mut r = json!({"ok": true, "skew_ms": 13_468});
+        stamp(&mut r, 1000);
+        assert_eq!(r["sent_at"], 1013);
+        // This device's Host, or a device that told no clock: this one's.
+        let mut r = json!({"ok": true});
+        stamp(&mut r, 1000);
+        assert_eq!((&r["sent_at"], &r["sent_here"]), (&json!(1000), &json!(1000)));
     }
 
     #[test]
