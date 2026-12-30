@@ -126,6 +126,44 @@ pub fn finding_id(rule: &str, subject: &str, day: &str) -> String {
     h.iter().take(6).map(|b| format!("{b:02x}")).collect()
 }
 
+/// Two findings of the same device as one (spec §4.4): the rules together, led by the worse one (of two as bad, the
+/// one whose id is smaller), which gives the id, level, title and what to do; the span of both; what one knows of
+/// the device that the other does not; the evidence of both.
+pub fn merge(a: Finding, b: Finding) -> Finding {
+    let a_leads = match rank(&a.level).cmp(&rank(&b.level)) {
+        std::cmp::Ordering::Equal => a.id <= b.id,
+        o => o == std::cmp::Ordering::Greater,
+    };
+    let (mut m, o) = if a_leads { (a, b) } else { (b, a) };
+    let rules: std::collections::BTreeSet<String> = m.rule.drain(..).chain(o.rule).collect();
+    m.rule = rules.into_iter().collect();
+    let secs = |s: &str| crate::time::parse(s);
+    if secs(&o.first).is_some_and(|t| secs(&m.first).is_none_or(|f| t < f)) {
+        m.first = o.first;
+    }
+    if secs(&o.last).is_some_and(|t| secs(&m.last).is_none_or(|l| t > l)) {
+        m.last = o.last;
+    }
+    let s = &mut m.subject;
+    s.id = s.id.take().or(o.subject.id);
+    s.name = s.name.take().or(o.subject.name);
+    s.fp8 = s.fp8.take().or(o.subject.fp8);
+    s.fp = s.fp.take().or(o.subject.fp);
+    s.mine |= o.subject.mine;
+    m.from = m.from.or(o.from);
+    m.target = m.target.or(o.target);
+    m.effect = m.effect.or(o.effect);
+    m.fix = m.fix.or(o.fix);
+    m.scope = m.scope.or(o.scope);
+    m.note = m.note.or(o.note);
+    for e in o.evidence {
+        if !m.evidence.contains(&e) {
+            m.evidence.push(e);
+        }
+    }
+    m
+}
+
 impl Report {
     /// For the local terminal: every finding in full (whole IPs), then what was not looked at. `at` shows a stored
     /// UTC time (the CLI shows local time).
@@ -196,6 +234,60 @@ mod tests {
         assert!(a.bytes().all(|b| b.is_ascii_hexdigit()));
         assert_eq!(a, finding_id("L1", "93889334", "2026-12-28"));
         assert_ne!(a, finding_id("L1", "93889334", "2026-12-29"));
+    }
+
+    fn finding(id: &str, rule: &str, level: &str, first: &str, last: &str) -> Finding {
+        Finding {
+            id: id.into(),
+            rule: vec![rule.into()],
+            level: level.into(),
+            title: format!("{rule} title"),
+            hint: None,
+            subject: Subject { fp8: Some("90b4b70c".into()), ..Subject::default() },
+            from: None,
+            target: None,
+            count: 2,
+            first: first.into(),
+            last: last.into(),
+            effect: None,
+            evidence: vec![Evidence { source: rule.into(), date: "2026-12-30".into(), n: 2 }],
+            fix: Some(format!("{rule} fix")),
+            actions: vec!["正常".into()],
+            state: "新".into(),
+            scope: None,
+            note: None,
+            segs: 0,
+            quiet_until: None,
+        }
+    }
+
+    #[test]
+    fn merge_takes_the_worst_level_and_its_id() {
+        let mut relay = finding("bbbbbbbbbbbb", "L1", MEDIUM, "2026-12-30T02:00:00Z", "2026-12-30T03:00:00Z");
+        relay.subject.id = Some("938893344".into());
+        relay.subject.mine = true;
+        relay.from = Some(From { ip: "27.38.1.2".into(), ip2: "27.38.x.x".into() });
+        let mut local = finding("cccccccccccc", "A2", HIGH, "2026-12-30T01:00:00Z", "2026-12-30T02:30:00Z");
+        local.subject.name = Some("iPhoneDuo".into());
+        local.scope = Some("term".into());
+        for m in [merge(relay.clone(), local.clone()), merge(local.clone(), relay.clone())] {
+            assert_eq!(m.id, "cccccccccccc");
+            assert_eq!(m.level, HIGH);
+            assert_eq!(m.rule, vec!["A2".to_string(), "L1".to_string()]);
+            assert_eq!((m.title.as_str(), m.scope.as_deref()), ("A2 title", Some("term")));
+            assert_eq!((m.first.as_str(), m.last.as_str()), ("2026-12-30T01:00:00Z", "2026-12-30T03:00:00Z"));
+            assert_eq!(m.subject.id.as_deref(), Some("938893344"));
+            assert_eq!(m.subject.name.as_deref(), Some("iPhoneDuo"));
+            assert!(m.subject.mine);
+            assert_eq!(m.from.as_ref().map(|f| f.ip2.as_str()), Some("27.38.x.x"));
+            assert_eq!(m.evidence.len(), 2);
+        }
+        // As bad: the smaller id leads.
+        let a = finding("aaaaaaaaaaaa", "L8", MEDIUM, "2026-12-30T01:00:00Z", "2026-12-30T01:00:00Z");
+        assert_eq!(merge(relay.clone(), a.clone()).id, "aaaaaaaaaaaa");
+        assert_eq!(merge(a.clone(), relay.clone()).id, "aaaaaaaaaaaa");
+        // The same evidence twice is kept once.
+        assert_eq!(merge(a.clone(), a.clone()).evidence.len(), 1);
     }
 
     #[test]

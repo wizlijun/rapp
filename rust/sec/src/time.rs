@@ -48,6 +48,16 @@ pub fn slot(secs: u64) -> u64 {
     secs - secs % SLOT
 }
 
+/// The hour of the week `secs` is in, at `tz_min` minutes east of UTC: weekday (Monday 0) × 24 + hour, 0..168. What
+/// the baseline's activity cells are counted in (spec §4.3).
+pub fn week_hour(secs: u64, tz_min: i32) -> u8 {
+    let local = secs as i64 + i64::from(tz_min) * 60;
+    let days = local.div_euclid(86_400);
+    let hour = local.rem_euclid(86_400) / 3600;
+    // 1970-01-01 was a Thursday.
+    ((days + 3).rem_euclid(7) * 24 + hour) as u8
+}
+
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -91,5 +101,21 @@ mod tests {
             assert_eq!(parse(bad), None, "{bad}");
         }
         assert_eq!(slot(1_798_438_354), 1_798_438_200);
+    }
+
+    #[test]
+    fn week_hours_are_local() {
+        // 2026-12-28 was a Monday.
+        let mon = parse("2026-12-28T00:00:00Z").unwrap();
+        assert_eq!(week_hour(mon, 0), 0);
+        assert_eq!(week_hour(mon + 3 * 3600 + 59 * 60, 0), 3);
+        assert_eq!(week_hour(mon + 6 * 86_400 + 23 * 3600, 0), 167);
+        // Beijing is 8 hours ahead: Monday 00:00 UTC is Monday 08:00 there.
+        assert_eq!(week_hour(mon, 480), 8);
+        // And Sunday 16:00 UTC is already Monday there.
+        assert_eq!(week_hour(mon - 8 * 3600, 480), 0);
+        // West of UTC goes back a day.
+        assert_eq!(week_hour(mon, -300), 6 * 24 + 19);
+        assert_eq!(week_hour(0, 0), 3 * 24);
     }
 }
