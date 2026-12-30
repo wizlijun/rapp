@@ -724,6 +724,24 @@ pub async fn run(install: bool, dry: bool) -> i32 {
 
 // ---------- rapp mcp config ----------
 
+/// Claude Code's own command that adds rapp for every project of this account (linux-parity #12): the name before the
+/// variadic `--env`, each word quoted for a shell when it needs it.
+fn claude_code_line(here: &str, env: &[(String, String)]) -> String {
+    let q = |s: &str| {
+        if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-=:+,@%".contains(&b)) {
+            s.to_string()
+        } else {
+            format!("'{}'", s.replace('\'', r"'\''"))
+        }
+    };
+    let mut line = "claude mcp add --scope user rapp".to_string();
+    for (k, v) in env {
+        line.push_str(&format!(" --env {}", q(&format!("{k}={v}"))));
+    }
+    line.push_str(&format!(" -- {} mcp", q(here)));
+    line
+}
+
 /// `rapp mcp config [--all]` on this system (§10).
 pub fn config_here(all: bool) -> String {
     let home = rapp_net::config::user_home();
@@ -731,13 +749,21 @@ pub fn config_here(all: bool) -> String {
     let env = Want::here().map(|w| w.env).unwrap_or_default();
     let mac = if cfg!(target_os = "macos") { self_command().unwrap_or_else(|| MAC_LINK.into()) } else { MAC_LINK.into() };
     let win = if cfg!(windows) { self_command().unwrap_or_else(|| WIN_INSTALLED.into()) } else { WIN_INSTALLED.into() };
-    config_text(std::env::consts::OS, all, &mac, &win, &env, &exe)
+    let here = self_command().unwrap_or_else(|| "rapp".into());
+    config_text(std::env::consts::OS, all, &mac, &win, &env, &exe, &here)
 }
 
 /// What `rapp mcp config` prints: this system's piece, or both (`all`, or a system Claude is not on) (R10.2–R10.5).
-pub fn config_text(os: &str, all: bool, mac: &str, win: &str, env: &[(String, String)], exe: &str) -> String {
+/// On Linux, where there is no Claude app, Claude Code's line with `here` (this computer's rapp) comes first.
+pub fn config_text(os: &str, all: bool, mac: &str, win: &str, env: &[(String, String)], exe: &str, here: &str) -> String {
     let both = all || !matches!(os, "macos" | "windows");
     let mut out = vec![format!("rapp {}，{exe}", env!("CARGO_PKG_VERSION")), String::new()];
+    if os == "linux" {
+        out.push("这台是 Linux，没有 Claude 应用。用 Claude Code 的话，运行这一行：".into());
+        out.push(claude_code_line(here, env));
+        out.push("下面两段是给 Mac 和 Windows 上的 Claude 应用的。".into());
+        out.push(String::new());
+    }
     let piece = |out: &mut Vec<String>, wherever: &str, win_note: bool, command: &str| {
         let want = Want { command: command.into(), env: env.to_vec() };
         out.push(format!("把下面这段加进 Claude 应用的配置文件：{wherever}"));
@@ -1030,7 +1056,7 @@ mod tests {
     #[test]
     fn config_pieces() {
         let env = vec![("RAPP_HOME".to_string(), "/data/rapp".to_string())];
-        let mac = config_text("macos", false, "/usr/local/bin/rapp", WIN_INSTALLED, &env, "/usr/local/bin/rapp");
+        let mac = config_text("macos", false, "/usr/local/bin/rapp", WIN_INSTALLED, &env, "/usr/local/bin/rapp", "/opt/rapp/rapp-cli");
         assert_eq!(mac.matches("把下面这段加进").count(), 1, "{mac}");
         assert!(mac.starts_with(&format!("rapp {}，/usr/local/bin/rapp\n", env!("CARGO_PKG_VERSION"))), "{mac}");
         assert!(mac.contains("~/Library/Application Support/Claude/claude_desktop_config.json") && !mac.contains("%APPDATA%"), "{mac}");
@@ -1041,14 +1067,28 @@ mod tests {
             t.split("\n{\n").skip(1).map(|p| serde_json::from_str(&format!("{{\n{}\n}}", p.split("\n}\n").next().unwrap()))).collect::<Result<_, _>>().unwrap()
         };
         assert_eq!(json_of(&mac), [json!({"mcpServers": {"rapp": {"command": "/usr/local/bin/rapp", "args": ["mcp"], "env": {"RAPP_HOME": "/data/rapp"}}}})]);
-        let all = config_text("macos", true, "/usr/local/bin/rapp", WIN_INSTALLED, &[], "x");
+        let all = config_text("macos", true, "/usr/local/bin/rapp", WIN_INSTALLED, &[], "x", "/opt/rapp/rapp-cli");
         assert_eq!(all.matches("把下面这段加进").count(), 2);
         assert_eq!(all.matches(&format!("rapp {}，", env!("CARGO_PKG_VERSION"))).count(), 1, "the head once: {all}");
         assert!(all.contains(r"%APPDATA%\Claude\claude_desktop_config.json") && all.contains(r"%LOCALAPPDATA%\Packages\Claude_"), "{all}");
         assert!(all.contains("从官网或商店装的 Claude 读的是第一处；两处都有就两处都加。"));
         assert_eq!(json_of(&all)[1]["mcpServers"]["rapp"]["command"], WIN_INSTALLED, "JSON escapes the backslashes");
-        assert_eq!(config_text("windows", false, "/m", WIN_INSTALLED, &[], "x").matches("把下面这段加进").count(), 1);
-        assert_eq!(config_text("linux", false, "/m", WIN_INSTALLED, &[], "x").matches("把下面这段加进").count(), 2);
+        assert_eq!(config_text("windows", false, "/m", WIN_INSTALLED, &[], "x", "/opt/rapp/rapp-cli").matches("把下面这段加进").count(), 1);
+        assert_eq!(config_text("linux", false, "/m", WIN_INSTALLED, &[], "x", "/opt/rapp/rapp-cli").matches("把下面这段加进").count(), 2);
+    }
+
+    /// Linux (linux-parity #12): there is no Claude app there, so Claude Code's one line comes first, with this
+    /// computer's rapp and the data directory settings; the two pieces stay, for a Mac or a Windows computer.
+    #[test]
+    fn on_linux_claude_code_comes_first() {
+        let t = config_text("linux", false, "/usr/local/bin/rapp", WIN_INSTALLED, &[], "x", "/opt/rapp/rapp-cli");
+        let line = "claude mcp add --scope user rapp -- /opt/rapp/rapp-cli mcp";
+        assert!(t.contains("这台是 Linux，没有 Claude 应用") && t.contains(line), "{t}");
+        assert!(t.find(line).unwrap() < t.find("把下面这段加进").unwrap(), "{t}");
+        let env = vec![("RAPP_HOME".to_string(), "/data/my rapp".to_string())];
+        let t = config_text("linux", false, "/m", WIN_INSTALLED, &env, "x", "/opt/rapp/rapp-cli");
+        assert!(t.contains("claude mcp add --scope user rapp --env 'RAPP_HOME=/data/my rapp' -- /opt/rapp/rapp-cli mcp"), "{t}");
+        assert!(!config_text("macos", false, "/m", WIN_INSTALLED, &[], "x", "/m").contains("claude mcp add"));
     }
 
     #[test]
