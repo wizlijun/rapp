@@ -221,6 +221,14 @@ rapp trust close <种类> [--json]      收回一个种类，以后这一类又�
 rapp audit [--days N] [--json]       本机的审计记录：终端经 rapp 做的每一件事；不能在 rApp 的终端里运行
 rapp sec scan [--since 24h] [--json] 安全巡检：中继看到的本家设备，有没有反复连不存在的编号、被锁、新设备入网、扫编号
 rapp sec scan --relay-audit <文件> [--tenant <id>]   用中继管理员导出的审计来查（不经本机服务）
+rapp sec on [--every 6h] [--daily 08:30] [--take]   让这台当汇总的那台，打开定时巡检；别的电脑在查时加 --take 换过来
+rapp sec off                         关掉这台的定时巡检
+rapp sec status [--json]             谁在汇总、上次什么时候跑的、哪一项没查全
+rapp sec ls [--level 高|中|低] [--days 7] [--json]   看发现
+rapp sec show <发现编号> [--json]     看一条的全部证据（IP 不打码，只在本机终端显示）
+rapp sec ok <发现编号> [--days 90]    这个正常，这么多天内同样的事不再报
+rapp sec quiet <发现编号>             30 天别报：照样记，只是不提醒
+rapp sec mine <指纹前 8 位>           是我加的设备
 rapp lock                  看状态：有没有锁、是谁的电脑、错了几次、还要等多久
 rapp lock set              设密码；已有就先问旧的
 rapp lock off              关掉锁（要密码）
@@ -333,8 +341,8 @@ pub enum Cmd {
     Mcp { config: bool },
     /// `rapp audit [--days N] [--json]` (§4.9).
     Audit { days: u32, json: bool },
-    /// `rapp sec scan …` (security check spec 2026-12-28, phase 1).
-    Sec(crate::sec::Scan),
+    /// `rapp sec scan|on|off|status|ls|show|ok|quiet|mine …` (security check spec 2026-12-28 §5.2).
+    Sec(crate::sec::Sec),
     /// `rapp diag …` (resource-diag spec §10).
     #[cfg(feature = "full")]
     Diag { what: crate::diag::What, device: Option<String>, json: bool },
