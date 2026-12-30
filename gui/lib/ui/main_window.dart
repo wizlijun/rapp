@@ -436,6 +436,10 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
         // ⌃⌘K: 「圆桌骑士」, the round table's own window (rt-mac-pack spec §4.3). Only on the Mac: ⌃K is a shell's.
         if (mac)
           const SingleActivator(LogicalKeyboardKey.keyK, control: true, meta: true, includeRepeats: false): () =>
+              unawaited(openKnights(context))
+        // Linux: rApp's chord there, Ctrl+Alt+Shift (layout_keys.dart rappChord), plus K (linux-parity #7).
+        else if (Platform.isLinux)
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true, alt: true, shift: true, includeRepeats: false): () =>
               unawaited(openKnights(context)),
       },
       child: Focus(

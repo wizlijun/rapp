@@ -20,6 +20,48 @@ check "package-linux.sh parses" bash -n "$p"
 check "the package depends on bubblewrap" depends bubblewrap
 check "the package depends on socat" depends socat
 
+# 7. The round table's window comes in the package when RAPP_ROUNDTABLE_DIR names the round table's public Linux build:
+#    checked like the Mac's (roundtable_app_check), put where rApp looks (<bundle>/roundtable/rapp-roundtable), and then
+#    WebKitGTK and GStreamer's audio are dependencies (the round table speaks through Web Audio).
+check "package-linux.sh reads RAPP_ROUNDTABLE_DIR" grep -qF 'RAPP_ROUNDTABLE_DIR' "$p"
+check "package-linux.sh checks it first" grep -qF 'roundtable_dir_check "$rt_dir"' "$p"
+check "package-linux.sh puts it where rApp looks" grep -qF 'cp -a "$rt_dir/." "$stage/roundtable/"' "$p"
+check "with it, WebKitGTK and GStreamer's audio are dependencies" grep -qF "rt_depends=\" 'webkit2gtk-4.1' 'gst-plugins-base' 'gst-plugins-good'\"" "$p"
+check "with it, gst-libav is offered for the TV's videos" grep -qF "gst-libav: " "$p"
+# shellcheck source=lib/roundtable-linux.sh
+. scripts/lib/roundtable-linux.sh
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+sha() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+mkrt() {
+    RT=$T/rt/roundtable
+    rm -rf "$T/rt" && mkdir -p "$RT/default" "$RT/theme"
+    printf '#!/bin/sh\n' >"$RT/rapp-roundtable" && chmod +x "$RT/rapp-roundtable"
+    echo '{"public": true, "version": "0.3.20", "commit": "64726c3"}' >"$RT/rapp-public.json"
+    printf idle >"$RT/default/idle.webp"
+    printf bg >"$RT/theme/table-bg.webp"
+    printf '{\n  "default/idle.webp": "%s",\n  "theme/table-bg.webp": "%s"\n}\n' "$(printf idle | sha)" "$(printf bg | sha)" >"$T/rt/art.json"
+    ROUNDTABLE_ART=$T/rt/art.json
+    echo licence >"$RT/LICENSE-PICTURES.md"
+}
+eq() { [ "$1" = "$2" ]; }
+not() { ! "$@"; }
+mkrt
+check "roundtable/the public build passes and says its version" eq "$(roundtable_dir_check "$RT" 2>/dev/null)" 0.3.20
+check "roundtable/a trailing slash is the same folder" eq "$(roundtable_dir_check "$RT/" 2>/dev/null)" 0.3.20
+mkrt && rm "$RT/rapp-roundtable"
+check "roundtable/no program is refused" not roundtable_dir_check "$RT" 2>/dev/null
+mkrt && echo '{"public": false}' >"$RT/rapp-public.json"
+check "roundtable/a build that is not the public one is refused" not roundtable_dir_check "$RT" 2>/dev/null
+mkrt && printf other >"$RT/theme/table-bg.webp"
+check "roundtable/a picture not on the list is refused" not roundtable_dir_check "$RT" 2>/dev/null
+mkrt && printf x >"$RT/theme/mine.png"
+check "roundtable/an unlisted picture is refused" not roundtable_dir_check "$RT" 2>/dev/null
+mkrt && rm "$RT/LICENSE-PICTURES.md"
+check "roundtable/pictures without their licence are refused" not roundtable_dir_check "$RT" 2>/dev/null
+mkrt && rm "$RT/theme/table-bg.webp"
+check "roundtable/an older build with fewer pictures passes" eq "$(roundtable_dir_check "$RT" 2>/dev/null)" 0.3.20
+
 echo
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi
 echo "all passed"

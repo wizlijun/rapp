@@ -31,6 +31,21 @@ dist_dir=$(cd "$dist_dir" && pwd -P)
 for artifact in "$name.tar.gz" "$package" "$checksums"; do
   [[ ! -e "$dist_dir/$artifact" && ! -L "$dist_dir/$artifact" ]] || { echo "Already exists: $dist_dir/$artifact" >&2; exit 1; }
 done
+# The round table's window (linux-parity #7): RAPP_ROUNDTABLE_DIR names the round table's public Linux build, checked
+# before the long build. With it, WebKitGTK and GStreamer's audio are dependencies (the window and its Web Audio).
+# shellcheck source=lib/roundtable-linux.sh
+. scripts/lib/roundtable-linux.sh
+rt_dir=${RAPP_ROUNDTABLE_DIR:-}
+rt_depends=
+rt_optdepends="'webkit2gtk-4.1: 项目画布'"
+if [[ -n $rt_dir ]]; then
+  rt_version=$(roundtable_dir_check "$rt_dir") || exit 1
+  rt_depends=" 'webkit2gtk-4.1' 'gst-plugins-base' 'gst-plugins-good'"
+  rt_optdepends="'gst-libav: 圆桌电视放 H.264 视频'"
+  echo "== round table window: $rt_version ($rt_dir)"
+else
+  echo '!! no round table window (RAPP_ROUNDTABLE_DIR unset): the package carries none'
+fi
 ./scripts/build-linux.sh
 # macOS builds may commit gui/pubspec.lock from an older Flutter SDK, while Linux requires Flutter >= 3.50.0 whose
 # SDK pins re-resolve transitive packages in pubspec.lock during `flutter build linux`. Line 19 already verified a
@@ -43,6 +58,10 @@ trap 'rm -rf "$work"' EXIT
 stage="$work/$name"
 mkdir -p "$stage"
 cp -a gui/build/linux/x64/release/bundle/. "$stage/"
+if [[ -n $rt_dir ]]; then
+  mkdir -p "$stage/roundtable"
+  cp -a "$rt_dir/." "$stage/roundtable/"
+fi
 cp gui/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_256.png "$stage/rapp.png"
 cp scripts/linux/rapp.desktop "$stage/rapp.desktop"
 cp LICENSE "$stage/LICENSE"
@@ -70,6 +89,10 @@ Remove the installed package with `sudo pacman -R rapp-omarchy`.
 Portable bundle:
   sudo pacman -S --needed gtk3 gtk4 at-spi2-core libxkbcommon libayatana-appindicator xdg-utils libpulse webkit2gtk-4.1
   项目画布要用 WebKitGTK；没装时 rApp 照常能用，只有画布打不开。
+  圆桌骑士 (Round table knights) comes in packages built with the round table
+  (RAPP_ROUNDTABLE_DIR); it needs webkit2gtk-4.1, gst-plugins-base and gst-plugins-good,
+  and gst-libav for the TV's videos. Open it from 需要你 or with Ctrl+Alt+Shift+K.
+  On Hyprland, to float it: windowrule = float, class:^(rapp-roundtable)$
   ./rapp
 Keep the entire directory together (lib/, data/, and the worker executables).
 Requires glibc >= 2.39, GTK4 >= 4.12, and a graphical Wayland or X11 session.
@@ -353,9 +376,9 @@ pkgdesc='Remote apps, text terminals and port sharing (Omarchy/Arch)'
 arch=('x86_64')
 license=('GPL-3.0-only')
 url='https://github.com/wizlijun/rapp'
-depends=('glibc>=2.39' 'gcc-libs' 'gtk3' 'gtk4>=4.12' 'at-spi2-core' 'libxkbcommon' 'libayatana-appindicator' 'xdg-utils' 'systemd' 'libpulse' 'bubblewrap' 'socat')
+depends=('glibc>=2.39' 'gcc-libs' 'gtk3' 'gtk4>=4.12' 'at-spi2-core' 'libxkbcommon' 'libayatana-appindicator' 'xdg-utils' 'systemd' 'libpulse' 'bubblewrap' 'socat'$rt_depends)
 optdepends=('xdotool: text insertion into an X11 host desktop'
-            'webkit2gtk-4.1: 项目画布')
+            $rt_optdepends)
 provides=('rapp=$version')
 conflicts=('rapp')
 options=('!strip' '!debug')
