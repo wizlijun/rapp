@@ -107,6 +107,16 @@ abstract class CharTablePane {
   /// `rt.voice(v)`: what the recogniser heard on the way (`{partial}`), or what went wrong (`{error, message}`).
   Future<void> voice(Map<String, Object?> v);
 
+  /// `rt.speak(v)`: a Host's line as it is said (`{token, sampleRate}`, `{token, pcm}`, `{token, end}`; speak.dart).
+  Future<void> speak(Map<String, Object?> v);
+
+  /// The sound of the page plays now (iOS: the audio session for playback, whatever the ring switch says).
+  Future<void> audio();
+
+  /// The TV plays from [origin] (`scheme://host[:port]`): the page may load it, and nothing else outside the app; null:
+  /// nothing. Done once the web view lets it through.
+  Future<void> tvAllow(String? origin);
+
   /// The web view, for the place the table takes.
   Widget view();
 
@@ -192,6 +202,15 @@ class ChannelCharTablePane implements CharTablePane {
 
   @override
   Future<void> voice(Map<String, Object?> v) => _call('voice', {'voice': jsonEncode(v)});
+
+  @override
+  Future<void> speak(Map<String, Object?> v) => _call('speak', {'speak': jsonEncode(v)});
+
+  @override
+  Future<void> audio() => _call('audio');
+
+  @override
+  Future<void> tvAllow(String? origin) => _call('tv', {'allow': origin});
 
   Future<void> _call(String method, [Map<String, Object?> more = const {}]) async {
     try {

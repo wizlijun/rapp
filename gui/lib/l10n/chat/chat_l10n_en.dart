@@ -642,4 +642,77 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get charTableNotClosed => 'The open Round table knights didn\'t close. Close its window, then open Round table knights again';
+
+  @override
+  String get rtTvNoCenter => 'There\'s no center service, so the TV can\'t be used';
+
+  @override
+  String get rtTvUnreachable => 'Can\'t reach the center service. Try again in a moment';
+
+  @override
+  String rtTvNoChannel(String name) {
+    return 'There\'s no channel called $name';
+  }
+
+  @override
+  String get rtTvKeepsChanging => 'Someone else kept switching the TV. Try again';
+
+  @override
+  String get rtSpeakNoGateway => 'The LLM gateway isn\'t set up. Fill in its address and key in rApp\'s settings';
+
+  @override
+  String get rtSpeakHttps => 'The LLM gateway\'s address is https. Host voices only use http for now; a gateway shared through rApp is http';
+
+  @override
+  String rtSpeakUnreachable(String addr) {
+    return 'Can\'t reach the LLM gateway ($addr)';
+  }
+
+  @override
+  String get rtSpeakAuth => 'The LLM gateway doesn\'t accept this key';
+
+  @override
+  String get rtSpeakNoTts => 'The LLM gateway has no tts-lite';
+
+  @override
+  String rtSpeakNoSound(int seconds) {
+    return 'No sound for $seconds seconds. Gave up';
+  }
+
+  @override
+  String rtSpeakStalled(int seconds) {
+    return 'No new sound for $seconds seconds. Gave up';
+  }
+
+  @override
+  String rtSpeakTooLong(int seconds) {
+    return 'Still not done after $seconds seconds. Gave up';
+  }
+
+  @override
+  String get rtSpeakBadAudio => 'The LLM gateway didn\'t send WAV sound';
+
+  @override
+  String get rtSpeakEmpty => 'The LLM gateway sent no sound';
+
+  @override
+  String get rtSpeakCut => 'The LLM gateway\'s answer was cut off';
+
+  @override
+  String rtSpeakStatus(int status) {
+    return 'The LLM gateway answered HTTP $status';
+  }
+
+  @override
+  String rtSpeakGatewaySays(String message) {
+    return 'The LLM gateway says: $message';
+  }
+
+  @override
+  String rtSpeakServiceFailed(String code) {
+    return 'The speech service didn\'t say it ($code)';
+  }
+
+  @override
+  String get rtSpeakStopped => 'Stopped';
 }

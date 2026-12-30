@@ -18,6 +18,11 @@
 //                                     opened it
 //   voice  {action: start|stop|cancel} hold to talk's recogniser, as `rapp voice` borrows it ([CharTableVoice]); partials and
 //                                     errors are pushed to the page as rt.voice({partial}) / rt.voice({error, message})
+//   tv     {action: now}              `rapp tv now --fetch --json`, where it plays on this phone (tv.dart, [CharTableTv])
+//          {action: show, name}       `rapp tv show <name> --owner --json`: the center service's `tv` document, by the hub's
+//          {action: meeting, ifSeq?}  `rapp tv meeting [--if-seq N] --owner --json`   code of `rapp tv`; only with a center
+//   speak  {action: start, device, text, token}  `rapp speak <device> --json -- <text>`, by this phone's own gateway
+//          {action: stop, token?}     (speak.dart, [CharTableSpeak]); the sound is pushed as rt.speak({token, …})
 // Replies are `rapp chat … --json`'s: the service's answer as it came; one that did not go through is
 // `{ok: false, error, message}` with the answer's other fields, [message] in the app's words.
 import 'dart:async';
@@ -32,12 +37,14 @@ import '../l10n/chat/chat_l10n.dart';
 import '../l10n/embed/embed_words.dart';
 import '../l10n/language.dart';
 import '../l10n/phone/phone_now.dart';
+import 'speak.dart';
+import 'tv.dart';
 
 /// The most turns `log` reads at once.
 const charRtLimitMax = 50;
 
 /// Every op the bridge may have, as `hello` lists them.
-const charRtOps = ['log', 'say', 'stop', 'view', 'voice'];
+const charRtOps = ['log', 'say', 'stop', 'view', 'voice', 'tv', 'speak'];
 
 typedef CharRtAnswer = Map<String, Object?>;
 
@@ -55,6 +62,34 @@ final _deviceId = RegExp(r'^[A-Za-z0-9._:-]{1,64}$');
 
 /// A line's number as the service keeps it (`chat::trace_of`): letters, digits and `-`, at most 32.
 final _trace = RegExp(r'^[A-Za-z0-9-]{1,32}$');
+
+/// A line the page says, for `speak`: letters, digits and `-`.
+final _token = RegExp(r'^[A-Za-z0-9-]{1,64}$');
+
+/// What [v] is as an argument of `tv` and `speak`; each throws [CharRtRefused] with the argument's name.
+String charRtChannel(Object? v) {
+  if (v is String && v.isNotEmpty && v.runes.length <= 20 && !v.contains(RegExp(r'[\x00-\x1f\x7f]'))) return v;
+  throw CharRtRefused('name');
+}
+
+int? charRtSeq(Object? v) {
+  if (v == null) return null;
+  if (v is int && v >= 0) return v;
+  if (v is double && v >= 0 && v == v.truncateToDouble() && v < 9007199254740992) return v.toInt();
+  throw CharRtRefused('ifSeq');
+}
+
+String charRtToken(Object? v) {
+  if (v is String && _token.hasMatch(v)) return v;
+  throw CharRtRefused('token');
+}
+
+/// The words of a line to say (R3.2): 1 to 2000 characters once the blanks around them go.
+String charRtSpoken(Object? v) {
+  final t = v is String ? v.trim() : '';
+  if (t.isEmpty || t.runes.length > speakMaxChars) throw CharRtRefused('text');
+  return t;
+}
 
 /// The device, session and path of `rapp://device/session/path` (the service's `res_addr`); null for anything else.
 ({String device, String term, String path})? charRtAddrOf(Object? v) {
@@ -114,6 +149,8 @@ class CharTableBridge {
     required this.stop,
     this.view,
     this.voice,
+    this.tv,
+    this.speak,
     String Function(String device)? deviceName,
     ChatL10n Function()? words,
   })  : _name = deviceName ?? ((d) => d),
@@ -138,11 +175,25 @@ class CharTableBridge {
   /// The recogniser; null: there is none (or 「内置语音输入」 is off).
   final CharTableVoice? voice;
 
+  /// The TV; listed only while there is a center service ([CharTableTv.usable]).
+  final CharTableTv? tv;
+
+  /// The Hosts' voices; listed only while a gateway is set up here ([CharTableSpeak.usable]).
+  final CharTableSpeak? speak;
+
   final String Function(String device) _name;
   final ChatL10n Function() _words;
 
   /// What `hello` lists.
-  List<String> get ops => ['log', 'say', 'stop', if (view != null) 'view', if (voice != null) 'voice'];
+  List<String> get ops => [
+        'log',
+        'say',
+        'stop',
+        if (view != null) 'view',
+        if (voice != null) 'voice',
+        if (tv?.usable ?? false) 'tv',
+        if (speak?.usable ?? false) 'speak',
+      ];
 
   /// The page's [op] with [args]: its reply. Throws [CharRtRefused] for an op not here or arguments that are wrong.
   Future<Object?> call(String op, Map<Object?, Object?> args) async {
@@ -184,6 +235,27 @@ class CharTableBridge {
           'cancel' => v.cancel(),
           _ => throw CharRtRefused('action'),
         };
+      case 'tv':
+        final t = tv;
+        if (t == null) throw CharRtRefused('tv');
+        return switch (args['action']) {
+          'now' => t.now(),
+          'show' => t.show(charRtChannel(args['name'])),
+          'meeting' => t.meeting(charRtSeq(args['ifSeq'])),
+          _ => throw CharRtRefused('action'),
+        };
+      case 'speak':
+        final sp = speak;
+        if (sp == null) throw CharRtRefused('speak');
+        switch (args['action']) {
+          case 'start':
+            final device = _device(args['device']);
+            return sp.start(device, charRtSpoken(args['text']), charRtToken(args['token']));
+          case 'stop':
+            final t = args['token'];
+            return sp.stop(t == null ? null : charRtToken(t));
+        }
+        throw CharRtRefused('action');
     }
     throw CharRtRefused('op');
   }

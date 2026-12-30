@@ -1,10 +1,11 @@
+import AVFoundation
 import Flutter
 import UIKit
 import WebKit
 
 // The character table on iOS (round-table iOS spec §6, plan Task 9): the page from rapp-roundtable's iOS bundle
 // (gui/assets/pages/char-table) in a web view, its pictures from the cache Dart fills, and the one thing it may say: a
-// tap on a seat, and the `rt` bridge ([CharTableRt]: chat log, say, stop, view, voice, done by Dart).
+// tap on a seat, and the `rt` bridge ([CharTableRt]: chat log, say, stop, view, voice, tv, speak, done by Dart).
 //
 // The view `rapp/char-table`, creation params `{id: String, lang: "zh"|"en"|"ja"}`. The channel `rapp/char-table`,
 // every call with the view's `id`:
@@ -16,6 +17,10 @@ import WebKit
 //     visible {id, on: Bool}                                                 → rt.visible(on)
 //     bar     {id, right, bottom}    where the title's corner reaches (CSS px) → --rapp-bar-right, --rapp-bar-bottom
 //     voice   {id, voice: String}    JSON of {partial} or {error, message}    → rt.voice(JSON.parse(voice)), if the page has it
+//     speak   {id, speak: String}    JSON of {token, sampleRate|pcm|end}      → rt.speak(JSON.parse(speak)), if the page has it
+//     audio   {id}                   the page's sound plays now: the audio session for playback (the ring switch aside)
+//     tv      {id, allow: String?}   the TV plays from this origin (scheme://host[:port]): it alone gets through the
+//                                    offline rule, and an iframe may go there; nil: nothing. Answered once it is so
 //     close   {id}                   the view goes, with its page
 //     probe   {id, query: String}    the same view loads probe.html?<query> (Dart calls it in debug builds only)
 //   Calls before the page has loaded, and while the probe page is up, are dropped: Dart sends everything again on ready.
@@ -27,10 +32,12 @@ import WebKit
 //   native → Dart: `rt {id, op, args}`, the page's `rt` bridge ([CharTableRt]) checked: Dart's answer is the page's reply
 //
 // <cache> is Application Support/rapp/char-table: `page-index.json` (served as packs/index.json), `routes.json`
-// (`{"packs/<device>/<rel>": "files/<sha>.<ext>", "theme/table-bg.png": "files/…"}`) and `files/`. Dart writes them.
+// (`{"packs/<device>/<rel>": "files/<sha>.<ext>", "theme/table-bg.png": "files/…"}`), `files/`, and `tv/`: the file on the
+// TV now (`tv/<32 hex>.<ext>`, served as itself, in ranges for a video). Dart writes them.
 
 /// Answers `rapp-chars://table/<path>` by the path (a query, such as a picture's `?v=<version>`, changes nothing):
-/// the page's own files from the bundle, `packs/index.json` and the pictures from the cache, and nothing else.
+/// the page's own files from the bundle, `packs/index.json` and the pictures from the cache, the TV's file from the
+/// cache's `tv/` (with a `Range`, the part asked for: a video is played in ranges), and nothing else.
 final class CharTableFiles: NSObject, WKURLSchemeHandler {
   static let scheme = "rapp-chars"
   private static let host = "table"
@@ -101,6 +108,12 @@ final class CharTableFiles: NSObject, WKURLSchemeHandler {
     case "wasm": return "application/wasm"
     case "png": return "image/png"
     case "webp": return "image/webp"
+    case "jpg", "jpeg": return "image/jpeg"
+    case "gif": return "image/gif"
+    case "heic": return "image/heic"
+    case "bmp": return "image/bmp"
+    case "mp4", "m4v": return "video/mp4"
+    case "mov": return "video/quicktime"
     default: return "application/octet-stream"
     }
   }
@@ -109,8 +122,28 @@ final class CharTableFiles: NSObject, WKURLSchemeHandler {
     var status: Int
     var type: String?
     var data = Data()
+    /// More headers: a range's.
+    var headers = [String: String]()
 
     static let missing = Answer(status: 404)
+  }
+
+  /// The TV's file Dart put in the cache (tv.dart's `tvServe`): `<32 hex>.<a kind the TV plays>`.
+  static func isTvName(_ name: String) -> Bool {
+    name.wholeMatch(of: #/[0-9a-f]{32}\.(png|jpg|jpeg|webp|gif|heic|bmp|mp4|mov|m4v)/#) != nil
+  }
+
+  /// The bytes [header] (`bytes=a-b`, `bytes=a-`, `bytes=-n`) asks of a file of [size]: the first and the last; nil
+  /// for one that cannot be had (416). One range only.
+  static func range(_ header: String, size: Int) -> ClosedRange<Int>? {
+    guard let m = header.trimmingCharacters(in: .whitespaces).wholeMatch(of: #/bytes=(\d*)-(\d*)/#), size > 0 else { return nil }
+    let (a, b) = (Int(m.1), Int(m.2))
+    switch (a, b) {
+    case let (a?, b?) where a <= b && a < size: return a...min(b, size - 1)
+    case let (a?, nil) where a < size: return a...(size - 1)
+    case let (nil, n?) where n > 0: return max(0, size - n)...(size - 1)
+    default: return nil
+    }
   }
 
   /// Flutter's copy of the page's files; nil: the app has none, and only the cache's are served.
@@ -132,6 +165,10 @@ final class CharTableFiles: NSObject, WKURLSchemeHandler {
     guard let parts = Self.parts(url) else { return nil }
     let path = parts.joined(separator: "/")
     if path == "packs/index.json" { return cache.flatMap { Self.file("page-index.json", in: $0) } }
+    if parts.count == 2, parts[0] == "tv" {
+      guard Self.isTvName(parts[1]) else { return nil }
+      return cache.flatMap { Self.file(parts[1], in: $0.appendingPathComponent("tv")) }
+    }
     if parts[0] == "packs" || Self.cachedTheme.contains(path) { return routed(path) }
     guard Self.bundleFiles.contains(path) || Self.bundleFolders.contains(where: { path.hasPrefix($0) }) else { return nil }
     return bundle.flatMap { Self.file(path, in: $0) }
@@ -146,19 +183,40 @@ final class CharTableFiles: NSObject, WKURLSchemeHandler {
     return Self.file(String(name), in: cache.appendingPathComponent("files"))
   }
 
-  func answer(_ url: URL) -> Answer {
-    guard let file = file(url), let data = try? Data(contentsOf: file) else { return .missing }
-    return Answer(status: 200, type: Self.type(of: file), data: data)
+  func answer(_ url: URL, range: String? = nil) -> Answer {
+    guard let file = file(url) else { return .missing }
+    let tv = Self.parts(url)?.first == "tv"
+    guard tv else {
+      guard let data = try? Data(contentsOf: file) else { return .missing }
+      return Answer(status: 200, type: Self.type(of: file), data: data)
+    }
+    // The TV's file may be a video of hundreds of MB: mapped, and only the part asked for is read.
+    guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int else { return .missing }
+    guard let range else {
+      guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return .missing }
+      return Answer(status: 200, type: Self.type(of: file), data: data, headers: ["Accept-Ranges": "bytes"])
+    }
+    guard let r = Self.range(range, size: size) else {
+      return Answer(status: 416, type: nil, headers: ["Content-Range": "bytes */\(size)", "Accept-Ranges": "bytes"])
+    }
+    guard let h = try? FileHandle(forReadingFrom: file) else { return .missing }
+    defer { try? h.close() }
+    guard (try? h.seek(toOffset: UInt64(r.lowerBound))) != nil, let data = try? h.read(upToCount: r.count) else { return .missing }
+    return Answer(
+      status: 206, type: Self.type(of: file), data: data,
+      headers: ["Content-Range": "bytes \(r.lowerBound)-\(r.lowerBound + data.count - 1)/\(size)", "Accept-Ranges": "bytes"])
   }
 
   func webView(_ web: WKWebView, start task: WKURLSchemeTask) {
     guard let url = task.request.url else { return task.didFailWithError(URLError(.badURL)) }
     let id = ObjectIdentifier(task)
     open.insert(id)
+    let range = task.request.value(forHTTPHeaderField: "Range")
     disk.async {
-      let answer = self.answer(url)
+      let answer = self.answer(url, range: range)
       var headers = ["Content-Length": "\(answer.data.count)", "Cache-Control": "no-store"]
       headers["Content-Type"] = answer.type
+      headers.merge(answer.headers) { _, theirs in theirs }
       let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: headers)!
       DispatchQueue.main.async {
         guard self.open.remove(id) != nil else { return }
@@ -173,10 +231,11 @@ final class CharTableFiles: NSObject, WKURLSchemeHandler {
 }
 
 /// Where the character table's navigations may go (spec §6.3): the page itself; `rapp-do:open` right after a tap;
-/// nothing else, not the web, not the canvas's `place` or `hold`.
+/// an inner frame (the TV showing a page) only to the origin the TV plays from now ([tv]); nothing else, not the web,
+/// not the canvas's `place` or `hold`.
 enum CharTableDecide {
-  static func decide(_ url: URL, mainFrame: Bool, tapped: Bool) -> CanvasNav {
-    guard mainFrame else { return .cancel }
+  static func decide(_ url: URL, mainFrame: Bool, tapped: Bool, tv: String? = nil) -> CanvasNav {
+    guard mainFrame else { return tv != nil && CharTableTv.origin(of: url) == tv ? .allow : .cancel }
     if CharTableFiles.isPage(url) { return .allow }
     return CanvasDecide.action(url) == "open" && tapped ? .act(url) : .cancel
   }
@@ -217,10 +276,29 @@ enum CharTableShell {
 ///   view   {target, device?}               a path or an http(s) address, nothing else
 ///          {addr}                          or a file a Host handed over, by its `rapp://device/session/path` (rt-docs)
 ///   voice  {action: start | stop | cancel}
+///   tv     {action: now} | {action: show, name} | {action: meeting, ifSeq?}   name 1…20 characters; ifSeq a whole number ≥ 0
+///   speak  {action: start, device, text, token} | {action: stop, token?}       text 1…[speakMax] once trimmed; token letters,
+///                                                                              digits and `-`
 enum CharTableRt {
   static let name = "rt"
-  static let ops = ["log", "say", "stop", "view", "voice"]
+  static let ops = ["log", "say", "stop", "view", "voice", "tv", "speak"]
   static let limitMax = 50
+  /// The most characters a line to say may have (rapp speak R3.2).
+  static let speakMax = 2000
+
+  /// A token of a line the page says.
+  static func token(_ v: Any?) -> String? {
+    guard let s = v as? String, s.wholeMatch(of: #/[A-Za-z0-9-]{1,64}/#) != nil else { return nil }
+    return s
+  }
+
+  /// A channel's name, as `rapp tv` takes them: 1 to 20 characters, no control character.
+  static func channel(_ v: Any?) -> String? {
+    guard let s = v as? String, !s.isEmpty, s.count <= 20,
+      !s.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f })
+    else { return nil }
+    return s
+  }
 
   typealias Reply = (Any?, String?) -> Void
   /// Hands [op] with its checked arguments to Dart; [Reply] gets the answer ([answer] makes it of Dart's).
@@ -316,6 +394,35 @@ enum CharTableRt {
         return .failure(Refused(why: "action"))
       }
       return .success((op, ["action": action]))
+    case "tv":
+      switch m["action"] as? String {
+      case "now": return .success((op, ["action": "now"]))
+      case "show":
+        guard let name = channel(m["name"]) else { return .failure(Refused(why: "name")) }
+        return .success((op, ["action": "show", "name": name]))
+      case "meeting":
+        guard !none(m["ifSeq"]) else { return .success((op, ["action": "meeting"])) }
+        // A JavaScript number that is a whole one, not a boolean.
+        guard let n = m["ifSeq"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue >= 0,
+          n.doubleValue == n.doubleValue.rounded(), n.doubleValue < 9_007_199_254_740_992
+        else { return .failure(Refused(why: "ifSeq")) }
+        return .success((op, ["action": "meeting", "ifSeq": n.int64Value]))
+      default: return .failure(Refused(why: "action"))
+      }
+    case "speak":
+      switch m["action"] as? String {
+      case "start":
+        guard let d = device(m["device"]) else { return .failure(Refused(why: "device")) }
+        let text = (m["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !text.isEmpty, text.count <= speakMax else { return .failure(Refused(why: "text")) }
+        guard let t = token(m["token"]) else { return .failure(Refused(why: "token")) }
+        return .success((op, ["action": "start", "device": d, "text": text, "token": t]))
+      case "stop":
+        if none(m["token"]) { return .success((op, ["action": "stop"])) }
+        guard let t = token(m["token"]) else { return .failure(Refused(why: "token")) }
+        return .success((op, ["action": "stop", "token": t]))
+      default: return .failure(Refused(why: "action"))
+      }
     default:
       return .failure(Refused(why: "op"))
     }
@@ -354,6 +461,47 @@ enum CharTableRt {
         if op == "hello" { return reply(hello(error == nil ? value : nil), nil) }
         reply(value, error)
       }
+    }
+  }
+}
+
+/// The TV's way out of the page's offline rule (rt-ios-tv-speak): the origin of what it plays now, as Dart says it, and only
+/// that. A rule list made for it blocks the web as [WebOffline] does, then lets that origin through; it takes the plain
+/// one's place while the TV plays from outside the app.
+enum CharTableTv {
+  static let identifier = "rapp-offline-tv"
+
+  /// [url]'s origin as Dart's `Uri.origin` writes it: `scheme://host`, and `:port` when it is not the scheme's own.
+  static func origin(of url: URL) -> String? {
+    guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", let host = url.host?.lowercased(),
+      !host.isEmpty
+    else { return nil }
+    let shown = host.contains(":") ? "[\(host)]" : host
+    if let port = url.port, port != (scheme == "https" ? 443 : 80) { return "\(scheme)://\(shown):\(port)" }
+    return "\(scheme)://\(shown)"
+  }
+
+  /// [s] if it is an origin [origin(of:)] would give, else nil.
+  static func checked(_ s: String?) -> String? {
+    guard let s, s.count <= 300, !s.hasSuffix("/"), let url = URL(string: s + "/"), origin(of: url) == s else { return nil }
+    return s
+  }
+
+  /// The rule list: the web blocked as [WebOffline] blocks it, then [origin]'s addresses let through.
+  static func json(_ origin: String) -> String {
+    let escaped = origin.map { c -> String in c.isLetter || c.isNumber || c == ":" || c == "/" || c == "-" ? String(c) : "\\\(c)" }.joined()
+    let block = ["^https?:", "^wss?:", "^ftp:"].map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] as [String: Any] }
+    let pass: [String: Any] = ["trigger": ["url-filter": "^\(escaped)/"], "action": ["type": "ignore-previous-rules"]]
+    let data = try! JSONSerialization.data(withJSONObject: block + [pass], options: [.sortedKeys])
+    return String(data: data, encoding: .utf8)!
+  }
+
+  /// [done] gets the list for [origin] (nil: it could not be made), on the main thread.
+  static func rules(_ origin: String, _ done: @escaping (WKContentRuleList?) -> Void) {
+    WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json(origin)) {
+      rules, error in
+      if rules == nil { NSLog("rapp: the TV's rule list did not compile: %@", String(describing: error)) }
+      done(rules)
     }
   }
 }
@@ -418,6 +566,10 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
     self.tell = tell
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
+    // The TV's videos play in place, and a Host's voice (Web Audio) and the TV play without a tap of their own: the page
+    // wakes its sound on the owner's taps (rt-ios-parity §2).
+    config.allowsInlineMediaPlayback = true
+    config.mediaTypesRequiringUserActionForPlayback = []
     config.setURLSchemeHandler(CharTableFiles(bundle: bundle, cache: cache), forURLScheme: CharTableFiles.scheme)
     config.userContentController.addUserScript(CharTableShell.script)
     if let rt {
@@ -461,6 +613,9 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
     // A page from before the bridge has no rt.voice.
     case "voice":
       if let voice = args["voice"] as? String { run("if (typeof rt.voice === 'function') rt.voice(JSON.parse(v))", ["v": voice]) }
+    // A page from before `speak` has no rt.speak.
+    case "speak":
+      if let speak = args["speak"] as? String { run("if (typeof rt.speak === 'function') rt.speak(JSON.parse(v))", ["v": speak]) }
     case "bar":
       if let right = args["right"] as? Double, let bottom = args["bottom"] as? Double {
         run(
@@ -478,6 +633,7 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
       let content = self.web.configuration.userContentController
       if let rules, !self.ruled {
         content.add(rules)
+        self.offline = rules
         self.ruled = true
       }
       self.web.load(URLRequest(url: url))
@@ -485,6 +641,44 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
   }
 
   private var ruled = false
+  /// The plain offline rule, while it is on; the TV's ([CharTableTv]) takes its place while the TV plays from outside.
+  private var offline: WKContentRuleList?
+  private var tvRules: WKContentRuleList?
+
+  /// The origin the TV plays from now; nil: nothing outside the app.
+  private(set) var tv: String?
+
+  /// Lets [origin] (one [CharTableTv.checked] takes) through, and only it; nil: nothing. [done] once it is so (also when
+  /// it could not be: then nothing new is let through).
+  func allowTv(_ origin: String?, done: @escaping () -> Void = {}) {
+    let content = web.configuration.userContentController
+    guard let origin = CharTableTv.checked(origin) else {
+      tv = nil
+      if let t = tvRules {
+        if let o = offline { content.add(o) }
+        content.remove(t)
+        tvRules = nil
+      }
+      return done()
+    }
+    CharTableTv.rules(origin) { [weak self] rules in
+      guard let self, let rules else { return done() }
+      // The new list first: there is no moment with nothing blocked.
+      content.add(rules)
+      if let t = self.tvRules { content.remove(t) } else if let o = self.offline { content.remove(o) }
+      self.tvRules = rules
+      self.tv = origin
+      done()
+    }
+  }
+
+  /// The page's sound plays now: playback, which the ring switch does not silence; mixed with what else plays. Hold to
+  /// talk sets its own when it records (Dart does not ask while it does).
+  static func audio() {
+    let session = AVAudioSession.sharedInstance()
+    if session.category != .playback { try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers]) }
+    try? session.setActive(true)
+  }
 
   private func run(_ body: String, _ arguments: [String: Any]) {
     web.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { _ in }
@@ -494,7 +688,7 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
     _ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
     guard let url = action.request.url else { return decisionHandler(.cancel) }
-    switch CharTableDecide.decide(url, mainFrame: action.targetFrame?.isMainFrame ?? true, tapped: tapped()) {
+    switch CharTableDecide.decide(url, mainFrame: action.targetFrame?.isMainFrame ?? true, tapped: tapped(), tv: tv) {
     // A new window is never made.
     case .allow: decisionHandler(action.targetFrame == nil ? .cancel : .allow)
     case .cancel: decisionHandler(.cancel)
@@ -606,9 +800,15 @@ final class CharTablePlugin: NSObject, FlutterPlatformViewFactory {
     let args = call.arguments as? [String: Any] ?? [:]
     let id = args["id"] as? String ?? ""
     switch call.method {
-    case "feed", "packs", "focus", "power", "visible", "bar", "probe", "voice":
+    case "feed", "packs", "focus", "power", "visible", "bar", "probe", "voice", "speak":
       webs[id]?.table.call(call.method, args)
       result(nil)
+    case "audio":
+      CharTableWeb.audio()
+      result(nil)
+    case "tv":
+      guard let table = webs[id]?.table else { return result(nil) }
+      table.allowTv(args["allow"] as? String) { result(nil) }
     case "close":
       if let web = webs.removeValue(forKey: id)?.table.web {
         web.configuration.userContentController.removeAllScriptMessageHandlers()

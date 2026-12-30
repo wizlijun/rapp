@@ -600,4 +600,77 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String get charTableNotClosed => '开着的圆桌骑士没关掉。先关掉它的窗口，再打开圆桌骑士';
+
+  @override
+  String get rtTvNoCenter => '没有中心服务，电视用不了';
+
+  @override
+  String get rtTvUnreachable => '连不上中心服务，过一会儿再试';
+
+  @override
+  String rtTvNoChannel(String name) {
+    return '没有叫 $name 的台';
+  }
+
+  @override
+  String get rtTvKeepsChanging => '电视一直在被别人切，没切成，再试一次';
+
+  @override
+  String get rtSpeakNoGateway => '还没填大模型网关的接入点。在 rApp 的设置里填上地址和 key';
+
+  @override
+  String get rtSpeakHttps => '大模型网关的接入点是 https 的。出声这一版只连 http，经 rApp 分享来的网关就是 http';
+
+  @override
+  String rtSpeakUnreachable(String addr) {
+    return '连不上大模型网关（$addr）';
+  }
+
+  @override
+  String get rtSpeakAuth => '大模型网关不认这把 key';
+
+  @override
+  String get rtSpeakNoTts => '大模型网关里没有配 tts-lite';
+
+  @override
+  String rtSpeakNoSound(int seconds) {
+    return '$seconds 秒没有声音，放弃了';
+  }
+
+  @override
+  String rtSpeakStalled(int seconds) {
+    return '$seconds 秒没有新的声音，放弃了';
+  }
+
+  @override
+  String rtSpeakTooLong(int seconds) {
+    return '$seconds 秒还没说完，放弃了';
+  }
+
+  @override
+  String get rtSpeakBadAudio => '大模型网关回的不是 WAV 声音';
+
+  @override
+  String get rtSpeakEmpty => '大模型网关回了空的声音';
+
+  @override
+  String get rtSpeakCut => '大模型网关的回答断在半中间';
+
+  @override
+  String rtSpeakStatus(int status) {
+    return '大模型网关回了 HTTP $status';
+  }
+
+  @override
+  String rtSpeakGatewaySays(String message) {
+    return '大模型网关说：$message';
+  }
+
+  @override
+  String rtSpeakServiceFailed(String code) {
+    return '合成服务没有说成（$code）';
+  }
+
+  @override
+  String get rtSpeakStopped => '停了';
 }

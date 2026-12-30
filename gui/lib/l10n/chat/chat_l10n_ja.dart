@@ -600,4 +600,77 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get charTableNotClosed => '開いている円卓の騎士が閉じませんでした。そのウィンドウを閉じてから、もう一度円卓の騎士を開いてください';
+
+  @override
+  String get rtTvNoCenter => 'センターサービスがないので、テレビは使えません';
+
+  @override
+  String get rtTvUnreachable => 'センターサービスにつながりません。少ししてからもう一度';
+
+  @override
+  String rtTvNoChannel(String name) {
+    return '$name というチャンネルはありません';
+  }
+
+  @override
+  String get rtTvKeepsChanging => 'ほかの人が続けてテレビを切り替えました。もう一度';
+
+  @override
+  String get rtSpeakNoGateway => 'LLM ゲートウェイが未設定です。rApp の設定でアドレスとキーを入れてください';
+
+  @override
+  String get rtSpeakHttps => 'LLM ゲートウェイのアドレスが https です。Host の声は今は http だけです。rApp で共有したゲートウェイは http です';
+
+  @override
+  String rtSpeakUnreachable(String addr) {
+    return 'LLM ゲートウェイ（$addr）につながりません';
+  }
+
+  @override
+  String get rtSpeakAuth => 'LLM ゲートウェイがこのキーを受け付けません';
+
+  @override
+  String get rtSpeakNoTts => 'LLM ゲートウェイに tts-lite がありません';
+
+  @override
+  String rtSpeakNoSound(int seconds) {
+    return '$seconds 秒たっても声が来ないので、やめました';
+  }
+
+  @override
+  String rtSpeakStalled(int seconds) {
+    return '$seconds 秒新しい声が来ないので、やめました';
+  }
+
+  @override
+  String rtSpeakTooLong(int seconds) {
+    return '$seconds 秒たっても終わらないので、やめました';
+  }
+
+  @override
+  String get rtSpeakBadAudio => 'LLM ゲートウェイから WAV の音声が来ませんでした';
+
+  @override
+  String get rtSpeakEmpty => 'LLM ゲートウェイの音声が空でした';
+
+  @override
+  String get rtSpeakCut => 'LLM ゲートウェイの応答が途中で切れました';
+
+  @override
+  String rtSpeakStatus(int status) {
+    return 'LLM ゲートウェイが HTTP $status を返しました';
+  }
+
+  @override
+  String rtSpeakGatewaySays(String message) {
+    return 'LLM ゲートウェイ：$message';
+  }
+
+  @override
+  String rtSpeakServiceFailed(String code) {
+    return '音声合成サービスが話せませんでした（$code）';
+  }
+
+  @override
+  String get rtSpeakStopped => '止めました';
 }

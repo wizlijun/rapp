@@ -29,6 +29,15 @@ class FakeCharTablePane implements CharTablePane {
   Future<void> voice(Map<String, Object?> v) async => calls.add(('voice', v));
 
   @override
+  Future<void> speak(Map<String, Object?> v) async => calls.add(('speak', v));
+
+  @override
+  Future<void> audio() async => calls.add(('audio', null));
+
+  @override
+  Future<void> tvAllow(String? origin) async => calls.add(('tv', origin));
+
+  @override
   Widget view() => SizedBox.expand(key: ValueKey(('fake-char-table', reopened)));
 
   @override

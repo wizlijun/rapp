@@ -919,5 +919,121 @@
   "charTableNotClosed": "The open Round table knights didn't close. Close its window, then open Round table knights again",
   "@charTableNotClosed": {
     "description": "点了「关掉，换成新的」，开着的那份 5 秒内没关掉"
+  },
+  "rtTvNoCenter": "There's no center service, so the TV can't be used",
+  "@rtTvNoCenter": {
+    "description": "圆桌电视（rt 桥 tv）：手机没接中心服务"
+  },
+  "rtTvUnreachable": "Can't reach the center service. Try again in a moment",
+  "@rtTvUnreachable": {
+    "description": "圆桌电视：读写中心服务的 tv 文档失败"
+  },
+  "rtTvNoChannel": "There's no channel called {name}",
+  "@rtTvNoChannel": {
+    "description": "圆桌电视：点的台已经被删了",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "rtTvKeepsChanging": "Someone else kept switching the TV. Try again",
+  "@rtTvKeepsChanging": {
+    "description": "圆桌电视：写的时候中心服务里的文档一直在变（两次都撞上）"
+  },
+  "rtSpeakNoGateway": "The LLM gateway isn't set up. Fill in its address and key in rApp's settings",
+  "@rtSpeakNoGateway": {
+    "description": "Host 出声（rt 桥 speak）：设置里没填大模型网关"
+  },
+  "rtSpeakHttps": "The LLM gateway's address is https. Host voices only use http for now; a gateway shared through rApp is http",
+  "@rtSpeakHttps": {
+    "description": "Host 出声：接入点是 https（照 rapp speak 这一版不连 https）"
+  },
+  "rtSpeakUnreachable": "Can't reach the LLM gateway ({addr})",
+  "@rtSpeakUnreachable": {
+    "description": "Host 出声：连不上网关；addr 是主机:端口",
+    "placeholders": {
+      "addr": {
+        "type": "String"
+      }
+    }
+  },
+  "rtSpeakAuth": "The LLM gateway doesn't accept this key",
+  "@rtSpeakAuth": {
+    "description": "Host 出声：网关回 401"
+  },
+  "rtSpeakNoTts": "The LLM gateway has no tts-lite",
+  "@rtSpeakNoTts": {
+    "description": "Host 出声：网关里没配合成模型"
+  },
+  "rtSpeakNoSound": "No sound for {seconds} seconds. Gave up",
+  "@rtSpeakNoSound": {
+    "description": "Host 出声：等第一块声音超时",
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "rtSpeakStalled": "No new sound for {seconds} seconds. Gave up",
+  "@rtSpeakStalled": {
+    "description": "Host 出声：说到一半卡住",
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "rtSpeakTooLong": "Still not done after {seconds} seconds. Gave up",
+  "@rtSpeakTooLong": {
+    "description": "Host 出声：一句太久",
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "rtSpeakBadAudio": "The LLM gateway didn't send WAV sound",
+  "@rtSpeakBadAudio": {
+    "description": "Host 出声：回的不是 WAV（16 位单声道）"
+  },
+  "rtSpeakEmpty": "The LLM gateway sent no sound",
+  "@rtSpeakEmpty": {
+    "description": "Host 出声：只有文件头没有声音"
+  },
+  "rtSpeakCut": "The LLM gateway's answer was cut off",
+  "@rtSpeakCut": {
+    "description": "Host 出声：回答断在半中间"
+  },
+  "rtSpeakStatus": "The LLM gateway answered HTTP {status}",
+  "@rtSpeakStatus": {
+    "description": "Host 出声：网关回了别的 HTTP 码（含转向，不跟）",
+    "placeholders": {
+      "status": {
+        "type": "int"
+      }
+    }
+  },
+  "rtSpeakGatewaySays": "The LLM gateway says: {message}",
+  "@rtSpeakGatewaySays": {
+    "description": "Host 出声：网关自己的错，message 是网关的话（已去掉 key）",
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "rtSpeakServiceFailed": "The speech service didn't say it ({code})",
+  "@rtSpeakServiceFailed": {
+    "description": "Host 出声：合成服务回了 E- 码但没带话",
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "rtSpeakStopped": "Stopped",
+  "@rtSpeakStopped": {
+    "description": "Host 出声：这一句被停了（网页点了停，或页面走了）"
   }
 }

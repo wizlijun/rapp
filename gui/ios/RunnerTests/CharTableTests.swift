@@ -1,3 +1,4 @@
+import AVFoundation
 import Flutter
 import WebKit
 import XCTest
@@ -53,6 +54,7 @@ final class CharTableTests: XCTestCase {
     window.rt = {
       feed(s) { calls.push(['feed', s]) }, packs() { calls.push(['packs']) }, focus(d) { calls.push(['focus', d]) },
       power(p) { calls.push(['power', p]) }, visible(b) { calls.push(['visible', b]) }, voice(v) { calls.push(['voice', v]) },
+      speak(v) { calls.push(['speak', v]) },
     };
     </script>
     """
@@ -294,7 +296,11 @@ final class CharTableTests: XCTestCase {
     XCTAssertEqual(b.asked.map(\.0), ["hello"])
     XCTAssertEqual(b.lastReply?["v"] as? Int, 1)
     XCTAssertEqual(b.lastReply?["ops"] as? [String], ["log", "say", "stop", "view", "voice"])
-    XCTAssertEqual(CharTableRt.ops, ["log", "say", "stop", "view", "voice"])
+    XCTAssertEqual(CharTableRt.ops, ["log", "say", "stop", "view", "voice", "tv", "speak"])
+    // tv only with a center service, speak only with a gateway: Dart lists them then, and so does the page.
+    b.answer = ["v": 1, "ops": ["log", "say", "stop", "tv", "speak"]]
+    b.send(["op": "hello"])
+    XCTAssertEqual(b.lastReply?["ops"] as? [String], ["log", "say", "stop", "tv", "speak"])
     // No view without a browser, no voice without a recogniser: Dart leaves them out, and so does the page.
     b.answer = ["v": 1, "ops": ["log", "say", "stop"]]
     b.send(["op": "hello"])
@@ -458,6 +464,166 @@ final class CharTableTests: XCTestCase {
     }
   }
 
+  // MARK: tv and speak (rt-ios-tv-speak)
+
+  func testTvArgumentsAreCheckedHere() throws {
+    let b = Bridge()
+    b.send(["op": "tv", "action": "now"])
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["action": "now"])
+    b.send(["op": "tv", "action": "show", "name": "鱼缸"])
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["action": "show", "name": "鱼缸"])
+    b.send(["op": "tv", "action": "meeting", "ifSeq": 17])
+    XCTAssertEqual(b.asked.last?.1["ifSeq"] as? Int64, 17)
+    for body: [String: Any] in [["op": "tv", "action": "meeting"], ["op": "tv", "action": "meeting", "ifSeq": NSNull()]] {
+      b.send(body)
+      XCTAssertEqual(b.asked.last?.1 as? [String: String], ["action": "meeting"], "no ifSeq: back whatever is on")
+    }
+    let asked = b.asked.count
+    let wrong: [([String: Any], String)] = [
+      (["op": "tv"], "action"), (["op": "tv", "action": "louder"], "action"), (["op": "tv", "action": "show"], "name"),
+      (["op": "tv", "action": "show", "name": ""], "name"), (["op": "tv", "action": "show", "name": "a\nb"], "name"),
+      (["op": "tv", "action": "show", "name": String(repeating: "字", count: 21)], "name"),
+      (["op": "tv", "action": "show", "name": 7], "name"), (["op": "tv", "action": "meeting", "ifSeq": -1], "ifSeq"),
+      (["op": "tv", "action": "meeting", "ifSeq": 1.5], "ifSeq"), (["op": "tv", "action": "meeting", "ifSeq": "4"], "ifSeq"),
+      (["op": "tv", "action": "meeting", "ifSeq": true], "ifSeq"),
+    ]
+    for (body, why) in wrong {
+      b.send(body)
+      XCTAssertEqual(b.lastError, why, "\(body)")
+    }
+    XCTAssertEqual(b.asked.count, asked, "nothing refused reached Dart")
+    XCTAssertEqual(CharTableRt.channel(String(repeating: "字", count: 20)), String(repeating: "字", count: 20))
+  }
+
+  func testSpeakArgumentsAreCheckedHere() throws {
+    let b = Bridge()
+    b.send(["op": "speak", "action": "start", "device": "297283213", "text": " 活干完了。 ", "token": "rt-7"])
+    XCTAssertEqual(
+      b.asked.last?.1 as? [String: String], ["action": "start", "device": "297283213", "text": "活干完了。", "token": "rt-7"])
+    b.send(["op": "speak", "action": "stop", "token": "rt-7"])
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["action": "stop", "token": "rt-7"])
+    b.send(["op": "speak", "action": "stop"])
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["action": "stop"], "no token: every line")
+    let asked = b.asked.count
+    let start: [String: Any] = ["op": "speak", "action": "start", "device": "297283213", "text": "好", "token": "t"]
+    let wrong: [([String: Any], String)] = [
+      (["op": "speak"], "action"), (["op": "speak", "action": "louder"], "action"),
+      (start.merging(["device": "a b"]) { $1 }, "device"), (start.merging(["device": NSNull()]) { $1 }, "device"),
+      (start.merging(["text": " \n "]) { $1 }, "text"), (start.merging(["text": 7]) { $1 }, "text"),
+      (start.merging(["text": String(repeating: "字", count: 2001)]) { $1 }, "text"),
+      (start.merging(["token": "a b"]) { $1 }, "token"), (start.merging(["token": NSNull()]) { $1 }, "token"),
+      (start.merging(["token": String(repeating: "a", count: 65)]) { $1 }, "token"),
+      (["op": "speak", "action": "stop", "token": 7], "token"),
+    ]
+    for (body, why) in wrong {
+      b.send(body)
+      XCTAssertEqual(b.lastError, why, "\(body)")
+    }
+    XCTAssertEqual(b.asked.count, asked, "nothing refused reached Dart")
+    b.send(start.merging(["text": String(repeating: "字", count: 2000)]) { $1 })
+    XCTAssertEqual(b.asked.count, asked + 1, "2000 is the most")
+    // What Dart answers comes back as it came: a line that was stopped too.
+    b.answer = ["ok": false, "error": "stopped", "message": "停了"]
+    b.send(start)
+    XCTAssertEqual(b.lastReply?["error"] as? String, "stopped")
+  }
+
+  func testTheTvsFileIsServedWholeOrInRanges() throws {
+    let name = String(repeating: "ab", count: 16) + ".mp4"
+    try fm.createDirectory(at: cache.appendingPathComponent("tv"), withIntermediateDirectories: true)
+    let bytes = Data((0..<100).map { UInt8($0) })
+    try bytes.write(to: cache.appendingPathComponent("tv/\(name)"))
+    let url = URL(string: "rapp-chars://table/tv/\(name)")!
+    let files = CharTableFiles(bundle: bundle, cache: cache)
+    let whole = files.answer(url)
+    XCTAssertEqual(whole.status, 200)
+    XCTAssertEqual(whole.type, "video/mp4")
+    XCTAssertEqual(whole.data, bytes)
+    XCTAssertEqual(whole.headers["Accept-Ranges"], "bytes")
+    let part = files.answer(url, range: "bytes=10-19")
+    XCTAssertEqual(part.status, 206)
+    XCTAssertEqual(part.data, bytes.subdata(in: 10..<20))
+    XCTAssertEqual(part.headers["Content-Range"], "bytes 10-19/100")
+    XCTAssertEqual(files.answer(url, range: "bytes=90-").data, bytes.subdata(in: 90..<100))
+    XCTAssertEqual(files.answer(url, range: "bytes=-5").headers["Content-Range"], "bytes 95-99/100")
+    XCTAssertEqual(files.answer(url, range: "bytes=95-500").data.count, 5)
+    for bad in ["bytes=100-", "bytes=20-10", "items=0-1", "bytes=-0"] {
+      XCTAssertEqual(files.answer(url, range: bad).status, 416, bad)
+      XCTAssertEqual(files.answer(url, range: bad).headers["Content-Range"], "bytes */100", bad)
+    }
+    XCTAssertEqual(CharTableFiles.type(of: URL(fileURLWithPath: "/a.JPG")), "image/jpeg")
+    // Only a name Dart gives, right in tv/: not another file of the cache, not a link out of it.
+    try fm.createSymbolicLink(
+      atPath: cache.appendingPathComponent("tv/\(String(repeating: "cd", count: 16)).png").path, withDestinationPath: outside.path)
+    for path in [
+      "tv/\(String(repeating: "cd", count: 16)).png", "tv/\(String(repeating: "AB", count: 16)).mp4", "tv/a.mp4",
+      "tv/\(String(repeating: "ab", count: 16)).html", "tv/../files/aa11.png", "tv", "tv/x/\(name)",
+    ] {
+      XCTAssertEqual(answer("rapp-chars://table/\(path)").status, 404, path)
+    }
+  }
+
+  func testAnInnerFrameGoesOnlyWhereTheTvPlaysFrom() throws {
+    let tv = "https://e.test"
+    func d(_ s: String, main: Bool = false, tv: String? = tv) -> CanvasNav {
+      CharTableDecide.decide(URL(string: s)!, mainFrame: main, tapped: false, tv: tv)
+    }
+    XCTAssertEqual(d("https://e.test/live?k=1"), .allow)
+    XCTAssertEqual(d("https://e.test:443/a"), .allow)
+    for no in ["https://e.test.evil/a", "http://e.test/a", "https://e.test:8443/a", "https://x.e.test/a", "rapp-do:open?key=x"] {
+      XCTAssertEqual(d(no), .cancel, no)
+    }
+    XCTAssertEqual(d("https://e.test/a", tv: nil), .cancel, "nothing on: no inner frame anywhere")
+    XCTAssertEqual(d("https://e.test/a", main: true), .cancel, "the page itself never goes there")
+    XCTAssertEqual(d("rapp-chars://table/index.html", main: true), .allow)
+  }
+
+  func testTheTvsRuleLetsOnlyItsOriginThrough() throws {
+    XCTAssertEqual(CharTableTv.origin(of: URL(string: "http://127.0.0.1:28011/cam/i.m3u8?k=s")!), "http://127.0.0.1:28011")
+    XCTAssertEqual(CharTableTv.origin(of: URL(string: "https://E.test:443/a")!), "https://e.test")
+    XCTAssertEqual(CharTableTv.origin(of: URL(string: "http://e.test:80/")!), "http://e.test")
+    XCTAssertNil(CharTableTv.origin(of: URL(string: "rapp-chars://table/tv/a.png")!))
+    XCTAssertNil(CharTableTv.origin(of: URL(string: "file:///etc/passwd")!))
+    for ok in ["https://e.test", "http://127.0.0.1:28011"] { XCTAssertEqual(CharTableTv.checked(ok), ok) }
+    for no in ["https://e.test/", "https://e.test/a", "rtsp://cam", "javascript:1", "", "https://e.test:443"] {
+      XCTAssertNil(CharTableTv.checked(no), no)
+    }
+    XCTAssertNil(CharTableTv.checked(nil))
+    let rules = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(CharTableTv.json("http://127.0.0.1:28011").utf8)) as? [[String: [String: String]]])
+    XCTAssertEqual(rules.map { $0["trigger"]?["url-filter"] }, ["^https?:", "^wss?:", "^ftp:", #"^http://127\.0\.0\.1:28011/"#])
+    XCTAssertEqual(rules.map { $0["action"]?["type"] }, ["block", "block", "block", "ignore-previous-rules"])
+  }
+
+  /// In WebKit: rt.speak is pushed to the page; media plays without a tap of its own; the TV's rule goes on and off.
+  @MainActor func testThePageGetsSpeakAndTheTvsWayOut() async throws {
+    let ready = expectation(description: "ready")
+    let table = CharTableWeb(id: "t", bundle: bundle, cache: cache, lang: "zh", tapped: { false }, rt: Bridge().ask) {
+      if $0["what"] as? String == "ready" { ready.fulfill() }
+    }
+    await fulfillment(of: [ready], timeout: 10)
+    XCTAssertEqual(table.web.configuration.mediaTypesRequiringUserActionForPlayback, [])
+    XCTAssertTrue(table.web.configuration.allowsInlineMediaPlayback)
+    table.call("speak", ["id": "t", "speak": #"{"token":"a","sampleRate":24000}"#])
+    var calls = ""
+    for _ in 0..<100 {
+      calls = (try? await table.web.callAsyncJavaScript("return JSON.stringify(calls)", arguments: [:], contentWorld: .page)) as? String ?? ""
+      if calls.contains("speak") { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    XCTAssertEqual(calls, #"[["speak",{"token":"a","sampleRate":24000}]]"#)
+    let on = expectation(description: "on")
+    table.allowTv("http://127.0.0.1:28011") { on.fulfill() }
+    await fulfillment(of: [on], timeout: 10)
+    XCTAssertEqual(table.tv, "http://127.0.0.1:28011")
+    let bad = expectation(description: "bad")
+    table.allowTv("https://e.test/a?k=1") { bad.fulfill() }
+    await fulfillment(of: [bad], timeout: 10)
+    XCTAssertNil(table.tv, "not an origin: nothing let through")
+    CharTableWeb.audio()
+    XCTAssertEqual(AVAudioSession.sharedInstance().category, .playback)
+  }
+
   /// In WebKit: the page has the bridge, its replies and rejections arrive, and rt.voice is pushed to it.
   @MainActor func testThePageHasTheRtBridge() async throws {
     let ready = expectation(description: "ready")
@@ -471,7 +637,8 @@ final class CharTableTests: XCTestCase {
     let kind = try await js("return typeof window.webkit.messageHandlers.rt.postMessage") as? String
     XCTAssertEqual(kind, "function")
     let hello = try await js("return JSON.stringify(await window.webkit.messageHandlers.rt.postMessage({op: 'hello'}))") as? String
-    XCTAssertEqual(hello, #"{"v":1,"ops":["log","say","stop"]}"#)
+    let helloObj = try hello.flatMap { $0.data(using: .utf8) }.flatMap { try JSONSerialization.jsonObject(with: $0) as? NSDictionary }
+    XCTAssertEqual(helloObj, ["v": 1, "ops": ["log", "say", "stop"]] as NSDictionary)
     let refused = try await js("""
       try { await window.webkit.messageHandlers.rt.postMessage({op: 'view', target: 'javascript:1'}); return 'went' }
       catch (e) { return 'refused: ' + (e.message || e) }
