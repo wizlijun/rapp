@@ -5016,6 +5016,12 @@ abstract class UiAL10n {
   /// In en, this message translates to:
   /// **'About {maze} tokens in this quota (last week’s daily average {daily} × {pct}%)'**
   String hostMazeDetailsBudgetShare(String maze, String daily, int pct);
+
+  /// Adding a device at an address (ID@IP): the relay was not asked, so an unknown-ID answer cannot mean there is no such ID
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t connect: the other device may be off'**
+  String get addDeviceMaybeOff;
 }
 
 class _UiAL10nDelegate extends LocalizationsDelegate<UiAL10n> {

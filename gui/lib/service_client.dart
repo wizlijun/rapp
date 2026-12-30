@@ -14,6 +14,7 @@ import 'labels.dart';
 import 'components_model.dart';
 import 'state/service_switch.dart';
 import 'load_model.dart';
+import 'pages/sec_model.dart';
 import 'shares.dart';
 import 'term/files_api.dart';
 import 'term/link_api.dart';
@@ -927,6 +928,52 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     if (r['ok'] != true && r['error'] != 'stale' && r['steps'] is! List) throw ServiceException.of(r);
     return r;
   }
+
+  /// 安全巡检 (security patrol plan 2026-12-30 「数据约定」): `sec_status`.
+  Future<SecStatus> secStatus() async => SecStatus.fromJson(await _remoteRequest({'cmd': 'sec_status'}));
+
+  /// `sec_ls`: the findings of the last [days] (7 by default, at most 90) at [level] (高/中/低) or all, the allow list and
+  /// the status. With [device] the service asks that device (the one that sums up).
+  Future<SecList> secLs({String? level, int? days, String? device}) async =>
+      SecList.fromJson(await _remoteRequest({'cmd': 'sec_ls', 'level': ?level, 'days': ?days, 'device': ?device}));
+
+  /// `sec_show`: one finding in full; null when there is none of that id.
+  Future<SecFinding?> secShow(String id) async => SecFinding.fromJson((await _remoteRequest({'cmd': 'sec_show', 'id': id}))['finding']);
+
+  /// `sec_scan`: 现在查一次 — a run now on the device that sums up ([device] asks that one). A device that does not sum
+  /// up, or one already running, is an answer too ([SecScan.elsewhere], [SecScan.busy]); a run takes a while, so on a
+  /// connection of its own.
+  Future<SecScan> secScan({int? since, String? device}) async {
+    final c = await ownConnection();
+    try {
+      final r = await c.requestRaw({'cmd': 'sec_scan', 'since': ?since, 'device': ?device});
+      if (r['ok'] != true && r['error'] != 'not_summarizer' && r['error'] != 'busy') throw ServiceException.of(r);
+      return SecScan.fromJson(r);
+    } finally {
+      c.close();
+    }
+  }
+
+  /// `sec_on` (owner only): this computer sums up from now. [everyH]: hours between asking the others (6 by default);
+  /// [daily]: when the daily line is made (`HH:MM`); [take]: take it from the device that holds it. Held by another
+  /// without [take]: [SecSwitch.heldBy] says who.
+  Future<SecSwitch> secOn({int? everyH, String? daily, bool take = false}) async {
+    final r = await (await _remoteConnection())
+        .requestRaw({'cmd': 'sec_on', 'every_h': ?everyH, 'daily': ?daily, if (take) 'take': true});
+    if (r['ok'] != true && r['error'] != 'held') throw ServiceException.of(r);
+    return SecSwitch.fromJson(r);
+  }
+
+  /// `sec_off` (owner only): 定时巡检 off here.
+  Future<SecStatus> secOff() async {
+    final r = await _remoteRequest({'cmd': 'sec_off'});
+    return SecStatus.fromJson(r['status'] is Map ? r['status'] : r);
+  }
+
+  /// `sec_act` (owner only): a finding's button ([act]: `ok`, `quiet`, `mine`, `seen`; [days] for `ok`), sent on to
+  /// [device], the one that sums up. The finding as it is then, when the reply has it.
+  Future<SecFinding?> secAct({required String device, required String id, required String act, int? days}) async =>
+      SecFinding.fromJson((await _remoteRequest({'cmd': 'sec_act', 'device': device, 'id': id, 'act': act, 'days': ?days}))['finding']);
 
   /// This machine's last [days] daily rows, newest first.
   Future<AiDaily> aiUsageDaily(int days) async => AiDaily.fromJson(await _remoteRequest({'cmd': 'ai_usage_daily', 'days': days}));

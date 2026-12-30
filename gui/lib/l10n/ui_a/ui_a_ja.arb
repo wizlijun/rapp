@@ -820,5 +820,6 @@
   "hostMazeDetailsLeft": "今日の枠の残りは約 {left} トークン（使用済み {used}）",
   "hostMazeDetailsLeftYes": "今日の枠はまだあります",
   "hostMazeDetailsLeftNo": "今日の枠を使い切りました",
-  "hostMazeDetailsBudgetShare": "この枠は約 {maze} トークン（先週の 1 日平均 {daily} × {pct}%）"
+  "hostMazeDetailsBudgetShare": "この枠は約 {maze} トークン（先週の 1 日平均 {daily} × {pct}%）",
+  "addDeviceMaybeOff": "接続できません：相手の電源が切れているかもしれません"
 }

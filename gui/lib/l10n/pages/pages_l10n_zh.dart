@@ -1856,4 +1856,237 @@ class PagesL10nZh extends PagesL10n {
 
   @override
   String get trustWhoRule => '审批放行';
+
+  @override
+  String get secTitle => '安全巡检';
+
+  @override
+  String get secScheduled => '定时巡检';
+
+  @override
+  String get secPhoneNote => '定时巡检在电脑上打开';
+
+  @override
+  String get secCheckNow => '现在查一次';
+
+  @override
+  String get secChecking => '正在查…';
+
+  @override
+  String secWhoChecks(String name) {
+    return '现在是 $name 在查';
+  }
+
+  @override
+  String get secNobody => '现在谁也没在查';
+
+  @override
+  String secBoth(String names) {
+    return '$names 都在查，关掉一台';
+  }
+
+  @override
+  String get secAnd => ' 和 ';
+
+  @override
+  String secTakeAsk(String name) {
+    return '现在是 $name 在查，换到这台吗？';
+  }
+
+  @override
+  String get secTake => '换到这台';
+
+  @override
+  String secNotHere(String name) {
+    return '这台不在查。在 $name 上查';
+  }
+
+  @override
+  String get secNotHereNobody => '现在谁也没在查。在一台电脑上打开「定时巡检」';
+
+  @override
+  String get secBusy => '正在查，等一会儿再试';
+
+  @override
+  String secFailed(String why) {
+    return '没做成：$why';
+  }
+
+  @override
+  String secCantRead(String why) {
+    return '读不到：$why';
+  }
+
+  @override
+  String get secLoading => '正在读…';
+
+  @override
+  String secDaily(int high, int medium, int low) {
+    return '安全巡检：昨天 $high 件高、$medium 件中、$low 件低';
+  }
+
+  @override
+  String secDailyLearning(int high, int medium, int low) {
+    return '安全巡检：昨天 $high 件高、$medium 件中、$low 件低。还在熟悉你的设备';
+  }
+
+  @override
+  String get secCoverage => '没查全';
+
+  @override
+  String get secNone => '没有发现';
+
+  @override
+  String get secHistory => '历史';
+
+  @override
+  String get secMarkedNormal => '我说过正常的';
+
+  @override
+  String secUntil(String date) {
+    return '到 $date';
+  }
+
+  @override
+  String get secForGood => '一直';
+
+  @override
+  String get secLevelHigh => '高';
+
+  @override
+  String get secLevelMedium => '中';
+
+  @override
+  String get secLevelLow => '低';
+
+  @override
+  String secHeading(String level) {
+    return '安全巡检 · $level';
+  }
+
+  @override
+  String secLine(String label, String value) {
+    return '$label：$value';
+  }
+
+  @override
+  String get secWho => '谁';
+
+  @override
+  String get secFrom => '从哪';
+
+  @override
+  String get secTarget => '连了谁';
+
+  @override
+  String get secCount => '几次';
+
+  @override
+  String get secEffect => '后果';
+
+  @override
+  String get secFix => '怎么办';
+
+  @override
+  String get secNote => '说明';
+
+  @override
+  String get secMine => '自家设备';
+
+  @override
+  String get secNotMine => '不认得的设备';
+
+  @override
+  String get secSeenBefore => '见过';
+
+  @override
+  String get secNeverSeen => '以前没见过';
+
+  @override
+  String secTargetId(String id) {
+    return '编号 $id';
+  }
+
+  @override
+  String secCountSpan(String span, int n) {
+    return '$span 共 $n 次';
+  }
+
+  @override
+  String secLocks(int waves, int max) {
+    return '被锁 $waves 波，最长 $max 秒';
+  }
+
+  @override
+  String secLocksIp(int waves, int max) {
+    return '同一个公网 IP 被锁 $waves 波，最长 $max 秒';
+  }
+
+  @override
+  String get secLocked => '有连接被锁';
+
+  @override
+  String secHit(String names) {
+    return '$names 这段时间连不上';
+  }
+
+  @override
+  String get secListSep => '、';
+
+  @override
+  String secQuietUntil(String date) {
+    return '$date 前不提醒，照样记';
+  }
+
+  @override
+  String get secActOk => '正常';
+
+  @override
+  String get secActQuiet => '30 天别报';
+
+  @override
+  String get secActMine => '是我加的';
+
+  @override
+  String get secActRevoke => '吊销这台';
+
+  @override
+  String get secActLater => '稍后再说';
+
+  @override
+  String get secRevokeBody => '这台要在中继那边吊销。把下面这条命令交给中继管理员：';
+
+  @override
+  String get secRevokeLater => '以后能在这里直接吊销';
+
+  @override
+  String get secStateNew => '新';
+
+  @override
+  String get secStateSeen => '已看';
+
+  @override
+  String get secStateNormal => '正常';
+
+  @override
+  String get secStateDone => '已处理';
+
+  @override
+  String get devicesIdGone => '这个 ID 已经不在了';
+
+  @override
+  String get devicesIdGoneRemove => '删掉';
+
+  @override
+  String get devicesIdGoneReadd => '重新添加';
+
+  @override
+  String secParen(String text, String note) {
+    return '$text（$note）';
+  }
+
+  @override
+  String secAlso(String a, String b) {
+    return '$a，$b';
+  }
 }

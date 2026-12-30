@@ -1,0 +1,150 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/hub_client.dart';
+import 'package:rapp/pages/sec_source.dart';
+import 'package:rapp/service_client.dart';
+
+import '../fakes.dart';
+import 'sec_fixture.dart';
+
+/// A service that answers the 安全巡检 commands as the plan's 「数据约定」 says.
+class _SecService {
+  late ServerSocket server;
+  final received = <Map<String, dynamic>>[];
+  Map<String, dynamic> Function(Map<String, dynamic> cmd)? answer;
+
+  Future<void> start() async {
+    server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((s) {
+      var authed = false;
+      s.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
+        final m = jsonDecode(line) as Map<String, dynamic>;
+        if (!authed) {
+          authed = true;
+          return;
+        }
+        received.add(m);
+        s.write('${jsonEncode(answer?.call(m) ?? {'ok': false, 'error': 'unknown cmd'})}\n');
+      }, onError: (_) {});
+    });
+  }
+}
+
+void main() {
+  group('the service', () {
+    late _SecService svc;
+    late ServiceMonitor m;
+    setUp(() async {
+      svc = _SecService();
+      await svc.start();
+      m = ServiceMonitor(readToken: () async => 'tok', port: svc.server.port, retry: const Duration(milliseconds: 50));
+      svc.answer = (c) => switch (c['cmd']) {
+            'status' => {'ok': true, 'id': '123456789', 'name': 'Brece M4'},
+            'subscribe' => {'ok': true},
+            'sec_status' => {'ok': true, ...(secLsFixture()['status'] as Map<String, dynamic>)},
+            'sec_ls' => secLsFixture(),
+            'sec_show' => {'ok': true, 'finding': (secLsFixture()['findings'] as List).first},
+            'sec_scan' when c['device'] == 'away' => {'ok': false, 'error': 'not_summarizer', 'summarizer': {'device': '1', 'name': 'PodcastMan'}},
+            'sec_scan' => {'ok': true, 'report': {'findings': [], 'coverage': []}, 'status': secLsFixture()['status']},
+            'sec_on' when c['take'] != true => {'ok': false, 'error': 'held', 'summarizer': {'device': '2', 'name': 'PodcastMan'}},
+            'sec_on' || 'sec_off' => {'ok': true, ...(secLsFixture()['status'] as Map<String, dynamic>)},
+            'sec_act' => {'ok': true, 'finding': {...((secLsFixture()['findings'] as List).first as Map), 'state': '正常'}},
+            _ => {'ok': false, 'error': 'unknown cmd'},
+          };
+      m.start();
+      final end = DateTime.now().add(const Duration(seconds: 5));
+      while (m.status == null && DateTime.now().isBefore(end)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    tearDown(() async {
+      m.dispose();
+      await svc.server.close();
+    });
+
+    Map<String, dynamic> last(String cmd) => svc.received.lastWhere((r) => r['cmd'] == cmd);
+
+    test('each command sends its fields, and reads its reply', () async {
+      expect((await m.secStatus()).summarizer!.name, 'Brece M4');
+      expect((await m.secLs(days: 90, device: '123456789')).findings.length, 3);
+      expect(last('sec_ls'), {'cmd': 'sec_ls', 'days': 90, 'device': '123456789'});
+      expect((await m.secShow('6f04830ce915'))!.from!.ip, '27.38.10.20');
+      expect(last('sec_show'), {'cmd': 'sec_show', 'id': '6f04830ce915'});
+      expect((await m.secScan()).status!.me, isTrue);
+      expect((await m.secScan(device: 'away')).elsewhere!.name, 'PodcastMan');
+      expect(last('sec_scan'), {'cmd': 'sec_scan', 'device': 'away'});
+      expect((await m.secOn()).heldBy!.name, 'PodcastMan');
+      expect(last('sec_on'), {'cmd': 'sec_on'});
+      expect((await m.secOn(take: true, everyH: 6, daily: '08:30')).status!.me, isTrue);
+      expect(last('sec_on'), {'cmd': 'sec_on', 'every_h': 6, 'daily': '08:30', 'take': true});
+      expect((await m.secOff()).on, isTrue);
+      final f = await m.secAct(device: '123456789', id: '6f04830ce915', act: 'ok');
+      expect(f!.state, '正常');
+      expect(last('sec_act'), {'cmd': 'sec_act', 'device': '123456789', 'id': '6f04830ce915', 'act': 'ok'});
+    });
+  });
+
+  group('the hub', () {
+    late FakeTransport t;
+    late HubClient hub;
+    setUp(() {
+      t = FakeTransport();
+      hub = HubClient(t);
+    });
+
+    test('sec_ls, sec_scan and sec_act go to the device named', () async {
+      t.onSend = (c) {
+        final req = c['req'];
+        switch (c['cmd']) {
+          case 'sec_ls':
+            t.emit({...secLsFixture()..remove('ok'), 'event': 'sec_ls', 'req': req, 'id': c['id']});
+          case 'sec_scan' when c['id'] == 'away':
+            t.emit({'event': 'error', 'req': req, 'error': 'not_summarizer', 'name': 'Brece M4'});
+          case 'sec_scan':
+            t.emit({'event': 'sec_scan', 'req': req, 'id': c['id'], 'report': {'findings': [], 'coverage': ['x']}});
+          case 'sec_act':
+            t.emit({'event': 'sec_act', 'req': req, 'id': c['id'], 'finding': {'id': c['fid'], 'state': '正常'}});
+        }
+      };
+      expect((await hub.secLs('m1', days: 7)).status.summarizer!.device, '123456789');
+      expect(t.sent.last, containsPair('days', 7));
+      expect((await hub.secScan('m1')).coverage, ['x']);
+      expect((await hub.secScan('away')).elsewhere!.name, 'Brece M4');
+      expect((await hub.secAct('m1', 'f1', 'ok', days: 90))!.state, '正常');
+      final act = t.sent.lastWhere((c) => c['cmd'] == 'sec_act');
+      expect((act['id'], act['fid'], act['act'], act['days']), ('m1', 'f1', 'ok', 90));
+    });
+
+    test('the phone asks a device; told who sums up, it reads, checks and acts there', () async {
+      t.onSend = (c) {
+        final req = c['req'];
+        switch (c['cmd']) {
+          case 'sec_ls' when c['id'] == 'off':
+            t.emit({'event': 'error', 'req': req, 'error': 'offline'});
+          case 'sec_ls':
+            final l = secLsFixture(me: c['id'] == '123456789')..remove('ok');
+            if (c['id'] != '123456789') l['findings'] = [];
+            t.emit({...l, 'event': 'sec_ls', 'req': req, 'id': c['id']});
+          case 'sec_scan':
+            t.emit({'event': 'sec_scan', 'req': req, 'id': c['id'], 'report': {'findings': [], 'coverage': []}});
+          case 'sec_act':
+            t.emit({'event': 'sec_act', 'req': req, 'id': c['id']});
+        }
+      };
+      final src = HubSecSource(hub, devices: () => ['off', 'm2', '123456789']);
+      expect(src.canSwitch, isFalse);
+      final l = await src.list();
+      expect(l.findings.length, 3, reason: 'read from the one that sums up');
+      expect(t.sent.where((c) => c['cmd'] == 'sec_ls').map((c) => c['id']), ['off', 'm2', '123456789']);
+      await src.scan();
+      await src.act('6f04830ce915', 'quiet');
+      expect(t.sent.lastWhere((c) => c['cmd'] == 'sec_scan')['id'], '123456789');
+      expect(t.sent.lastWhere((c) => c['cmd'] == 'sec_act')['id'], '123456789');
+      t.sent.clear();
+      await src.list(days: 90);
+      expect(t.sent.where((c) => c['cmd'] == 'sec_ls').map((c) => c['id']), ['123456789'], reason: 'asked first next time');
+    });
+  });
+}

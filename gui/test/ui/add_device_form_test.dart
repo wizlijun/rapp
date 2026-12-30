@@ -75,6 +75,33 @@ void main() {
     // Adding asks the relay whether the ID is there at all: a wrong number reads as such (security check round 2).
     expect(find.text('没有这个 ID，检查一下编号'), findsOneWidget);
   });
+  // Security patrol plan Task 13: what the hub said, word for word, tells 没有这个 ID from a device that may only be off.
+  for (final (input, said, relay, words) in [
+    // The relay's own word, asked about a bare ID: no device has it.
+    ('999', 'unknown id', true, '没有这个 ID，检查一下编号'),
+    // At an address (LAN only) the relay is not asked: an unknown ID there cannot mean there is none.
+    ('999@10.0.0.2', 'unknown id', false, '连不上：对方可能关机了'),
+    ('999@10.0.0.2', "unknown id: the relay doesn't know this ID", false, '连不上：对方可能关机了'),
+    // The hub's longer words are about a device saved before: off, or gone, as the rest of the app says them.
+    ('999', "unknown id: the relay doesn't know this ID", true, '连不上：对方可能关机了，也可能这个 ID 已经不在了'),
+    ('999', 'unknown id: this ID is gone (the relay knew it before)', true, '这个 ID 已经不在了。在设备列表里删掉它，或者重新添加那台设备。'),
+  ]) {
+    testWidgets('adding $input, the hub says "$said": $words', (tester) async {
+      t.onSend = (cmd) => t.emit({'event': 'error', 'req': cmd['req'], 'error': said});
+      await pump(tester, relaySet: relay);
+      await tester.enterText(find.byKey(const Key('add-id')), input);
+      await tester.tap(find.byKey(const Key('add-button')));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+      expect(find.text(words), findsOneWidget);
+    });
+  }
+
+  testWidgets('添加 again: the form starts with the ID it was given', (tester) async {
+    await tester.pumpWidget(wrap(SizedBox(
+        width: 420, child: AddDeviceForm(hub: client ??= HubClient(t), onAdded: added.add, relaySet: true, initialId: '938893344'))));
+    expect(tester.widget<TextField>(find.byKey(const Key('add-id'))).controller!.text, '938893344');
+  });
   for (final entry in {
     '111@10.0.0.2': 22028,
     '111@10.0.0.2:23128': 23128,

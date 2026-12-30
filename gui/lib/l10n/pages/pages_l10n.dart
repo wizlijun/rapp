@@ -3318,6 +3318,396 @@ abstract class PagesL10n {
   /// In en, this message translates to:
   /// **'Approval'**
   String get trustWhoRule;
+
+  /// 「全局设置」里的一行和安全巡检页的标题 (security patrol spec §5.2)
+  ///
+  /// In en, this message translates to:
+  /// **'Security check'**
+  String get secTitle;
+
+  /// 安全巡检页顶上的开关：打开后这台电脑就是汇总的那台
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduled check'**
+  String get secScheduled;
+
+  /// 手机上的安全巡检页没有开关时的说明
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduled check is turned on from a computer'**
+  String get secPhoneNote;
+
+  /// 按钮：让汇总的那台马上查一遍
+  ///
+  /// In en, this message translates to:
+  /// **'Check now'**
+  String get secCheckNow;
+
+  /// 「现在查一次」跑着时按钮上的字
+  ///
+  /// In en, this message translates to:
+  /// **'Checking…'**
+  String get secChecking;
+
+  /// 开关下面：别的设备在汇总
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is checking now'**
+  String secWhoChecks(String name);
+
+  /// 没有设备在汇总
+  ///
+  /// In en, this message translates to:
+  /// **'No device is checking'**
+  String get secNobody;
+
+  /// 没有中心服务、好几台都开了定时巡检；names 用 secAnd 连起来
+  ///
+  /// In en, this message translates to:
+  /// **'{names} are all checking. Turn one off'**
+  String secBoth(String names);
+
+  /// 把几台设备的名字连起来（secBoth 里用）
+  ///
+  /// In en, this message translates to:
+  /// **' and '**
+  String get secAnd;
+
+  /// 打开定时巡检时，别的设备拿着汇总
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is checking now. Switch to this device?'**
+  String secTakeAsk(String name);
+
+  /// 上面那个问题的确认按钮
+  ///
+  /// In en, this message translates to:
+  /// **'Switch here'**
+  String get secTake;
+
+  /// 「现在查一次」发给了不在汇总的设备
+  ///
+  /// In en, this message translates to:
+  /// **'This device isn\'t checking. Check on {name}'**
+  String secNotHere(String name);
+
+  /// 「现在查一次」时谁也没在汇总
+  ///
+  /// In en, this message translates to:
+  /// **'No device is checking. Turn on Scheduled check on a computer'**
+  String get secNotHereNobody;
+
+  /// 「现在查一次」时已经在跑
+  ///
+  /// In en, this message translates to:
+  /// **'A check is already running. Try again in a moment'**
+  String get secBusy;
+
+  /// 安全巡检的操作失败；why 是原因
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t do it: {why}'**
+  String secFailed(String why);
+
+  /// 安全巡检页读不到发现
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t read it: {why}'**
+  String secCantRead(String why);
+
+  /// 安全巡检页正在读
+  ///
+  /// In en, this message translates to:
+  /// **'Loading…'**
+  String get secLoading;
+
+  /// 早报那一行 (spec §6.3)：只有件数
+  ///
+  /// In en, this message translates to:
+  /// **'Security check: yesterday {high} high, {medium} medium, {low} low'**
+  String secDaily(int high, int medium, int low);
+
+  /// 早报那一行，基线还没学够 14 天
+  ///
+  /// In en, this message translates to:
+  /// **'Security check: yesterday {high} high, {medium} medium, {low} low. Still getting to know your devices'**
+  String secDailyLearning(int high, int medium, int low);
+
+  /// 标题：这次哪些来源没查到，下面每条一行
+  ///
+  /// In en, this message translates to:
+  /// **'Not fully checked'**
+  String get secCoverage;
+
+  /// 列表是空的
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing found'**
+  String get secNone;
+
+  /// 折叠：90 天里的全部发现
+  ///
+  /// In en, this message translates to:
+  /// **'History'**
+  String get secHistory;
+
+  /// 折叠：名单，每条带到期日
+  ///
+  /// In en, this message translates to:
+  /// **'Marked normal'**
+  String get secMarkedNormal;
+
+  /// 名单一条的到期日
+  ///
+  /// In en, this message translates to:
+  /// **'until {date}'**
+  String secUntil(String date);
+
+  /// 名单一条没有到期日（是我加的）
+  ///
+  /// In en, this message translates to:
+  /// **'for good'**
+  String get secForGood;
+
+  /// 程度：高
+  ///
+  /// In en, this message translates to:
+  /// **'High'**
+  String get secLevelHigh;
+
+  /// 程度：中
+  ///
+  /// In en, this message translates to:
+  /// **'Medium'**
+  String get secLevelMedium;
+
+  /// 程度：低
+  ///
+  /// In en, this message translates to:
+  /// **'Low'**
+  String get secLevelLow;
+
+  /// 详情顶上
+  ///
+  /// In en, this message translates to:
+  /// **'Security check · {level}'**
+  String secHeading(String level);
+
+  /// 详情的一行：标签和内容
+  ///
+  /// In en, this message translates to:
+  /// **'{label}: {value}'**
+  String secLine(String label, String value);
+
+  /// 详情：哪台设备
+  ///
+  /// In en, this message translates to:
+  /// **'Who'**
+  String get secWho;
+
+  /// 详情：IP（完整的）
+  ///
+  /// In en, this message translates to:
+  /// **'From'**
+  String get secFrom;
+
+  /// 详情：连的编号或端口
+  ///
+  /// In en, this message translates to:
+  /// **'Went for'**
+  String get secTarget;
+
+  /// 详情：次数和时间
+  ///
+  /// In en, this message translates to:
+  /// **'How many'**
+  String get secCount;
+
+  /// 详情：锁了几波、连累了谁
+  ///
+  /// In en, this message translates to:
+  /// **'What it caused'**
+  String get secEffect;
+
+  /// 详情：建议
+  ///
+  /// In en, this message translates to:
+  /// **'What to do'**
+  String get secFix;
+
+  /// 详情：小弟交回的说明
+  ///
+  /// In en, this message translates to:
+  /// **'Note'**
+  String get secNote;
+
+  /// 详情「谁」：是自家的设备
+  ///
+  /// In en, this message translates to:
+  /// **'your device'**
+  String get secMine;
+
+  /// 详情「谁」：不认得
+  ///
+  /// In en, this message translates to:
+  /// **'a device you don\'t know'**
+  String get secNotMine;
+
+  /// 详情「从哪」：这个 IP 段以前见过
+  ///
+  /// In en, this message translates to:
+  /// **'seen before'**
+  String get secSeenBefore;
+
+  /// 详情「从哪」：以前没见过
+  ///
+  /// In en, this message translates to:
+  /// **'never seen before'**
+  String get secNeverSeen;
+
+  /// 详情「连了谁」
+  ///
+  /// In en, this message translates to:
+  /// **'ID {id}'**
+  String secTargetId(String id);
+
+  /// 详情「几次」；span 是时间段
+  ///
+  /// In en, this message translates to:
+  /// **'{span}, {n} times'**
+  String secCountSpan(String span, int n);
+
+  /// 详情「后果」：这台设备被锁
+  ///
+  /// In en, this message translates to:
+  /// **'locked {waves} times, the longest {max} s'**
+  String secLocks(int waves, int max);
+
+  /// 详情「后果」：同一个公网 IP 后面的设备都被锁
+  ///
+  /// In en, this message translates to:
+  /// **'the same public IP was locked {waves} times, the longest {max} s'**
+  String secLocksIp(int waves, int max);
+
+  /// 详情「后果」：锁了但没数到几波
+  ///
+  /// In en, this message translates to:
+  /// **'some connections were locked'**
+  String get secLocked;
+
+  /// 详情「后果」：连累的自家设备
+  ///
+  /// In en, this message translates to:
+  /// **'{names} couldn\'t connect then'**
+  String secHit(String names);
+
+  /// 把几样东西连起来
+  ///
+  /// In en, this message translates to:
+  /// **', '**
+  String get secListSep;
+
+  /// 详情：点过「30 天别报」
+  ///
+  /// In en, this message translates to:
+  /// **'Quiet until {date}. Still recorded'**
+  String secQuietUntil(String date);
+
+  /// 按钮：这是正常的，90 天不报
+  ///
+  /// In en, this message translates to:
+  /// **'Normal'**
+  String get secActOk;
+
+  /// 按钮：30 天不提醒，照样记
+  ///
+  /// In en, this message translates to:
+  /// **'Quiet 30 days'**
+  String get secActQuiet;
+
+  /// 按钮：新设备是我加的
+  ///
+  /// In en, this message translates to:
+  /// **'I added it'**
+  String get secActMine;
+
+  /// 按钮：吊销这台设备（这期只弹说明）
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke'**
+  String get secActRevoke;
+
+  /// 按钮：先不管，标成已看
+  ///
+  /// In en, this message translates to:
+  /// **'Later'**
+  String get secActLater;
+
+  /// 「吊销这台」弹出的说明，下面是一条命令
+  ///
+  /// In en, this message translates to:
+  /// **'This device has to be revoked on the relay. Give this command to the relay\'s admin:'**
+  String get secRevokeBody;
+
+  /// 「吊销这台」说明的最后一句
+  ///
+  /// In en, this message translates to:
+  /// **'Later you\'ll be able to revoke it right here'**
+  String get secRevokeLater;
+
+  /// 发现的状态：新
+  ///
+  /// In en, this message translates to:
+  /// **'New'**
+  String get secStateNew;
+
+  /// 发现的状态：已看
+  ///
+  /// In en, this message translates to:
+  /// **'Seen'**
+  String get secStateSeen;
+
+  /// 发现的状态：正常
+  ///
+  /// In en, this message translates to:
+  /// **'Normal'**
+  String get secStateNormal;
+
+  /// 发现的状态：已处理
+  ///
+  /// In en, this message translates to:
+  /// **'Dealt with'**
+  String get secStateDone;
+
+  /// 手机设备列表：hub 说这台的编号不在了 (spec §7.3.3)
+  ///
+  /// In en, this message translates to:
+  /// **'This ID is gone'**
+  String get devicesIdGone;
+
+  /// 编号不在了那一行的按钮：从列表删掉
+  ///
+  /// In en, this message translates to:
+  /// **'Remove'**
+  String get devicesIdGoneRemove;
+
+  /// 编号不在了那一行的按钮：打开加设备表单
+  ///
+  /// In en, this message translates to:
+  /// **'Add again'**
+  String get devicesIdGoneReadd;
+
+  /// 一样东西后面加括号说明
+  ///
+  /// In en, this message translates to:
+  /// **'{text} ({note})'**
+  String secParen(String text, String note);
+
+  /// 一句里接着说第二件
+  ///
+  /// In en, this message translates to:
+  /// **'{a}, {b}'**
+  String secAlso(String a, String b);
 }
 
 class _PagesL10nDelegate extends LocalizationsDelegate<PagesL10n> {

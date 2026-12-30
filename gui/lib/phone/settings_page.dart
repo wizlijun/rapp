@@ -13,6 +13,8 @@ import '../pages/owner_face_section.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pos/pos_settings_row.dart';
 import '../push/push_settings_page.dart' show openPushSettingsPage;
+import '../pages/sec_page.dart' show openSecPage;
+import '../pages/sec_source.dart' show secSourceOf;
 import '../pages/trust_page.dart' show TrustSettingsRow, openTrustDevicesPage, trustSources;
 import '../pages/state_section.dart';
 import '../pages/sync_section.dart';
@@ -164,6 +166,20 @@ class SettingsPage extends StatelessWidget {
                   sources: [for (final (_, s) in trustSources(state)) s],
                   onTap: () => openTrustDevicesPage(context, state),
                   style: style,
+                ),
+              // 安全巡检 (security patrol spec §5.2): read here, and 现在查一次 on the device that sums up; no switch.
+              if (secSourceOf(state) case final sec?)
+                InkWell(
+                  key: const Key('sec-settings'),
+                  onTap: () => openSecPage(context, sec),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: phoneTap),
+                    alignment: Alignment.centerLeft,
+                    child: Row(children: [
+                      Expanded(child: Text(context.pagesWords.secTitle, style: style?.copyWith(color: t.text))),
+                      Icon(Icons.chevron_right, size: 18, color: t.muted),
+                    ]),
+                  ),
                 ),
               // 通知 (push spec §8): 推送通知 or 后台提醒, and 安静时段.
               if (state.push case final push?)

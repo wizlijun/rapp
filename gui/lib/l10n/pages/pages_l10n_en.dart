@@ -1920,4 +1920,237 @@ class PagesL10nEn extends PagesL10n {
 
   @override
   String get trustWhoRule => 'Approval';
+
+  @override
+  String get secTitle => 'Security check';
+
+  @override
+  String get secScheduled => 'Scheduled check';
+
+  @override
+  String get secPhoneNote => 'Scheduled check is turned on from a computer';
+
+  @override
+  String get secCheckNow => 'Check now';
+
+  @override
+  String get secChecking => 'Checking…';
+
+  @override
+  String secWhoChecks(String name) {
+    return '$name is checking now';
+  }
+
+  @override
+  String get secNobody => 'No device is checking';
+
+  @override
+  String secBoth(String names) {
+    return '$names are all checking. Turn one off';
+  }
+
+  @override
+  String get secAnd => ' and ';
+
+  @override
+  String secTakeAsk(String name) {
+    return '$name is checking now. Switch to this device?';
+  }
+
+  @override
+  String get secTake => 'Switch here';
+
+  @override
+  String secNotHere(String name) {
+    return 'This device isn\'t checking. Check on $name';
+  }
+
+  @override
+  String get secNotHereNobody => 'No device is checking. Turn on Scheduled check on a computer';
+
+  @override
+  String get secBusy => 'A check is already running. Try again in a moment';
+
+  @override
+  String secFailed(String why) {
+    return 'Couldn\'t do it: $why';
+  }
+
+  @override
+  String secCantRead(String why) {
+    return 'Couldn\'t read it: $why';
+  }
+
+  @override
+  String get secLoading => 'Loading…';
+
+  @override
+  String secDaily(int high, int medium, int low) {
+    return 'Security check: yesterday $high high, $medium medium, $low low';
+  }
+
+  @override
+  String secDailyLearning(int high, int medium, int low) {
+    return 'Security check: yesterday $high high, $medium medium, $low low. Still getting to know your devices';
+  }
+
+  @override
+  String get secCoverage => 'Not fully checked';
+
+  @override
+  String get secNone => 'Nothing found';
+
+  @override
+  String get secHistory => 'History';
+
+  @override
+  String get secMarkedNormal => 'Marked normal';
+
+  @override
+  String secUntil(String date) {
+    return 'until $date';
+  }
+
+  @override
+  String get secForGood => 'for good';
+
+  @override
+  String get secLevelHigh => 'High';
+
+  @override
+  String get secLevelMedium => 'Medium';
+
+  @override
+  String get secLevelLow => 'Low';
+
+  @override
+  String secHeading(String level) {
+    return 'Security check · $level';
+  }
+
+  @override
+  String secLine(String label, String value) {
+    return '$label: $value';
+  }
+
+  @override
+  String get secWho => 'Who';
+
+  @override
+  String get secFrom => 'From';
+
+  @override
+  String get secTarget => 'Went for';
+
+  @override
+  String get secCount => 'How many';
+
+  @override
+  String get secEffect => 'What it caused';
+
+  @override
+  String get secFix => 'What to do';
+
+  @override
+  String get secNote => 'Note';
+
+  @override
+  String get secMine => 'your device';
+
+  @override
+  String get secNotMine => 'a device you don\'t know';
+
+  @override
+  String get secSeenBefore => 'seen before';
+
+  @override
+  String get secNeverSeen => 'never seen before';
+
+  @override
+  String secTargetId(String id) {
+    return 'ID $id';
+  }
+
+  @override
+  String secCountSpan(String span, int n) {
+    return '$span, $n times';
+  }
+
+  @override
+  String secLocks(int waves, int max) {
+    return 'locked $waves times, the longest $max s';
+  }
+
+  @override
+  String secLocksIp(int waves, int max) {
+    return 'the same public IP was locked $waves times, the longest $max s';
+  }
+
+  @override
+  String get secLocked => 'some connections were locked';
+
+  @override
+  String secHit(String names) {
+    return '$names couldn\'t connect then';
+  }
+
+  @override
+  String get secListSep => ', ';
+
+  @override
+  String secQuietUntil(String date) {
+    return 'Quiet until $date. Still recorded';
+  }
+
+  @override
+  String get secActOk => 'Normal';
+
+  @override
+  String get secActQuiet => 'Quiet 30 days';
+
+  @override
+  String get secActMine => 'I added it';
+
+  @override
+  String get secActRevoke => 'Revoke';
+
+  @override
+  String get secActLater => 'Later';
+
+  @override
+  String get secRevokeBody => 'This device has to be revoked on the relay. Give this command to the relay\'s admin:';
+
+  @override
+  String get secRevokeLater => 'Later you\'ll be able to revoke it right here';
+
+  @override
+  String get secStateNew => 'New';
+
+  @override
+  String get secStateSeen => 'Seen';
+
+  @override
+  String get secStateNormal => 'Normal';
+
+  @override
+  String get secStateDone => 'Dealt with';
+
+  @override
+  String get devicesIdGone => 'This ID is gone';
+
+  @override
+  String get devicesIdGoneRemove => 'Remove';
+
+  @override
+  String get devicesIdGoneReadd => 'Add again';
+
+  @override
+  String secParen(String text, String note) {
+    return '$text ($note)';
+  }
+
+  @override
+  String secAlso(String a, String b) {
+    return '$a, $b';
+  }
 }
