@@ -137,7 +137,7 @@ pub fn answer_of(asked: &str, got: anyhow::Result<Value>, labels: &Labels) -> Va
     if said("bad request") {
         no("old_relay", OLD_RELAY)
     } else if said("not a computer") {
-        no("not_computer", "中继还不让这台电脑吊销：它在中继上还没登记成电脑，或者入网还不满 72 小时")
+        no("not_computer", "中继还不让这台电脑吊销：它在中继上还没登记成电脑，或者登记成电脑还不满 72 小时")
     } else if said("own device") {
         no("own_device", "这是本机，不能吊销自己")
     } else if said("unknown device") {
@@ -145,7 +145,7 @@ pub fn answer_of(asked: &str, got: anyhow::Result<Value>, labels: &Labels) -> Va
     } else if said("ambiguous") {
         no("ambiguous", "不止一台设备对得上。请用编号，或者更长的指纹")
     } else if said("limit") {
-        no("limit", "一分钟里吊销太多次了，过一分钟再试")
+        no("limit", "吊销太多次了：一分钟里太多次，或者今天已经吊销了 3 台。过一阵再试")
     } else {
         no("failed", &format!("吊销没成：{e:#}"))
     }
@@ -222,7 +222,10 @@ mod tests {
             assert_eq!(v["error"], code, "{text}");
             assert!(v["msg"].as_str().is_some_and(|m| !m.is_empty()), "{text}");
         }
-        assert!(answer_of("Duo", said("not a computer"), &Labels::default())["msg"].as_str().unwrap().contains("72 小时"));
+        let m = answer_of("Duo", said("not a computer"), &Labels::default())["msg"].as_str().unwrap().to_string();
+        assert!(m.contains("登记成电脑还不满 72 小时") && !m.contains("入网"), "{m}");
+        let m = answer_of("Duo", said("limit"), &Labels::default())["msg"].as_str().unwrap().to_string();
+        assert!(m.contains("一分钟里") && m.contains("今天已经吊销了 3 台"), "{m}");
         // Not the relay saying it: the connection failed.
         let v = answer_of("Duo", Err(anyhow::anyhow!("unknown device")), &Labels::default());
         assert_eq!(v["error"], "failed");
