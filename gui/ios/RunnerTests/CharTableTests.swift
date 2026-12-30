@@ -418,6 +418,11 @@ final class CharTableTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(b.asked.last?.1)["spoken"] as? Bool, true)
     b.send(["op": "say", "device": "d1", "text": "几点了", "spoken": "yes"])
     XCTAssertNil(try XCTUnwrap(b.asked.last?.1)["spoken"])
+    // say-all: to every seated Host; only when true.
+    b.send(["op": "say", "device": NSNull(), "text": "大家好", "all": true])
+    XCTAssertEqual(try XCTUnwrap(b.asked.last?.1)["all"] as? Bool, true)
+    b.send(["op": "say", "device": NSNull(), "text": "大家好", "all": 1])
+    XCTAssertNil(try XCTUnwrap(b.asked.last?.1)["all"])
     for body: [String: Any] in [["op": "say", "text": "大家好"], ["op": "say", "device": NSNull(), "text": "大家好"]] {
       b.send(body)
       args = try XCTUnwrap(b.asked.last?.1)

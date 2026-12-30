@@ -756,7 +756,25 @@ async fn host_row(state: &Arc<State>, dev: &Dev) -> Result<Value, Value> {
 /// `owner`: it is the owner's (`host::send::Owner`): from that paired device (`chat::request`), with no source; or in the
 /// round-table window here (the IPC's `chat_say_owner`, the owner's token checked), with its mark. Neither `caller` nor the
 /// process is looked at then.
+///
+/// `all` (say-all, 峻哥（owner）12-31): with no `device`, to every seat ([`say_all`]); with one, a line of those, with the
+/// line for everyone ([`all_hint`]) after the words: a phone says it so to each Host's own device.
 pub async fn say(
+    state: &Arc<State>,
+    cmd: &Value,
+    peer_pid: Option<u32>,
+    card: Option<&(String, String)>,
+    owner: Option<crate::host::send::Owner<'_>>,
+    left: impl std::future::Future<Output = ()>,
+) -> Value {
+    match cmd["all"] == true && cmd["device"].is_null() {
+        true => say_all(state, cmd, peer_pid, card, owner, left).await,
+        false => say_one(state, cmd, peer_pid, card, owner, left).await,
+    }
+}
+
+/// [`say`] to one device.
+async fn say_one(
     state: &Arc<State>,
     cmd: &Value,
     peer_pid: Option<u32>,
@@ -766,11 +784,104 @@ pub async fn say(
 ) -> Value {
     let mut r = say_to(state, cmd, peer_pid, card, owner, left).await;
     note_say(state, cmd, &r);
-    // Told back, so that the command line knows this service took `spoken` (an older one leaves it be).
+    // Told back, so that the command line knows this service took `spoken` and `all` (an older one leaves them be).
     if cmd["spoken"] == true {
         r["spoken"] = json!(true);
     }
+    if cmd["all"] == true {
+        r["all"] = json!(true);
+    }
     r
+}
+
+/// say-all (峻哥（owner）12-31: what is said to everyone should reach everyone, as in a group chat): `chat_say {"all":
+/// true}` with no device goes to every seat (`seats`; one taken away is not among them), nearest first, each as a line to
+/// that one goes ([`say_one`], all at once): offline, waiting on the owner, at work, each answers as it would, and one
+/// that did not go stops none of the others. The Host that says it is not told its own words (`host::send::SELF`).
+/// `{"ok", "result": "sent" | "failed", "all": true, "to": [each one's answer]}`: sent when any went (or may have);
+/// `not sent` when none; `no seats` when nobody sits.
+async fn say_all(
+    state: &Arc<State>,
+    cmd: &Value,
+    peer_pid: Option<u32>,
+    card: Option<&(String, String)>,
+    owner: Option<crate::host::send::Owner<'_>>,
+    left: impl std::future::Future<Output = ()>,
+) -> Value {
+    let (s, _) = load(state).await;
+    if s.seats.is_empty() {
+        let mut v = err("no seats");
+        v["all"] = json!(true);
+        return v;
+    }
+    // Whoever asked went away: none of the sends not begun yet begins.
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let watch = async move {
+        left.await;
+        let _ = tx.send(true);
+        std::future::pending::<()>().await
+    };
+    let each = s.seats.iter().map(|id| {
+        let mut one = cmd.clone();
+        one["device"] = json!(id);
+        let mut rx = rx.clone();
+        let gone = async move {
+            if rx.wait_for(|g| *g).await.is_err() {
+                std::future::pending::<()>().await
+            }
+        };
+        let names = s.names.get(id).cloned();
+        async move {
+            let mut r = say_one(state, &one, peer_pid, card, owner, gone).await;
+            // A seat this device knows nothing of (`unknown device`): by the names it was last seen with.
+            if r["device"].is_null() {
+                (r["device"], r["device_name"]) = (one["device"].clone(), json!(names.map(|n| n.1)));
+            }
+            r
+        }
+    });
+    let to: Vec<Value> = tokio::select! {
+        to = join_all(each.collect()) => to,
+        () = watch => unreachable!(),
+    };
+    all_answer(to, cmd["spoken"] == true)
+}
+
+/// [`say_all`]'s answer from each one's (`to`, in the order they sit). Pure.
+fn all_answer(to: Vec<Value>, spoken: bool) -> Value {
+    let to: Vec<Value> = to.into_iter().filter(|r| r["error"] != crate::host::send::SELF).collect();
+    let went = to.iter().any(|r| matches!(r["result"].as_str(), Some("sent" | "held" | "unsure")));
+    let mut v = match went {
+        true => ok(json!({"result": "sent"})),
+        false => {
+            let mut e = err("not sent");
+            e["result"] = json!("failed");
+            e
+        }
+    };
+    (v["all"], v["to"]) = (json!(true), json!(to));
+    if spoken {
+        v["spoken"] = json!(true);
+    }
+    v
+}
+
+/// Each of `fs`, all at once, their outputs in their order.
+async fn join_all<F: std::future::Future>(fs: Vec<F>) -> Vec<F::Output> {
+    let mut fs: Vec<std::pin::Pin<Box<F>>> = fs.into_iter().map(Box::pin).collect();
+    let mut out: Vec<Option<F::Output>> = fs.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut waiting = false;
+        for (f, o) in fs.iter_mut().zip(out.iter_mut()).filter(|(_, o)| o.is_none()) {
+            match f.as_mut().poll(cx) {
+                std::task::Poll::Ready(v) => *o = Some(v),
+                std::task::Poll::Pending => waiting = true,
+            }
+        }
+        if waiting { std::task::Poll::Pending } else { std::task::Poll::Ready(()) }
+    })
+    .await;
+    out.into_iter().flatten().collect()
 }
 
 async fn say_to(
@@ -801,13 +912,22 @@ async fn say_to(
     if queue && ps.as_ref().is_some_and(|p| p.state == "working") && !may_queue(ps.as_ref().and_then(|p| p.app.as_deref())) {
         return named(no_queue(), &dev);
     }
-    // spoken-say: the hint goes with the words, so that another device, however old, gives its Host the same.
-    let spoken = cmd["spoken"] == true;
-    let call = match spoken {
+    // spoken-say, say-all: the lines go with the words, so that another device, however old, gives its Host the same.
+    // The owner's (from a phone, the round-table window, or a command line no terminal runs) names them by the call.
+    let (spoken, all) = (cmd["spoken"] == true, cmd["all"] == true);
+    let owners = owner.is_some() || cmd["caller"].is_null();
+    let call = match spoken || (all && owners) {
         true => owner::call_now(state, &dev.id).await,
         false => None,
     };
-    let mut send = json!({"cmd": "host_send", "text": spoken_words(&cmd["text"], spoken, call.as_deref()), "caller": cmd["caller"]});
+    let mut hints = vec![];
+    if all {
+        hints.push(all_hint(call.as_deref(), owners));
+    }
+    if spoken {
+        hints.push(spoken_hint(call.as_deref()));
+    }
+    let mut send = json!({"cmd": "host_send", "text": hinted(&cmd["text"], &hints), "caller": cmd["caller"]});
     if queue {
         send["queue"] = json!(true);
     }
@@ -854,11 +974,48 @@ pub(crate) fn spoken_hint(call: Option<&str>) -> String {
 
 /// The words `chat_say` sends on: as they were given; with `spoken`, [`spoken_hint`] as a line of its own after them.
 /// No words (or none but spaces) are left as they are, for the refusal that has.
+#[cfg(test)]
 fn spoken_words(text: &Value, spoken: bool, call: Option<&str>) -> Value {
+    hinted(text, &spoken.then(|| spoken_hint(call)).into_iter().collect::<Vec<_>>())
+}
+
+/// What every line for everyone says (say-all), and what finds it among a chat's words.
+const ALL_MARK: &str = "对大家说的，在座的 Host 都收到了。";
+
+/// say-all (峻哥（owner）12-31): a line said to everyone goes to every seat; each Host is told so, on a line of its own after
+/// the words, and to answer only when it is about it and it can, briefly, and to leave it to another who is better for it.
+/// `owner`: the owner said it, called `call` (`profile.call`; none: owner); else a Host did, which its source says.
+pub(crate) fn all_hint(call: Option<&str>, owner: bool) -> String {
+    let who = match (owner, call.map(str::trim).filter(|c| !c.is_empty())) {
+        (false, _) => String::new(),
+        (true, Some(c)) => format!("{c}（owner）"),
+        (true, None) => " owner ".to_string(),
+    };
+    format!("（这句是{who}{ALL_MARK}和你有关、你能答才回，一两句就行；别人更合适就不回。）")
+}
+
+/// `text` with each of `hints` as a line of its own after it; no words (or none but spaces), as they are.
+fn hinted(text: &Value, hints: &[String]) -> Value {
     match text.as_str() {
-        Some(t) if spoken && !t.trim().is_empty() => json!(format!("{t}\n{}", spoken_hint(call))),
+        Some(t) if !hints.is_empty() && !t.trim().is_empty() => json!(std::iter::once(t).chain(hints.iter().map(String::as_str)).collect::<Vec<_>>().join("\n")),
         _ => text.clone(),
     }
+}
+
+/// The words of a turn (`turns::split_source`'s) without the lines rApp put after them ([`all_hint`], [`spoken_hint`]),
+/// and whether it was said to everyone.
+pub(crate) fn bare_words(text: &str) -> (&str, bool) {
+    let (mut words, mut all) = (text, false);
+    while let Some((before, last)) = words.rsplit_once('\n') {
+        let spoken = last.starts_with('（') && last.contains("开着喇叭在听：") && last.ends_with("那段只看不念。）");
+        let to_all = last.starts_with("（这句是") && last.contains(ALL_MARK) && last.ends_with('）');
+        if !spoken && !to_all {
+            break;
+        }
+        all |= to_all;
+        words = before;
+    }
+    (words, all)
 }
 
 /// When a line went, `sent_at` (Unix seconds by this clock), as the answer `r` of `chat_say` has it: `sent_at` by the clock
@@ -1335,6 +1492,122 @@ mod tests {
         assert!(r.get("spoken").is_none(), "{r}");
         let all = rapp_net::audit::read(d.dir.path(), 1, chrono::Local::now().date_naive());
         assert_eq!(all.last().and_then(|l| l.text.as_deref()), Some("几点了"));
+    }
+
+    /// say-all: the line for everyone goes on a line of its own after the words, before the spoken one; the owner by their
+    /// call (never 东家), a Host saying it to everyone by nobody; [`bare_words`] gives the words back, and says it was.
+    #[test]
+    fn the_line_for_everyone_goes_after_the_words_and_before_the_spoken_one() {
+        let all = all_hint(Some("峻哥"), true);
+        assert!(all.starts_with("（这句是峻哥（owner）对大家说的，在座的 Host 都收到了。") && all.ends_with("别人更合适就不回。）"), "{all}");
+        assert!(!all.contains("东家"), "{all}");
+        assert!(all_hint(None, true).starts_with("（这句是 owner 对大家说的，"));
+        assert_eq!(all_hint(Some("峻哥"), false), "（这句是对大家说的，在座的 Host 都收到了。和你有关、你能答才回，一两句就行；别人更合适就不回。）");
+        let spoken = spoken_hint(Some("峻哥"));
+        assert_eq!(hinted(&json!("大家好"), std::slice::from_ref(&all)), json!(format!("大家好\n{all}")));
+        assert_eq!(hinted(&json!("大家好"), &[all.clone(), spoken.clone()]), json!(format!("大家好\n{all}\n{spoken}")));
+        assert_eq!(hinted(&json!("大家好"), &[]), json!("大家好"));
+        assert_eq!(hinted(&json!(" "), std::slice::from_ref(&all)), json!(" "));
+        assert_eq!(bare_words(&format!("大家好\n{all}\n{spoken}")), ("大家好", true));
+        assert_eq!(bare_words(&format!("大家好\n{all}")), ("大家好", true));
+        assert_eq!(bare_words(&format!("几点了\n{spoken}")), ("几点了", false));
+        assert_eq!(bare_words("第一行\n第二行"), ("第一行\n第二行", false));
+    }
+
+    /// The seats of the test device `d`, as the round table set them (no center service: this device's file).
+    fn seat(d: &crate::term_cmd::tests::Dev, seats: &[&str]) {
+        std::fs::write(seats_file(&d.svc.state), json!({"v": 1, "seats": seats}).to_string()).unwrap();
+    }
+
+    /// say-all (峻哥（owner）12-31): `chat_say {all}` goes to every seat, each as a line to one goes, with the line for
+    /// everyone; a seat whose device is offline says so and does not stop the rest; the answer has each one's.
+    #[tokio::test]
+    async fn all_goes_to_every_seat_and_one_offline_does_not_stop_the_rest() {
+        use crate::term_cmd::tests::{ID, OTHER};
+        const HOST: &str = "term:pty:00000000000000bb";
+        let d = crate::term_cmd::tests::dev(|_| {
+            Some(json!({"ok": true, "busy": false, "terms": [{"id": HOST, "name": "老布", "host_agent": true, "ps": {"state": "idle", "app": "claude", "seq": 1}}]}))
+        })
+        .await;
+        let state = d.svc.state.clone();
+        state.own_name.name.set("Brece M4");
+        seat(&d, &[OTHER, ID]);
+        let owner = Some(crate::host::send::Owner::Desk);
+        let r = say(&state, &json!({"all": true, "text": "大家好", "spoken": true}), None, None, owner, std::future::pending::<()>()).await;
+        assert_eq!((r["all"].clone(), r["spoken"].clone()), (json!(true), json!(true)), "{r}");
+        let to = r["to"].as_array().unwrap();
+        assert_eq!(to.iter().map(|t| t["device"].as_str().unwrap()).collect::<Vec<_>>(), [OTHER, ID], "in the order they sit: {r}");
+        // Mac-B cannot be reached; this device's Host was still given it (the test has no Host component: refused there,
+        // after the words are in the audit, as a line to one is).
+        assert!(to[0]["ok"] == false && to[0]["error"].is_string(), "{r}");
+        assert_eq!(to[0]["device_name"], "Mac-B", "{r}");
+        assert_eq!((to[1]["device_name"].clone(), to[1]["all"].clone(), to[1]["spoken"].clone()), (json!("Mac-A"), json!(true), json!(true)), "{r}");
+        let all = rapp_net::audit::read(d.dir.path(), 1, chrono::Local::now().date_naive());
+        let said = all.last().and_then(|l| l.text.clone()).unwrap_or_default();
+        assert_eq!(said, format!("大家好\n{}\n{}（东家在 Brece M4 的圆桌说）", all_hint(None, true), spoken_hint(None)));
+        // Nobody seated there: nothing went, and why.
+        seat(&d, &[OTHER]);
+        let r = say(&state, &json!({"all": true, "text": "大家好"}), None, None, owner, std::future::pending::<()>()).await;
+        assert_eq!((r["ok"].clone(), r["result"].clone(), r["all"].clone(), r["error"].clone()), (json!(false), json!("failed"), json!(true), json!("not sent")), "{r}");
+        assert_eq!(r["to"].as_array().map(Vec::len), Some(1), "{r}");
+        seat(&d, &[]);
+        let r = say(&state, &json!({"all": true, "text": "大家好"}), None, None, owner, std::future::pending::<()>()).await;
+        assert_eq!((r["error"].clone(), r["all"].clone()), (json!("no seats"), json!(true)), "{r}");
+    }
+
+    /// say-all: sent when any went (or may have: `unsure`), each one's answer as it came, in its order; the Host that said
+    /// it, refused its own words, is not among them; none went: `not sent`.
+    #[test]
+    fn all_is_sent_when_any_went() {
+        let one = |d: &str, result: &str, error: Option<&str>| json!({"ok": result != "failed", "device": d, "result": result, "error": error});
+        let v = all_answer(vec![one("a", "failed", Some("offline")), one("b", "sent", None), one("c", "held", None)], false);
+        assert_eq!((v["ok"].clone(), v["result"].clone(), v["all"].clone()), (json!(true), json!("sent"), json!(true)));
+        assert_eq!(v["to"].as_array().unwrap().iter().map(|t| t["device"].clone()).collect::<Vec<_>>(), [json!("a"), json!("b"), json!("c")]);
+        assert!(v.get("spoken").is_none());
+        assert_eq!(all_answer(vec![one("a", "unsure", Some("unsure"))], true)["spoken"], true);
+        assert_eq!(all_answer(vec![one("a", "unsure", Some("unsure"))], false)["ok"], true);
+        let none = all_answer(vec![one("a", "failed", Some("offline")), one("b", "failed", Some(crate::host::send::SELF))], false);
+        assert_eq!((none["ok"].clone(), none["error"].clone(), none["result"].clone()), (json!(false), json!("not sent"), json!("failed")));
+        assert_eq!(none["to"].as_array().map(Vec::len), Some(1), "its own words are not among them: {none}");
+    }
+
+    /// say-all: without `all` a line with no device goes to whoever takes up what is said to everyone, to the letter, as
+    /// before; the answer has no `all`.
+    #[tokio::test]
+    async fn without_all_a_line_goes_to_the_lead_as_before() {
+        use crate::term_cmd::tests::{ID, OTHER};
+        const HOST: &str = "term:pty:00000000000000bb";
+        let d = crate::term_cmd::tests::dev(|_| {
+            Some(json!({"ok": true, "busy": false, "terms": [{"id": HOST, "name": "老布", "host_agent": true, "ps": {"state": "idle", "app": "claude", "seq": 1}}]}))
+        })
+        .await;
+        let state = d.svc.state.clone();
+        state.own_name.name.set("Brece M4");
+        seat(&d, &[ID, OTHER]);
+        let r = say(&state, &json!({"text": "大家好"}), None, None, Some(crate::host::send::Owner::Desk), std::future::pending::<()>()).await;
+        assert_eq!(r["device"], ID, "{r}");
+        assert!(r.get("all").is_none() && r.get("to").is_none(), "{r}");
+        let all = rapp_net::audit::read(d.dir.path(), 1, chrono::Local::now().date_naive());
+        assert_eq!(all.last().and_then(|l| l.text.as_deref()), Some("大家好（东家在 Brece M4 的圆桌说）"));
+    }
+
+    /// say-all from the phone's round table: it says the line to each Host's own device by the hub, with `all`; that device
+    /// adds the same line, in the same place, and tells it back.
+    #[tokio::test]
+    async fn a_phone_says_to_everyone_and_each_device_adds_the_same_line() {
+        const HOST: &str = "term:pty:00000000000000bb";
+        let d = crate::term_cmd::tests::dev(|_| {
+            Some(json!({"ok": true, "busy": false, "terms": [{"id": HOST, "name": "老布", "host_agent": true, "ps": {"state": "idle", "app": "claude", "seq": 1}}]}))
+        })
+        .await;
+        let state = d.svc.state.clone();
+        let id = crate::term_cmd::tests::ID;
+        let r = answer(&state, "say", &json!({"device": id, "text": "大家好", "all": true}), "iPhone").await;
+        assert_eq!((r["device"].clone(), r["all"].clone()), (json!(id), json!(true)), "{r}");
+        let all = rapp_net::audit::read(d.dir.path(), 1, chrono::Local::now().date_naive());
+        assert_eq!(all.last().and_then(|l| l.text.clone()), Some(format!("大家好\n{}", all_hint(None, true))));
+        // No device: the phone asks each device itself.
+        assert_eq!(answer(&state, "say", &json!({"device": null, "text": "大家好", "all": true}), "iPhone").await["error"], "usage");
     }
 
     /// From a phone by the hub (spec §7, §10): the metrics as `rapp metric ls` has them here, and a held line taken back

@@ -68,9 +68,61 @@ pub fn merge(parts: &[Part], notes: Vec<Value>, pair: Option<(&str, &str)>, limi
         out.extend(notes);
     }
     out.sort_by_key(|r| r["at"].as_u64().unwrap_or(0));
+    to_everyone(&mut out);
     let more = out.len() > limit;
-    let out = out.split_off(out.len().saturating_sub(limit));
+    let mut out = out.split_off(out.len().saturating_sub(limit));
+    // One whose first line was cut off shows its words itself.
+    for i in 0..out.len() {
+        if out[i]["again"] == true && !out[..i].iter().any(|r| r["to_all"] == true && r["again"] != true && r["text"] == out[i]["text"]) {
+            if let Some(o) = out[i].as_object_mut() {
+                o.remove("again");
+            }
+        }
+    }
     (out, more)
+}
+
+/// How far apart in time one line said to everyone may be in two chats (the clocks of two devices, and the time it took).
+const ALL_SLACK: u64 = 120;
+
+/// say-all: a line said to everyone (`chat_say {all}`) is a turn in each one's chat. Each of those, by time, is marked
+/// `to_all`, its words without the lines rApp put after them ([`super::bare_words`]); the first of them has whom it went
+/// `to` (`[{device, name}]`), and those after it, the same words by the same one not long after in another chat, are
+/// `again`: shown for their answers only, so the words are there once.
+fn to_everyone(rows: &mut [Value]) {
+    // Who said it, its words, the row of the first, and when the last was.
+    let mut open: Vec<(String, String, usize, u64)> = vec![];
+    for i in 0..rows.len() {
+        let Some(t) = rows[i]["text"].as_str().filter(|_| rows[i]["kind"] == "turn") else { continue };
+        let (words, all) = super::bare_words(t);
+        if !all {
+            continue;
+        }
+        let words = words.to_string();
+        let by = match rows[i]["from_host"]["device"].as_str() {
+            Some(d) => format!("host:{d}"),
+            None => rows[i]["who"].to_string(),
+        };
+        let (at, dev) = (rows[i]["at"].as_u64().unwrap_or(0), rows[i]["device"].clone());
+        let to = json!({"device": dev, "name": rows[i]["name"]});
+        (rows[i]["to_all"], rows[i]["text"]) = (json!(true), json!(words));
+        let hit = open.iter().position(|(b, w, first, last)| {
+            *b == by && *w == words && at.saturating_sub(*last) <= ALL_SLACK && !rows[*first]["to"].as_array().is_some_and(|a| a.iter().any(|t| t["device"] == dev))
+        });
+        match hit {
+            Some(n) => {
+                open[n].3 = at;
+                rows[i]["again"] = json!(true);
+                if let Some(a) = rows[open[n].2]["to"].as_array_mut() {
+                    a.push(to);
+                }
+            }
+            None => {
+                rows[i]["to"] = json!([to]);
+                open.push((by, words, i, at));
+            }
+        }
+    }
 }
 
 /// The note `n` as a line of the group chat; `devs` names its device.
@@ -208,6 +260,37 @@ mod tests {
         let (last, more) = merge(&three(), vec![], None, 2);
         assert!(more);
         assert_eq!(last.iter().map(|r| r["at"].as_u64().unwrap()).collect::<Vec<_>>(), [350, 400]);
+    }
+
+    /// say-all: a line said to everyone is in each one's chat, once; the group chat has its words once (`to_all`, with whom
+    /// it went `to`), and the others' turns of it only for their answers (`again`). The same words said to one are not of
+    /// it, nor the same said to everyone again later.
+    #[test]
+    fn a_line_to_everyone_is_one_line_with_each_answer() {
+        let said = format!("大家好\n{}", crate::chat::all_hint(None, true));
+        let answered = |at: u64, t: &str| {
+            let mut r = turn(at, me(), &said);
+            r["answer"] = json!({"at": at + 5, "text": t});
+            r
+        };
+        let parts = vec![
+            part("m4", "小布", "term:pty:4", vec![answered(100, "好的")]),
+            part("mini", "小红B", "term:pty:7", vec![answered(102, "收到")]),
+            part("mac2", "森·太一", "term:pty:9", vec![turn(103, me(), "大家好")]),
+        ];
+        let (rows, _) = merge(&parts, vec![], None, 40);
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!((rows[0]["to_all"].clone(), rows[0]["text"].clone(), rows[0]["again"].clone()), (json!(true), json!("大家好"), Value::Null));
+        assert_eq!(rows[0]["to"], json!([{"device": "m4", "name": "小布"}, {"device": "mini", "name": "小红B"}]));
+        assert_eq!((rows[1]["again"].clone(), rows[1]["device"].clone(), rows[1]["answer"]["text"].clone()), (json!(true), json!("mini"), json!("收到")));
+        assert!(rows[2]["to_all"].is_null() && rows[2]["again"].is_null(), "{rows:?}");
+        let later = vec![
+            part("m4", "小布", "term:pty:4", vec![answered(100, "好的"), answered(1000, "又好")]),
+            part("mini", "小红B", "term:pty:7", vec![answered(1001, "又收到")]),
+        ];
+        let (rows, _) = merge(&later, vec![], None, 40);
+        assert_eq!(rows.iter().filter(|r| r["to_all"] == true).count(), 3);
+        assert_eq!(rows.iter().filter(|r| r["again"] == true).map(|r| r["at"].as_u64().unwrap()).collect::<Vec<_>>(), [1001]);
     }
 
     #[test]

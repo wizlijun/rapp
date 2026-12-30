@@ -437,8 +437,13 @@ CharTableBridge charTableBridgeOf(BuildContext context, MainState s, HubChatSour
   return CharTableBridge(
     log: (device, limit) => source.logAnswer(device, limit: limit),
     // As [HubChatSource.say]: to the Host's own device, which takes a line from a paired phone as the owner's.
-    say: (device, text, {required queue, trace, required spoken}) => hub.chat(
-        device, 'say', {'device': device, 'text': text, if (queue) 'queue': true, 'trace': ?trace, if (spoken) 'spoken': true}),
+    say: (device, text, {required queue, trace, required spoken, required all}) => hub.chat(device, 'say',
+        {'device': device, 'text': text, if (queue) 'queue': true, 'trace': ?trace, if (spoken) 'spoken': true, if (all) 'all': true}),
+    // say-all: the Hosts in the order they sit, online or not (one that cannot be reached says so).
+    seated: () async {
+      final b = await source.ls().timeout(const Duration(seconds: 10));
+      return [for (final h in b.hosts) if (h.seat != null) h.device];
+    },
     lead: () async {
       final b = await source.ls().timeout(const Duration(seconds: 10));
       return b.hosts.where((h) => h.device == b.lead && h.status != ChatStatus.offline).firstOrNull?.device;
