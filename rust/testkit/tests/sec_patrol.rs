@@ -359,6 +359,50 @@ async fn a_wrong_password_on_one_computer_shows_on_the_summarizer() {
     assert_eq!(findings_file(&b), "", "B does not sum up");
 }
 
+/// Turning on learns what there is already (spec §4.3): another computer's 30 days of its ledger, asked of it then. A
+/// computer A logged in to B before; once A turns the check on, its baseline has A's device from B's ledger, from the
+/// address range it came from, before any round ran; and a run then says nothing new of it.
+#[tokio::test]
+async fn turning_on_learns_what_the_ledgers_have() {
+    use common::sharing::start_sharing_opts;
+    let _one = one().await;
+    let key = rapp_wire::Key::new_local();
+    let a = start_sharing_opts(|h| rename(h, "Brece M4"), (0, 0), true, Some(key.to_string().parse().unwrap())).await.0;
+    let b = start_sharing_opts(|h| rename(h, "PodcastMan"), (0, 0), true, Some(key.to_string().parse().unwrap())).await.0;
+    knows(&a, &[(&b, "PodcastMan")]).await;
+    let a_fp8: String = ipc(&a, json!({"cmd": "status"})).await["fp"].as_str().unwrap().chars().take(8).collect();
+    // B's ledger has A's login before anything is on.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let b_sec = b.home.path().join("sec");
+    while !texts_under(&b_sec).iter().any(|(_, t)| t.contains(&a_fp8)) {
+        assert!(tokio::time::Instant::now() < deadline, "B's ledger never had A: {:?}", texts_under(&b_sec));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let base_file = a.home.path().join("sec/baseline.json");
+    assert!(!base_file.exists(), "nothing learnt before");
+    let r = ipc(&a, json!({"cmd": "sec_on"})).await;
+    assert_eq!((&r["ok"], &r["me"]), (&json!(true), &json!(true)), "{r}");
+    // In the background: the baseline once it is written.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let base: Value = loop {
+        if let Some(v) = std::fs::read(&base_file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+            if v["devices"].get(&a_fp8).is_some() {
+                break v;
+            }
+        }
+        assert!(tokio::time::Instant::now() < deadline, "never learnt: {:?}", std::fs::read_to_string(&base_file));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let seen = &base["devices"][&a_fp8];
+    assert!(seen["ip2"].as_array().is_some_and(|a| a.iter().any(|r| r == "127.0.x.x")), "{base}");
+    assert!(base["from"].as_u64().is_some_and(|f| f > 0), "{base}");
+    // A run now: nothing of A's device.
+    let r = wait_for(&a, json!({"cmd": "sec_scan"}), Duration::from_secs(30), "sec_scan", |r| r["error"] != "busy").await;
+    assert_eq!(r["ok"], true, "{r}");
+    let found = r["report"]["findings"].as_array().unwrap();
+    assert!(!found.iter().any(|f| f["subject"]["fp8"] == a_fp8.as_str()), "{r}");
+}
+
 /// What changes the check is the owner's: a program with only `ipc.token` (the Host) is told `owner only`.
 #[tokio::test]
 async fn sec_on_wants_the_owner() {
