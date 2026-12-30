@@ -283,13 +283,13 @@ struct TcpRow {
 }
 
 /// The process of the connection in `rows` whose own port is `local` and whose other end is `remote` on this machine;
-/// never `me`, nor the system's 0.
+/// never `me`, nor the system's 0 (a row in TIME_WAIT has no process: one with the same ports may be live).
 #[cfg(any(windows, test))]
 fn owner_in(rows: &[TcpRow], local: u16, remote: u16, me: u32) -> Option<u32> {
     rows.iter()
+        .filter(|r| r.pid != 0 && r.pid != me)
         .find(|r| table_port(r.local_port) == local && table_port(r.remote_port) == remote && table_addr(r.remote_addr).is_loopback())
         .map(|r| r.pid)
-        .filter(|p| *p != 0 && *p != me)
 }
 
 /// A port of Windows' TCP table: in the network's byte order in the low 16 bits of the DWORD (whose bytes come low first).
@@ -396,6 +396,8 @@ mod tests {
         // A row the system has no process for.
         assert_eq!(owner_in(&[row(50000, lo, 22037, 0)], 50000, 22037, 10), None);
         assert_eq!(owner_in(&[], 1, 2, 10), None);
+        // A row the system has no process for (one in TIME_WAIT, say) does not hide the live one of the same ports.
+        assert_eq!(owner_in(&[row(50000, lo, 22037, 0), row(50000, lo, 22037, 20)], 50000, 22037, 10), Some(20));
     }
 
     #[test]
