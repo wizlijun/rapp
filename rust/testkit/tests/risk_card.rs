@@ -512,6 +512,18 @@ async fn a_risk_card_cannot_switch_the_tv() {
     let audit: String = std::fs::read_dir(rapp_net::audit::dir(&r.root)).into_iter().flatten().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect();
     assert!(audit.contains(&format!("\"id\":\"{bot}\"")) && audit.contains("\"who\":\"term\""), "{bot}: {audit}");
 
+    // A file from the terminal (R4.2): handed over first, then on the TV; here it plays from where it is.
+    std::fs::write(dir.join("shot.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let file = r.in_card(&dir, "\"$RAPP\" tv show shot.png").await;
+    assert_eq!((file.code, file.out.trim()), (0, "电视切到了：shot.png（照片）。2 分钟后回会议。"), "{file:?}");
+    let now = r.ipc(json!({"cmd": "tv_now"})).await;
+    let real = std::fs::canonicalize(dir.join("shot.png")).unwrap();
+    assert_eq!((&now["kind"], &now["play"]["as"], &now["play"]["file"]), (&json!("image"), &json!("image"), &json!(real.to_string_lossy())), "{now}");
+    let listed = r.ipc(json!({"cmd": "res_ls", "term": bot})).await;
+    assert!(listed.to_string().contains("shot.png"), "handed over: {listed}");
+    let back = r.in_card(&dir, "\"$RAPP\" tv show https://example.com/a --title a").await;
+    assert_eq!(back.code, 0, "{back:?}");
+
     assert_eq!(r.rapp(&["term", "risk", "bot"]).await.code, 0);
     for line in [
         "\"$RAPP\" tv ls",
@@ -528,5 +540,5 @@ async fn a_risk_card_cannot_switch_the_tv() {
         r.refused_in_card(&dir, line).await;
     }
     let after = r.ipc(json!({"cmd": "tv_ls"})).await;
-    assert_eq!((&after["tv"]["seq"], &after["tv"]["on"]["title"], &after["tv"]["channels"]), (&json!(1), &json!("a"), &json!([])), "{after}");
+    assert_eq!((&after["tv"]["seq"], &after["tv"]["on"]["title"], &after["tv"]["channels"]), (&json!(3), &json!("a"), &json!([])), "{after}");
 }
