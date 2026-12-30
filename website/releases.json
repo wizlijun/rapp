@@ -1,5 +1,60 @@
 [
   {
+    "tag_name": "v0.15.302",
+    "name": "rApp 0.15.302",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-30T14:32:44Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.302",
+    "body": "Security patrol, Round table TV, Host speech, Host face cards, and Round table v0.3.13\n- Security patrol: 30-day event log, anomaly rules, settings view, hand-off to Host (rapp-host-sec skill), revoke devices from computers (rapp sec revoke), revoked badge in device list, Windows IPC caller check, and dedicated Android/iOS security alert routing\n- Round table updates with rApp: Round table knights and Control-Command-K always open rApp's bundled copy, and updating no longer waits for the round table window to close\n- Open Host documents from the round table: unread files appear on the table, and clicking a path a Host mentioned fetches and opens it from that Host's device (rapp view --from)\n- Round table TV (rapp tv): display photos, videos, web pages, and relay streams on the round table TV with quick reconnect\n- Host face cards (rapp host face, rapp-host-face skill) and Host voice output (rapp speak, rapp speak check)\n- One-step Claude app MCP setup and 6-point check (rapp mcp install / check)\n- Round table knights updated to v0.3.13 on Mac and iPhone/iPad: draft persistence, Everyone/last-selected restore, loading indicator and retry, TV channel switching, Host-aligned table papers and raised nameplates, lower phone background CPU, and link handling aligned with rapp view --from\n- Compatible with 0.15.35 and later\n\n安全巡检、圆桌电视、Host 说话与捏脸身份卡，以及圆桌骑士 v0.3.13\n- 安全巡检（2–4 期）：30 天安全事件账与基线规则、设置页安全巡检视图与交给 Host（新增 rapp-host-sec 技能）、电脑上直接吊销同家设备（rapp sec revoke）与设备列表「已吊销」标记、Windows IPC 调用方识别、安卓独立「安全巡检」通知通道与补提醒、iOS 安全推送直达巡检页\n- 圆桌跟着 rApp 一起升级：「圆桌骑士」和 ⌃⌘K 固定打开 rApp 自带的版本；升级不再等待圆桌窗口关闭，升完提示切换\n- 圆桌文档与路径打开：桌面上显示 Host 交出的未看文档，点 Host 话里的相对/绝对/Windows 路径直接去对方设备取来在阅读页打开（rapp view --from）\n- 圆桌电视（rapp tv）：把照片、视频、网页与经中继的视频流放上圆桌电视，断线 2 秒重试\n- Host 捏脸身份卡（rapp host face，新增 rapp-host-face 技能）与 Host 语音合成（rapp speak / rapp speak check）\n- Claude 应用 MCP 一步安装与六项自检（rapp mcp install / check）\n- Mac 与 iPhone/iPad 圆桌骑士同步更新至 v0.3.13：退出保草稿、默认选大家或恢复上次、加载提示与重试、电视切台、名牌上移到桌沿之上、桌上纸正对每位 Host、手机说话框对称且后台 CPU 更低、说话框支持相对/Windows/引号整段/rapp:// 路径\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Security patrol, Round table TV, Host speech, Host face cards, and Round table v0.3.13\n- Security patrol: 30-day event log, anomaly rules, settings view, hand-off to Host (rapp-host-sec skill), revoke devices from computers (rapp sec revoke), revoked badge in device list, Windows IPC caller check, and dedicated Android/iOS security alert routing\n- Round table updates with rApp: Round table knights and Control-Command-K always open rApp's bundled copy, and updating no longer waits for the round table window to close\n- Open Host documents from the round table: unread files appear on the table, and clicking a path a Host mentioned fetches and opens it from that Host's device (rapp view --from)\n- Round table TV (rapp tv): display photos, videos, web pages, and relay streams on the round table TV with quick reconnect\n- Host face cards (rapp host face, rapp-host-face skill) and Host voice output (rapp speak, rapp speak check)\n- One-step Claude app MCP setup and 6-point check (rapp mcp install / check)\n- Round table knights updated to v0.3.13 on Mac and iPhone/iPad: draft persistence, Everyone/last-selected restore, loading indicator and retry, TV channel switching, Host-aligned table papers and raised nameplates, lower phone background CPU, and link handling aligned with rapp view --from\n- Compatible with 0.15.35 and later",
+      "zh": "安全巡检、圆桌电视、Host 说话与捏脸身份卡，以及圆桌骑士 v0.3.13\n- 安全巡检（2–4 期）：30 天安全事件账与基线规则、设置页安全巡检视图与交给 Host（新增 rapp-host-sec 技能）、电脑上直接吊销同家设备（rapp sec revoke）与设备列表「已吊销」标记、Windows IPC 调用方识别、安卓独立「安全巡检」通知通道与补提醒、iOS 安全推送直达巡检页\n- 圆桌跟着 rApp 一起升级：「圆桌骑士」和 ⌃⌘K 固定打开 rApp 自带的版本；升级不再等待圆桌窗口关闭，升完提示切换\n- 圆桌文档与路径打开：桌面上显示 Host 交出的未看文档，点 Host 话里的相对/绝对/Windows 路径直接去对方设备取来在阅读页打开（rapp view --from）\n- 圆桌电视（rapp tv）：把照片、视频、网页与经中继的视频流放上圆桌电视，断线 2 秒重试\n- Host 捏脸身份卡（rapp host face，新增 rapp-host-face 技能）与 Host 语音合成（rapp speak / rapp speak check）\n- Claude 应用 MCP 一步安装与六项自检（rapp mcp install / check）\n- Mac 与 iPhone/iPad 圆桌骑士同步更新至 v0.3.13：退出保草稿、默认选大家或恢复上次、加载提示与重试、电视切台、名牌上移到桌沿之上、桌上纸正对每位 Host、手机说话框对称且后台 CPU 更低、说话框支持相对/Windows/引号整段/rapp:// 路径\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 4124,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.302/latest.json"
+      },
+      {
+        "name": "rapp-0.15.302-android-arm64.apk",
+        "size": 91625463,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.302/rapp-0.15.302-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.302-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.302/rapp-0.15.302-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.302-linux-arm64-headless.tar.gz",
+        "size": 21515022,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.302/rapp-0.15.302-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.302-macos-arm64.pkg",
+        "size": 67286701,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.302/rapp-0.15.302-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.302-macos-arm64.zip",
+        "size": 67358260,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.302/rapp-0.15.302-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.302-macos-x86_64.pkg",
+        "size": 63941399,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.302/rapp-0.15.302-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.302-macos-x86_64.zip",
+        "size": 64003499,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.302/rapp-0.15.302-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.301",
     "name": "rApp 0.15.301",
     "draft": false,
