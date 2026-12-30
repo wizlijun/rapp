@@ -224,6 +224,14 @@ pub async fn host_send(
             Err(_) => return silent(OFFLINE),
         },
     };
+    let (r, skew) = r;
+    // That device's clock less this one's (chat-agy-reply): its Host's times are by it.
+    let clocked = |mut v: Value| {
+        if let Some(s) = skew {
+            v["skew_ms"] = json!(s);
+        }
+        v
+    };
     if r["ok"] != true {
         let mut v = err(match refusal(&r) {
             OLD_DEVICE => NO_HOST,
@@ -238,7 +246,7 @@ pub async fn host_send(
     // Somebody types there: it waits in that device's queue (SF-261217-03).
     if r["queued"] == true {
         let (id, pos) = (r["id"].as_u64(), r["pos"].as_u64());
-        return json!({"ok": true, "queued": true, "id": id, "pos": pos, "already": r["already"] == true, "term": term, "name": name});
+        return clocked(json!({"ok": true, "queued": true, "id": id, "pos": pos, "already": r["already"] == true, "term": term, "name": name}));
     }
     let seq = r["seq"].as_u64();
     let mut v = json!({"ok": true, "term": term, "name": name, "seq": seq});
@@ -247,7 +255,7 @@ pub async fn host_send(
         // An older device says not how; it took no `queue`, so a line sent at work went as one said now.
         None => (v["how"], v["old_device"]) = (json!(if seq.is_some() { "reply" } else { "say" }), json!(true)),
     }
-    v
+    clocked(v)
 }
 
 /// `rapp host queue --on`: what waits in the queue of the Host of the device `id`, and what left it lately. One that does
@@ -257,7 +265,7 @@ pub async fn host_look(state: &Arc<State>, id: &str) -> Value {
     let op = Op::TermCmd { cmd: HOST_SEND.into(), caller: None, args: json!({"look": true}) };
     let sent = AtomicBool::new(false);
     let r = match timeout(HOST_SEND_ALL, host_sent(state, id, &op, &sent)).await {
-        Ok(Ok(r)) => r,
+        Ok(Ok((r, _))) => r,
         Ok(Err(e)) => return err(&e),
         Err(_) => return err(OFFLINE),
     };
@@ -281,7 +289,7 @@ pub async fn host_unqueue(state: &Arc<State>, id: &str, n: u64) -> Value {
     let op = Op::TermCmd { cmd: HOST_SEND.into(), caller: None, args: json!({"unqueue": n}) };
     let sent = AtomicBool::new(false);
     let r = match timeout(HOST_SEND_ALL, host_sent(state, id, &op, &sent)).await {
-        Ok(Ok(r)) => r,
+        Ok(Ok((r, _))) => r,
         Ok(Err(e)) => return err(&e),
         Err(_) => return err(OFFLINE),
     };
@@ -295,16 +303,27 @@ pub async fn host_unqueue(state: &Arc<State>, id: &str, n: u64) -> Value {
     json!({"ok": true, "id": n, "held": r["held"] == true})
 }
 
-/// [`host_send`]'s `op`, however long it takes; the error is why the other device gave no answer, or was not asked.
+/// [`host_send`]'s `op`, however long it takes, with that device's clock less this one's as its ping told it ([`skew_of`];
+/// an older one tells none); the error is why the other device gave no answer, or was not asked.
 #[cfg(feature = "full")]
-async fn host_sent(state: &Arc<State>, id: &str, op: &Op, sent: &AtomicBool) -> Result<Value, String> {
+async fn host_sent(state: &Arc<State>, id: &str, op: &Op, sent: &AtomicBool) -> Result<(Value, Option<i64>), String> {
     // It goes out once, so the way is found first.
+    let (asked, took) = (rapp_net::audit::now_ms(), std::time::Instant::now());
     let pong = timeout(PING_WAIT, crate::pipe::request(state, id, &Op::Ping)).await;
     let pong = pong.map_err(|_| OFFLINE)?.map_err(unasked)?;
     if pong["ok"] != true {
-        return Ok(err(refusal(&pong)));
+        return Ok((err(refusal(&pong)), None));
     }
-    send(state, id, op, sent).await
+    let skew = skew_of(&pong, asked, took.elapsed());
+    Ok((send(state, id, op, sent).await?, skew))
+}
+
+/// Another device's clock less this one's, in ms, from its answer `pong` to a ping (its `now`) asked at `asked` (ms, by
+/// this clock) and answered `took` later: as at the middle of the wait. None when it tells no clock.
+#[cfg(feature = "full")]
+pub(crate) fn skew_of(pong: &Value, asked: u64, took: Duration) -> Option<i64> {
+    let there = pong["now"].as_i64()?;
+    Some(there - (asked as i64 + took.as_millis() as i64 / 2))
 }
 
 /// Whether `argv` (as asked) is an AI CLI that names no model, which the Host may not send off.
@@ -686,6 +705,11 @@ pub(crate) mod tests {
 
     /// `answer` is its reply to a `term_cmd` or an `app_cmd`; none: it gives none; null: it hangs up at once, without one.
     pub(crate) fn fake(answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Fake {
+        fake_with(None, answer)
+    }
+
+    /// [`fake`] whose answer to a ping tells its clock, `clock` ms off this one; none: it tells none (an older device).
+    pub(crate) fn fake_with(clock: Option<i64>, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Fake {
         let (key, id) = (Arc::new(Key::new_local()), Arc::new(Identity::generate().unwrap()));
         let ep = rapp_net::quic::client_endpoint(([127, 0, 0, 1], 0).into()).unwrap();
         ep.set_server_config(Some(device_server_config(&id, &[ALPN_DEVICE]).unwrap()));
@@ -715,7 +739,7 @@ pub(crate) mod tests {
                             let r = match v["op"].as_str() {
                                 Some("ping") => {
                                     let _ = tx.send(json!("ping"));
-                                    Some(ok(json!({})))
+                                    Some(ok(clock.map_or(json!({}), |c| json!({"now": rapp_net::audit::now_ms() as i64 + c}))))
                                 }
                                 Some("term_cmd" | "app_cmd") => {
                                     let _ = tx.send(v.clone());
@@ -1525,6 +1549,31 @@ pub(crate) mod tests {
             let asked = json!({"op": "term_cmd", "cmd": HOST_SEND, "args": {"text": "x"}});
             assert_eq!(all(&mut b.asked), [json!("ping"), asked], "{said}");
         }
+    }
+
+    /// chat-agy-reply 12-30: what that device said comes with its clock less this one's (`skew_ms`), as its ping told it: the
+    /// round table finds the line among its Host's turns by when it went, and those times are by that clock. An older device's
+    /// ping tells none.
+    #[cfg(feature = "full")]
+    #[tokio::test]
+    async fn the_answer_has_that_devices_clock() {
+        let took = |_: &Value| Some(json!({"ok": true, "term": CHILD, "name": "host", "seq": 3, "how": "reply"}));
+        for clock in [-40_400, 13_468] {
+            let b = fake_with(Some(clock), took);
+            let a = dev(boss).await;
+            knows(&a, &b.key, b.port);
+            let r = host_send(&a, json!({"cmd": "host_send", "device": OTHER, "text": "x"})).await;
+            assert_eq!(r["ok"], true, "{r}");
+            let skew = r["skew_ms"].as_i64().unwrap_or_else(|| panic!("{r}"));
+            assert!((clock - 1500..=clock + 1500).contains(&skew), "{clock}: {r}");
+        }
+        let b = fake(took);
+        let a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        let r = host_send(&a, json!({"cmd": "host_send", "device": OTHER, "text": "x"})).await;
+        assert_eq!((&r["ok"], &r["skew_ms"]), (&json!(true), &Value::Null), "{r}");
+        assert_eq!(skew_of(&json!({"ok": true, "now": 10_000}), 4_000, Duration::from_secs(2)), Some(5_000));
+        assert_eq!(skew_of(&json!({"ok": true}), 4_000, Duration::ZERO), None);
     }
 
     /// rt-voice-lost: a line's number goes along to that device; an older one leaves it be.

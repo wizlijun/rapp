@@ -298,17 +298,19 @@ const ANSWER_MAX: usize = 4000;
 const LAST_LINES: usize = 12;
 
 /// The answer on the screen `screen` (a stop's), as far as it can be told, and whether it is not all of it (plan R4).
-/// Claude Code's: its last block that begins with `⏺`, down to its input box; another program's: the last paragraph above
-/// the input box. Not found: the last lines.
+/// Claude Code's: its last block that begins with `⏺`, down to its input box; agy's: what follows its last line of its own
+/// ([`agy_answer`]); another program's: the last paragraph above the input box. Not found: the last lines.
 pub fn answer_of(screen: &str, prog: Option<&str>) -> (String, bool) {
     let lines: Vec<&str> = screen.lines().collect();
     let end = box_top(&lines).unwrap_or(lines.len());
     let body: Vec<&str> = lines[..end].iter().copied().filter(|l| !noise(l)).collect();
     let body = trim_blank(&body);
     let claude = prog.is_none_or(|p| p.starts_with("claude"));
+    let agy = prog.is_some_and(|p| p == AGY_APP || p == "agy");
     let (picked, cut) = match body.iter().rposition(|l| l.starts_with("⏺ ") || *l == "⏺") {
         Some(i) if claude => (body[i..].to_vec(), false),
         _ if body.is_empty() => (lines[lines.len().saturating_sub(LAST_LINES)..].to_vec(), true),
+        _ if agy => agy_answer(&body),
         _ => match body.iter().rposition(|l| l.trim().is_empty()) {
             Some(i) if i + 1 < body.len() => (body[i + 1..].to_vec(), false),
             _ if body.len() > LAST_LINES => (body[body.len() - LAST_LINES..].to_vec(), true),
@@ -332,6 +334,33 @@ pub fn answer_of(screen: &str, prog: Option<&str>) -> (String, bool) {
         cut = true;
     }
     (text, cut)
+}
+
+/// What agy (Antigravity) reports itself as (`ps.app`, the stop's `prog`); its command is `agy`.
+const AGY_APP: &str = "antigravity";
+
+/// agy's answer in `body` (its screen above the input box), and whether it is not all of it: what follows its last line of
+/// its own, the line it was sent (`> …`, folded over the lines below it up to a blank one), its thinking (`▸ Thought …`,
+/// `○ Thought …`) or a tool it ran (`● Ran …`); an answer of several paragraphs is all of it (chat-agy-reply 12-30: only the
+/// last one, a note, came back). None of those on the screen: the answer began above it, all that is there.
+fn agy_answer<'a>(body: &[&'a str]) -> (Vec<&'a str>, bool) {
+    let sent = |l: &str| l.starts_with('>');
+    let own = |l: &str| {
+        let t = l.trim_start();
+        sent(l) || ["▸ ", "○ ", "● "].iter().any(|p| t.starts_with(p))
+    };
+    let Some(i) = body.iter().rposition(|l| own(l)) else { return (body.to_vec(), true) };
+    let mut from = i + 1;
+    if sent(body[i]) {
+        while body.get(from).is_some_and(|l| !l.trim().is_empty()) {
+            from += 1;
+        }
+    }
+    match trim_blank(&body[from..]) {
+        // Nothing of the answer drawn yet: the last lines.
+        rest if rest.is_empty() => (body[body.len().saturating_sub(LAST_LINES)..].to_vec(), true),
+        rest => (rest, false),
+    }
 }
 
 /// Where the program's input box begins, from the bottom: Claude Code's rule above `❯` (or `>`), or a box drawn `╭…╮`.
@@ -565,6 +594,40 @@ mod tests {
         let screen = "old\n\nthe answer\nline two\n\n> \n";
         let screen = screen.replace("\n> ", "\n────────────────\n> ");
         assert_eq!(answer_of(&screen, Some("codex")), ("the answer\nline two".to_string(), false));
+    }
+
+    /// chat-agy-reply 12-30: agy's answer on 小三's screen was several paragraphs (headings, quoted lines, a note); only its
+    /// last paragraph, the note, was taken. agy's whole answer: what follows its last line of its own (the line it was sent,
+    /// its thinking, a tool it ran) down to the input box.
+    #[test]
+    fn answer_of_agy_takes_its_whole_last_answer() {
+        let rule = "─".repeat(142);
+        let screen = format!(
+            "> 巡检：只读检查各磁盘卷余量\n\n● Ran (df -g /)\n● Edited 1 file (STATUS.md) (ctrl+o to expand)\n\n  巡检完成：余量 183 GiB，静默结束。\n\n{short}\n\
+             > 翻译成英文口语：  我在机器人里装上了 Host，里面跑 agy\n  模型，并配了局域网的小模型。\n  我想 AGI 就在 2027。（东家在 Brece M4 的圆桌说）\n\n\
+             ▸ Thought for 30s, 443 tokens\n\n  自然口语版（直接说很顺口）\n\n  │ I put Host on the robots, running agy, and hooked them up to\n  a\n\
+             \x20 │ bunch of small local models.\n\n  更简短版\n\n  │ Host on the robots. AGI in 2027.\n\n  （注：按原意译。）\n\n{rule}\n>\n{rule}\n\
+             ? for shortcuts{pad}accept-edits · Gemini Neon · high",
+            short = "─".repeat(60),
+            pad = " ".repeat(90),
+        );
+        let want = "自然口语版（直接说很顺口）\n\n│ I put Host on the robots, running agy, and hooked them up to\na\n│ bunch of small local models.\n\n更简短版\n\n\
+                    │ Host on the robots. AGI in 2027.\n\n（注：按原意译。）";
+        for prog in ["antigravity", "agy"] {
+            assert_eq!(answer_of(&screen, Some(prog)), (want.to_string(), false), "{prog}");
+        }
+        // Tools it ran and thought in between: the answer after the last of them.
+        let screen = format!(
+            "▸ Thought for 7s, 429 tokens\n\n  先查原因。\n\n● Ran (bash -n x.sh) (ctrl+o to expand)\n\n  在清理。\n\n▸ Thought for 8s, 423 tokens\n\n\
+             \x20 清理完了：\n\n  • 可用 330 GiB\n  • 修了脚本\n\n{rule}\n>\n{rule}"
+        );
+        assert_eq!(answer_of(&screen, Some("antigravity")), ("清理完了：\n\n• 可用 330 GiB\n• 修了脚本".to_string(), false));
+        // Answered with no thinking shown: what follows the line it was sent.
+        let screen = format!("{}\n> 在吗\n\n  在。\n\n{rule}\n>\n{rule}", "─".repeat(60));
+        assert_eq!(answer_of(&screen, Some("antigravity")), ("在。".to_string(), false));
+        // Longer than the screen: none of its lines is on it, so all of it that is there, and that is not all of it.
+        let screen = format!("  第二段\n\n  第三段\n\n{rule}\n>\n{rule}");
+        assert_eq!(answer_of(&screen, Some("antigravity")), ("第二段\n\n第三段".to_string(), true));
     }
 
     #[test]
