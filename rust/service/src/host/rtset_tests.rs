@@ -125,6 +125,12 @@ async fn one_part_changed_and_the_rest_from_base() {
     let (old, new) = (run(Some(&d), &host, &get(a["id"].clone()), false, &at(2)).await, run(Some(&d), &host, &get(b["id"].clone()), false, &at(2)).await);
     assert_eq!((new["files"]["table-bg.webp"]["data"].clone(), new["files"]["table-fg.webp"].clone()), (bg, old["files"]["table-fg.webp"].clone()));
     assert_eq!((new["config"].clone(), old["files"]["table-bg.webp"]["data"].clone()), (config(), webp(3072, 1728, false, 1, 200 * 1024)));
+    // A name in the configuration follows the new one.
+    let mut named = theme("save", "晚上", 1, 200 * 1024);
+    named["config"]["name"] = json!("晚上");
+    assert_eq!(run(Some(&d), &owner, &named, true, &at(2)).await["ok"], true);
+    let c = run(Some(&d), &host, &json!({"kind": "theme", "op": "submit", "name": "晚上二", "base": "晚上", "files": {}}), false, &at(2)).await;
+    assert_eq!(run(Some(&d), &host, &get(c["id"].clone()), false, &at(2)).await["config"]["name"], "晚上二", "{c}");
     // The one it came from gone, it is still whole, read by a device that has kept nothing.
     run(Some(&d), &owner, &json!({"kind": "theme", "op": "use", "default": true}), true, &at(3)).await;
     assert_eq!(run(Some(&d), &owner, &on("rm", &a["id"]), true, &at(3)).await["ok"], true);

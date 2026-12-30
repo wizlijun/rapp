@@ -5656,3 +5656,17 @@ F 备份（feat/rel-f，已合 main 6c782f620，未发版）：
 - [ ] F：在第二台上运行 `rapp center backup full on`（要在自己的终端里，Host 的终端里会被拒）；第二天它也在「重的」里，`~/rapp/local/center-backups/<store>/` 下多一份 `…-full`，最多留 3 份。
 - [ ] F：在第二台上 `rapp center restore <那份快照的目录>`：确认那一步列出时间、档、各块大小和回不来的几块；恢复后中心服务在第二台上起来，座位、项目经理和畅想家、常用语都在；原来的 `local/center/` 改名成 `center.replaced-<时间>/` 留着。几分钟内各台 app 把快照以后改过的常用语、布局、钉住的文字交上来（app 见到新 store 当第一次接上）。恢复完把原来那台的中心服务关掉，免得开着两个。
 - [ ] F：Windows 上同样看一遍 `rapp center backup`、`now`、目录权限（只有本人能读）。
+
+## 圆桌数据进中心服务（feat/rt-data，2026-12-31）
+
+规格 `docs/superpowers/specs/2026-12-31-rapp-roundtable-data-design.md`，计划 `docs/superpowers/plans/2026-12-31-rapp-roundtable-data-store.md`。
+
+- [ ] Windows 门禁：多了一个 C 依赖（libwebp），还没在 Windows 上编过。无界面 Linux 包也要编一次。
+- [ ] pty 那一批测试（rapp-term、svc-macos 等）要在沙箱外跑。
+- [ ] 圆桌先发版，再从那个 tag 重出手机页，用 `gui/pages/vendor-char-table.mjs` 换进来；分支里放的那份是没发版的提交出的。
+- [ ] 装上以后，开着圆桌的每台 Mac 各跑一次 `rapp host wear import`，看七位的穿着没变。
+- [ ] 把现在的底图存成第一套主题并选用（`rapp rt theme save <目录> --name <名字> --use`），再看手机和另一台 Mac。
+- [ ] 真机：手机断网重开圆桌，人和背景都在，标成离线；没有主题、没有导出时是自带的那套。
+- [ ] 技能 `rapp-host-look`、`rapp-host-draw` 改用 `rapp host wear`。
+- [ ] 各台都升级以后，退掉导出（`rt_index`、`rt_file`、`rapp-roundtable export`）。
+- [ ] 以前就有的问题：中心服务改完约 1 秒才存盘，关掉它或退出 rApp 时是直接杀的（`rust/service/src/companion.rs`），刚写的那一下可能丢。要让它收到退出信号先存盘。

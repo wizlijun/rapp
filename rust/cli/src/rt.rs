@@ -446,7 +446,7 @@ pub async fn run(cmd: Cmd, json: bool) -> ! {
     };
     let r = match request(body, &ipc::local_dir()) {
         Ok(c) => call(c).await,
-        Err(e) => refused(json, "owner only", &e, &json!({})),
+        Err(e) => refused(json, "owner only", if e == ipc::OWNER_ONLY_LINE { OWNER_LINE } else { &e }, &json!({})),
     };
     if r["ok"] != true {
         stop(json, &r);

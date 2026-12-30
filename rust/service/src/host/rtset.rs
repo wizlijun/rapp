@@ -202,6 +202,9 @@ async fn put_in<D: Dial>(d: Option<&D>, at: &Place, kind: Kind, cmd: &Value, kep
         };
         if config.is_null() {
             config = item["config"].clone();
+            if kind == Kind::Theme && config["name"].is_string() {
+                config["name"] = json!(name);
+            }
         }
         for (n, f) in item["files"].as_object().into_iter().flatten() {
             if blobs.iter().any(|b| b.name == *n) {
