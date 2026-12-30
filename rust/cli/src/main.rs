@@ -81,6 +81,12 @@ mod view;
 mod who;
 #[cfg(feature = "full")]
 mod voice;
+#[cfg(feature = "full")]
+mod speak;
+#[cfg(feature = "full")]
+mod speak_check;
+#[cfg(feature = "full")]
+mod speak_wav;
 
 use args::Cmd;
 use serde_json::{json, Value};
@@ -153,6 +159,11 @@ async fn main() {
     let cmd = match args::parse(&argv) {
         Ok(c) => c,
         Err(line) => {
+            // `rapp speak` tells its usage errors as its other failures (spec R3.10 note): stdout may be the sound.
+            #[cfg(feature = "full")]
+            if argv.first().is_some_and(|a| a == "speak") {
+                speak::bad_usage(&argv[1..], &line);
+            }
             if let Some(json) = term::asked(&argv) {
                 term::bad_usage(json, &line);
             }
@@ -276,6 +287,8 @@ async fn main() {
         Cmd::Mcp(what) => mcp::run(what).await,
         #[cfg(feature = "full")]
         Cmd::Voice { what, json } => voice::run(what, json).await,
+        #[cfg(feature = "full")]
+        Cmd::Speak(what) => speak::run(what).await,
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
         Cmd::Metric { what, json } => metric::run(what, json).await,
         Cmd::Trust { what, json } => trust::run(what, json).await,

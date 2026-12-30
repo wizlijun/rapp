@@ -226,6 +226,11 @@ rapp voice stop [--id 编号] [--json]           说完了：结束这次录音�
 rapp voice cancel [--id 编号] [--json]         丢掉这一次，字不要了
                                               （退出码：0 好了，3 服务没开，5 rApp 没开始录，6 外部风险卡片，7 不是你自己的程序，10 rApp 没开，
                                                11 没授权，12 系统正在问授权，13 识别用不了，14 已经在录，15 录到一半停了，16 现在没在录）
+rapp speak <设备号 | 设备名 | Host 的名字> [--out 文件] [--json] [--] <要说的话>   用这位 Host 的声纹念一句：经大模型网关（rApp 设置里填的接入点）的 tts-lite，
+                                              声音（流式 WAV）边合成边写到标准输出，自己不放；--out 收完写成文件、打印路径；写 - 从标准输入读话；最多 2000 字
+                                              --json：带 --out 时结果写在标准输出；不带 --out 时失败写成一行 JSON 在标准错误（标准输出上只有声音）
+                                              （退出码：0 说完了，1 没做成，2 用法不对，6 外部风险卡片；20 秒没声音、整句 120 秒就放弃）
+rapp speak check [--json]                     四项检查：接入点、网关通不通、有没有 tts-lite、试说一句「你好」多久出声（退出码 0 好、8 有提醒、1 有不通的）
 rapp who ls [--device 设备] [--json]          当前整张目录
 rapp who show <id> [--json]                    一条的全部字段和状态
 rapp who log [<id>] [--since 日期] [--json]    改动历史，新的在前
@@ -356,6 +361,9 @@ pub enum Cmd {
     /// `rapp voice start|stop|cancel` (rapp-voice spec 2026-12-29).
     #[cfg(feature = "full")]
     Voice { what: crate::voice::What, json: bool },
+    /// `rapp speak <谁> -- <话>` and `rapp speak check` (rapp-speak spec 2026-12-30).
+    #[cfg(feature = "full")]
+    Speak(crate::speak::What),
     /// `rapp host …` (host-cli spec §6).
     #[cfg(feature = "full")]
     Host { what: crate::host::What, opts: crate::host::Opts },
@@ -519,6 +527,8 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "mcp" => crate::mcp::parse(rest).map(Cmd::Mcp),
         #[cfg(feature = "full")]
         "voice" => crate::voice::parse(rest).map(|(what, json)| Cmd::Voice { what, json }),
+        #[cfg(feature = "full")]
+        "speak" => crate::speak::parse(rest).map(Cmd::Speak),
         #[cfg(feature = "full")]
         "tv" => crate::tv::parse(rest).map(|(what, json)| Cmd::Tv { what, json }),
         "emit" => emit(rest),
