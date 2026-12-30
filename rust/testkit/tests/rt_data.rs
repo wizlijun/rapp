@@ -96,6 +96,7 @@ impl Rig {
     }
 
     /// Waits until a file of the center service on A has `what` in it.
+    #[cfg(unix)]
     async fn written_down(&self, what: &str) {
         let has = |p: PathBuf| std::fs::read(p).is_ok_and(|b| b.windows(what.len()).any(|w| w == what.as_bytes()));
         for _ in 0..200 {
@@ -107,6 +108,7 @@ impl Rig {
         panic!("{what} was never saved");
     }
 
+    #[cfg(unix)]
     async fn center_off(&self) {
         ipc(&self.a, json!({"cmd": "state", "on": false})).await;
         wait_for(&self.a, |r| r["running"] != true).await;
