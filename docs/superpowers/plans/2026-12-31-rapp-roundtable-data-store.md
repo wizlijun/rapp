@@ -54,15 +54,15 @@
 **Interfaces:**
 - Produces: `Disk::FileAndDir(&'static str, &'static str)`（`prefs` 用 `("prefs.json", "prefs-pieces")`）；`pieces::Pieces::{open(Option<PathBuf>), get(&str) -> Doc, put(&str, &Doc) -> io::Result<()>}`，每块一个文件 `<name>.json`，内容是 `{"at","data"}`。HTTP 接口一个字不变。
 
-- [ ] **Step 1: 写会失败的测试**
+- [x] **Step 1: 写会失败的测试**
   - `pieces_are_files_of_their_own`：PUT `hfb-a-0` 后 `prefs-pieces/hfb-a-0.json` 在，`prefs.json` 里没有 `hfb-a-0`；重启后 GET 还是原来的 `at` 和 `data`。
   - `pieces_in_an_old_file_move_out`：用带 `hfb-x-0` 的旧 `prefs.json` 启动，GET 读得到，文件出现在 `prefs-pieces/`，下一次保存后 `prefs.json` 里没有它。
   - `a_piece_put_from_an_old_base_is_409`：`base` 不对回 409 和现在那份。
   - `the_light_tier_has_the_pieces`：`/v1/backup?tier=light` 的流里有 `prefs-pieces/hfb-a-0.json`；用它恢复后 GET 读得到，`prefs` 的 store 换了新的。
-- [ ] **Step 2: 跑，确认失败**：`cargo test -p rapp-center --test prefs --test backup`
-- [ ] **Step 3: 实现。** 块先落盘再回 204；写不下去回 500 `save_failed`，不留在内存里。没有数据目录时块留在内存。旧文件里的块先写成文件，全写成了才从内存里的文档表拿掉。
-- [ ] **Step 4: 跑 `cargo test -p rapp-center`，全过；`cargo clippy -p rapp-center --all-targets -- -D warnings`**
-- [ ] **Step 5: 提交** `feat(center): 图片块存成单独的文件`
+- [x] **Step 2: 跑，确认失败**：`cargo test -p rapp-center --test prefs --test backup`
+- [x] **Step 3: 实现。** 块先落盘再回 204；写不下去回 500 `save_failed`，不留在内存里。没有数据目录时块留在内存。旧文件里的块先写成文件，全写成了才从内存里的文档表拿掉。
+- [x] **Step 4: 跑 `cargo test -p rapp-center`，全过；`cargo clippy -p rapp-center --all-targets -- -D warnings`**
+- [x] **Step 5: 提交** `feat(center): 图片块存成单独的文件`
 
 ### Task 2: 切块存取的公用部分
 
@@ -81,11 +81,11 @@
   - `pub(crate) async fn clear(c: &mut Conn, scope: &str, gone: &[Value], keep: &Value, now_ms: u64)`（`keep` 的清单里还有同一个 sha256 就不清）
   - `pub(crate) fn scope_of(id: &str) -> &str`
 
-- [ ] **Step 1: 测试**：`a_picture_comes_back_whole`（400 KB，3 块）、`a_missing_piece_is_broken`、`clear_keeps_what_the_list_still_has`、`the_longest_name_fits`（`k`=99 时长度 ≤ 32）、`only_webp_by_its_bytes`、`a_name_that_leaves_the_folder_is_refused`。
-- [ ] **Step 2: 跑，确认失败**：`cargo test -p rapp-service host::pics`
-- [ ] **Step 3: 实现。** 已经在那里、内容一样的块不重写。
-- [ ] **Step 4: 跑，通过。**
-- [ ] **Step 5: 提交** `feat(service): 切块存取图片的公用部分`
+- [x] **Step 1: 测试**：`a_picture_comes_back_whole`（400 KB，3 块）、`a_missing_piece_is_broken`、`clear_keeps_what_the_list_still_has`、`the_longest_name_fits`（`k`=99 时长度 ≤ 32）、`only_webp_by_its_bytes`、`a_name_that_leaves_the_folder_is_refused`。
+- [x] **Step 2: 跑，确认失败**：`cargo test -p rapp-service host::pics`
+- [x] **Step 3: 实现。** 已经在那里、内容一样的块不重写。
+- [x] **Step 4: 跑，通过。**
+- [x] **Step 5: 提交** `feat(service): 切块存取图片的公用部分`
 
 ### Task 3: 衣橱的规矩（纯函数）
 
@@ -101,11 +101,11 @@
   - `pub fn back(doc: &Value, now: &Now) -> Result<Value, Refused>`、`hold(doc, on) -> Value`、`off(doc, by, now) -> Value`、`rm(doc, outfit) -> Result<(Value, Value), Refused>`（第二个是删掉那身的 `files`）
   - `pub const OUTFITS_MAX: usize = 60`、`LOG_MAX: usize = 20`、`AVOID_DAYS: i64 = 7`
 
-- [ ] **Step 1: 测试**：同名再存一身，旧的 `replaced: true` 还在；Host 一天一次；`hold` 时 Host 不能换、东家能；`back` 后 7 天内 Host 不能穿回那身，东家点名可以；连着 `back` 两次退两身；`back` 不给 Host 多一次；东家在 `seen` 之后换过，Host 回 `OwnerFirst`；正穿的不能删；第 61 身回 `TooMany`。
-- [ ] **Step 2: 跑，确认失败**：`cargo test -p rapp-patrol wear`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 跑，通过**
-- [ ] **Step 5: 提交** `feat(patrol): 衣橱的规矩`
+- [x] **Step 1: 测试**：同名再存一身，旧的 `replaced: true` 还在；Host 一天一次；`hold` 时 Host 不能换、东家能；`back` 后 7 天内 Host 不能穿回那身，东家点名可以；连着 `back` 两次退两身；`back` 不给 Host 多一次；东家在 `seen` 之后换过，Host 回 `OwnerFirst`；正穿的不能删；第 61 身回 `TooMany`。
+- [x] **Step 2: 跑，确认失败**：`cargo test -p rapp-patrol wear`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 跑，通过**
+- [x] **Step 5: 提交** `feat(patrol): 衣橱的规矩`
 
 ### Task 4: 衣橱的服务端
 
@@ -119,11 +119,11 @@
   - 要写的：`add {manifest, files, by, wear, made_at, since?}`、`wear {outfit, by}`、`back`、`hold {on}`、`off {by}`、`rm {outfit}`。`host_wear` 的 `device` 不是本机就回 `OWNER_REFUSED`；`host_wear_any` 对谁都行。
   - 本机缓存在 `<home>/rt/wear/<卡号>.json` 和 `<home>/rt/files/<sha256>.webp`
 
-- [ ] **Step 1: 测试**（真的 `rapp-center`）：存一身再取，字节一样；换设备号后按卡号还取得到；不是本机的 `host_wear` 写不进去；没有身份卡回 `no card`；超过 2 MB 回 `too_big` 且中心服务里什么也没多；中途断开后 `worn` 不变，重来成功；中心服务停了，`ls`、`get` 用缓存，`center: false`，写回 `center_down`；`rm` 后那身的块读出来是 `null`，别的一身共用的图还在。
-- [ ] **Step 2: 跑，确认失败**：`cargo test -p rapp-service host::wear`
-- [ ] **Step 3: 实现。** 顺序：先查卡和规矩，再传块，再写清单，最后清块。
-- [ ] **Step 4: 跑，通过；`cargo test -p rapp-service ipc` 也过**
-- [ ] **Step 5: 提交** `feat(service): 衣橱存进中心服务`
+- [x] **Step 1: 测试**（真的 `rapp-center`）：存一身再取，字节一样；换设备号后按卡号还取得到；不是本机的 `host_wear` 写不进去；没有身份卡回 `no card`；超过 2 MB 回 `too_big` 且中心服务里什么也没多；中途断开后 `worn` 不变，重来成功；中心服务停了，`ls`、`get` 用缓存，`center: false`，写回 `center_down`；`rm` 后那身的块读出来是 `null`，别的一身共用的图还在。
+- [x] **Step 2: 跑，确认失败**：`cargo test -p rapp-service host::wear`
+- [x] **Step 3: 实现。** 顺序：先查卡和规矩，再传块，再写清单，最后清块。
+- [x] **Step 4: 跑，通过；`cargo test -p rapp-service ipc` 也过**
+- [x] **Step 5: 提交** `feat(service): 衣橱存进中心服务`
 
 ### Task 5: 转 WebP、读角色包和主题目录、`rapp host wear`
 
@@ -136,11 +136,11 @@
   - `pack::read(dir: &Path) -> Result<Pack, String>`，`Pack { manifest: Value, files: BTreeMap<String, Vec<u8>> }`：四种状态图加 `tint/` 蒙版（蒙版无损），`manifest` 里的文件名跟着改成 `.webp`；缺哪张说哪张
   - `rapp host wear ls|get|add|use|back|hold|unhold|off|rm|import`；`--by host|owner`（默认 host）、`--wear`、`--to <目录>`、`--json`、`--on <设备>`
 
-- [ ] **Step 1: 测试**：PNG 转出来是 WebP 且宽高、透明角不变；PNG 改名成 `.webp` 照 PNG 转；`manifest` 里写 `../x.png` 拒收；缺 `wait` 报「缺 wait 这张图」；各命令的解析和用法错误；`--on` 别的设备时请求是 `host_wear_any` 且带东家口令；`import` 按 `made_at` 从旧到新存、最后穿 `state.json` 的 `wearing`，中心服务里现穿的 `since` 更新时不换。
-- [ ] **Step 2: 跑，确认失败**：`cargo test -p rapp-cli wear pack webp`（分三次）
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 跑，通过；`cargo build -p rapp-cli --no-default-features --features edge` 不带 `webp` 也编得过**
-- [ ] **Step 5: 提交** `feat(cli): rapp host wear，图先转 WebP`
+- [x] **Step 1: 测试**：PNG 转出来是 WebP 且宽高、透明角不变；PNG 改名成 `.webp` 照 PNG 转；`manifest` 里写 `../x.png` 拒收；缺 `wait` 报「缺 wait 这张图」；各命令的解析和用法错误；`--on` 别的设备时请求是 `host_wear_any` 且带东家口令；`import` 按 `made_at` 从旧到新存、最后穿 `state.json` 的 `wearing`，中心服务里现穿的 `since` 更新时不换。
+- [x] **Step 2: 跑，确认失败**：`cargo test -p rapp-cli wear pack webp`（分三次）
+- [x] **Step 3: 实现**
+- [x] **Step 4: 跑，通过；`cargo build -p rapp-cli --no-default-features --features edge` 不带 `webp` 也编得过**
+- [x] **Step 5: 提交** `feat(cli): rapp host wear，图先转 WebP`
 
 ### Task 6: 主题和缺省新人
 
@@ -156,11 +156,11 @@
   - `rapp rt theme|recruit ls|get|submit|save|keep|use|rm`，`--base <号>`：没给的部件从那一套拿
   - `rapp rt pull --to <目录> --json`：用中的主题和新人、每位 Host 现穿的一身，一次取齐，写成和 `~/.rapp-roundtable/export/` 同样形状的 `index.json` 加 `<sha256>.webp`；取不齐的那一项留上一份
 
-- [ ] **Step 1: 测试**：Host 只能 `submit`，`rt_set` 带 `op: use` 回 `owner only`；候选不能直接 `use`，先 `keep`；存两套、来回切，图不重传；删正在用的回 `in_use`；`--base` 只换 `table-bg`，其余字节和原来一样，原来那套还在；名字不在 `PARTS` 里拒收；配置里框超出 0–1 拒收；`pull` 两次，第二次不再取图；坏一块时 `pull` 留上一份；没有主题时 `theme: null`。
-- [ ] **Step 2: 跑，确认失败**：`cargo test -p rapp-patrol rtset`、`cargo test -p rapp-service host::rtset`、`cargo test -p rapp-cli rt::`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 跑，通过**
-- [ ] **Step 5: 提交** `feat: 主题和缺省新人存进中心服务`
+- [x] **Step 1: 测试**：Host 只能 `submit`，`rt_set` 带 `op: use` 回 `owner only`；候选不能直接 `use`，先 `keep`；存两套、来回切，图不重传；删正在用的回 `in_use`；`--base` 只换 `table-bg`，其余字节和原来一样，原来那套还在；名字不在 `PARTS` 里拒收；配置里框超出 0–1 拒收；`pull` 两次，第二次不再取图；坏一块时 `pull` 留上一份；没有主题时 `theme: null`。
+- [x] **Step 2: 跑，确认失败**：`cargo test -p rapp-patrol rtset`、`cargo test -p rapp-service host::rtset`、`cargo test -p rapp-cli rt::`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 跑，通过**
+- [x] **Step 5: 提交** `feat: 主题和缺省新人存进中心服务`
 
 ### Task 7: 声音样本归进身份
 
@@ -170,11 +170,11 @@
 **Interfaces:**
 - Produces: 卡上 `"voice": {"sha256","mime","size","at","by"}`；文件清单多一项 `voice`；`rapp host face voice <设备> <文件>`。收 WAV、MP3、M4A、OGG（按内容认）。卡封存前本机 Host 能存自己的，封存后只有东家能换。
 
-- [ ] **Step 1: 测试**：存进去取出来一样，`get --to` 写成 `voice.wav`；超过 1 MB 回 `too_big`；封存后 Host 存回 `owner only`，东家能换；换声音不动三张定妆稿；交候选不会把声音清掉。
-- [ ] **Step 2: 跑，确认失败**：`cargo test -p rapp-service host::face`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 跑，通过**
-- [ ] **Step 5: 提交** `feat: 声音样本存进身份`
+- [x] **Step 1: 测试**：存进去取出来一样，`get --to` 写成 `voice.wav`；超过 1 MB 回 `too_big`；封存后 Host 存回 `owner only`，东家能换；换声音不动三张定妆稿；交候选不会把声音清掉。
+- [x] **Step 2: 跑，确认失败**：`cargo test -p rapp-service host::face`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 跑，通过**
+- [x] **Step 5: 提交** `feat: 声音样本存进身份`
 
 ### Task 8: 手机从中心服务取
 
@@ -185,11 +185,11 @@
 - Consumes: `StateLink.call('GET', '/prefs/v1/…')`、`prefsAll()`、`CharTableCache`
 - Produces: `abstract class RtCenter { Future<Map<String, Object?>> all(); Future<Object?> doc(String name); }`、`LinkRtCenter(StateLink)`、`Future<Map<String, Object?>?> rtCenterIndex(Map<String, Object?> all)`（没有任何圆桌文档时是 null）。`CharTableSync` 多一个 `RtCenter? Function() center`：中心服务里有就用它，某一项没有就从电脑导出补，中心服务里一样都没有时完全照旧。
 
-- [ ] **Step 1: 测试**：中心服务有主题和两位的衣服，索引的 `packs`、`theme` 对，图按 sha256 进缓存；`theme/table-bg.png` 这条路由指向 `.webp`；坏一块时留缓存里的上一套；中心服务只有衣服没主题，底图用电脑导出的；什么都没有时走旧路；断网时缓存照样给出索引；第二轮没变就不再取图。
-- [ ] **Step 2: 跑，确认失败**：`flutter test test/char_table/center_test.dart`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 跑 `flutter test test/char_table` 和 `flutter analyze`，全过**
-- [ ] **Step 5: 提交** `feat(ios): 手机圆桌从中心服务取`
+- [x] **Step 1: 测试**：中心服务有主题和两位的衣服，索引的 `packs`、`theme` 对，图按 sha256 进缓存；`theme/table-bg.png` 这条路由指向 `.webp`；坏一块时留缓存里的上一套；中心服务只有衣服没主题，底图用电脑导出的；什么都没有时走旧路；断网时缓存照样给出索引；第二轮没变就不再取图。
+- [x] **Step 2: 跑，确认失败**：`flutter test test/char_table/center_test.dart`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 跑 `flutter test test/char_table` 和 `flutter analyze`，全过**
+- [x] **Step 5: 提交** `feat(ios): 手机圆桌从中心服务取`
 
 ### Task 9: 规范文档和收尾
 
@@ -197,8 +197,8 @@
 - Create: `docs/roundtable/theme-spec.md`（每个框的部件、尺寸、命名、配置项、给 AI 的提示词和约束）、`docs/roundtable/recruit-spec.md`（四种状态、1536×2048、站位、蒙版、`character.json`、给 AI 的提示词）
 - Modify: `tasks/todo.md`（圆桌仓库那部分、搬家命令、等窗口会读以后再换技能和退掉导出、Windows 门禁）
 
-- [ ] **Step 1: 测试** `the_spec_lists_every_part`（`rust/patrol/src/rtset.rs`）：`PARTS` 里每个名字和尺寸都在 `theme-spec.md` 里。
-- [ ] **Step 2: 写文档，跑这个测试，通过**
+- [x] **Step 1: 测试** `the_spec_lists_every_part`（`rust/patrol/src/rtset.rs`）：`PARTS` 里每个名字和尺寸都在 `theme-spec.md` 里。
+- [x] **Step 2: 写文档，跑这个测试，通过**
 - [ ] **Step 3: 全量**：`cargo test --workspace --no-fail-fast`、`cargo clippy --workspace --all-targets -- -D warnings`、`flutter analyze`、`flutter test`。沙箱里跑不了的（pty、swift）记下来，不算过。
-- [ ] **Step 4: 找一个没参与的审查者看整条分支，改完它指出的真问题**
-- [ ] **Step 5: 提交** `docs(roundtable): 主题和新人的规范`
+- [x] **Step 4: 找一个没参与的审查者看整条分支，改完它指出的真问题**
+- [x] **Step 5: 提交** `docs(roundtable): 主题和新人的规范`
