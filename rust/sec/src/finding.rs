@@ -93,7 +93,24 @@ pub struct Finding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
     pub actions: Vec<String>,
+    /// `新`, `已看`, `正常`, `已处理`.
     pub state: String,
+    /// What the 「正常」 list knows it by besides the rule and the device: an IP range, a tier's name, a port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// The owner's note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The parts of one day it was seen in (spec §4.4: a part starts more than 2 hours after the last one).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub segs: u32,
+    /// 「30 天别报」 until then (RFC 3339): still kept, not reminded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_until: Option<String>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]

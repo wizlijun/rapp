@@ -525,6 +525,10 @@ fn device_finding(fp: &str, c: &Case, s: Subject, hit: Option<&BTreeSet<String>>
         fix: Some(fix),
         actions: actions.iter().map(|a| a.to_string()).collect(),
         state: "新".into(),
+        scope: None,
+        note: None,
+        segs: 0,
+        quiet_until: None,
     }
 }
 
@@ -551,6 +555,10 @@ fn other_finding(ip: &str, locks: &[Lockout], hit: Vec<Subject>, locked_n: u64, 
         fix: Some("等锁自己解开；中继升级以后，别人的错不会再连累你家的设备".into()),
         actions: vec!["正常".into(), "30 天别报".into()],
         state: "新".into(),
+        scope: None,
+        note: None,
+        segs: 0,
+        quiet_until: None,
     }
 }
 
