@@ -24,7 +24,7 @@ pub const SKILLS: [&str; 9] = [
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 76] = [
+const SHIPPED: [&str; 77] = [
     "dfe5331a0875b983",
     "b95be32fb11e9b09",
     "5a9e88a2c8694a98",
@@ -124,6 +124,8 @@ const SHIPPED: [&str; 76] = [
     // Security patrol phase 3: the patrol skill that leaves the security check to the sec-patrol crew, and rapp-host-sec.
     "09e712ac125ba59e",
     "08a003bdea3dc574",
+    // rapp-tv: the dispatch skill tells of the round table's TV.
+    "d25236ec21e70872",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
@@ -779,6 +781,15 @@ mod tests {
         }
         let patrol = skill(SKILLS[0]).unwrap().body;
         assert!(patrol.contains("安全巡检的事交给当班的 sec-patrol 小弟，不自己翻日志"), "{patrol}");
+    }
+
+    /// rapp-tv spec §10: the dispatch skill tells the Host when to put a picture on the owner's TV, and what never.
+    #[test]
+    fn the_dispatch_skill_says_how_to_use_the_tv() {
+        let s = SKILLS.iter().filter_map(|s| skill(s)).find(|s| s.name == "rapp-host-dispatch").unwrap();
+        for must in ["rapp tv show <文件或网址>", "一次汇报放一次就够", "我把 X 放到电视上了", "rapp tv add <名字> <网址>", "东家自己会切", "不要把带密码的页面放上去", "rapp share <端口>"] {
+            assert!(s.body.contains(must), "dispatch: {must}");
+        }
     }
 
     #[test]

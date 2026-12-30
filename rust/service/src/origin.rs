@@ -426,7 +426,7 @@ mod tests {
         for cmd in [json!({"cmd": "host_send", "text": "x", "from": "mcp"}), json!({"cmd": "host_send", "device": "mini", "text": "x", "from": "mcp"}), json!({"cmd": "host_send", "text": "x", "from": "cli"})] {
             assert!(!allowed(&cmd), "{cmd}");
         }
-        for cmd in ["term_ls", "term_send", "term_risk", "res_ls", "res_get", "app_ls", "gather_add", "host_set", "emit", "status", "risk_check", "view", "view_done", "voice_start", "voice_stop", "voice_cancel", "voice_serve", ""] {
+        for cmd in ["term_ls", "term_send", "term_risk", "res_ls", "res_get", "app_ls", "gather_add", "host_set", "emit", "status", "risk_check", "view", "view_done", "voice_start", "voice_stop", "voice_cancel", "voice_serve", "tv_ls", "tv_show", "tv_meeting", "tv_add", "tv_rm", "tv_now", "res_add", ""] {
             assert!(!allowed(&json!({"cmd": cmd})), "{cmd}");
         }
     }

@@ -483,3 +483,62 @@ async fn the_mark_goes_with_the_words_to_another_device() {
     // Only a line to a Host goes to another device.
     a.refused_in_card(&dir, "\"$RAPP\" term ls mini").await;
 }
+
+
+/// rapp-tv spec R6.2 / A2 (T11), R6.4 (T10): from a card marked 外部风险 none of `rapp tv` is done, the TV is as it was; before
+/// the mark a switch from that terminal says it was that terminal's.
+#[tokio::test]
+async fn a_risk_card_cannot_switch_the_tv() {
+    let windows = Windows::new();
+    let p = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    std::fs::create_dir_all(windows.home()).unwrap();
+    std::fs::write(windows.home().join("services.json"), json!({"center": {"on": false, "port": p, "store": "memory"}}).to_string()).unwrap();
+    let r = Rig::start(windows, false, &[], false).await;
+    assert_eq!(r.ipc(json!({"cmd": "state", "on": true})).await["ok"], true);
+    let end = Instant::now() + LONG;
+    while r.ipc(json!({"cmd": "tv_ls"})).await["ok"] != true {
+        assert!(Instant::now() < end, "the center never answered");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (bot, dir) = r.bot("bot").await;
+    let before = r.in_card(&dir, "\"$RAPP\" tv show https://example.com/a --title a").await;
+    assert_eq!(before.code, 0, "{before:?}");
+    let ls = r.ipc(json!({"cmd": "tv_ls"})).await;
+    let on = ls["tv"]["on"].clone();
+    assert_eq!(on["seq"], 1, "{ls}");
+    let doc_by = r.ipc(json!({"cmd": "tv_now"})).await;
+    assert_eq!(doc_by["on"], true, "{doc_by}");
+    // The terminal of the process, as the document keeps it.
+    let audit: String = std::fs::read_dir(rapp_net::audit::dir(&r.root)).into_iter().flatten().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect();
+    assert!(audit.contains(&format!("\"id\":\"{bot}\"")) && audit.contains("\"who\":\"term\""), "{bot}: {audit}");
+
+    // A file from the terminal (R4.2): handed over first, then on the TV; here it plays from where it is.
+    std::fs::write(dir.join("shot.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let file = r.in_card(&dir, "\"$RAPP\" tv show shot.png").await;
+    assert_eq!((file.code, file.out.trim()), (0, "电视切到了：shot.png（照片）。2 分钟后回会议。"), "{file:?}");
+    let now = r.ipc(json!({"cmd": "tv_now"})).await;
+    let real = std::fs::canonicalize(dir.join("shot.png")).unwrap();
+    assert_eq!((&now["kind"], &now["play"]["as"], &now["play"]["file"]), (&json!("image"), &json!("image"), &json!(real.to_string_lossy())), "{now}");
+    let listed = r.ipc(json!({"cmd": "res_ls", "term": bot})).await;
+    assert!(listed.to_string().contains("shot.png"), "handed over: {listed}");
+    let back = r.in_card(&dir, "\"$RAPP\" tv show https://example.com/a --title a").await;
+    assert_eq!(back.code, 0, "{back:?}");
+
+    assert_eq!(r.rapp(&["term", "risk", "bot"]).await.code, 0);
+    for line in [
+        "\"$RAPP\" tv ls",
+        "\"$RAPP\" tv",
+        "\"$RAPP\" tv show https://example.com/b",
+        "\"$RAPP\" tv show https://example.com/b --owner",
+        "\"$RAPP\" tv meeting",
+        "\"$RAPP\" tv meeting --if-seq 1",
+        "\"$RAPP\" tv add c https://example.com/c",
+        "\"$RAPP\" tv rm a",
+        "\"$RAPP\" tv now --json",
+        "\"$RAPP\" tv now --fetch",
+    ] {
+        r.refused_in_card(&dir, line).await;
+    }
+    let after = r.ipc(json!({"cmd": "tv_ls"})).await;
+    assert_eq!((&after["tv"]["seq"], &after["tv"]["on"]["title"], &after["tv"]["channels"]), (&json!(3), &json!("a"), &json!([])), "{after}");
+}

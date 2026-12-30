@@ -99,7 +99,7 @@ pub(crate) fn unasked(e: PipeErr) -> String {
 }
 
 /// `op` to `device`: the stream behind its reply, and the reply, which is `ok`. Any other is the error.
-pub(super) async fn ask(state: &State, device: &str, op: &Op, asker: &Asker) -> Result<(Pipe, Value), String> {
+pub(crate) async fn ask(state: &State, device: &str, op: &Op, asker: &Asker) -> Result<(Pipe, Value), String> {
     let (s, head) = tokio::select! {
         r = crate::pipe::stream(state, device, op) => r.map_err(unasked)?,
         _ = asker.gone() => return Err(BROKEN.into()),

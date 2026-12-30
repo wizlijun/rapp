@@ -39,6 +39,7 @@ fn via_word(v: &str) -> &str {
         "roundtable" => "圆桌说话",
         "clean" => "清理终端",
         "clean_undo" => "撤销清理",
+        "tv" => "电视",
         o => o,
     }
 }
@@ -56,6 +57,11 @@ fn decision_word(d: &str) -> &str {
         "closed" => "收回",
         "reopened" => "找回",
         "sent" => "送到了",
+        // `rapp tv` (via `tv`): the command.
+        "show" => "切台",
+        "meeting" => "回会议",
+        "add" => "登记台",
+        "rm" => "删台",
         // Why a line did not go to a Host (`host_send`).
         "no host" => "没有 Host",
         "self" => "给自己送",
