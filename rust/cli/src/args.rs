@@ -181,6 +181,15 @@ rapp host tally [设备] [--days N] [--json]   数这台（或那台）的 Host 
 rapp host look [--json]               看夜里换装回顾的开关和每级的线
 rapp host look on|off [--all]         开、关这台 Host 的夜里换装回顾；--all 是所有 Host 的（东家自己运行；两个都开才走，默认都关）
 rapp host look lines <2级>,<3级>,<4级>,<5级>|off   定每级要多少件，比如 10,30,60,100（东家自己运行；没定之前谁都不升级）
+rapp host face ls [--json]             列出所有 Host 的身份卡和四个记忆点（发型、记号或标志物、身高体格、主色）
+rapp host face show [设备] [--json]    看一位的身份卡；不写是这台的；连不上中心服务时读本机的副本
+rapp host face draft <card.json> [--avoid 名字=#RRGGBB]…   这台的 Host 起草自己的身份卡（三个候选写在 options 里）；和在座的主色差不到 30°、发型一样就不收
+rapp host face candidates <设备> <图>…  画师交候选，一个候选一张（PNG、JPEG、WebP）
+rapp host face sheets <设备> <face> <turn> <full>   画师交定妆稿
+rapp host face review <设备> pass|fail [--note 话]   第三位 Host 把关定妆稿
+rapp host face pick <设备> <第几个> [--words 话]     东家挑一个候选（东家自己运行；Host 和它开的程序用不了，退出 5）
+rapp host face seal <设备>             东家定下来（东家自己运行；退出 5 同上）
+rapp host face get <设备> [--to 目录]  取那位的候选和定妆稿到本机
 rapp host cron list [--all] [--json]   Host 的定时任务：时刻、做什么、谁加的、上次和下次
 rapp host cron add --name <名字> (--at <时刻> | --every 10m|1h|1d | --cron '<分 时 日 月 星期>' [--tz +09:00]) (--message '<话>' | --command '<命令>' | --command-argv '<JSON>') [--id <id>] [--active-hours-start 09:00 --active-hours-end 22:00] [--timeout-seconds N] [--delete-after-run | --keep-after-run]   加一条（命令任务要东家批准）
 rapp host cron edit <id> [同上的选项]|rm <id>|enable <id>|disable <id>|run <id>   改、删、开关、马上跑一次

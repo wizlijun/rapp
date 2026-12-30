@@ -94,3 +94,34 @@ async fn the_owners_token_is_private_and_new_each_start() {
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
     }
 }
+
+/// Host-face spec §2.5, §9 F1: picking a candidate and sealing an identity card are the owner's. The Host, with only
+/// \`ipc.token\`, is refused, by name and by \`op\`; \`rapp host face seal\` in its terminal (no owner's token to read) ends with 5.
+#[tokio::test]
+async fn only_the_owner_picks_and_seals_a_face() {
+    let a = service().await;
+    let mut host = as_host(&a).await;
+    for cmd in [
+        json!({"cmd":"host_face_seal","device":"591813612"}),
+        json!({"cmd":"host_face_pick","device":"591813612","n":1}),
+        json!({"cmd":"host_face","op":"seal","device":"591813612"}),
+        json!({"cmd":"host_face","op":"pick","device":"591813612","n":1}),
+    ] {
+        assert_eq!(host.call(cmd.clone()).await, json!({"ok":false,"error":"owner only"}), "{cmd}");
+    }
+    // Reading is anybody's: here there is no center service, and no copy yet.
+    let r = host.call(json!({"cmd":"host_face","op":"show","device":"591813612"})).await;
+    assert_eq!((r["error"].clone(), r["center"].clone()), (json!("no card"), json!(false)), "{r}");
+
+    // The Host's terminal: the owner's token cannot be read there.
+    let local = tempfile::tempdir().unwrap();
+    std::fs::write(local.path().join("owner.token"), "").unwrap();
+    std::fs::copy(a.home.path().join("ipc.token"), local.path().join("ipc.token")).unwrap();
+    let o = std::process::Command::new(cli_bin()).args(["host", "face", "seal", "591813612"]).env("RAPP_LOCAL", local.path()).output().unwrap();
+    assert_eq!(o.status.code(), Some(5), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("只有东家能挑、能定下来"));
+    let o = std::process::Command::new(cli_bin()).args(["host", "face", "pick", "591813612", "2", "--json"]).env("RAPP_LOCAL", local.path()).output().unwrap();
+    assert_eq!(o.status.code(), Some(5));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["error"], "owner only");
+}

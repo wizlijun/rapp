@@ -55,6 +55,8 @@ pub enum What {
     Tally { on: Option<String>, days: u64 },
     /// `rapp host look` (self-appearance spec §10.3): the switches of the night round and the level lines.
     Look(LookCmd),
+    /// `rapp host face` (host-face spec §8.1): the identity cards.
+    Face(crate::face::Cmd),
 }
 
 #[derive(Debug, PartialEq)]
@@ -72,7 +74,7 @@ pub struct Opts {
     pub json: bool,
 }
 
-pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send、queue、adopt、release、tally、look 或 cron";
+pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send、queue、adopt、release、tally、look、face 或 cron";
 
 pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     let Some((verb, rest)) = args.split_first() else { return Err(format!("要写 {VERBS}")) };
@@ -80,6 +82,10 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     if verb == "cron" {
         let (cmd, dir, json) = crate::host_cron::parse(rest)?;
         return Ok((What::Cron(cmd), Opts { dir: dir.map(PathBuf::from), json }));
+    }
+    if verb == "face" {
+        let (cmd, json) = crate::face::parse(rest)?;
+        return Ok((What::Face(cmd), Opts { dir: None, json }));
     }
     if verb == "send" {
         let (what, json) = parse_send(rest)?;
@@ -789,6 +795,7 @@ pub async fn run(what: What, o: Opts) {
         What::Queue { on } => show_queue(o.json, on).await,
         What::Tally { on, days } => show_tally(o.json, on, days).await,
         What::Look(cmd) => look(o.json, cmd).await,
+        What::Face(cmd) => crate::face::run(cmd, o.json).await,
         What::Adopt { term, off, hold } => crate::term::adopt(o.json, term, off, hold).await,
         What::Init => {
             if !dir.is_dir() {
