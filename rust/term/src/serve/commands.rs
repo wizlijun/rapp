@@ -255,11 +255,15 @@ pub fn quote_words_for(argv: &[String], shell_path: &str) -> Option<String> {
         || base.eq_ignore_ascii_case("pwsh")
     {
         let plain = |i: usize, c: char| c.is_ascii_alphanumeric() || "_+:,./\\-".contains(c) || (c == '=' && i > 0);
+        if argv.iter().flat_map(|w| w.chars()).any(|c| c.is_control() && c != '\n') {
+            return None;
+        }
+        // A word with `"` or nothing in it: PowerShell would not hand it on as it is (win-host-launch).
+        if !argv.iter().skip(1).all(|w| crate::pty::win_words::as_is(w)) {
+            return crate::pty::win_words::ps_call(argv, crate::pty::win_words::WinShell::of(base)).map(|c| c.text);
+        }
         let mut out = Vec::with_capacity(argv.len());
         for (idx, w) in argv.iter().enumerate() {
-            if w.chars().any(|c| c.is_control() && c != '\n') {
-                return None;
-            }
             if !w.is_empty() && w.char_indices().all(|(i, c)| plain(i, c)) {
                 out.push(w.clone());
             } else {
@@ -274,14 +278,10 @@ pub fn quote_words_for(argv: &[String], shell_path: &str) -> Option<String> {
         return Some(out.join(" "));
     }
     if base.eq_ignore_ascii_case("cmd.exe") || base.eq_ignore_ascii_case("cmd") {
-        let mut out = Vec::with_capacity(argv.len());
-        for w in argv {
-            if w.chars().any(char::is_control) {
-                return None;
-            }
-            out.push(crate::pty::launch_win::quote_arg(w));
+        if argv.iter().flat_map(|w| w.chars()).any(char::is_control) {
+            return None;
         }
-        return Some(out.join(" "));
+        return crate::pty::win_words::cmd_line(argv);
     }
     quote_words(argv, base.eq_ignore_ascii_case("fish"))
 }
@@ -1885,6 +1885,21 @@ mod tests {
             quote_words_for(&words(&["echo", "hello world"]), "cmd.exe").unwrap(),
             r#"echo "hello world""#
         );
+    }
+
+    /// win-host-launch: a word with `"` (agy's `--settings` JSON) reaches the program as it is, in each Windows shell.
+    #[test]
+    fn windows_shells_hand_on_quotes() {
+        use crate::pty::win_words::sim::{cmd_argv, ps_argv};
+        let argv = words(&["agy", "--settings", r#"{"agentMode":"accept-edits","x":"b c"}"#, ""]);
+        for (shell, pwsh) in [(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", false), ("pwsh.exe", true)] {
+            let line = quote_words_for(&argv, shell).unwrap();
+            for cmd_file in [false, true] {
+                assert_eq!(ps_argv(&line, pwsh, cmd_file), ("agy".into(), argv[1..].to_vec()), "{shell}: {line}");
+            }
+        }
+        let line = quote_words_for(&argv, "cmd.exe").unwrap();
+        assert_eq!(cmd_argv(&line), &argv[1..], "{line}");
     }
 
     /// A record as another device sees it: never where it ran or what, nor how to take it up again.
