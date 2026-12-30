@@ -541,6 +541,33 @@ fn linux_command(app: &str, file: &Path, env: &BTreeMap<String, String>) -> anyh
     Ok(c)
 }
 
+/// Hyprland: the exec rule a window opened in the background gets. Its own special workspace keeps it out of sight
+/// and without the focus (`hyprctl dispatch togglespecialworkspace rapp` shows them), so whatever is in front stays
+/// there and a tiled workspace is not split under the owner's hands.
+#[cfg(unix)]
+const HYPR_BACKGROUND_RULE: &str = "workspace special:rapp silent";
+
+/// Hyprland, [`How::Background`]: `hyprctl dispatch exec "[rule] <terminal> -e /bin/sh <file>"`, every word quoted for
+/// the `/bin/sh -c` Hyprland runs it with. The terminal gets Hyprland's own session environment and is Hyprland's
+/// child, out of the service's cgroup like `systemd-run`'s. None without Hyprland, hyprctl or the terminal, or for a
+/// path that is not UTF-8: the usual launch then.
+#[cfg(unix)]
+fn hypr_background(app: &str, file: &Path, env: &BTreeMap<String, String>) -> Option<Command> {
+    if !env.contains_key("HYPRLAND_INSTANCE_SIGNATURE") {
+        return None;
+    }
+    let path = std::ffi::OsStr::new(env.get("PATH").map(String::as_str).unwrap_or(""));
+    let hyprctl = executable_in("hyprctl", path)?;
+    let terminal = executable_in(app, path)?;
+    let words: Option<Vec<String>> = std::iter::once(terminal.into_os_string())
+        .chain(terminal_args(app, file).ok()?)
+        .map(|w| w.into_string().ok().map(|w| format!("'{}'", w.replace('\'', r"'\''"))))
+        .collect();
+    let mut c = Command::new(hyprctl);
+    c.args(["dispatch", "exec", &format!("[{HYPR_BACKGROUND_RULE}] {}", words?.join(" "))]).envs(env);
+    Some(c)
+}
+
 /// Terminal's AppleScript has no new-tab command, and `open -a` always makes a new window. So: raise the frontmost
 /// window that holds the tab on the source tty (item 3, when it is not empty) or else already holds a `marker`
 /// process (a terminal rapp opened), press ⌘T there, and run `file` in the tab
@@ -1314,7 +1341,18 @@ pub fn open(
             }
             c
         }
-        None if cfg!(target_os = "linux") => linux_command(app, file, &desktop_env())?,
+        None if cfg!(target_os = "linux") => {
+            let env = desktop_env();
+            // Hyprland says "ok" when it took the command; anything else falls back to the usual window.
+            if how == How::Background {
+                if let Some(mut h) = hypr_background(app, file, &env) {
+                    if bounded_command(&mut h, Duration::from_secs(5)).is_ok_and(|out| out.trim_ascii() == b"ok") {
+                        return Ok(Launched::Yes);
+                    }
+                }
+            }
+            linux_command(app, file, &env)?
+        }
         None => {
             let mut c = Command::new("open");
             if how == How::Background {
@@ -1608,6 +1646,35 @@ mod tests {
         assert_eq!(args.last().unwrap(), &std::ffi::OsStr::new("/a b/session.command"));
         std::fs::set_permissions(&terminal, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(linux_command("foot", Path::new("/a"), &env).is_err());
+    }
+
+    /// Hyprland (linux-parity #5): a window opened in the background goes through Hyprland's own exec with a rule that
+    /// keeps it out of sight and without the focus, the way `open -g` does on a Mac. Every word is quoted for the
+    /// shell Hyprland runs it with. Without Hyprland, hyprctl or the terminal there is none, and the usual launch goes.
+    #[test]
+    fn a_background_window_on_hyprland_opens_out_of_sight() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for p in ["alacritty", "hyprctl"] {
+            std::fs::write(dir.path().join(p), "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(dir.path().join(p), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let bin = dir.path().canonicalize().unwrap();
+        let mut env = BTreeMap::from([
+            ("WAYLAND_DISPLAY".into(), "wayland-1".into()),
+            ("HYPRLAND_INSTANCE_SIGNATURE".into(), "abc_123".into()),
+            ("PATH".into(), dir.path().to_string_lossy().into_owned()),
+        ]);
+        let c = hypr_background("alacritty", Path::new("/a b/it's.command"), &env).unwrap();
+        assert_eq!(c.get_program(), bin.join("hyprctl").as_os_str());
+        let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let term = bin.join("alacritty").to_string_lossy().into_owned();
+        assert_eq!(args, ["dispatch", "exec", &format!("[workspace special:rapp silent] '{term}' '-e' '/bin/sh' '/a b/it'\\''s.command'")]);
+        // hyprctl finds Hyprland's socket through these.
+        assert!(c.get_envs().any(|(k, v)| k == "HYPRLAND_INSTANCE_SIGNATURE" && v == Some(std::ffi::OsStr::new("abc_123"))));
+        assert!(hypr_background("foot", Path::new("/a"), &env).is_none(), "not installed");
+        env.remove("HYPRLAND_INSTANCE_SIGNATURE");
+        assert!(hypr_background("alacritty", Path::new("/a"), &env).is_none(), "not Hyprland");
     }
 
     #[test]
