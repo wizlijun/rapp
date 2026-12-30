@@ -39,6 +39,7 @@ flutter:
   assets:
     - assets/tray_icon.png
     - assets/tray_icon.ico
+    - assets/tray_icon_linux.png
     - assets/app_profiles.json
     - assets/state_rules.json
     - assets/model_tiers.json

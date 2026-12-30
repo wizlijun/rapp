@@ -221,6 +221,26 @@ void main() {
   );
 
   test(
+    'closing the window with no tray to bring it back (linux-parity #3): it quits, as hiding would leave no way out',
+    () {
+      final calls = <String>[];
+      closeWindow(
+        public: false,
+        hide: () => calls.add('hide'),
+        wipe: () async => calls.add('wipe'),
+        quit: () async => calls.add('quit'),
+      );
+      closeWindow(
+        public: true,
+        hide: () => calls.add('hide'),
+        wipe: () async => calls.add('wipe'),
+        quit: () async => calls.add('quit'),
+      );
+      expect(calls, ['quit', 'wipe']);
+    },
+  );
+
+  test(
     'oneWipe: a call while one is out gets that one; a failure is told once; then it can try again',
     () async {
       var runs = 0;

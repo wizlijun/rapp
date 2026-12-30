@@ -171,6 +171,9 @@ class PlatformCaps {
             relocateData: true,
             ctrlIsAppModifier: true,
             desktopChannel: 'rapp/linux',
+            // The app's own colours, as on Windows: Linux trays draw a picture as it is, and the Mac's black
+            // template picture all but vanishes on a dark bar (Omarchy's waybar).
+            trayIcon: 'assets/tray_icon_linux.png',
             canvas: CanvasHost.embedded,
           ),
         // Other desktop OSes: macOS-like desktop defaults.

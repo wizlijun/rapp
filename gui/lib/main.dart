@@ -441,7 +441,8 @@ class _Shell with WindowListener, TrayListener {
       _dock = DockChannel(onClick: _menuClick, onQuitRequested: _dockQuit);
     }
     try {
-      await trayManager.setIcon(caps.trayIcon, isTemplate: caps.trayIcon.endsWith('.png'));
+      // Only the Mac's menu bar recolours a template picture; elsewhere it is drawn as it is.
+      await trayManager.setIcon(caps.trayIcon, isTemplate: Platform.isMacOS);
       // tray_manager does not implement setToolTip on Linux.
       if (!Platform.isLinux) await trayManager.setToolTip('rApp');
       _trayReady = true;
@@ -509,7 +510,8 @@ class _Shell with WindowListener, TrayListener {
   bool get _public => lock?.public ?? false;
 
   @override
-  void onWindowClose() => closeWindow(public: _public, hide: _hide, wipe: _wipeAndQuit);
+  void onWindowClose() =>
+      closeWindow(public: _public, hide: _hide, wipe: _wipeAndQuit, quit: _trayReady || _dock != null ? null : _quit);
 
   void _hide() {
     if (caps.desktopChannel != null) {
