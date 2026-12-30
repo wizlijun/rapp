@@ -46,9 +46,12 @@ pub struct Device {
     /// `revoked`) only keeps it in this tenant's revocation list. Not a global revocation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub moved: bool,
-    /// What the device said it is in its first `register` that said (`set_kind`); never changed after.
+    /// What the device said it is in its first `register` that said (`set_kind`); never changed after. Moves with the device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<DeviceKind>,
+    /// RFC 3339 UTC: when `kind` was written (P4 plan design 1: a computer may `revoke` 72 hours after). Moves with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind_at: Option<String>,
 }
 
 /// Why `Registry::find_in` found no one device.
@@ -486,6 +489,7 @@ impl Registry {
                     stale: false,
                     moved: false,
                     kind: old.as_ref().and_then(|d| d.kind),
+                    kind_at: old.as_ref().and_then(|d| d.kind_at.clone()),
                 };
                 let mut next = g.tenants.get(t).expect("checked").devices.clone();
                 next.insert(fp, d);
@@ -602,8 +606,8 @@ impl Registry {
         Revoked { changed: true, save_error }
     }
 
-    /// Records `kind` for `fp` (enrolled, live) unless its record has one already: the first one stays. True
-    /// when it wrote it.
+    /// Records `kind` for `fp` (enrolled, live), and `kind_at` now, unless its record has one already: the first one
+    /// stays. True when it wrote it.
     pub fn set_kind(&self, fp: &Fp, kind: DeviceKind) -> Result<bool> {
         let t = {
             let g = self.lock();
@@ -616,6 +620,7 @@ impl Registry {
         self.change(&t, |tab| match tab.get_mut(fp) {
             Some(d) if d.kind.is_none() && !d.moved => {
                 d.kind = Some(kind);
+                d.kind_at = Some(now_ts());
                 Ok((true, true))
             }
             _ => Ok((false, false)),
@@ -1001,19 +1006,26 @@ mod tests {
         r.set_join_hash(&hx('a')).unwrap();
         r.enroll(fp(1), DEFAULT).unwrap();
         assert_eq!(r.get(&fp(1)).unwrap().kind, None);
+        assert_eq!(r.get(&fp(1)).unwrap().kind_at, None);
+        let before = now_ts();
         assert!(r.set_kind(&fp(1), DeviceKind::Phone).unwrap());
+        let at = r.get(&fp(1)).unwrap().kind_at.expect("written with the kind");
+        assert!(at >= before && at <= now_ts() && at.len() == before.len(), "{at}");
+        std::thread::sleep(Duration::from_millis(1100));
         assert!(!r.set_kind(&fp(1), DeviceKind::Computer).unwrap());
         assert!(!r.set_kind(&fp(1), DeviceKind::Phone).unwrap());
         assert!(r.set_kind(&fp(9), DeviceKind::Computer).is_err());
         drop(r);
         let r = open(&d);
         assert_eq!(r.get(&fp(1)).unwrap().kind, Some(DeviceKind::Phone));
+        assert_eq!(r.get(&fp(1)).unwrap().kind_at.as_deref(), Some(at.as_str()), "the first time stays too");
         let text = std::fs::read_to_string(d.path().join("data/users/default/devices.json")).unwrap();
         assert!(text.contains("\"kind\": \"phone\""), "{text}");
         // A record without one writes none.
         r.enroll(fp(2), DEFAULT).unwrap();
         let text = std::fs::read_to_string(d.path().join("data/users/default/devices.json")).unwrap();
         assert_eq!(text.matches("\"kind\"").count(), 1, "{text}");
+        assert_eq!(text.matches("\"kind_at\"").count(), 1, "{text}");
     }
 
     #[test]
@@ -1025,8 +1037,11 @@ mod tests {
         r.invite(&b, &hx('5'), &hx('6'), DAY, 10).unwrap();
         r.enroll(fp(1), &a).unwrap();
         r.set_kind(&fp(1), DeviceKind::Phone).unwrap();
+        let at = r.get(&fp(1)).unwrap().kind_at;
+        assert!(at.is_some());
         r.enroll(fp(1), &b).unwrap();
         assert_eq!(r.get(&fp(1)).unwrap().kind, Some(DeviceKind::Phone));
+        assert_eq!(r.get(&fp(1)).unwrap().kind_at, at, "the time moves with the kind");
         assert!(!r.set_kind(&fp(1), DeviceKind::Computer).unwrap());
     }
 

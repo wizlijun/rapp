@@ -51,8 +51,9 @@ pub enum Req {
         cursor: Option<String>,
     },
     /// Revokes a device of this device's own tenant (security check spec §7.2): `target` is its ID, or its
-    /// fingerprint or a prefix of one (8 to 64 hex digits). Only a computer enrolled at least 72 hours ago may:
-    /// `{"changed": bool, "fp": …}`. A relay from before this answers `bad request`.
+    /// fingerprint or a prefix of one (8 to 64 hex digits). Only a computer enrolled, and known as a computer, at least
+    /// 72 hours ago may, revoking at most 3 a day (`limit`): `{"changed": bool, "fp": …}`. A relay from before this
+    /// answers `bad request`.
     Revoke {
         target: String,
     },

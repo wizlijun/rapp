@@ -1,5 +1,5 @@
 //! `revoke` from a device (security check spec 2026-12-28 §7.2, P4 plan design 1–2): only a computer of the tenant,
-//! enrolled at least 72 hours ago, revokes another device of its own tenant.
+//! enrolled and known as a computer at least 72 hours ago, revokes another device of its own tenant, at most 3 a day.
 mod common;
 
 use std::path::Path;
@@ -14,8 +14,9 @@ use tokio::time::timeout;
 const MAC_ID: &str = "111111111";
 const PHONE_ID: &str = "222222222";
 
-/// Sets `enrolled_at` of each of `fps` to `hours` ago in every tenant's `devices.json` under `data`.
-fn backdate(data: &Path, fps: &[Fp], hours: u64) {
+/// Sets `fields` (`enrolled_at`, `kind_at`: those the record has) of each of `fps` to `hours` ago in every tenant's
+/// `devices.json` under `data`.
+fn backdate(data: &Path, fps: &[Fp], fields: &[&str], hours: u64) {
     let at = rapp_net::log::timestamp(SystemTime::now() - Duration::from_secs(hours * 3600));
     let fps: Vec<String> = fps.iter().map(|f| f.to_string()).collect();
     for dir in std::fs::read_dir(data.join("users")).unwrap().flatten() {
@@ -24,17 +25,26 @@ fn backdate(data: &Path, fps: &[Fp], hours: u64) {
         let mut v: Value = serde_json::from_str(&text).unwrap();
         for d in v["devices"].as_array_mut().unwrap() {
             if fps.iter().any(|f| d["fp"] == f.as_str()) {
-                d["enrolled_at"] = at.clone().into();
+                for &k in fields {
+                    if d.get(k).is_some() {
+                        d[k] = at.clone().into();
+                    }
+                }
             }
         }
         std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
     }
 }
 
-/// The relay again with `ids` enrolled `hours` ago.
+/// The relay again with `ids` enrolled (and given their kind) `hours` ago.
 async fn aged(r: TestRelay, ids: &[&Identity], hours: u64) -> TestRelay {
+    aged_only(r, ids, &["enrolled_at", "kind_at"], hours).await
+}
+
+/// The relay again with `fields` of `ids` set to `hours` ago.
+async fn aged_only(r: TestRelay, ids: &[&Identity], fields: &[&str], hours: u64) -> TestRelay {
     let fps: Vec<Fp> = ids.iter().map(|i| i.fp).collect();
-    r.restart_with(|data| backdate(data, &fps, hours)).await
+    r.restart_with(|data| backdate(data, &fps, fields, hours)).await
 }
 
 /// A device that registered `id` as `kind`, on a relay restarted with it enrolled 73 hours ago: (relay, identity).
@@ -128,6 +138,56 @@ async fn only_a_computer_enrolled_72_hours_ago_may_revoke() {
     let p = again(&r, &plain).await;
     assert_eq!(p.register_as(MAC_ID, DeviceKind::Computer).await["ok"], true);
     assert_eq!(p.revoke("999999999").await["error"], "not a computer");
+}
+
+/// A device enrolled long ago that never said what it is (a phone that never registered, say) and now says
+/// `computer` (someone with its private key, say) waits 72 hours from then.
+#[tokio::test]
+async fn the_72_hours_count_from_when_it_said_computer() {
+    let r = start_relay(|_| {}).await;
+    let target = Identity::generate().unwrap();
+    let t = FakeDevice::enrolled_as(&r, same_identity(&target)).await;
+    assert_eq!(t.register("999999999", &[]).await["ok"], true);
+    t.close().await;
+    let me = Identity::generate().unwrap();
+    FakeDevice::enrolled_as(&r, same_identity(&me)).await.close().await;
+    let r = aged(r, &[&target, &me], 200).await;
+    let d = again(&r, &me).await;
+    assert_eq!(d.register_as(MAC_ID, DeviceKind::Computer).await["ok"], true);
+    assert!(r.relay.registry().get(&me.fp).unwrap().kind_at.is_some());
+    assert_eq!(d.revoke("999999999").await["error"], "not a computer", "enrolled 200 hours ago, a computer just now");
+    d.close().await;
+    let r = aged_only(r, &[&me], &["kind_at"], 71).await;
+    let d = again(&r, &me).await;
+    assert_eq!(d.revoke("999999999").await["error"], "not a computer", "71 hours");
+    d.close().await;
+    let r = aged_only(r, &[&me], &["kind_at"], 73).await;
+    let d = again(&r, &me).await;
+    let v = d.revoke("999999999").await;
+    assert_eq!(v["changed"], true, "73 hours: {v}");
+}
+
+/// A computer that someone else controls cannot revoke the whole family: 3 a day; one revoked already does not count.
+#[tokio::test]
+async fn three_a_day() {
+    let r = start_relay(|_| {}).await;
+    let (r, mac_id) = old_device(r, MAC_ID, Some(DeviceKind::Computer)).await;
+    let mac = again(&r, &mac_id).await;
+    let reg = r.relay.registry();
+    let fps: Vec<Fp> = (1..=4u8).map(|n| Fp([n; 32])).collect();
+    for fp in &fps {
+        reg.enroll(*fp, "default").unwrap();
+    }
+    for fp in &fps[..3] {
+        let v = mac.revoke(&fp.to_string()).await;
+        assert_eq!(v["changed"], true, "{v}");
+    }
+    let v = mac.revoke(&fps[0].to_string()).await;
+    assert_eq!((v["ok"].clone(), v["changed"].clone()), (true.into(), false.into()), "one revoked already: {v}");
+    assert_eq!(mac.revoke(&fps[3].to_string()).await["error"], "limit");
+    assert!(!reg.get(&fps[3]).unwrap().revoked);
+    assert!(audit_lines(&r, "limit").iter().any(|l| l["what"] == "revoke_per_day"));
+    assert_eq!(audit_lines(&r, "revoke").len(), 3);
 }
 
 #[tokio::test]

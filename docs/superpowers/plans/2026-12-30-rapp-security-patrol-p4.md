@@ -15,14 +15,15 @@
 ### 1. 中继认「电脑类设备」（规格没写怎么认，这里定）
 
 - `register` 多一个可选字段 `kind`：`"computer"` 或 `"phone"`。rapp-service 一律报 `computer`；hub 在 iOS / Android 上报 `phone`，别处报 `computer`（桌面上的 hub 本来就不 register）。
-- 中继把第一次报来的 `kind` 记进设备记录（`devices.json` 的 `kind`），**以后再报什么都不改**。所以手机一旦报过 `phone`，就算有人拿到它的私钥、改了客户端，也变不成电脑。
-- 能发 revoke 的 = 已入网、没吊销、记录里 `kind == computer`、**入网满 72 小时**（`enrolled_at`）。
+- 中继把第一次报来的 `kind` 记进设备记录（`devices.json` 的 `kind`），同时记下这一刻（`kind_at`，RFC 3339 UTC），**以后再报什么都不改**。搬家（用别家的钥匙入网）时 `kind`、`kind_at` 跟着走。所以手机一旦报过 `phone`，就算有人拿到它的私钥、改了客户端，也变不成电脑。
+- 能发 revoke 的 = 已入网、没吊销、记录里 `kind == computer`、**入网满 72 小时（`enrolled_at`），而且登记成电脑也满 72 小时（`kind_at`）**。没有 `kind_at` 的当不是电脑。
 - 72 小时是防这一种冒充：手机里存着本家的入网钥匙（key），偷手机的人把钥匙导出来，用一个新私钥入网、自报 `computer`。新设备入网会马上出一条「高」（L4），东家有 72 小时先把它吊销；这期间它吊销不了任何人。
+- 72 小时也从 `kind_at` 算，是防另一种：升级前就入网、一直没报过 kind 的设备（比如一直没 register 的手机），被人拿私钥抢先报 `computer`，也要再等 72 小时，这期间东家看得到、来得及先吊销它。
 - 老客户端 register 不带 `kind`：记录里没有 kind，发 revoke 被拒（`not a computer`）。电脑升级到这一版以后，下一次 register 就记成 `computer`。
 - 新中继在 enroll 回复的 features 里多 `"revoke"`、`"kind"`。客户端带 `kind` 的 register 被老中继回 `bad request`（`deny_unknown_fields`）时，去掉 `kind` 再发一次，并记住这个中继不认 kind。
 
 **还能冒充的（报告里照实写）：**
-1. 升级前就入网、还没用新版连过新中继的手机（记录里没有 kind）：拿到它私钥的人可以抢先报 `computer`。手机升级后第一次连上就堵住。
+1. 升级前就入网、还没用新版连过新中继的手机（记录里没有 kind）：拿到它私钥的人可以抢先报 `computer`，但要等满 72 小时才能吊销别人，而且每天最多 3 台。手机升级后第一次连上就堵住。
 2. 拿到某台电脑私钥的人：本来就等于拿到那台电脑。
 3. 拿到入网钥匙、入网满 72 小时都没被发现的设备。
 
@@ -33,14 +34,17 @@
 | 情况 | 回答 |
 |---|---|
 | 没入网 | `not enrolled`（现有） |
-| 发起方不是电脑（没 kind、是 phone、入网不满 72 小时） | `not a computer` |
+| 发起方不是电脑（没 kind、是 phone、入网不满 72 小时、登记成电脑不满 72 小时） | `not a computer` |
 | 找不到（包括别家的） | `unknown device`（不分「没有」和「别家的」，不漏信息） |
 | 前缀配上不止一台 | `ambiguous` |
 | 是自己 | `own device` |
 | 已经吊销 | `{"ok":true,"changed":false,"fp":…}` |
 | 吊销了 | `{"ok":true,"changed":true,"fp":…}` |
-| 每台每分钟超过 5 次 | `limit` |
+| 每台每分钟超过 5 次 | `limit`（审计 `revoke_per_min`） |
+| 这台 24 小时里已经吊销成了 3 台（只数 `changed:true`；内存里记，中继重启从头算；找到目标以后、真吊销之前判断，已吊销过的不占名额） | `limit`（审计 `revoke_per_day`） |
 | 老中继 | `bad request` → 客户端说「中继还没升级」 |
+
+每天 3 台是防一台被人控制的电脑一口气吊销全家。
 
 吊销走现有的 `Shared::revoke`：断开那台（关闭码 2）、给本家其他连接推新的 revoked 名单；本家审计 `revoke` 多写 `by`（发起方 fp）、`from`（发起方地址）、`via: "device"`。
 
@@ -67,7 +71,7 @@
 
 1. **wire**：`Req::Revoke{target}`、`Register.kind`（`DeviceKind`），线格式测试。
 2. **relay store**：`Device.kind`，`set_kind` 只在空时写；`Registry` 在本家里按编号或前缀找设备。测试：第一次的 kind 不变。
-3. **relay server**：`register` 记 kind；`revoke` 请求；限流；审计 `by`；features。测试（`relay/tests/revoke.rs`）：电脑吊销同家一台 → 那台被断开、别的收到新名单、审计有 by；手机（kind phone）被拒；没 kind 被拒；入网不满 72 小时被拒；吊销自己被拒；别家的 fp / 编号 → unknown device；前缀两台 → ambiguous；一分钟 6 次 → limit。
+3. **relay server**：`register` 记 kind；`revoke` 请求；限流；审计 `by`；features。测试（`relay/tests/revoke.rs`）：电脑吊销同家一台 → 那台被断开、别的收到新名单、审计有 by；手机（kind phone）被拒；没 kind 被拒；入网不满 72 小时被拒；入网很久但刚登记成电脑被拒、`kind_at` 满 72 小时才行；吊销自己被拒；别家的 fp / 编号 → unknown device；前缀两台 → ambiguous；一分钟 6 次 → limit；第 4 台 → limit，已吊销的重复请求不占名额。
 4. **conn**：`RelayConn::register` 带 kind 并在 `bad request` 时退回；`RelayConn::revoke`；`Outbound::revoke`。测试：对一个不认识 kind 的假中继能退回。
 5. **service**：register 报 computer；`sec_revoke` IPC；存吊销名单。测试：没 owner token 被拒；老中继 → old_relay；名字换编号。
 6. **hub**：register 报 kind；存吊销名单；主机列表带 revoked。
