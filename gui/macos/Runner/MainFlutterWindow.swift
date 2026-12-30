@@ -97,38 +97,81 @@ class MainFlutterWindow: NSWindow {
   }
 }
 
-/// 「圆桌骑士」 on the Mac (rt-mac-pack spec §4). `open` {bundleId, paths, env}: always through LaunchServices
-/// (NSWorkspace.openApplication), so a copy already running gets a reopen and a minimized window comes back too.
-/// Running already (whichever copy): that copy, `focused`; else the first of `paths` that is there, started with
-/// `env` added, `opened`; none there → `missing`; LaunchServices refused → `failed` with its words. Which paths, in
-/// which order, is Dart's (knights_window.dart).
+/// 「圆桌骑士」 on the Mac (rt-mac-pack spec §4, rt-update): the steps; which copy to open, and when to ask, is Dart's
+/// (knights_window.dart).
+/// - `running` {bundleId}: the copies running now, [{pid, path, version}]. path is the app the program runs from now
+///   (proc_pidpath follows a rename, so an old copy that an update moved aside shows where it went; "" when it is gone);
+///   version is that app's CFBundleShortVersionString read from disk now (absent when unreadable).
+/// - `version` {path}: the app's CFBundleShortVersionString, or nil.
+/// - `open` {path, env}: always through LaunchServices (NSWorkspace.openApplication), so a copy already running there
+///   gets a reopen and a minimized window comes back too. {how: opened} or {how: failed, why}.
+/// - `front` {pid}: unhide and activate (a copy whose app is gone or set aside). {how: focused} or {how: failed}.
+/// - `quit` {bundleId}: asks every running copy to quit, as ⌘Q does, and waits up to 5 s. {ok}.
 enum KnightsWindow {
   static func register(messenger: FlutterBinaryMessenger) -> FlutterMethodChannel {
     let channel = FlutterMethodChannel(name: "rapp/knights", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
-      guard call.method == "open", let args = call.arguments as? [String: Any],
-            let id = args["bundleId"] as? String, let paths = args["paths"] as? [String] else {
-        result(FlutterMethodNotImplemented)
-        return
-      }
-      let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.bundleURL?.path
-      guard let path = running ?? paths.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
-        result(["how": "missing"])
-        return
-      }
-      let config = NSWorkspace.OpenConfiguration()
-      config.activates = true
-      config.environment = args["env"] as? [String: String] ?? [:]
-      NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: config) { _, error in
-        DispatchQueue.main.async {
-          if let error {
-            result(["how": "failed", "why": error.localizedDescription])
-          } else {
-            result(running != nil ? ["how": "focused"] : ["how": "opened", "path": path])
+      let args = call.arguments as? [String: Any] ?? [:]
+      switch call.method {
+      case "running":
+        guard let id = args["bundleId"] as? String else { return result(FlutterMethodNotImplemented) }
+        result(NSRunningApplication.runningApplications(withBundleIdentifier: id).map { app -> [String: Any] in
+          let path = appPath(pid: app.processIdentifier)
+          var one: [String: Any] = ["pid": Int(app.processIdentifier), "path": path]
+          if !path.isEmpty, let v = version(path) { one["version"] = v }
+          return one
+        })
+      case "version":
+        guard let path = args["path"] as? String else { return result(FlutterMethodNotImplemented) }
+        result(version(path))
+      case "open":
+        guard let path = args["path"] as? String else { return result(FlutterMethodNotImplemented) }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        config.environment = args["env"] as? [String: String] ?? [:]
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: config) { _, error in
+          DispatchQueue.main.async {
+            result(error.map { ["how": "failed", "why": $0.localizedDescription] } ?? ["how": "opened"])
           }
         }
+      case "front":
+        guard let pid = args["pid"] as? Int, let app = NSRunningApplication(processIdentifier: pid_t(pid)) else {
+          return result(["how": "failed"])
+        }
+        app.unhide()
+        result(app.activate(options: [.activateAllWindows]) ? ["how": "focused"] : ["how": "failed"])
+      case "quit":
+        guard let id = args["bundleId"] as? String else { return result(FlutterMethodNotImplemented) }
+        let pids = NSRunningApplication.runningApplications(withBundleIdentifier: id).map { app -> pid_t in
+          app.terminate()
+          return app.processIdentifier
+        }
+        DispatchQueue.global().async {
+          let gone = { pids.allSatisfy { kill($0, 0) != 0 && errno == ESRCH } }
+          let deadline = Date().addingTimeInterval(5)
+          while !gone() && Date() < deadline { usleep(100_000) }
+          let ok = gone()
+          DispatchQueue.main.async { result(["ok": ok]) }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
       }
     }
     return channel
+  }
+
+  /// The .app the process runs from now, or "".
+  static func appPath(pid: pid_t) -> String {
+    var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return "" }
+    let exe = String(cString: buf)
+    guard let r = exe.range(of: "/Contents/MacOS/", options: .backwards) else { return "" }
+    return String(exe[..<r.lowerBound])
+  }
+
+  /// Read from disk each time (Bundle caches what it read once, and an update replaces the app under the same path).
+  static func version(_ app: String) -> String? {
+    let info = NSDictionary(contentsOfFile: app + "/Contents/Info.plist")
+    return info?["CFBundleShortVersionString"] as? String
   }
 }

@@ -879,5 +879,45 @@
         "type": "String"
       }
     }
+  },
+  "charTableOtherTitle": "Another Round table knights is open",
+  "@charTableOtherTitle": {
+    "description": "电脑上点「圆桌骑士」时开着的不是 rApp 带的那份（升级前的旧版，或自己另装的）：问要不要换（rt-update）"
+  },
+  "charTableOldBody": "The open one is version {old}. rApp includes version {now}. To switch, the open one closes first, and anything you haven't sent in it is lost.",
+  "@charTableOldBody": {
+    "description": "同上，两边的版本都看得出来时的正文；old 是开着的那份的版本，now 是 rApp 带的",
+    "placeholders": {
+      "old": {
+        "type": "String"
+      },
+      "now": {
+        "type": "String"
+      }
+    }
+  },
+  "charTableOtherBody": "The open one isn't the one rApp includes, so it doesn't update with rApp. To switch, the open one closes first, and anything you haven't sent in it is lost.",
+  "@charTableOtherBody": {
+    "description": "同上，看不出版本（或版本一样、只是另一份）时的正文"
+  },
+  "charTableKeepOpen": "Keep using it",
+  "@charTableKeepOpen": {
+    "description": "上面那个问话的按钮：不换，把开着的那份带到前面"
+  },
+  "charTableSwitch": "Close it and switch",
+  "@charTableSwitch": {
+    "description": "上面那个问话的按钮：关掉开着的那份，打开 rApp 带的"
+  },
+  "charTableOtherLine": "The open Round table knights isn't the one rApp includes",
+  "@charTableOtherLine": {
+    "description": "rApp 启动（比如升级后重开）时发现开着的圆桌骑士不是 rApp 带的那份，底下一行字，旁边有「换成新的」"
+  },
+  "charTableSwitchShort": "Switch",
+  "@charTableSwitchShort": {
+    "description": "上面那行字旁边的按钮，点了出那个问话"
+  },
+  "charTableNotClosed": "The open Round table knights didn't close. Close its window, then open Round table knights again",
+  "@charTableNotClosed": {
+    "description": "点了「关掉，换成新的」，开着的那份 5 秒内没关掉"
   }
 }

@@ -100,11 +100,11 @@ pub async fn run(what: Upd, yes: bool, timeout: Option<u64>, proxy: Option<Strin
             let u = check(&c, proxy.as_deref()).await;
             // rApp's own auto install got there first: nothing is fetched or started again, its version is waited for.
             if u["state"] == "installing" && u["latest"].is_string() {
-                let (from, to) = (u["current"].clone(), u["latest"].clone());
+                let to = u["latest"].clone();
+                let windows = roundtable_running();
                 out.progress("已经在装了，等它装好…");
-                wait_restart(&c, |n| same_version(&n["current"], &to)).await;
-                let line = format!("已升级到 {}（原来 {}）", text(&to), text(&from));
-                out.ok(json!({"result": "updated", "from": from, "to": to}), &line)
+                let n = wait_restart(&c, |n| same_version(&n["current"], &to)).await;
+                updated(&u, &n, &windows, out)
             }
             if u["state"] != "ready" {
                 unexpected(&u, out);
@@ -115,7 +115,9 @@ pub async fn run(what: Upd, yes: bool, timeout: Option<u64>, proxy: Option<Strin
             if u["needs_admin"] == true {
                 out.fail("needs_admin", "这次需要管理员密码，请从页面下载安装包", page_of(&u));
             }
-            let (from, to) = (u["current"].clone(), u["latest"].clone());
+            let to = u["latest"].clone();
+            // rt-update: the round table's windows open now run on from the old app; said afterwards.
+            let windows = roundtable_running();
             out.progress("安装中…");
             match c.call(json!({"cmd":"update_apply","confirm_signature_change":yes,"by":"cli"})).await {
                 // An auto install got there first, or finished just now: wait for its version.
@@ -123,9 +125,8 @@ pub async fn run(what: Upd, yes: bool, timeout: Option<u64>, proxy: Option<Strin
                 Err(Gone) => {}
                 Ok(r) => refused(&c, &r),
             }
-            wait_restart(&c, |n| same_version(&n["current"], &to)).await;
-            let line = format!("已升级到 {}（原来 {}）", text(&to), text(&from));
-            out.ok(json!({"result": "updated", "from": from, "to": to}), &line)
+            let n = wait_restart(&c, |n| same_version(&n["current"], &to)).await;
+            updated(&u, &n, &windows, out)
         }
         Upd::Rollback => {
             if u["can_rollback"] != true {
@@ -173,7 +174,9 @@ fn unexpected(u: &Value, out: Out) -> ! {
     match text(&u["state"]) {
         "up_to_date" => {
             let cur = &u["current"];
-            out.ok(json!({"result": "up_to_date", "current": cur}), &format!("已是最新（{}）", text(cur)))
+            let mut lines = vec![format!("已是最新（{}）", text(cur))];
+            lines.extend(roundtable_now(u));
+            out.ok(json!({"result": "up_to_date", "current": cur}), &lines.join("\n"))
         }
         "failed" => {
             let code = u["error_code"].as_str().unwrap_or("failed");
@@ -269,6 +272,102 @@ async fn wait_restart(c: &Clock, done: impl Fn(&Value) -> bool) -> Value {
     }
 }
 
+/// The install went in: `before` is the old service's status (the version it had ready is the one now in),
+/// `after` the new one's, `windows` the round table windows open before it (rt-update).
+fn updated(before: &Value, after: &Value, windows: &[u32], out: Out) -> ! {
+    let (from, to) = (&before["current"], &before["latest"]);
+    let still_open = !windows.is_empty() && roundtable_running().iter().any(|p| windows.contains(p));
+    let (rt_lines, rt) = roundtable_report(before, after, still_open);
+    let mut lines = vec![format!("已升级到 {}（原来 {}）", text(to), text(from))];
+    lines.extend(rt_lines);
+    let mut v = json!({"result": "updated", "from": from, "to": to});
+    if !rt.is_null() {
+        v["roundtable"] = rt;
+    }
+    out.ok(v, &lines.join("\n"))
+}
+
+/// rt-update: the pids of the round table's windows (any copy) in `ps -x -o pid=,comm=`.
+fn roundtable_pids(ps: &str) -> Vec<u32> {
+    ps.lines()
+        .filter_map(|l| {
+            let (pid, comm) = l.trim_start().split_once(char::is_whitespace)?;
+            let window = comm.trim().ends_with("/rapp-roundtable.app/Contents/MacOS/rapp-roundtable");
+            window.then(|| pid.parse().ok()).flatten()
+        })
+        .collect()
+}
+
+/// This account's round table windows now (macOS); none when ps cannot be read.
+fn roundtable_running() -> Vec<u32> {
+    if !cfg!(target_os = "macos") {
+        return Vec::new();
+    }
+    std::process::Command::new("/bin/ps")
+        .args(["-x", "-o", "pid=,comm="])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| roundtable_pids(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default()
+}
+
+/// The copies of the round table put in by hand (the service's `roundtable_others`): rApp opens only its own.
+fn roundtable_others_lines(u: &Value) -> Vec<String> {
+    let none = Vec::new();
+    let others = u["roundtable_others"].as_array().unwrap_or(&none);
+    others
+        .iter()
+        .filter_map(|o| {
+            let path = o["path"].as_str()?;
+            let v = o["version"].as_str().map(|v| format!("（{v}）")).unwrap_or_default();
+            Some(format!("另外装的圆桌骑士：{path}{v}。rApp 只开自己带的那份，这一份不跟着升级，不用了可以删掉"))
+        })
+        .collect()
+}
+
+/// The round table's window this rApp carries, as `status` and `已是最新` say it; nothing from an older service.
+fn roundtable_now(u: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    if u["roundtable"].is_object() {
+        lines.push(format!("圆桌骑士：{}", u["roundtable"]["version"].as_str().unwrap_or("看不出版本")));
+    }
+    lines.extend(roundtable_others_lines(u));
+    lines
+}
+
+/// rt-update: what an install did to the round table's window: the version carried now (and before), whether a
+/// window open before the install still runs the old program (`still_open`), and copies put in by hand. The lines,
+/// and the same as JSON (null when there is nothing to say: an older service, a build without the window).
+fn roundtable_report(before: &Value, after: &Value, still_open: bool) -> (Vec<String>, Value) {
+    let ver = |u: &Value| u["roundtable"]["version"].as_str().map(str::to_string);
+    let has = |u: &Value| u["roundtable"].is_object();
+    let (from, to) = (ver(before), ver(after));
+    let mut lines = Vec::new();
+    if has(after) {
+        lines.push(match (&from, &to) {
+            (_, None) => "圆桌骑士：看不出版本".to_string(),
+            (Some(f), Some(t)) if f == t => format!("圆桌骑士：{t}（没变）"),
+            (Some(f), Some(t)) => format!("圆桌骑士：{t}（原来 {f}）"),
+            (None, Some(t)) => format!("圆桌骑士：{t}"),
+        });
+    } else if has(before) {
+        lines.push("圆桌骑士：这一版 rApp 没带".into());
+    }
+    let old_window = still_open && has(after) && from != to;
+    if old_window {
+        lines.push("圆桌骑士的窗口开着的还是原来那个：关掉它，再在 rApp 里点「圆桌骑士」或按 ⌃⌘K，就是新版".into());
+    }
+    lines.extend(roundtable_others_lines(after));
+    let others = after["roundtable_others"].as_array().filter(|a| !a.is_empty());
+    let v = if has(after) || has(before) || others.is_some() {
+        json!({"version": to, "from": from, "old_window_open": old_window, "others": others.cloned().unwrap_or_default()})
+    } else {
+        Value::Null
+    };
+    (lines, v)
+}
+
 /// `rapp update status`: one look, nothing else.
 fn status(u: &Value, out: Out) -> ! {
     let current = if cfg!(target_os = "linux") && u["current"].is_null() {
@@ -280,6 +379,7 @@ fn status(u: &Value, out: Out) -> ! {
         "state": u["state"], "current": current, "latest": u["latest"], "progress": u["progress"],
         "auto_update": u["auto_update"], "can_rollback": u["can_rollback"],
         "error": u["error"], "error_code": u["error_code"], "proxy": u["proxy"],
+        "roundtable": u["roundtable"], "roundtable_others": u["roundtable_others"],
     });
     // sf-clock: only when a server's Date said (and held for the clock, only when it is).
     if let Some(s) = u["clock_skew_s"].as_i64() {
@@ -318,6 +418,7 @@ fn status(u: &Value, out: Out) -> ! {
     if let Some(c) = clock_line(u) {
         lines.push(c);
     }
+    lines.extend(roundtable_now(u));
     if let Some(e) = u["error"].as_str() {
         lines.push(format!("错误：{e}"));
     }
@@ -346,6 +447,71 @@ fn clock_line(u: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// rt-update: the round table's windows found in ps, whichever copy.
+    #[test]
+    fn round_table_windows_in_ps() {
+        let ps = "  501 /Applications/rapp.app/Contents/Helpers/rapp-roundtable.app/Contents/MacOS/rapp-roundtable\n\
+                  502 /Users/x/Applications/rapp-roundtable.app/Contents/MacOS/rapp-roundtable\n\
+                  503 /Applications/rapp.app/Contents/MacOS/rapp\n\
+                  504 /bin/zsh\n\
+                  x /y/rapp-roundtable.app/Contents/MacOS/rapp-roundtable\n";
+        assert_eq!(roundtable_pids(ps), vec![501, 502]);
+        assert!(roundtable_pids("").is_empty());
+    }
+
+    /// rt-update: `rapp update` says which round table it carries now, an old window still open, copies put in by hand.
+    #[test]
+    fn what_an_install_says_about_the_round_table() {
+        let rt = |v: Option<&str>| json!({"path": "/Applications/rapp.app/Contents/Helpers/rapp-roundtable.app", "version": v});
+        let before = json!({"roundtable": rt(Some("0.3.5")), "roundtable_others": []});
+        let after = json!({"roundtable": rt(Some("0.3.6")), "roundtable_others": []});
+        let (lines, v) = roundtable_report(&before, &after, false);
+        assert_eq!(lines, vec!["圆桌骑士：0.3.6（原来 0.3.5）"]);
+        assert_eq!(v, json!({"version": "0.3.6", "from": "0.3.5", "old_window_open": false, "others": []}));
+
+        // A window open before the install runs on as the old one.
+        let (lines, v) = roundtable_report(&before, &after, true);
+        assert_eq!(lines[1], "圆桌骑士的窗口开着的还是原来那个：关掉它，再在 rApp 里点「圆桌骑士」或按 ⌃⌘K，就是新版");
+        assert_eq!(v["old_window_open"], json!(true));
+        // ...but not when the window did not change.
+        let (lines, v) = roundtable_report(&after, &after, true);
+        assert_eq!(lines, vec!["圆桌骑士：0.3.6（没变）"]);
+        assert_eq!(v["old_window_open"], json!(false));
+
+        // First carried, unreadable, dropped.
+        let none = json!({"roundtable": null});
+        assert_eq!(roundtable_report(&none, &after, false).0, vec!["圆桌骑士：0.3.6"]);
+        assert_eq!(roundtable_report(&before, &json!({"roundtable": rt(None)}), false).0, vec!["圆桌骑士：看不出版本"]);
+        assert_eq!(roundtable_report(&before, &none, true).0, vec!["圆桌骑士：这一版 rApp 没带"]);
+
+        // An older service, or a build without the window: nothing at all.
+        assert_eq!(roundtable_report(&json!({}), &json!({}), true), (Vec::<String>::new(), Value::Null));
+
+        // A copy put in by hand is named, never removed.
+        let other = json!({"path": "/Users/x/Applications/rapp-roundtable.app", "version": "0.2.0"});
+        let after2 = json!({"roundtable": rt(Some("0.3.6")), "roundtable_others": [other, {"path": "/Applications/rapp-roundtable.app", "version": null}]});
+        let (lines, v) = roundtable_report(&before, &after2, false);
+        assert_eq!(
+            lines[1..],
+            [
+                "另外装的圆桌骑士：/Users/x/Applications/rapp-roundtable.app（0.2.0）。rApp 只开自己带的那份，这一份不跟着升级，不用了可以删掉",
+                "另外装的圆桌骑士：/Applications/rapp-roundtable.app。rApp 只开自己带的那份，这一份不跟着升级，不用了可以删掉",
+            ]
+        );
+        assert_eq!(v["others"].as_array().unwrap().len(), 2);
+    }
+
+    /// rt-update: `status` and `已是最新` name the carried round table; an older service says nothing.
+    #[test]
+    fn the_round_table_now() {
+        let u = json!({"roundtable": {"path": "/a", "version": "0.3.5"}, "roundtable_others": [{"path": "/b", "version": "0.1.0"}]});
+        let lines = roundtable_now(&u);
+        assert_eq!(lines[0], "圆桌骑士：0.3.5");
+        assert!(lines[1].starts_with("另外装的圆桌骑士：/b（0.1.0）"));
+        assert_eq!(roundtable_now(&json!({"roundtable": {"path": "/a", "version": null}})), vec!["圆桌骑士：看不出版本"]);
+        assert!(roundtable_now(&json!({})).is_empty());
+    }
 
     /// sf-clock: the status line of this computer's clock; nothing when no server said and nothing was held.
     #[test]

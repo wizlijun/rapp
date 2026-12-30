@@ -574,4 +574,30 @@ class ChatL10nZh extends ChatL10n {
   String charTableOpenFailed(String why) {
     return '圆桌骑士没打开：$why';
   }
+
+  @override
+  String get charTableOtherTitle => '开着的圆桌骑士是另一份';
+
+  @override
+  String charTableOldBody(String old, String now) {
+    return '开着的是 $old 版，rApp 带的是 $now 版。换成新的要先关掉开着的那个，里面没发出去的字会丢。';
+  }
+
+  @override
+  String get charTableOtherBody => '开着的不是 rApp 带的那份，它不跟着 rApp 升级。换成 rApp 带的要先关掉开着的那个，里面没发出去的字会丢。';
+
+  @override
+  String get charTableKeepOpen => '先用开着的';
+
+  @override
+  String get charTableSwitch => '关掉，换成新的';
+
+  @override
+  String get charTableOtherLine => '开着的圆桌骑士不是 rApp 带的那份';
+
+  @override
+  String get charTableSwitchShort => '换成新的';
+
+  @override
+  String get charTableNotClosed => '开着的圆桌骑士没关掉。先关掉它的窗口，再打开圆桌骑士';
 }

@@ -160,5 +160,13 @@
   "charTableFailed": "このページで問題が起きました。タップしてもう一度開きます。",
   "charTableLaying": "テーブルを用意しています…",
   "charTableMissing": "この rApp には円卓の騎士が入っていません。最新の rApp を入れると使えます",
-  "charTableOpenFailed": "円卓の騎士を開けませんでした：{why}"
+  "charTableOpenFailed": "円卓の騎士を開けませんでした：{why}",
+  "charTableOtherTitle": "別の円卓の騎士が開いています",
+  "charTableOldBody": "開いているのは {old}、rApp に入っているのは {now} です。切り替えると開いている方は閉じ、送っていない文字は消えます。",
+  "charTableOtherBody": "開いているのは rApp に入っているものではないので、rApp と一緒に更新されません。切り替えると開いている方は閉じ、送っていない文字は消えます。",
+  "charTableKeepOpen": "このまま使う",
+  "charTableSwitch": "閉じて切り替える",
+  "charTableOtherLine": "開いている円卓の騎士は rApp に入っているものではありません",
+  "charTableSwitchShort": "切り替える",
+  "charTableNotClosed": "開いている円卓の騎士が閉じませんでした。そのウィンドウを閉じてから、もう一度円卓の騎士を開いてください"
 }

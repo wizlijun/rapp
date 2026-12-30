@@ -419,6 +419,11 @@ pub fn status_json(state: &State) -> Value {
     if u.clock_why.is_some() {
         v["clock_wrong"] = json!(true);
     }
+    // rt-update: the round table's window this rApp carries, and copies put in by hand that updates leave alone.
+    if let Some(o) = state.update_opts.as_ref() {
+        v["roundtable"] = crate::roundtable::carried(&o.bundle);
+        v["roundtable_others"] = json!(crate::roundtable::others_here());
+    }
     v
 }
 
@@ -1011,8 +1016,10 @@ fn ps_fields(line: &str) -> Option<(u32, u32, &str)> {
 }
 
 /// Bundle programs that never hold an install up (cli-update §5.1): a text terminal's `run`
-/// keeps its shell across the swap, and `rapp update` itself runs as rapp-cli.
-const NEVER_BLOCK: [&str; 2] = ["rapp-term", "rapp-cli"];
+/// keeps its shell across the swap, and `rapp update` itself runs as rapp-cli. The round table's window
+/// (Contents/Helpers, rt-update) runs on from the old app too, so what is typed in it is not lost; rApp and
+/// `rapp update` say afterwards that it is the old one, and closing and opening it again gives the new one.
+const NEVER_BLOCK: [&str; 3] = ["rapp-term", "rapp-cli", "rapp-roundtable"];
 
 /// What ps / snapshot says about the bundle's processes other than this service and its children.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1951,6 +1958,10 @@ mod tests {
         assert_eq!(read_procs(&ps(&helper), 10, b), Some(Procs { blocking: true, gui: false, stray: true }));
         let orphan = format!("  30     1 {b}/Contents/MacOS/rapp\n  34     1 {b}/Contents/MacOS/rapp-client\n");
         assert_eq!(read_procs(&ps(&orphan), 10, b), Some(Procs { blocking: true, gui: true, stray: true }));
+        // rt-update: the round table's window (Contents/Helpers) runs on from the old app across the swap; rApp says
+        // afterwards that the old window is still open instead of holding the install up for it.
+        let rt = format!("  40     1 {b}/Contents/Helpers/rapp-roundtable.app/Contents/MacOS/rapp-roundtable\n");
+        assert_eq!(read_procs(&ps(&rt), 10, b), free);
         // ps that does not show this service cannot be trusted.
         assert_eq!(read_procs(&ps(""), 99, b), None);
         assert_eq!(read_procs("", 10, b), None);

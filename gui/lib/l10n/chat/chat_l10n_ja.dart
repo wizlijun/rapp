@@ -574,4 +574,30 @@ class ChatL10nJa extends ChatL10n {
   String charTableOpenFailed(String why) {
     return '円卓の騎士を開けませんでした：$why';
   }
+
+  @override
+  String get charTableOtherTitle => '別の円卓の騎士が開いています';
+
+  @override
+  String charTableOldBody(String old, String now) {
+    return '開いているのは $old、rApp に入っているのは $now です。切り替えると開いている方は閉じ、送っていない文字は消えます。';
+  }
+
+  @override
+  String get charTableOtherBody => '開いているのは rApp に入っているものではないので、rApp と一緒に更新されません。切り替えると開いている方は閉じ、送っていない文字は消えます。';
+
+  @override
+  String get charTableKeepOpen => 'このまま使う';
+
+  @override
+  String get charTableSwitch => '閉じて切り替える';
+
+  @override
+  String get charTableOtherLine => '開いている円卓の騎士は rApp に入っているものではありません';
+
+  @override
+  String get charTableSwitchShort => '切り替える';
+
+  @override
+  String get charTableNotClosed => '開いている円卓の騎士が閉じませんでした。そのウィンドウを閉じてから、もう一度円卓の騎士を開いてください';
 }

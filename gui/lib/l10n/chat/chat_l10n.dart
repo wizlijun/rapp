@@ -1050,6 +1050,54 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'Round table knights didn\'t open: {why}'**
   String charTableOpenFailed(String why);
+
+  /// 电脑上点「圆桌骑士」时开着的不是 rApp 带的那份（升级前的旧版，或自己另装的）：问要不要换（rt-update）
+  ///
+  /// In en, this message translates to:
+  /// **'Another Round table knights is open'**
+  String get charTableOtherTitle;
+
+  /// 同上，两边的版本都看得出来时的正文；old 是开着的那份的版本，now 是 rApp 带的
+  ///
+  /// In en, this message translates to:
+  /// **'The open one is version {old}. rApp includes version {now}. To switch, the open one closes first, and anything you haven\'t sent in it is lost.'**
+  String charTableOldBody(String old, String now);
+
+  /// 同上，看不出版本（或版本一样、只是另一份）时的正文
+  ///
+  /// In en, this message translates to:
+  /// **'The open one isn\'t the one rApp includes, so it doesn\'t update with rApp. To switch, the open one closes first, and anything you haven\'t sent in it is lost.'**
+  String get charTableOtherBody;
+
+  /// 上面那个问话的按钮：不换，把开着的那份带到前面
+  ///
+  /// In en, this message translates to:
+  /// **'Keep using it'**
+  String get charTableKeepOpen;
+
+  /// 上面那个问话的按钮：关掉开着的那份，打开 rApp 带的
+  ///
+  /// In en, this message translates to:
+  /// **'Close it and switch'**
+  String get charTableSwitch;
+
+  /// rApp 启动（比如升级后重开）时发现开着的圆桌骑士不是 rApp 带的那份，底下一行字，旁边有「换成新的」
+  ///
+  /// In en, this message translates to:
+  /// **'The open Round table knights isn\'t the one rApp includes'**
+  String get charTableOtherLine;
+
+  /// 上面那行字旁边的按钮，点了出那个问话
+  ///
+  /// In en, this message translates to:
+  /// **'Switch'**
+  String get charTableSwitchShort;
+
+  /// 点了「关掉，换成新的」，开着的那份 5 秒内没关掉
+  ///
+  /// In en, this message translates to:
+  /// **'The open Round table knights didn\'t close. Close its window, then open Round table knights again'**
+  String get charTableNotClosed;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {
