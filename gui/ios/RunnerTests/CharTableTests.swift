@@ -637,7 +637,8 @@ final class CharTableTests: XCTestCase {
     let kind = try await js("return typeof window.webkit.messageHandlers.rt.postMessage") as? String
     XCTAssertEqual(kind, "function")
     let hello = try await js("return JSON.stringify(await window.webkit.messageHandlers.rt.postMessage({op: 'hello'}))") as? String
-    XCTAssertEqual(hello, #"{"v":1,"ops":["log","say","stop"]}"#)
+    let helloObj = try hello.flatMap { $0.data(using: .utf8) }.flatMap { try JSONSerialization.jsonObject(with: $0) as? NSDictionary }
+    XCTAssertEqual(helloObj, ["v": 1, "ops": ["log", "say", "stop"]] as NSDictionary)
     let refused = try await js("""
       try { await window.webkit.messageHandlers.rt.postMessage({op: 'view', target: 'javascript:1'}); return 'went' }
       catch (e) { return 'refused: ' + (e.message || e) }
