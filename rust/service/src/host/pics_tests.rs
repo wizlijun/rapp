@@ -1,7 +1,6 @@
 //! The pieces against a real center service on 127.0.0.1.
 
 use super::*;
-use crate::center_doc::open;
 use crate::host::center_test::{center, webp};
 
 const SCOPE: &str = "abcd2345";

@@ -128,7 +128,7 @@ fn mirror_card(at: &Place, card: &Value) {
 }
 
 /// The cards as the center service has them, kept here; not reached, the copy. (doc, from the center service)
-async fn read_cards<D: Dial>(d: Option<&D>, at: &Place) -> (Value, bool) {
+pub(super) async fn read_cards<D: Dial>(d: Option<&D>, at: &Place) -> (Value, bool) {
     if let Some(d) = d {
         if let Ok(mut c) = open(d).await {
             if let Ok((_, doc)) = get_with(&mut c, DOC).await {
@@ -148,7 +148,7 @@ fn keep_cards(at: &Place, doc: &Value) {
 }
 
 /// A connection for a write, or why there is none: no center service chosen, or it cannot be reached.
-async fn writer<D: Dial>(d: Option<&D>) -> Result<Conn, Value> {
+pub(super) async fn writer<D: Dial>(d: Option<&D>) -> Result<Conn, Value> {
     let d = d.ok_or_else(|| fail("no_center"))?;
     open(d).await.map_err(|_| fail("center_down"))
 }
@@ -400,21 +400,30 @@ async fn get<D: Dial>(d: Option<&D>, at: &Place, device: &str) -> Value {
     json!({"ok": true, "id": id, "device": device, "files": out, "center": from_center})
 }
 
+/// This device's place; none before it has an id.
+pub(super) fn place(state: &Arc<State>) -> Option<Place> {
+    let me = crate::sink::own_id(state)?;
+    Some(Place { home: state.home.clone(), me, host_dir: crate::host::settings::host_dir(state) })
+}
+
+/// `cmd` with a device named by its name as its id.
+pub(super) fn with_device_id(state: &Arc<State>, cmd: &Value) -> Value {
+    let mut cmd = cmd.clone();
+    if let Some(dev) = cmd["device"].as_str().and_then(|w| crate::chat::fetch::device(state, w)) {
+        cmd["device"] = json!(dev.id);
+    }
+    cmd
+}
+
 /// `host_face`, `host_face_pick`, `host_face_seal` from the IPC: a device named by its name is its id.
 pub(crate) async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
-    let Some(me) = crate::sink::own_id(state) else { return fail("no id") };
-    let at = Place { home: state.home.clone(), me, host_dir: crate::host::settings::host_dir(state) };
-    let mut cmd = cmd.clone();
+    let Some(at) = place(state) else { return fail("no id") };
+    let mut cmd = with_device_id(state, cmd);
     match cmd["cmd"].as_str() {
         Some("host_face_pick") => cmd["op"] = json!("pick"),
         Some("host_face_seal") => cmd["op"] = json!("seal"),
         _ if matches!(cmd["op"].as_str(), Some("pick" | "seal")) => return fail(crate::ipc::OWNER_REFUSED),
         _ => {}
-    }
-    if let Some(w) = cmd["device"].as_str() {
-        if let Some(dev) = crate::chat::fetch::device(state, w) {
-            cmd["device"] = json!(dev.id);
-        }
     }
     let d = crate::center_doc::dest(state);
     run(d.as_ref(), &at, &cmd, rapp_net::audit::now_ms()).await
@@ -429,8 +438,7 @@ pub(crate) async fn cards_now(state: &Arc<State>, now: u64) -> Value {
             return v;
         }
     }
-    let Some(me) = crate::sink::own_id(state) else { return Value::Null };
-    let at = Place { home: state.home.clone(), me, host_dir: crate::host::settings::host_dir(state) };
+    let Some(at) = place(state) else { return Value::Null };
     let d = crate::center_doc::dest(state);
     let (doc, _) = read_cards(d.as_ref(), &at).await;
     *held.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, doc.clone()));

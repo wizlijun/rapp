@@ -3,10 +3,12 @@
 //! eight characters of the card, theme or recruit whose list names them ([`scope_of`]), so clearing the pieces one list
 //! no longer has looks at that list alone. (The identity cards' own pieces, `host::face`, are from before and have none.)
 
-use crate::center_doc::{get_with, try_edit_with};
-use crate::host::face::{fail, mime_of, sha_of, CHUNK};
+use crate::center_doc::{get_with, open, try_edit_with};
+use crate::host::face::{fail, mime_of, put_file, read_json, sha_of, CHUNK};
 use crate::outbox::send::Conn;
+use crate::outbox::Dial;
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 
 /// The most pieces of one file: two digits, so a piece's name stays within the center service's 32 characters.
 const PARTS_MAX: usize = 100;
@@ -90,6 +92,50 @@ pub(crate) async fn get(c: &mut Conn, scope: &str, f: &Value) -> Result<Vec<u8>,
     } else {
         Err("broken")
     }
+}
+
+/// Where this device keeps what it read of the round table's data: a cache, nothing is written there first.
+fn kept(home: &Path) -> PathBuf {
+    home.join("rt")
+}
+
+fn kept_file(home: &Path, sha: &str) -> PathBuf {
+    kept(home).join("files").join(format!("{sha}.webp"))
+}
+
+/// Keeps a file as read or as sent.
+pub(crate) fn keep(home: &Path, bytes: &[u8]) {
+    let _ = put_file(&kept_file(home, &sha_of(bytes)), bytes);
+}
+
+/// The file entry `f` names: the copy kept here when it is that one, else from the center service, then kept.
+pub(crate) async fn get_kept(c: Option<&mut Conn>, home: &Path, scope: &str, f: &Value) -> Result<Vec<u8>, &'static str> {
+    let (sha, _) = pieces_of(f).ok_or("broken")?;
+    if let Some(b) = std::fs::read(kept_file(home, sha)).ok().filter(|b| sha_of(b) == sha) {
+        return Ok(b);
+    }
+    let bytes = get(c.ok_or("center_down")?, scope, f).await?;
+    keep(home, &bytes);
+    Ok(bytes)
+}
+
+/// Document `name` from the center service, kept here as `<folder>/<name>.json`; not reached, that copy. With the
+/// connection, when there is one: then the document is the center service's.
+pub(crate) async fn doc_kept<D: Dial>(d: Option<&D>, home: &Path, name: &str) -> (Value, Option<Conn>) {
+    let p = kept(home).join(format!("{name}.json"));
+    if let Some(d) = d {
+        if let Ok(mut c) = open(d).await {
+            if let Ok((_, doc)) = get_with(&mut c, name).await {
+                keep_doc(home, name, &doc);
+                return (doc, Some(c));
+            }
+        }
+    }
+    (read_json(&p).unwrap_or(Value::Null), None)
+}
+
+pub(crate) fn keep_doc(home: &Path, name: &str, doc: &Value) {
+    let _ = put_file(&kept(home).join(format!("{name}.json")), doc.to_string().as_bytes());
 }
 
 /// Whether `v` names the sum `sha` anywhere in it.

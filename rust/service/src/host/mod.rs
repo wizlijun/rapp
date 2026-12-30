@@ -25,6 +25,7 @@ pub(crate) mod look;
 pub(crate) mod tally;
 pub(crate) mod tally_serve;
 mod upgrade;
+pub(crate) mod wear;
 
 pub use act::Ctl;
 pub use component::{HostComponent, HostOpts};
