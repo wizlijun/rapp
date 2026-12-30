@@ -375,7 +375,29 @@ impl Chunked {
 enum Framing {
     Length(u64),
     Chunked(Chunked),
+    /// Neither a length nor chunks: the end is the connection closing, which a cut looks the same as.
     Close,
+}
+
+/// How a body was cut short.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Cut {
+    /// The connection closed before the body's end.
+    Closed,
+    /// The connection was reset (or failed some other way).
+    Reset,
+    /// The chunks stopped making sense.
+    Garbled,
+}
+
+impl Cut {
+    fn words(self) -> &'static str {
+        match self {
+            Cut::Closed => "连接被关掉了",
+            Cut::Reset => "连接被重置了",
+            Cut::Garbled => "回答的分块乱了",
+        }
+    }
 }
 
 /// An answer whose head is in; its body is read piece by piece.
@@ -446,8 +468,8 @@ impl Reply {
         }
     }
 
-    /// The next bytes of the body as they come; None at its end. A body cut short is a failure.
-    pub async fn piece(&mut self) -> Result<Option<Vec<u8>>, Fail> {
+    /// The next bytes of the body as they come; None at its end. A body cut short is a failure, and how it was cut.
+    pub async fn piece(&mut self) -> Result<Option<Vec<u8>>, Cut> {
         loop {
             let input = if !self.pending.is_empty() {
                 std::mem::take(&mut self.pending)
@@ -456,13 +478,13 @@ impl Reply {
                     return Ok(None);
                 }
                 let mut b = vec![0u8; 16 << 10];
-                let n = self.tcp.read(&mut b).await.map_err(|_| said("cut", None))?;
+                let n = self.tcp.read(&mut b).await.map_err(|_| Cut::Reset)?;
                 if n == 0 {
                     if matches!(self.framing, Framing::Close) {
                         self.ended = true;
                         return Ok(None);
                     }
-                    return Err(said("cut", None));
+                    return Err(Cut::Closed);
                 }
                 b.truncate(n);
                 b
@@ -474,7 +496,7 @@ impl Reply {
                     out.extend_from_slice(&input[..n]);
                     *left -= n as u64;
                 }
-                Framing::Chunked(c) => c.feed(&input, &mut out).map_err(|_| said("cut", None))?,
+                Framing::Chunked(c) => c.feed(&input, &mut out).map_err(|_| Cut::Garbled)?,
                 Framing::Close => out = input,
             }
             if !out.is_empty() {
@@ -486,7 +508,7 @@ impl Reply {
     /// The whole body, at most `cap` bytes of it.
     async fn all(&mut self, cap: usize) -> Result<Vec<u8>, Fail> {
         let mut all = Vec::new();
-        while let Some(p) = self.piece().await? {
+        while let Some(p) = self.piece().await.map_err(|_| said("cut", None))? {
             all.extend_from_slice(&p);
             if all.len() >= cap {
                 all.truncate(cap);
@@ -569,24 +591,101 @@ pub async fn fetch(g: &Gateway, body: &str, limits: Limits, sink: &mut dyn Sink)
         let b = timeout_at(first_by.min(total_by), r.all(ERROR_MAX)).await.ok().and_then(Result::ok).unwrap_or_default();
         return Err(if r.status == 200 { said("bad_audio", None) } else { refusal(r.status, &b, g.key()) });
     }
-    let (mut first, mut bytes) = (None::<Duration>, 0u64);
+    // Its end could not be told from a cut (speak-empty): rapp-llm always sends chunks, so this is some other server.
+    if matches!(r.framing, Framing::Close) {
+        return Err(fail("gateway_error", "大模型网关回的声音没写长度也没分块，听不出说完了没有。"));
+    }
+    let (mut first, mut bytes, mut wav, mut enough) = (None::<Duration>, 0u64, Wav::default(), false);
     loop {
         let (by, what) = match first {
             None if first_by <= total_by => (first_by, 0),
             Some(_) if Instant::now() + limits.stall <= total_by => (Instant::now() + limits.stall, 1),
             _ => (total_by, 2),
         };
-        let Some(p) = timeout_at(by, r.piece()).await.map_err(|_| late(what))?? else { break };
+        let p = match timeout_at(by, r.piece()).await.map_err(|_| late(what))? {
+            Ok(Some(p)) => p,
+            Ok(None) => break,
+            Err(cut) => return Err(wav.cut(cut)),
+        };
         bytes += p.len() as u64;
-        if first.is_none() && bytes > WAV_HEAD {
+        let out = wav.take(&p)?;
+        if first.is_none() && wav.sound > 0 {
             first = Some(start.elapsed());
         }
-        if !sink.put(&p)? {
+        if !out.is_empty() && !sink.put(&out)? {
+            enough = true;
             break;
         }
     }
+    // Hung up on purpose (check has its first sound): what did not come was not asked for.
+    if !enough {
+        wav.whole()?;
+    }
     let first = first.ok_or_else(|| fail("bad_audio", "大模型网关回了空的声音。"))?;
     Ok(Got { ms_first: ms(first), ms_total: ms(start.elapsed()), bytes })
+}
+
+/// The sound as it comes (speak-empty): nothing goes on until the WAV header is whole and right, so a stream that is not a WAV,
+/// or that breaks inside its header, leaves nothing on stdout; then every piece as it is. At the end it says whether all came.
+#[derive(Default)]
+pub struct Wav {
+    /// The bytes of a header not yet whole.
+    held: Vec<u8>,
+    fmt: Option<crate::speak_wav::Fmt>,
+    /// Bytes of samples so far.
+    pub sound: u64,
+}
+
+impl Wav {
+    /// What of `piece` may go on now.
+    pub fn take(&mut self, piece: &[u8]) -> Result<Vec<u8>, Fail> {
+        if self.fmt.is_some() {
+            self.sound += piece.len() as u64;
+            return Ok(piece.to_vec());
+        }
+        self.held.extend_from_slice(piece);
+        match crate::speak_wav::head(&self.held) {
+            crate::speak_wav::Head::More => Ok(Vec::new()),
+            crate::speak_wav::Head::Bad => Err(said("bad_audio", None)),
+            crate::speak_wav::Head::Ok(f, start, _) => {
+                self.fmt = Some(f);
+                self.sound = (self.held.len() - start) as u64;
+                Ok(std::mem::take(&mut self.held))
+            }
+        }
+    }
+
+    /// "收到 … 的声音", to a tenth of a second.
+    fn got(&self) -> String {
+        let per_s = self.fmt.map_or(0, |f| u64::from(f.sample_rate) * f.block() as u64);
+        let tenths = (self.sound * 10).checked_div(per_s).unwrap_or(0);
+        if tenths == 0 {
+            "收到不到 0.1 秒的声音".into()
+        } else {
+            format!("收到 {}.{} 秒的声音", tenths / 10, tenths % 10)
+        }
+    }
+
+    /// The body ended as the gateway meant it to: was that a whole sound?
+    pub fn whole(&self) -> Result<(), Fail> {
+        match self.fmt {
+            None if self.held.is_empty() => Err(fail("bad_audio", "大模型网关回了空的声音。")),
+            None => Err(fail("bad_audio", format!("大模型网关回的声音不完整：WAV 文件头只有 {} 字节。", self.held.len()))),
+            Some(_) if self.sound == 0 => Err(fail("bad_audio", "大模型网关回了空的声音：只有 WAV 文件头。")),
+            Some(f) if !self.sound.is_multiple_of(f.block() as u64) => {
+                Err(fail("gateway_error", format!("大模型网关的回答断在半中间：{}，最后一个采样只有一半。", self.got())))
+            }
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// The body was cut: where, and how.
+    pub fn cut(&self, how: Cut) -> Fail {
+        match self.fmt {
+            None => fail("gateway_error", format!("大模型网关的回答断在 WAV 文件头里：收到 {} 字节后，{}。", self.held.len(), how.words())),
+            Some(_) => fail("gateway_error", format!("大模型网关的回答断在半中间：{}后，{}。", self.got(), how.words())),
+        }
+    }
 }
 
 /// The models the gateway has (`GET /v1/models`), for `check` (§5 rows 2 and 3).
@@ -1042,12 +1141,14 @@ pub(crate) mod tests {
         let mut keep = Keep::default();
         fetch(&g, "{}", QUICK, &mut keep).await.unwrap();
         assert_eq!(keep.0, a);
+        // Neither length nor chunks (speak-empty): a cut would look like the end, so it is not taken, and nothing goes on.
         let mut head = b"HTTP/1.1 200 OK\r\ncontent-type: audio/wav\r\n\r\n".to_vec();
         head.extend_from_slice(&a);
         let (g, _h) = fake(vec![Step::Send(head)]).await;
         let mut keep = Keep::default();
-        fetch(&g, "{}", QUICK, &mut keep).await.unwrap();
-        assert_eq!(keep.0, a);
+        let f = fetch(&g, "{}", QUICK, &mut keep).await.unwrap_err();
+        assert_eq!(f, fail("gateway_error", "大模型网关回的声音没写长度也没分块，听不出说完了没有。"));
+        assert!(keep.0.is_empty());
     }
 
     #[tokio::test]
@@ -1065,7 +1166,26 @@ pub(crate) mod tests {
         piece.extend_from_slice(&a[..60]);
         let (g, _h) = fake(vec![Step::Send(OK_HEAD.to_vec()), Step::Send(piece)]).await;
         let f = fetch(&g, "{}", QUICK, &mut Keep::default()).await.unwrap_err();
-        assert_eq!(f, fail("gateway_error", "大模型网关的回答断在半中间。"));
+        assert_eq!(f, fail("gateway_error", "大模型网关的回答断在半中间：收到不到 0.1 秒的声音后，连接被关掉了。"));
+    }
+
+    /// speak-empty: where it broke and how, in the words; a hang-up on purpose (check) asks nothing more.
+    #[test]
+    fn wav_says_where_it_broke() {
+        let h = crate::speak_wav::streamed_header(24000);
+        let mut w = Wav::default();
+        assert_eq!(w.take(&h[..30]).unwrap(), Vec::<u8>::new(), "a header not yet whole is held");
+        assert_eq!(w.cut(Cut::Reset).message, "大模型网关的回答断在 WAV 文件头里：收到 30 字节后，连接被重置了。");
+        assert_eq!(w.whole().unwrap_err().message, "大模型网关回的声音不完整：WAV 文件头只有 30 字节。");
+        let mut rest = h[30..].to_vec();
+        rest.extend_from_slice(&[0u8; 48000 * 3 / 2]);
+        assert_eq!(w.take(&rest).unwrap().len(), 44 + 72000, "the header goes on with what came after it");
+        assert_eq!(w.sound, 72000);
+        assert_eq!(w.cut(Cut::Garbled).message, "大模型网关的回答断在半中间：收到 1.5 秒的声音后，回答的分块乱了。");
+        assert!(w.whole().is_ok());
+        assert_eq!(w.take(&[1]).unwrap(), [1]);
+        assert_eq!(w.whole().unwrap_err(), fail("gateway_error", "大模型网关的回答断在半中间：收到 1.5 秒的声音，最后一个采样只有一半。"));
+        assert_eq!(Wav::default().take(b"RIFX").unwrap_err(), said("bad_audio", None));
     }
 
     #[tokio::test]
