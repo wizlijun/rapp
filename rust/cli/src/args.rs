@@ -200,7 +200,10 @@ rapp chat unsay --on <设备> <号> [--json]        撤回排着、还没送进�
 rapp chat stop --on <设备> [--json]             让它停下手上这一轮（只在它干活时）
 rapp chat note [--json] [--] <一句话>           往大群里放一条建议（只在 Host 终端里能用；不送进谁的终端）
 rapp mcp                             给 Claude 应用用的 MCP 服务（stdio）：列 Host、对 Host 说一句、读它的终端、等它停下；话尾带「来自 Claude 应用」，不能往终端送命令、不能答确认框
-rapp mcp config                      打印给 Claude 应用粘贴的配置（macOS、Windows 各一份），不替你改配置文件
+rapp mcp install [--dry-run]         把 rapp 装进 Claude 应用的配置（只加 rapp 一项，别的不动，改前留备份）；只有你自己的终端能做
+rapp mcp uninstall [--dry-run]       从 Claude 应用的配置里只拿掉 rapp 一项
+rapp mcp check [--json]              六项检查：装没装、Claude 重开过没有、试跑通不通、Claude 的日志里有没有报错；只读
+rapp mcp config [--all]              打印手工粘贴用的那一段（--all：macOS、Windows 各一段），不写文件
 rapp voice start [--max 秒] [--json]          借 rApp 的语音识别录一句：一行一行给出听到的字，直到 stop；最长 --max 秒（默认 60，最多 300）就自己停；
                                               只能你自己的程序用（Host 和它开的程序不行），同时只录一次，只在本机
 rapp voice stop [--id 编号] [--json]           说完了：结束这次录音，给出最后的字和编号（编号可以交给 rapp chat say --trace）
@@ -328,9 +331,9 @@ pub enum Cmd {
     Host { what: crate::host::What, opts: crate::host::Opts },
     /// `rapp trust ls|close` (exec-permission spec §4.3).
     Trust { what: crate::trust::What, json: bool },
-    /// `rapp mcp [config]` (rapp-mcp spec 2026-12-29): the MCP server for the Claude app, or what to paste into its configuration.
+    /// `rapp mcp [install|uninstall|check|config]` (rapp-mcp spec 2026-12-29, install/check spec 2026-12-30 §5.1).
     #[cfg(feature = "full")]
-    Mcp { config: bool },
+    Mcp(crate::mcp::What),
     /// `rapp audit [--days N] [--json]` (§4.9).
     Audit { days: u32, json: bool },
     /// `rapp sec scan …` (security check spec 2026-12-28, phase 1).
@@ -483,11 +486,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         #[cfg(feature = "full")]
         "chat" => crate::chat::parse(rest).map(|(what, json)| Cmd::Chat { what, json }),
         #[cfg(feature = "full")]
-        "mcp" => match rest {
-            [] => Ok(Cmd::Mcp { config: false }),
-            [c] if c == "config" => Ok(Cmd::Mcp { config: true }),
-            [w, ..] => Err(format!("不认识的命令：mcp {w}")),
-        },
+        "mcp" => crate::mcp::parse(rest).map(Cmd::Mcp),
         #[cfg(feature = "full")]
         "voice" => crate::voice::parse(rest).map(|(what, json)| Cmd::Voice { what, json }),
         "emit" => emit(rest),
@@ -1056,14 +1055,27 @@ mod tests {
         assert_eq!(p("update --force").unwrap_err(), "不认识的选项：--force");
     }
 
-    /// `rapp mcp` and `rapp mcp config` (rapp-mcp spec §7), in the help.
+    /// The five lines of install/check spec §5.1 and nothing else (R5.1, T52), in the help.
     #[cfg(feature = "full")]
     #[test]
-    fn mcp_and_its_config() {
+    fn mcp_and_its_verbs() {
+        use crate::mcp::What;
         let p = |s: &str| parse(&s.split(' ').map(String::from).collect::<Vec<_>>());
-        assert_eq!(p("mcp"), Ok(Cmd::Mcp { config: false }));
-        assert_eq!(p("mcp config"), Ok(Cmd::Mcp { config: true }));
-        assert_eq!(p("mcp serve"), Err("不认识的命令：mcp serve".into()));
-        assert!(USAGE.contains("\nrapp mcp   ") && USAGE.contains("\nrapp mcp config "));
+        assert_eq!(p("mcp"), Ok(Cmd::Mcp(What::Serve)));
+        assert_eq!(p("mcp config"), Ok(Cmd::Mcp(What::Config { all: false })));
+        assert_eq!(p("mcp config --all"), Ok(Cmd::Mcp(What::Config { all: true })));
+        assert_eq!(p("mcp install"), Ok(Cmd::Mcp(What::Install { dry: false })));
+        assert_eq!(p("mcp install --dry-run"), Ok(Cmd::Mcp(What::Install { dry: true })));
+        assert_eq!(p("mcp uninstall"), Ok(Cmd::Mcp(What::Uninstall { dry: false })));
+        assert_eq!(p("mcp uninstall --dry-run"), Ok(Cmd::Mcp(What::Uninstall { dry: true })));
+        assert_eq!(p("mcp check"), Ok(Cmd::Mcp(What::Check { json: false })));
+        assert_eq!(p("mcp check --json"), Ok(Cmd::Mcp(What::Check { json: true })));
+        for bad in ["mcp foo", "mcp serve", "mcp install --json", "mcp check --dry-run", "mcp config install", "mcp check --json --json",
+            "mcp --json", "mcp install --dry-run --dry-run", "mcp uninstall --all", "mcp config --dry-run", "mcp check x"] {
+            assert!(p(bad).is_err(), "{bad}");
+        }
+        for line in ["\nrapp mcp   ", "\nrapp mcp install [--dry-run] ", "\nrapp mcp uninstall [--dry-run] ", "\nrapp mcp check [--json] ", "\nrapp mcp config [--all] "] {
+            assert!(USAGE.contains(line), "{line}");
+        }
     }
 }

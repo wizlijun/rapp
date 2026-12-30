@@ -27,6 +27,12 @@ mod host;
 mod host_cron;
 #[cfg(feature = "full")]
 mod mcp;
+#[cfg(feature = "full")]
+mod mcp_check;
+#[cfg(feature = "full")]
+mod mcp_conf;
+#[cfg(feature = "full")]
+mod mcp_proc;
 mod ipc;
 mod components;
 #[cfg(feature = "full")]
@@ -262,7 +268,7 @@ async fn main() {
         #[cfg(feature = "full")]
         Cmd::Chat { what, json } => chat::run(what, json).await,
         #[cfg(feature = "full")]
-        Cmd::Mcp { config } => mcp::run(config).await,
+        Cmd::Mcp(what) => mcp::run(what).await,
         #[cfg(feature = "full")]
         Cmd::Voice { what, json } => voice::run(what, json).await,
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
