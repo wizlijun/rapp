@@ -203,3 +203,51 @@ async fn rapp_view_of_another_devices_address_gets_it_first() {
     assert_eq!(docs_of(&a, json!({"cmd": "term_ls", "device": OTHER, "docs": true})).await, Value::Null);
     assert!(b.svc.state.res.list(H)[0].opened);
 }
+
+/// What `docs` costs (rt-docs report): `term_ls` without and with it, with 0, 20 and 500 files handed over, and `chat ls`
+/// with them. Run by hand: `cargo test -p rapp-service --lib -- docs_tests::measure --ignored --nocapture`.
+#[tokio::test]
+#[ignore]
+async fn measure() {
+    let (d, _t, files) = host().await;
+    // Until the device it knows and never reaches is no longer waited for (chat-ls-fast): not what is measured.
+    for _ in 0..300 {
+        let t = std::time::Instant::now();
+        ipc(&d, json!({"cmd": "chat_ls"})).await;
+        if t.elapsed() < std::time::Duration::from_millis(50) {
+            break;
+        }
+    }
+    for (n, step) in [(0usize, 0usize), (20, 20), (500, 480)] {
+        for i in 0..step {
+            said(&d, &files, H, &format!("f{}-{i}.md", n), 1_000 + i as u64);
+        }
+        let row = |docs: bool| {
+            let d = &d;
+            async move {
+                let cmd = if docs { json!({"cmd": "term_ls", "docs": true}) } else { json!({"cmd": "term_ls"}) };
+                let mut ms = Vec::new();
+                for _ in 0..50 {
+                    let t = std::time::Instant::now();
+                    let r = d.ask(cmd.clone()).await;
+                    assert_eq!(r["ok"], true);
+                    ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                }
+                ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                (ms[25], ms[47])
+            }
+        };
+        let (plain, plain90) = row(false).await;
+        let (with, with90) = row(true).await;
+        let mut chat = Vec::new();
+        for _ in 0..30 {
+            let t = std::time::Instant::now();
+            let r = ipc(&d, json!({"cmd": "chat_ls"})).await;
+            assert_eq!(r["ok"], true, "{r}");
+            chat.push(t.elapsed().as_secs_f64() * 1000.0);
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+        chat.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        eprintln!("MEASURE files={n} term_ls median {plain:.2} ms (p95 {plain90:.2}), with docs {with:.2} ms (p95 {with90:.2}); chat_ls median {:.2} ms (p95 {:.2})", chat[15], chat[28]);
+    }
+}

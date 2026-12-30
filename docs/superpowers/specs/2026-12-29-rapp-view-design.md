@@ -19,7 +19,7 @@
 rapp view <文件或网址> [--no-start] [--json]
 ```
 
-- 目标：`http(s)://` 网址、`file://` 网址（`file:///绝对路径` 或 `file://localhost/绝对路径`，`%xx` 会解开，`?`、`#` 后面丢掉）、绝对路径、`~/` 开头的路径。相对路径也收：命令行按自己所在的目录补成绝对路径再交给服务（服务不知道命令在哪里跑）。
+- 目标：`rapp://` 地址（会话交出的文件，§4.1，rt-docs 12-30）、`http(s)://` 网址、`file://` 网址（`file:///绝对路径` 或 `file://localhost/绝对路径`，`%xx` 会解开，`?`、`#` 后面丢掉）、绝对路径、`~/` 开头的路径。相对路径也收：命令行按自己所在的目录补成绝对路径再交给服务（服务不知道命令在哪里跑）。
 - `--` 之后都当目标（文件名以 `-` 开头时用）。
 - `--no-start`：rApp 窗口没开就直接报 8，不去打开它。
 - 写 `--on` 报写法不对（2）。
@@ -79,6 +79,19 @@ IPC（本机）：
 
 窗口那边再查一遍：网址只认 http、https；文件不在了报 `not_found`；能运行的报 `unsupported`。
 
+### 4.1 `rapp://` 地址（rt-docs，12-30）
+
+`rapp://<设备>/<会话>/<路径>` 是某个终端会话交出的文件（会话资源规格 §4.1），圆桌桌上的纸（圆桌规格 §8.2）就用它。
+
+1. 地址拆不开：写法不对（2）。
+2. 先等窗口（同上，`wait_gui_ms`），没有窗口就报 8，什么也不取、也不算看过。
+3. 像 rApp 的文件列表那样取：IPC `res_get` `{"addr", "ui": true, "refs": true}`。本机的直接用原文件；别的设备的先取到本机的 `<数据目录>/files/from/<设备>/…`，文档里引用的图片也一起取。取的这一下就是「人点的」，文件所在的设备把它记成东家看过（`res-lists.json` 的 `opened`）。
+4. 取不到：不在那个会话交出的单子里、已经不在了、会话已经结束 → `not_found`（4）；不给开的地方 → `denied`（7）；那台设备连不上 → `offline`（10）；别的 → `failed`（1）。
+5. 取到的是文件夹、不是普通文件、能运行的：同 §4 第 6、7 条。
+6. 交给窗口：`{"event":"view","kind":"file","path":"<本机路径>","addr":"<地址>"}`；成功的回答和 JSON 多一个 `addr`。
+
+用本机路径打开的文件，如果是哪个会话交出的，也算东家看过。
+
 ## 5. 退出码和 --json（写死）
 
 | 退出码 | `error` | 什么时候 |
@@ -93,6 +106,7 @@ IPC（本机）：
 | 7 | `denied` | 在不给开的地方 |
 | 8 | `no_window` | rApp 窗口没开（`--no-start`，或者打开 rApp 没成功） |
 | 9 | `timeout` | 窗口（或服务）没有回话 |
+| 10 | `offline` | `rapp://` 地址那台设备连不上，取不到文件（§4.1） |
 
 成功的 JSON（一行）：
 
@@ -102,6 +116,7 @@ IPC（本机）：
 {"ok":true,"kind":"file","path":"/Users/x/a.pdf","shown":"system"}
 {"ok":true,"kind":"url","url":"https://example.com/a","shown":"system"}
 {"ok":true,"kind":"file","path":"/Users/x/a.md","shown":"reader","locked":true}
+{"ok":true,"kind":"file","path":"/Users/x/rapp/files/from/297283213/Users/b/周报.md","addr":"rapp://297283213/term:pty:1798438389T00/Users/b/%E5%91%A8%E6%8A%A5.md","shown":"reader"}
 ```
 
 - `path` 是解开链接以后的真实路径。
