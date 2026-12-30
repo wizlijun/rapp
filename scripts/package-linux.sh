@@ -89,6 +89,8 @@ Remove the installed package with `sudo pacman -R rapp-omarchy`.
 Portable bundle:
   sudo pacman -S --needed gtk3 gtk4 at-spi2-core libxkbcommon libayatana-appindicator xdg-utils libpulse webkit2gtk-4.1
   项目画布要用 WebKitGTK；没装时 rApp 照常能用，只有画布打不开。
+  Previews of this computer's pictures and videos (on your phone) need ffmpeg:
+  sudo pacman -S --needed ffmpeg
   圆桌骑士 (Round table knights) comes in packages built with the round table
   (RAPP_ROUNDTABLE_DIR); it needs webkit2gtk-4.1, gst-plugins-base and gst-plugins-good,
   and gst-libav for the TV's videos. Open it from 需要你 or with Ctrl+Alt+Shift+K.
@@ -378,6 +380,7 @@ license=('GPL-3.0-only')
 url='https://github.com/wizlijun/rapp'
 depends=('glibc>=2.39' 'gcc-libs' 'gtk3' 'gtk4>=4.12' 'at-spi2-core' 'libxkbcommon' 'libayatana-appindicator' 'xdg-utils' 'systemd' 'libpulse' 'bubblewrap' 'socat'$rt_depends)
 optdepends=('xdotool: text insertion into an X11 host desktop'
+            'ffmpeg: 手机上看这台的图片和视频预览'
             $rt_optdepends)
 provides=('rapp=$version')
 conflicts=('rapp')

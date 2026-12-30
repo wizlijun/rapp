@@ -20,6 +20,9 @@ check "package-linux.sh parses" bash -n "$p"
 check "the package depends on bubblewrap" depends bubblewrap
 check "the package depends on socat" depends socat
 
+# 10. Pictures and videos are previewed with ffmpeg and ffprobe on Linux (res/preview.rs): offered with the package.
+check "the package offers ffmpeg for previews" grep -qF "'ffmpeg: " "$p"
+
 # 7. The round table's window comes in the package when RAPP_ROUNDTABLE_DIR names the round table's public Linux build:
 #    checked like the Mac's (roundtable_app_check), put where rApp looks (<bundle>/roundtable/rapp-roundtable), and then
 #    WebKitGTK and GStreamer's audio are dependencies (the round table speaks through Web Audio).
