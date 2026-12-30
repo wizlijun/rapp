@@ -13,6 +13,7 @@ pub mod rt_export;
 pub mod seats;
 pub mod status;
 pub mod turns;
+pub mod tv;
 
 use crate::state::State;
 use fetch::Dev;
