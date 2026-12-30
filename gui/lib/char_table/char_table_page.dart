@@ -2,6 +2,7 @@
 // its title in a corner, a seat's chat over half the window on an iPad or pushed on an iPhone, and a way back when the
 // page broke. On an iPhone it asks to be sideways while it is on top and lets go ([]) when it is covered or left.
 import 'dart:async';
+import 'dart:io' show Directory;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -36,7 +37,9 @@ import 'cache.dart';
 import 'char_chat.dart';
 import 'char_table_controller.dart';
 import 'char_table_pane.dart';
+import 'speak.dart';
 import 'sync.dart';
+import 'tv.dart';
 
 /// One Host's chat: over the table ([over], an iPad's half window) or on a page of its own; [onClose] puts it away.
 typedef CharChatBuilder = Widget Function(BuildContext context, String device, ChatHost? host,
@@ -112,6 +115,12 @@ class _CharTablePageState extends State<CharTablePage> {
     if (rt != null) {
       _c.pane.rt = rt.call;
       rt.voice?.push = (v) => unawaited(_c.pane.voice(v));
+      rt.speak?.push = (v) => unawaited(_c.pane.speak(v));
+      // Not while hold to talk records: its audio session is the microphone's until it ends.
+      rt.speak?.ready = () async {
+        if (!(rt.voice?.live ?? false)) await _c.pane.audio();
+      };
+      rt.tv?.allow = _c.pane.tvAllow;
     }
     unawaited(_c.open());
   }
@@ -201,6 +210,8 @@ class _CharTablePageState extends State<CharTablePage> {
     final pane = _c.pane;
     pane.rt = null;
     _rt?.voice?.dispose();
+    _rt?.speak?.dispose();
+    _rt?.tv?.dispose();
     _c.dispose();
     unawaited(pane.close());
     super.dispose();
@@ -388,7 +399,7 @@ Widget charTablePageOf(MainState s, PhoneNav nav, {required bool pad, required C
   return CharTablePage(
     pad: pad,
     deviceName: s.deviceName,
-    bridge: (context, board) => charTableBridgeOf(context, s, source, board: board),
+    bridge: (context, board) => charTableBridgeOf(context, s, source, board: board, cache: sync.cache.root),
     make: () => CharTableController(
       source: source,
       metrics: HubMetricSource(hub, via: via).ls,
@@ -410,9 +421,11 @@ Widget charTablePageOf(MainState s, PhoneNav nav, {required bool pad, required C
 }
 
 /// The page's `rt` bridge on a phone or tablet (bridge.dart has each op's way): the chat by this one's hub, a line to the
-/// Host's own device as the chat page sends it, `view` over [context], `voice` with hold to talk's recogniser when there is one.
+/// Host's own device as the chat page sends it, `view` over [context], `voice` with hold to talk's recogniser when there is one,
+/// `tv` with the center service this app uses and the hub (files played from [cache], the page's own), `speak` with the
+/// gateway in this app's settings.
 CharTableBridge charTableBridgeOf(BuildContext context, MainState s, HubChatSource source,
-    {required ChatBoard? Function() board}) {
+    {required ChatBoard? Function() board, Directory? cache}) {
   final hub = s.hub!;
   return CharTableBridge(
     log: (device, limit) => source.logAnswer(device, limit: limit),
@@ -426,6 +439,19 @@ CharTableBridge charTableBridgeOf(BuildContext context, MainState s, HubChatSour
     stop: (device) => hub.chat(device, 'stop', {'device': device}),
     view: (target, device, {addr}) => charTableView(context, s, target, device: device, addr: addr, board: board()),
     voice: s.voice == null ? null : CharTableVoice(() => s.voice),
+    tv: cache == null
+        ? null
+        : CharTableTv(
+            center: () => switch (s.stateSync?.link) { final l? => LinkTvCenter(l), null => null },
+            logic: () => hub.alive ? HubTvLogic(hub) : null,
+            here: HubTvHere(hub, cache: cache, isOnline: s.deviceOnline),
+            names: () => {
+              for (final h in board()?.hosts ?? const <ChatHost>[])
+                if (h.name.isNotEmpty) h.device: h.name,
+            },
+            own: () => s.names?.selfId,
+          ),
+    speak: CharTableSpeak(() => s.llm),
     deviceName: s.deviceName,
   );
 }

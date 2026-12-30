@@ -1415,6 +1415,27 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     return (data: m['data'], refused: refused is String ? refused : null);
   }
 
+  /// 圆桌的电视 (rt-ios-tv-speak): what the center service's `tv` document [data] has on, as `rapp tv now --json`
+  /// says it without `play` and `why` (`answer`), and the source on now (`src`, null for the meeting), by the same code
+  /// as `rapp tv` (rust/hub/src/tv.rs). [names]: a device's Host's name, for `by`.
+  Future<Map<String, dynamic>> tvNow(Object? data, Map<String, String> names) =>
+      _request({'cmd': 'tv_now', 'data': data, 'names': names}, 'tv_now');
+
+  /// [data] switched by the owner on this phone (rust/hub/src/tv.rs): [action] `show` the channel [name] (by [device],
+  /// this phone's id when known), or `meeting` (only while what is on is switch [ifSeq], when given). The answer has
+  /// `data` to write back when `changed`, and `tv`, the listing; or `refused` (`no channel`).
+  Future<Map<String, dynamic>> tvChange(Object? data,
+          {required String action, String? name, int? ifSeq, String? device, Map<String, String> names = const {}}) =>
+      _request({
+        'cmd': 'tv_change',
+        'data': data,
+        'action': action,
+        'name': ?name,
+        'if_seq': ?ifSeq,
+        'device': ?device,
+        'names': names,
+      }, 'tv_change');
+
   /// A canvas command, answered by the event of its own name; the reply without `event` and `req`.
   Future<Map<String, dynamic>> _canvas(Map<String, dynamic> cmd) async {
     final m = await _request(cmd, cmd['cmd'] as String);

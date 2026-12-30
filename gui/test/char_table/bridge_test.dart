@@ -9,6 +9,8 @@ import 'package:rapp/char_table/bridge.dart';
 import 'package:rapp/char_table/char_table_controller.dart';
 import 'package:rapp/char_table/char_table_page.dart';
 import 'package:rapp/char_table/char_table_pane.dart';
+import 'package:rapp/char_table/speak.dart';
+import 'package:rapp/char_table/tv.dart';
 import 'package:rapp/chat/chat_model.dart' show ChatBoard;
 import 'package:rapp/chat/chat_source.dart' show ChatException;
 import 'package:rapp/chat/metric_bar.dart';
@@ -17,6 +19,7 @@ import 'package:rapp/hub_client.dart' show HubException;
 import 'package:rapp/l10n/chat/chat_l10n.dart';
 import 'package:rapp/l10n/embed/embed_words.dart';
 import 'package:rapp/l10n/phone/phone_now.dart';
+import 'package:rapp/llm_api.dart' show LlmEndpoint;
 import 'package:rapp/ui/tokens.dart';
 
 import '../roundtable/fake_rt.dart';
@@ -35,7 +38,11 @@ class _Asked {
 }
 
 CharTableBridge _bridge(_Asked a,
-        {bool view = true, CharTableVoice? voice, Future<CharRtAnswer> Function(String, String?, {String? addr})? viewWith}) =>
+        {bool view = true,
+        CharTableVoice? voice,
+        CharTableTv? tv,
+        CharTableSpeak? speak,
+        Future<CharRtAnswer> Function(String, String?, {String? addr})? viewWith}) =>
     CharTableBridge(
       log: (device, limit) async {
         a.calls.add(('log', (device, limit)));
@@ -63,9 +70,23 @@ CharTableBridge _bridge(_Asked a,
                 return {'ok': true, 'shown': 'browser'};
               },
       voice: voice,
+      tv: tv,
+      speak: speak,
       deviceName: (d) => 'Mac $d',
       words: () => _zh,
     );
+
+/// Nowhere to play from: for the page's wiring only.
+class _NoHere implements TvHere {
+  @override
+  int? portOf(String device, int port) => null;
+  @override
+  bool online(String device) => false;
+  @override
+  Future<String> fetch(String device, String addr, int size) async => throw const TvGetFailed('gone');
+  @override
+  Future<String> serve(String path, String addr) async => throw const TvGetFailed('gone');
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -83,7 +104,7 @@ void main() {
         'v': 1,
         'ops': ['log', 'say', 'stop']
       });
-      expect(charRtOps, ['log', 'say', 'stop', 'view', 'voice']);
+      expect(charRtOps, ['log', 'say', 'stop', 'view', 'voice', 'tv', 'speak']);
     });
 
     test('an op it does not know, or the voice it does not have, is refused', () async {
@@ -364,6 +385,28 @@ void main() {
       expect(sent.single.method, 'voice');
       expect(sent.single.arguments, {'id': p.id, 'voice': '{"partial":"今天"}'});
     });
+
+    test('rt.speak goes down as JSON; the audio session and the TV\'s origin by their own calls', () async {
+      final p = ChannelCharTablePane();
+      addTearDown(p.close);
+      final sent = <MethodCall>[];
+      messenger.setMockMethodCallHandler(charTableChannel, (c) async {
+        sent.add(c);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(charTableChannel, null));
+      await p.speak({'token': 'a', 'pcm': 'AAA='});
+      await p.audio();
+      await p.tvAllow('http://127.0.0.1:28011');
+      await p.tvAllow(null);
+      expect([for (final c in sent) c.method], ['speak', 'audio', 'tv', 'tv']);
+      expect([for (final c in sent) c.arguments], [
+        {'id': p.id, 'speak': '{"token":"a","pcm":"AAA="}'},
+        {'id': p.id},
+        {'id': p.id, 'allow': 'http://127.0.0.1:28011'},
+        {'id': p.id, 'allow': null},
+      ]);
+    });
   });
 
   testWidgets("the page hands its bridge to the pane, the voice's pushes to rt.voice, and takes both back when it goes",
@@ -397,6 +440,38 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     expect(pane.rt, isNull);
     expect(v.push, isNull);
+  });
+
+  testWidgets("the page hands rt.speak, the audio session and the TV's way out to the pane, and takes them back", (tester) async {
+    final pane = FakeCharTablePane();
+    final sp = CharTableSpeak(() => const LlmEndpoint(), words: () => _zh);
+    final tv = CharTableTv(center: () => null, logic: () => null, here: _NoHere(), names: () => {});
+    await tester.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      home: CharTablePage(
+        pad: true,
+        make: () => CharTableController(
+            source: FakeChat([hostJson('a', 0)]), metrics: () async => const MetricBoard(), pane: pane, sync: FakeSync(), pad: true),
+        bridge: (context, board) => _bridge(a, tv: tv, speak: sp),
+      ),
+    ));
+    await tester.pump();
+    expect(await pane.rt!('hello', {}), {
+      'v': 1,
+      'ops': ['log', 'say', 'stop', 'view']
+    }, reason: 'no center service, no gateway: neither tv nor speak');
+    sp.push!({'token': 'a', 'end': true});
+    await sp.ready!();
+    await tv.allow!('https://e.test');
+    expect(pane.callsOf('speak'), [
+      {'token': 'a', 'end': true}
+    ]);
+    expect(pane.callsOf('audio'), [null]);
+    expect(pane.callsOf('tv'), ['https://e.test']);
+    await tester.pumpWidget(const SizedBox());
+    expect(sp.push, isNull);
+    expect(sp.ready, isNull);
+    expect(tv.allow, isNull);
   });
 }
 

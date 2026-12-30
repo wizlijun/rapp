@@ -1098,6 +1098,120 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'The open Round table knights didn\'t close. Close its window, then open Round table knights again'**
   String get charTableNotClosed;
+
+  /// 圆桌电视（rt 桥 tv）：手机没接中心服务
+  ///
+  /// In en, this message translates to:
+  /// **'There\'s no center service, so the TV can\'t be used'**
+  String get rtTvNoCenter;
+
+  /// 圆桌电视：读写中心服务的 tv 文档失败
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t reach the center service. Try again in a moment'**
+  String get rtTvUnreachable;
+
+  /// 圆桌电视：点的台已经被删了
+  ///
+  /// In en, this message translates to:
+  /// **'There\'s no channel called {name}'**
+  String rtTvNoChannel(String name);
+
+  /// 圆桌电视：写的时候中心服务里的文档一直在变（两次都撞上）
+  ///
+  /// In en, this message translates to:
+  /// **'Someone else kept switching the TV. Try again'**
+  String get rtTvKeepsChanging;
+
+  /// Host 出声（rt 桥 speak）：设置里没填大模型网关
+  ///
+  /// In en, this message translates to:
+  /// **'The LLM gateway isn\'t set up. Fill in its address and key in rApp\'s settings'**
+  String get rtSpeakNoGateway;
+
+  /// Host 出声：接入点是 https（照 rapp speak 这一版不连 https）
+  ///
+  /// In en, this message translates to:
+  /// **'The LLM gateway\'s address is https. Host voices only use http for now; a gateway shared through rApp is http'**
+  String get rtSpeakHttps;
+
+  /// Host 出声：连不上网关；addr 是主机:端口
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t reach the LLM gateway ({addr})'**
+  String rtSpeakUnreachable(String addr);
+
+  /// Host 出声：网关回 401
+  ///
+  /// In en, this message translates to:
+  /// **'The LLM gateway doesn\'t accept this key'**
+  String get rtSpeakAuth;
+
+  /// Host 出声：网关里没配合成模型
+  ///
+  /// In en, this message translates to:
+  /// **'The LLM gateway has no tts-lite'**
+  String get rtSpeakNoTts;
+
+  /// Host 出声：等第一块声音超时
+  ///
+  /// In en, this message translates to:
+  /// **'No sound for {seconds} seconds. Gave up'**
+  String rtSpeakNoSound(int seconds);
+
+  /// Host 出声：说到一半卡住
+  ///
+  /// In en, this message translates to:
+  /// **'No new sound for {seconds} seconds. Gave up'**
+  String rtSpeakStalled(int seconds);
+
+  /// Host 出声：一句太久
+  ///
+  /// In en, this message translates to:
+  /// **'Still not done after {seconds} seconds. Gave up'**
+  String rtSpeakTooLong(int seconds);
+
+  /// Host 出声：回的不是 WAV（16 位单声道）
+  ///
+  /// In en, this message translates to:
+  /// **'The LLM gateway didn\'t send WAV sound'**
+  String get rtSpeakBadAudio;
+
+  /// Host 出声：只有文件头没有声音
+  ///
+  /// In en, this message translates to:
+  /// **'The LLM gateway sent no sound'**
+  String get rtSpeakEmpty;
+
+  /// Host 出声：回答断在半中间
+  ///
+  /// In en, this message translates to:
+  /// **'The LLM gateway\'s answer was cut off'**
+  String get rtSpeakCut;
+
+  /// Host 出声：网关回了别的 HTTP 码（含转向，不跟）
+  ///
+  /// In en, this message translates to:
+  /// **'The LLM gateway answered HTTP {status}'**
+  String rtSpeakStatus(int status);
+
+  /// Host 出声：网关自己的错，message 是网关的话（已去掉 key）
+  ///
+  /// In en, this message translates to:
+  /// **'The LLM gateway says: {message}'**
+  String rtSpeakGatewaySays(String message);
+
+  /// Host 出声：合成服务回了 E- 码但没带话
+  ///
+  /// In en, this message translates to:
+  /// **'The speech service didn\'t say it ({code})'**
+  String rtSpeakServiceFailed(String code);
+
+  /// Host 出声：这一句被停了（网页点了停，或页面走了）
+  ///
+  /// In en, this message translates to:
+  /// **'Stopped'**
+  String get rtSpeakStopped;
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {
