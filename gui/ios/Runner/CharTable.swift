@@ -32,7 +32,8 @@ import WebKit
 //   native → Dart: `rt {id, op, args}`, the page's `rt` bridge ([CharTableRt]) checked: Dart's answer is the page's reply
 //
 // <cache> is Application Support/rapp/char-table: `page-index.json` (served as packs/index.json), `routes.json`
-// (`{"packs/<device>/<rel>": "files/<sha>.<ext>", "theme/table-bg.png": "files/…"}`), `files/`, and `tv/`: the file on the
+// (`{"packs/<device>/<rel>": "files/<sha>.<ext>", "theme/table-bg.png": "files/…"}`; a theme from the center service has
+// its `theme/theme.json` there too), `files/`, and `tv/`: the file on the
 // TV now (`tv/<32 hex>.<ext>`, served as itself, in ranges for a video). Dart writes them.
 
 /// Answers `rapp-chars://table/<path>` by the path (a query, such as a picture's `?v=<version>`, changes nothing):
@@ -44,8 +45,11 @@ final class CharTableFiles: NSObject, WKURLSchemeHandler {
   /// The bundle's files the page may have: these, and whatever is under [bundleFolders].
   private static let bundleFiles: Set<String> = ["index.html", "probe.html", "theme/theme.json", "theme/outfits.json"]
   private static let bundleFolders = ["assets/", "p2l/", "probe/"]
-  /// The theme's pictures, which come from the cache like the packs'.
-  private static let cachedTheme: Set<String> = ["theme/table-bg.png", "theme/table-fg.png"]
+  /// Whether [path] is a picture of the theme, which comes from the cache like the packs'. It is typed by the file its
+  /// route leads to: `theme/table-bg.png` may be a WebP.
+  static func isThemePicture(_ path: String) -> Bool {
+    path.wholeMatch(of: #/theme\/[a-z0-9-]{1,32}\.(png|webp)/#) != nil
+  }
 
   /// The page, in [lang] (letters, and a region after a `-` or `_`; anything else is `en`).
   static func page(lang: String) -> URL {
@@ -169,7 +173,9 @@ final class CharTableFiles: NSObject, WKURLSchemeHandler {
       guard Self.isTvName(parts[1]) else { return nil }
       return cache.flatMap { Self.file(parts[1], in: $0.appendingPathComponent("tv")) }
     }
-    if parts[0] == "packs" || Self.cachedTheme.contains(path) { return routed(path) }
+    if parts[0] == "packs" || Self.isThemePicture(path) { return routed(path) }
+    // The config of the theme in use, when it came with one; else the app's own.
+    if path == "theme/theme.json", let own = routed(path) { return own }
     guard Self.bundleFiles.contains(path) || Self.bundleFolders.contains(where: { path.hasPrefix($0) }) else { return nil }
     return bundle.flatMap { Self.file(path, in: $0) }
   }

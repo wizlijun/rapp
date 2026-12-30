@@ -34,6 +34,7 @@ import '../view/view_ask.dart' show shownBrowser, shownFolder, shownReader, show
 import '../view/web_page.dart' show browserHere, openLink;
 import 'bridge.dart';
 import 'cache.dart';
+import 'center.dart';
 import 'char_chat.dart';
 import 'char_table_controller.dart';
 import 'char_table_pane.dart';
@@ -386,9 +387,13 @@ List<String> charTableOnline(MainState s) => [
       for (final h in s.hub?.hosts ?? const []) if (s.deviceOnline(h.id)) h.id,
     ];
 
-/// The pictures by this phone's hub, from the computers online ([charTableOnline]), into [cache].
-CharTableSync charTableSyncOf(MainState s, CharTableCache cache) =>
-    CharTableSync(api: HubRtExport(s.hub!), cache: cache, online: () => charTableOnline(s));
+/// The pictures from the center service this app uses, and by this phone's hub from the computers online
+/// ([charTableOnline]) what it lacks, into [cache].
+CharTableSync charTableSyncOf(MainState s, CharTableCache cache) => CharTableSync(
+    api: HubRtExport(s.hub!),
+    cache: cache,
+    online: () => charTableOnline(s),
+    center: () => switch (s.stateSync?.link) { final l? => LinkRtCenter(l), null => null });
 
 /// The page with what it needs from the app, on a phone or tablet (the hub is in the app): the Hosts and the bars by the
 /// hub, as the round table has them there; a seat's chat as [charChatPage] gives it.

@@ -85,6 +85,30 @@ final class CharTableTests: XCTestCase {
     XCTAssertEqual(CharTableFiles(bundle: nil, cache: cache).answer(URL(string: "rapp-chars://table/index.html")!).status, 404)
   }
 
+  /// A theme from the center service: WebP under the names the page asks for, its parts by their own names, its config.
+  func testAThemeFromTheCenterService() throws {
+    try Data(#"{"v":1}"#.utf8).write(to: cache.appendingPathComponent("files/ff66.json"))
+    let routes = [
+      "theme/table-bg.png": "files/bb22.webp", "theme/table-bg.webp": "files/bb22.webp", "theme/docs-1.webp": "files/bb22.webp",
+      "theme/theme.json": "files/ff66.json", "theme/outfits.json": "files/ff66.json", "theme/secret.txt": "files/ff66.json",
+    ]
+    try JSONSerialization.data(withJSONObject: routes).write(to: cache.appendingPathComponent("routes.json"))
+    for name in ["table-bg.png", "table-bg.webp", "docs-1.webp"] {
+      let got = answer("rapp-chars://table/theme/\(name)")
+      XCTAssertEqual(got.status, 200, name)
+      XCTAssertEqual(got.type, "image/webp", name)
+      XCTAssertEqual(got.data, Data("webp".utf8), name)
+    }
+    let config = answer("rapp-chars://table/theme/theme.json")
+    XCTAssertEqual(config.type, "application/json")
+    XCTAssertEqual(config.data, Data(#"{"v":1}"#.utf8))
+    // The rest of the theme folder stays the app's, or nothing.
+    XCTAssertEqual(answer("rapp-chars://table/theme/outfits.json").data, Data("[]".utf8))
+    for name in ["secret.txt", "table-fg.webp", "sub/table-bg.webp"] {
+      XCTAssertEqual(answer("rapp-chars://table/theme/\(name)").status, 404, name)
+    }
+  }
+
   func testPackFilesComeOnlyThroughRoutes() throws {
     let work = answer("rapp-chars://table/packs/d1/work.png?v=1735380000")
     XCTAssertEqual(work.status, 200)
