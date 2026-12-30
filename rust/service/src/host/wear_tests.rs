@@ -213,3 +213,73 @@ async fn what_is_taken_out_leaves_room_and_shared_pictures() {
     assert_eq!(pieces_there(&d, &ops["wait.webp"]).await, 2, "the other outfit has it too");
     assert_eq!(run(Some(&d), &tony, &json!({"op": "get"}), false, &at(0)).await["ok"], true);
 }
+
+#[tokio::test]
+async fn two_computers_move_their_wardrobes_in() {
+    let t = tempfile::tempdir().unwrap();
+    let (d, _h) = center().await;
+    seed(&d, TONY).await;
+    let tony = place(t.path(), TONY);
+    // Both kept a `legacy` drawn the same day, other pictures; the second one put its own on later.
+    let moved = |fill: u8| {
+        let mut o = with(with(outfit("dev", fill, 2000), "moved", json!(true)), "by", json!("owner"));
+        o["manifest"]["outfit"] = Value::Null;
+        o
+    };
+    let on = |of: &Value, since: &str| json!({"op": "wear", "outfit": of, "since": since, "moved": true, "by": "owner"});
+    let first = run(Some(&d), &tony, &moved(1), false, &at(0)).await["outfit"].clone();
+    let r = run(Some(&d), &tony, &on(&first, "2026-12-29T00:10:00Z"), false, &at(0)).await;
+    assert_eq!(r["worn"], json!({"outfit": first, "since": "2026-12-29T00:10:00Z", "by": "owner"}), "{r}");
+    let second = run(Some(&d), &tony, &moved(60), false, &at(1)).await["outfit"].clone();
+    assert_ne!(first, second);
+    assert_eq!(doc_of(&d, "host-wear-hf-abcd2345").await["worn"]["outfit"], first, "putting it in changes nothing worn");
+    let r = run(Some(&d), &tony, &on(&second, "2026-12-29T10:48:23Z"), false, &at(1)).await;
+    assert_eq!(r["outfit"], second, "{r}");
+    // The first computer again: nothing twice, and what is worn stays.
+    assert_eq!(run(Some(&d), &tony, &moved(1), false, &at(2)).await["outfit"], first);
+    assert_eq!(run(Some(&d), &tony, &on(&first, "2026-12-29T00:10:00Z"), false, &at(2)).await["outfit"], second);
+    assert_eq!(doc_of(&d, "host-wear-hf-abcd2345").await["outfits"].as_object().unwrap().len(), 2);
+    // Not the Host's own doing.
+    assert_eq!(run(Some(&d), &tony, &with(moved(9), "by", json!("host")), false, &at(2)).await["error"], "usage");
+}
+
+#[tokio::test]
+async fn with_the_owners_token_it_is_the_owner() {
+    let t = tempfile::tempdir().unwrap();
+    let (d, _h) = center().await;
+    seed(&d, TONY).await;
+    let other = place(t.path(), OTHER);
+    let r = run(Some(&d), &other, &with(with(outfit("dev", 1, 2000), "wear", json!(true)), "device", json!(TONY)), true, &at(0)).await;
+    assert_eq!(r["worn"]["by"], "owner", "{r}");
+    // A Host that says it is its own doing is held to its rules, token or not.
+    run(Some(&d), &other, &json!({"op": "hold", "on": true, "device": TONY}), true, &at(0)).await;
+    let r = run(Some(&d), &other, &json!({"op": "off", "device": TONY, "by": "host"}), true, &at(0)).await;
+    assert_eq!((r["error"].as_str(), r["reason"].as_str()), (Some("refused"), Some("hold")), "{r}");
+}
+
+/// One device takes an outfit out while another puts one in with the same pictures: whichever is first, what the wardrobe
+/// names is there.
+#[tokio::test]
+async fn taken_out_here_and_put_in_there_at_once() {
+    let t = tempfile::tempdir().unwrap();
+    let (d, _h) = center().await;
+    seed(&d, TONY).await;
+    let (tony, other) = (place(t.path(), TONY), place(t.path(), OTHER));
+    for n in 0..12 {
+        let r = run(Some(&d), &tony, &outfit("dev", 1, 200 * 1024), false, &at(n)).await;
+        assert_eq!(r["ok"], true, "{r}");
+        let (out, put) = (with(json!({"op": "rm", "outfit": "l3-dev"}), "device", json!(TONY)), with(outfit("ops", 1, 200 * 1024), "device", json!(TONY)));
+        let late = std::time::Duration::from_millis(n as u64 * 2);
+        let (now, later) = (at(n), at(n));
+        let (a, b) = tokio::join!(run(Some(&d), &tony, &out, false, &now), async {
+            tokio::time::sleep(late).await;
+            run(Some(&d), &other, &put, true, &later).await
+        });
+        assert_eq!((a["ok"].clone(), b["ok"].clone()), (json!(true), json!(true)), "{a} {b}");
+        let ops = doc_of(&d, "host-wear-hf-abcd2345").await["outfits"][b["outfit"].as_str().unwrap()]["files"].clone();
+        for (name, f) in ops.as_object().unwrap() {
+            assert_eq!(pieces_there(&d, f).await as u64, f["parts"].as_u64().unwrap(), "round {n}, {name}");
+        }
+        run(Some(&d), &tony, &json!({"op": "rm", "outfit": "l3-ops"}), false, &at(n)).await;
+    }
+}

@@ -47,7 +47,9 @@ async fn clear_keeps_what_the_list_still_has() {
     let (fa, fb) = (entry(&a), entry(&b));
     put(&mut c, SCOPE, &[a, b], 10).await.unwrap();
     // Another file of the list is the same picture as `a`, however deep in it.
-    clear(&mut c, SCOPE, &[fa.clone(), fb.clone()], &json!({"outfits": {"x": {"files": {"wait.webp": fa}}}}), 20).await;
+    let list = json!({"outfits": {"x": {"files": {"wait.webp": fa}}}});
+    try_edit_with(&mut c, "host-wear-hf-abcd2345", 15, &|_| Ok::<_, ()>(list.clone())).await.unwrap().unwrap();
+    clear(&mut c, SCOPE, &[fa.clone(), fb.clone()], Some("host-wear-hf-abcd2345"), 20).await;
     assert!(get(&mut c, SCOPE, &fa).await.is_ok());
     assert_eq!(get(&mut c, SCOPE, &fb).await, Err("broken"));
     for k in 0..2 {

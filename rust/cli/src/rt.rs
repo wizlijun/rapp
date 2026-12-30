@@ -108,6 +108,7 @@ pub fn line_of(r: &Value) -> String {
             format!("没存 · 有 {} 处不合规范：\n{}", all.len(), all.join("\n"))
         }
         "unknown" => "没有这一个（先 ls 看有哪些）".into(),
+        "several" => "没做 · 叫这个名字的有好几个；先 ls，再写编号".into(),
         "candidate" => "没换 · 它还是候选，先 keep 留下".into(),
         "in_use" => "没删 · 正在用它；先换成别的，或者 use --default 换回自带的".into(),
         "too_many" => "没存 · 已经放满了，先删掉几个".into(),

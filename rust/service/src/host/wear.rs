@@ -88,12 +88,18 @@ pub(crate) async fn run<D: Dial>(d: Option<&D>, at: &Place, cmd: &Value, any: bo
         return fail(crate::ipc::OWNER_REFUSED);
     }
     let by = match &cmd["by"] {
+        // With the owner's token it is the owner, unless a Host says it is its own doing.
+        Value::Null if any => Some(By::Owner),
         Value::Null => Some(By::Host),
         v => v.as_str().and_then(By::parse),
     };
+    // Moving house (`import`) is the owner's: not gated, and as of when it was worn.
+    if cmd["moved"] == true && by == Some(By::Host) {
+        return fail("usage");
+    }
     let (Some(by), true) = (by, matches!(op, "ls" | "get" | "add" | "wear" | "back" | "hold" | "off" | "rm")) else { return fail("usage") };
-    let (cards, _) = face::read_cards(d, at).await;
-    let Some(card) = rapp_patrol::face::card_of(&cards, &device) else { return json!({"ok": false, "error": "no card", "device": device}) };
+    let (cards, center) = face::read_cards(d, at).await;
+    let Some(card) = rapp_patrol::face::card_of(&cards, &device) else { return json!({"ok": false, "error": "no card", "device": device, "center": center}) };
     let id = card["id"].as_str().unwrap_or_default().to_string();
     if !rapp_patrol::face::is_id(&id) {
         return fail("no card");
@@ -106,11 +112,10 @@ pub(crate) async fn run<D: Dial>(d: Option<&D>, at: &Place, cmd: &Value, any: bo
         "get" => get(d, at, &id, cmd["outfit"].as_str(), &cmd["have"]).await,
         "add" => add(d, at, &id, cmd, by, now).await,
         _ => {
-            let (outfit, on) = (cmd["outfit"].as_str(), cmd["on"].as_bool());
-            if matches!(op, "wear" | "rm") && outfit.is_none() || op == "hold" && on.is_none() {
+            if matches!(op, "wear" | "rm") && !cmd["outfit"].is_string() || op == "hold" && !cmd["on"].is_boolean() {
                 return fail("usage");
             }
-            step(d, at, &id, now, op, outfit.unwrap_or_default(), on == Some(true), by).await
+            step(d, at, &id, now, op, cmd, by).await
         }
     };
     if r["ok"] == true {
@@ -141,8 +146,8 @@ async fn get<D: Dial>(d: Option<&D>, at: &Place, id: &str, outfit: Option<&str>,
 }
 
 /// A change of the wardrobe without pictures to send.
-#[allow(clippy::too_many_arguments)]
-async fn step<D: Dial>(d: Option<&D>, at: &Place, id: &str, now: &Now, op: &str, outfit: &str, on: bool, by: By) -> Value {
+async fn step<D: Dial>(d: Option<&D>, at: &Place, id: &str, now: &Now, op: &str, cmd: &Value, by: By) -> Value {
+    let outfit = cmd["outfit"].as_str().unwrap_or_default();
     let mut c = match face::writer(d).await {
         Ok(c) => c,
         Err(e) => return e,
@@ -154,10 +159,11 @@ async fn step<D: Dial>(d: Option<&D>, at: &Place, id: &str, now: &Now, op: &str,
         let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
         let seen = seen.get_or_insert_with(|| doc["worn"].clone());
         match op {
+            "wear" if cmd["moved"] == true => wear::bring_on(&doc, outfit, cmd["since"].as_str(), now),
             "wear" => wear::wear(&doc, outfit, by, now, Some(seen)),
             "back" => wear::back(&doc, now),
             "off" => wear::off(&doc, by, now, Some(seen)),
-            "hold" => Ok(wear::hold(&doc, id, on)),
+            "hold" => Ok(wear::hold(&doc, id, cmd["on"] == true)),
             _ => wear::rm(&doc, outfit).map(|(doc, files)| {
                 *gone.lock().unwrap_or_else(|e| e.into_inner()) = files;
                 doc
@@ -172,7 +178,7 @@ async fn step<D: Dial>(d: Option<&D>, at: &Place, id: &str, now: &Now, op: &str,
     };
     pics::keep_doc(&at.home, &doc_name(id), &doc);
     let gone = gone.into_inner().unwrap_or_else(|e| e.into_inner());
-    pics::clear(&mut c, scope_of(id), &values(&gone), &doc, ms).await;
+    pics::clear(&mut c, scope_of(id), &values(&gone), Some(&doc_name(id)), ms).await;
     json!({"ok": true, "outfit": wear::worn(&doc), "worn": doc["worn"], "hold": doc["hold"], "center": true})
 }
 
@@ -201,32 +207,41 @@ async fn add<D: Dial>(d: Option<&D>, at: &Place, id: &str, cmd: &Value, by: By, 
         Err(e) => return e,
     };
     let new = wear::new_outfit_id(format!("{id} {} {}", now.iso(), rand::random::<u64>()).as_bytes());
-    let put_on = cmd["wear"] == true;
+    let (put_on, moved) = (cmd["wear"] == true, cmd["moved"] == true);
+    // The wardrobe with this outfit in it, and its number there.
+    let put_in = |doc: &Value| {
+        if moved {
+            return wear::bring(doc, id, outfit.clone(), &new, now);
+        }
+        let doc = wear::add(doc, id, outfit.clone(), &new, by, now)?;
+        let of = wear::find(&doc, &name).unwrap_or_default();
+        Ok((doc, of))
+    };
     let doc_name = doc_name(id);
     // The rules are looked at before any picture goes up.
     let before = match get_with(&mut c, &doc_name).await {
         Ok((_, doc)) => doc,
         Err(e) => return fail(e),
     };
-    if let Err(r) = wear::add(&before, id, outfit.clone(), &new, by, now) {
+    if let Err(r) = put_in(&before) {
         return refused(r);
     }
     let (scope, ms) = (scope_of(id), now_ms(now));
     if let Err(e) = pics::put(&mut c, scope, &blobs, ms).await {
         return fail(e);
     }
-    let held: Mutex<Option<Refused>> = Mutex::new(None);
+    let held: Mutex<(Option<Refused>, String)> = Mutex::default();
     let change = |doc: Value| {
-        let doc = wear::add(&doc, id, outfit.clone(), &new, by, now)?;
+        let (doc, of) = put_in(&doc)?;
         let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
-        *held = None;
+        *held = (None, of);
         if !put_on {
             return Ok(doc);
         }
-        match wear::wear(&doc, &name, by, now, Some(&before["worn"])) {
+        match wear::wear(&doc, &held.1, by, now, Some(&before["worn"])) {
             Ok(doc) => Ok(doc),
             Err(r) => {
-                *held = Some(r);
+                held.0 = Some(r);
                 Ok(doc)
             }
         }
@@ -235,9 +250,7 @@ async fn add<D: Dial>(d: Option<&D>, at: &Place, id: &str, cmd: &Value, by: By, 
         Ok(Ok(doc)) => doc,
         no => {
             // Not written: the pieces sent for it are nobody's, unless the wardrobe as it is names them.
-            if let Ok((_, now_there)) = get_with(&mut c, &doc_name).await {
-                pics::clear(&mut c, scope, &values(&files), &now_there, ms).await;
-            }
+            pics::clear(&mut c, scope, &values(&files), Some(&doc_name), ms).await;
             return match no {
                 Ok(Err(r)) => refused(r),
                 Err(e) => fail(e),
@@ -249,8 +262,12 @@ async fn add<D: Dial>(d: Option<&D>, at: &Place, id: &str, cmd: &Value, by: By, 
     for b in &blobs {
         pics::keep(&at.home, &b.bytes);
     }
-    let kept = wear::find(&doc, &name);
-    match held.into_inner().unwrap_or_else(|e| e.into_inner()) {
+    // A piece found there before may have been cleared since, its outfit taken out elsewhere (`pics::clear`).
+    if let Err(e) = pics::put(&mut c, scope, &blobs, ms).await {
+        return fail(e);
+    }
+    let (held, kept) = held.into_inner().unwrap_or_else(|e| e.into_inner());
+    match held {
         Some(r) => {
             let mut v = refused(r);
             v["kept"] = json!(true);

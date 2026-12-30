@@ -158,13 +158,38 @@ fn has_sha(v: &Value, sha: &str) -> bool {
     }
 }
 
-/// Empties the pieces of the entries `gone`, but for those `keep` (the list as written) still names: the center service
-/// keeps a document for good. Best effort: what is left takes room and nothing else.
-pub(crate) async fn clear(c: &mut Conn, scope: &str, gone: &[Value], keep: &Value, now_ms: u64) {
-    for (sha, parts) in gone.iter().filter_map(pieces_of).filter(|(sha, _)| !has_sha(keep, sha)) {
-        for k in 0..parts {
-            let _ = try_edit_with(c, &piece(scope, sha, k), now_ms, &|old| if old.is_null() { Err(()) } else { Ok(Value::Null) }).await;
+/// Empties the pieces of the entries `gone`, but for those document `list` names (none: nothing else has this scope): the
+/// center service keeps a document for good. Another device may be putting the same picture in, and leaves out a piece it
+/// finds there. So the list is read right before each picture and right after it, and one named by then is put back;
+/// whoever writes the list looks at its pieces once more after that ([`put`]). Best effort: what is left takes room and
+/// nothing else.
+pub(crate) async fn clear(c: &mut Conn, scope: &str, gone: &[Value], list: Option<&str>, now_ms: u64) {
+    for (sha, parts) in gone.iter().filter_map(pieces_of) {
+        if named(c, list, sha).await != Some(false) {
+            continue;
         }
+        let mut was = Vec::new();
+        for k in 0..parts {
+            let name = piece(scope, sha, k);
+            let Ok((_, old)) = get_with(c, &name).await else { break };
+            if !old.is_null() {
+                let _ = try_edit_with(c, &name, now_ms, &|old| if old.is_null() { Err(()) } else { Ok(Value::Null) }).await;
+                was.push((name, old));
+            }
+        }
+        if named(c, list, sha).await != Some(false) {
+            for (name, old) in was {
+                let _ = try_edit_with(c, &name, now_ms, &|now| if now.is_null() { Ok(old.clone()) } else { Err(()) }).await;
+            }
+        }
+    }
+}
+
+/// Whether `list` names the sum now; none when it cannot be read.
+async fn named(c: &mut Conn, list: Option<&str>, sha: &str) -> Option<bool> {
+    match list {
+        None => Some(false),
+        Some(list) => get_with(c, list).await.ok().map(|(_, doc)| has_sha(&doc, sha)),
     }
 }
 

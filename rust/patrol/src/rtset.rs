@@ -298,6 +298,8 @@ pub enum No {
     Candidate,
     InUse,
     TooMany,
+    /// A name several have.
+    Several,
 }
 
 impl No {
@@ -307,6 +309,7 @@ impl No {
             No::Candidate => "candidate",
             No::InUse => "in_use",
             No::TooMany => "too_many",
+            No::Several => "several",
         }
     }
 }
@@ -344,13 +347,20 @@ pub fn used(doc: &Value) -> Option<&str> {
     doc["use"].as_str().filter(|id| doc["items"][*id].is_object())
 }
 
-/// The id of `which`, an id or a name; of several of one name, the last put in.
-pub fn find(doc: &Value, which: &str) -> Option<String> {
-    let all = items(doc)?;
+/// The id of `which`, an id or a name. Of several of one name the one with `status`, when it is the only one; else the
+/// asker has to give the id, as a Host may submit a candidate under any name.
+pub fn find(doc: &Value, which: &str, status: Option<&str>) -> Result<String, No> {
+    let all = items(doc).ok_or(No::Unknown)?;
     if all.contains_key(which) {
-        return Some(which.into());
+        return Ok(which.into());
     }
-    all.iter().filter(|(_, i)| i["name"] == which).max_by_key(|(_, i)| i["at"].as_str().unwrap_or("").to_string()).map(|(id, _)| id.clone())
+    let named: Vec<_> = all.iter().filter(|(_, i)| i["name"] == which).collect();
+    let such: Vec<_> = named.iter().filter(|(_, i)| status.is_some_and(|s| i["status"] == s)).collect();
+    match (named.as_slice(), such.as_slice()) {
+        ([], _) => Err(No::Unknown),
+        ([(id, _)], _) | (_, [(id, _)]) => Ok((*id).clone()),
+        _ => Err(No::Several),
+    }
 }
 
 /// Puts an item in: a candidate, or (the owner's `save`) kept at once.
@@ -599,7 +609,11 @@ mod tests {
     fn found_by_name_and_no_more_than_fit() {
         let d = submit(&Value::Null, "th-a", "夜里", "1", T, 1, true).unwrap();
         let d = submit(&d, "th-b", "夜里", "1", "2026-12-31T01:00:00Z", 1, true).unwrap();
-        assert_eq!((find(&d, "夜里").as_deref(), find(&d, "th-a").as_deref(), find(&d, "x")), (Some("th-b"), Some("th-a"), None));
+        assert_eq!((find(&d, "夜里", Some("kept")), find(&d, "th-a", None), find(&d, "x", None)), (Err(No::Several), Ok("th-a".into()), Err(No::Unknown)));
+        // A candidate of the same name, put in later, is not what the owner used, and taking out by that name asks.
+        let d = submit(&Value::Null, "th-a", "夜里", "1", T, 1, true).unwrap();
+        let d = submit(&d, "th-c", "夜里", "2", "2026-12-31T02:00:00Z", 1, false).unwrap();
+        assert_eq!((find(&d, "夜里", Some("kept")), find(&d, "夜里", Some("candidate")), find(&d, "夜里", None)), (Ok("th-a".into()), Ok("th-c".into()), Err(No::Several)));
         let mut d = Value::Null;
         for n in 0..CANDIDATES_MAX {
             d = submit(&d, &format!("th-{n}"), "x", "1", T, 1, false).unwrap();

@@ -69,9 +69,9 @@ fn item_ok(doc: &Value, id: &str) -> bool {
 async fn get<D: Dial>(d: Option<&D>, at: &Place, kind: Kind, which: Option<&str>, have: &Value) -> Value {
     let (list, mut c) = pics::doc_kept(d, &at.home, kind.doc()).await;
     let id = match which {
-        Some(w) => match rtset::find(&list, w) {
-            Some(id) => id,
-            None => return no(No::Unknown),
+        Some(w) => match rtset::find(&list, w, Some("kept")) {
+            Ok(id) => id,
+            Err(n) => return no(n),
         },
         None => match rtset::used(&list) {
             Some(id) => id.to_string(),
@@ -129,13 +129,18 @@ async fn step<D: Dial>(d: Option<&D>, at: &Place, kind: Kind, op: &str, which: O
         Err(e) => return e,
     };
     let (iso, ms) = (now.iso(), now_ms(now));
+    let wanted = match op {
+        "keep" => Some("candidate"),
+        "rm" => None,
+        _ => Some("kept"),
+    };
     let id = match which {
         None => None,
         Some(w) => match get_with(&mut c, kind.doc()).await {
             Err(e) => return fail(e),
-            Ok((_, list)) => match rtset::find(&list, w) {
-                Some(id) => Some(id),
-                None => return no(No::Unknown),
+            Ok((_, list)) => match rtset::find(&list, w, wanted) {
+                Ok(id) => Some(id),
+                Err(n) => return no(n),
             },
         },
     };
@@ -161,7 +166,7 @@ async fn step<D: Dial>(d: Option<&D>, at: &Place, kind: Kind, op: &str, which: O
 /// Empties an item no list names: its document and its pieces. Best effort, as `pics::clear`.
 async fn drop_item(c: &mut Conn, kind: Kind, id: &str, files: &Value, ms: u64) {
     let _ = try_edit_with(c, &kind.item_doc(id), ms, &|old| if old.is_null() { Err(()) } else { Ok(Value::Null) }).await;
-    pics::clear(c, scope_of(id), &values(files), &Value::Null, ms).await;
+    pics::clear(c, scope_of(id), &values(files), None, ms).await;
 }
 
 /// An item put in: a candidate, or kept (and with `use` used at once). What it does not give comes from `base`, copied, so
@@ -186,7 +191,10 @@ async fn put_in<D: Dial>(d: Option<&D>, at: &Place, kind: Kind, cmd: &Value, kep
     };
     let mut config = cmd["config"].clone();
     if let Some(base) = cmd["base"].as_str() {
-        let Some(base) = rtset::find(&list, base) else { return no(No::Unknown) };
+        let base = match rtset::find(&list, base, Some("kept")) {
+            Ok(b) => b,
+            Err(n) => return no(n),
+        };
         let item = match get_with(&mut c, &kind.item_doc(&base)).await {
             Ok((_, i)) if item_ok(&i, &base) => i,
             Ok(_) => return fail("broken"),
@@ -242,7 +250,7 @@ async fn put_in<D: Dial>(d: Option<&D>, at: &Place, kind: Kind, cmd: &Value, kep
         bad => {
             // The answer to the list's own write may be what got lost: only what no list names is taken away.
             if let Ok((_, there)) = get_with(&mut c, kind.doc()).await {
-                if rtset::find(&there, &id).is_none() {
+                if !there["items"][id.as_str()].is_object() {
                     drop_item(&mut c, kind, &id, &files, ms).await;
                 }
             }

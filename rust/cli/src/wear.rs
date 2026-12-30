@@ -28,7 +28,8 @@ pub enum Cmd {
 #[derive(Debug, PartialEq, Default)]
 pub struct Opts {
     pub on: Option<String>,
-    pub owner: bool,
+    /// `--by`: whose doing it is, `owner` or `host`. Unsaid: the owner's with the owner's token, else the Host's.
+    pub by: Option<&'static str>,
     pub json: bool,
 }
 
@@ -48,9 +49,9 @@ pub fn parse(args: &[String]) -> Result<(Cmd, Opts), String> {
             "--to" => to = Some(PathBuf::from(value()?)),
             "--from" => from = Some(PathBuf::from(value()?)),
             "--by" => {
-                o.owner = match value()?.as_str() {
-                    "host" => false,
-                    "owner" => true,
+                o.by = match value()?.as_str() {
+                    "host" => Some("host"),
+                    "owner" => Some("owner"),
                     v => return Err(format!("--by 后面写 host 或 owner：{v}")),
                 }
             }
@@ -114,7 +115,7 @@ pub fn request(mut body: Value, o: &Opts, local: &Path) -> Value {
     let reads = matches!(body["op"].as_str(), Some("ls" | "get"));
     body["cmd"] = json!("host_wear");
     if !reads {
-        body["by"] = json!(if o.owner { "owner" } else { "host" });
+        body["by"] = json!(o.by.unwrap_or("host"));
     }
     let Some(on) = &o.on else { return body };
     body["device"] = json!(on);
@@ -123,6 +124,7 @@ pub fn request(mut body: Value, o: &Opts, local: &Path) -> Value {
     }
     let mut any = body.clone();
     any["cmd"] = json!("host_wear_any");
+    any["by"] = json!(o.by.unwrap_or("owner"));
     ipc::with_owner_in(any, local).unwrap_or(body)
 }
 
@@ -175,20 +177,38 @@ pub fn list_lines(r: &Value) -> Vec<String> {
     lines
 }
 
-/// What the round table kept for `device` under `home`: each outfit, oldest first, and its `state.json`. With no wardrobe,
-/// the pack in `characters/` is the one outfit, worn.
-pub fn kept(home: &Path, device: &str) -> Result<(Vec<pack::Pack>, Value), String> {
+/// What the round table kept for one Host.
+#[derive(Default)]
+pub struct Kept {
+    /// Oldest first.
+    pub packs: Vec<pack::Pack>,
+    /// Its `state.json`.
+    pub state: Value,
+    /// The outfits that cannot be read, and why.
+    pub bad: Vec<String>,
+}
+
+/// What the round table kept for `device` under `home`. With no wardrobe, the pack in `characters/` is the one outfit, worn.
+pub fn kept(home: &Path, device: &str) -> Result<Kept, String> {
     let dir = home.join("wardrobe").join(device);
-    let mut packs = Vec::new();
+    let (mut packs, mut bad) = (Vec::new(), Vec::new());
     if let Ok(rd) = std::fs::read_dir(dir.join("outfits")) {
         for e in rd.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.') && e.path().is_dir()) {
-            packs.push(pack::read(&e.path()).map_err(|w| format!("{}：{w}", e.path().display()))?);
+            match pack::read(&e.path()) {
+                Ok(p) => packs.push(p),
+                Err(w) => bad.push(format!("{}\t没搬：{w}", e.file_name().to_string_lossy())),
+            }
         }
     }
     let mut state = pack::read_file(&dir.join("state.json"))?.and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or(json!({}));
-    if packs.is_empty() {
+    // The round table took its own off for the center service's: this is what it wore until then.
+    if let Some(was) = state.get("handed").filter(|h| h.is_object() && state["wearing"].is_null()).cloned() {
+        (state["wearing"], state["since"]) = (was["outfit"].clone(), was["since"].clone());
+    }
+    if packs.is_empty() && bad.is_empty() {
         let worn = home.join("characters").join(device);
-        if !worn.is_dir() {
+        // With the round table's mark on it, it came from the center service.
+        if !worn.is_dir() || worn.join(".center.json").exists() {
             return Err(format!("{} 里没有 {device} 的角色包", home.display()));
         }
         let p = pack::read(&worn).map_err(|w| format!("{}：{w}", worn.display()))?;
@@ -196,7 +216,8 @@ pub fn kept(home: &Path, device: &str) -> Result<(Vec<pack::Pack>, Value), Strin
         packs.push(p);
     }
     packs.sort_by_key(|p| (made(&p.manifest), name_of(&p.manifest)));
-    Ok((packs, state))
+    bad.sort();
+    Ok(Kept { packs, state, bad })
 }
 
 fn made(manifest: &Value) -> String {
@@ -211,19 +232,9 @@ fn name_of(manifest: &Value) -> String {
     }
 }
 
-/// Whether the center service's drawing of `name` is newer than one made at `made_at`: then that one stays out.
-fn newer_there(wardrobe: &Value, name: &str, made_at: &str) -> bool {
-    let there = wardrobe["outfits"].as_object().into_iter().flatten().find(|(_, o)| o["name"] == name && o["replaced"] != true);
-    there.is_some_and(|(_, o)| o["made_at"].as_str().is_some_and(|m| m > made_at))
-}
-
-/// Whether what this computer wore since `since` goes on: not when what the center service has was put on later.
-fn goes_on(wardrobe: &Value, since: Option<&str>) -> bool {
-    match (wardrobe["worn"]["since"].as_str(), since) {
-        (None, _) => true,
-        (Some(there), Some(here)) => here > there,
-        (Some(_), None) => false,
-    }
+/// Whether a refusal is about the one outfit, and the others can go on.
+fn only_this(r: &Value) -> bool {
+    matches!(r["error"].as_str(), Some("too_big" | "missing" | "bad_name" | "not_webp" | "usage"))
 }
 
 /// The round table's own folder: `RAPP_ROUNDTABLE_HOME`, else `~/.rapp-roundtable`.
@@ -245,43 +256,52 @@ async fn import(from: Option<PathBuf>, o: &Opts) -> ! {
     if now["center"] == false {
         stop(o, &json!({"error": "center_down"}));
     }
-    let (packs, state) = kept(&home, now["device"].as_str().unwrap_or("")).unwrap_or_else(|e| bad(e));
-    // Moving house is the owner's doing: not gated, and no change of the Host's own.
-    let mine = Opts { on: o.on.clone(), owner: true, json: o.json };
-    let (mut lines, mut put_in) = (Vec::new(), Vec::new());
+    let Kept { packs, state, bad: mut lines } = kept(&home, now["device"].as_str().unwrap_or("")).unwrap_or_else(|e| bad(e));
+    // Moving house is the owner's doing: not gated, and no change of the Host's own. Which drawing of a name is the newest
+    // and what goes on being worn, the service says from the wardrobe as it is then: other computers move theirs in too.
+    let mine = Opts { on: o.on.clone(), by: Some("owner"), json: o.json };
+    let (mut skipped, mut put_in, mut worn_id) = (lines.len(), Vec::new(), None);
     for p in &packs {
         let name = name_of(&p.manifest);
-        if newer_there(&now["wardrobe"], &name, &made(&p.manifest)) {
-            lines.push(format!("{name}\t中心服务里已有更新的，没动"));
+        let mut body = add_body(p, false);
+        body["moved"] = json!(true);
+        let r = ask(body, &mine).await;
+        if only_this(&r) {
+            lines.push(format!("{name}\t{}", line_of(&r)));
+            skipped += 1;
             continue;
         }
-        let r = ask(add_body(p, false), &mine).await;
         if r["ok"] != true {
             stop(o, &r);
+        }
+        if state["wearing"] == name.as_str() {
+            worn_id = r["outfit"].as_str().map(String::from);
         }
         lines.push(format!("{name}\t存好了"));
         put_in.push(json!(name));
     }
-    let wearing = state["wearing"].as_str();
     let mut put_on = None;
-    if let Some(name) = wearing.filter(|_| goes_on(&now["wardrobe"], state["since"].as_str())) {
-        let r = ask(json!({"op": "wear", "outfit": name}), &mine).await;
+    if let Some(id) = worn_id {
+        let r = ask(json!({"op": "wear", "outfit": id, "since": state["since"], "moved": true}), &mine).await;
         if r["ok"] != true {
             stop(o, &r);
         }
-        lines.push(format!("穿上了 {name}"));
-        put_on = Some(name);
+        put_on = state["wearing"].as_str().filter(|_| r["outfit"] == id.as_str());
+        lines.push(match put_on {
+            Some(name) => format!("现在穿的是 {name}"),
+            None => "现穿的没动：中心服务里的是后来换的".into(),
+        });
     } else {
-        lines.push("现穿的没动：中心服务里的更新，或者这台本来就没穿".into());
+        lines.push("现穿的没动：这台没穿自己的，或者穿的那一身没搬成".into());
     }
-    if state["hold"] == true && now["wardrobe"]["hold"].is_null() {
+    if state["hold"] == true && (now["wardrobe"]["hold"].is_null() || put_on.is_some()) {
         let r = ask(json!({"op": "hold", "on": true}), &mine).await;
         if r["ok"] != true {
             stop(o, &r);
         }
         lines.push("「先别换」也带过去了".into());
     }
-    put(o.json, &json!({"ok": true, "id": now["id"], "device": now["device"], "imported": put_in, "worn": put_on}), &lines)
+    put(o.json, &json!({"ok": true, "id": now["id"], "device": now["device"], "imported": put_in, "skipped": skipped, "worn": put_on}), &lines)
 }
 
 pub async fn run(cmd: Cmd, o: Opts) -> ! {
@@ -348,8 +368,8 @@ mod tests {
         assert_eq!(p("ls --json").unwrap(), (Cmd::Ls, Opts { json: true, ..Opts::default() }));
         assert_eq!(p("get --on 托尼 --to out").unwrap(), (Cmd::Get { outfit: None, to: Some("out".into()) }, Opts { on: Some("托尼".into()), ..Opts::default() }));
         assert_eq!(p("get l3-dev").unwrap().0, Cmd::Get { outfit: Some("l3-dev".into()), to: None });
-        assert_eq!(p("add d --wear --by owner").unwrap(), (Cmd::Add { dir: "d".into(), wear: true }, Opts { owner: true, ..Opts::default() }));
-        assert_eq!(p("use l3-dev --by host").unwrap(), (Cmd::Use("l3-dev".into()), Opts::default()));
+        assert_eq!(p("add d --wear --by owner").unwrap(), (Cmd::Add { dir: "d".into(), wear: true }, Opts { by: Some("owner"), ..Opts::default() }));
+        assert_eq!(p("use l3-dev --by host").unwrap(), (Cmd::Use("l3-dev".into()), Opts { by: Some("host"), ..Opts::default() }));
         assert_eq!(p("back").unwrap().0, Cmd::Back);
         assert_eq!((p("hold").unwrap().0, p("unhold").unwrap().0), (Cmd::Hold(true), Cmd::Hold(false)));
         assert_eq!(p("off").unwrap().0, Cmd::Off);
@@ -384,7 +404,9 @@ mod tests {
         std::fs::write(t.path().join("owner.token"), "").unwrap();
         assert_eq!(request(back(), &on, t.path()), json!({"cmd": "host_wear", "op": "back", "by": "host", "device": "591813612"}));
         std::fs::write(t.path().join("owner.token"), "fake-owner\n").unwrap();
-        assert_eq!(request(back(), &Opts { owner: true, ..on }, t.path()), json!({"cmd": "host_wear_any", "op": "back", "by": "owner", "device": "591813612", "owner": "fake-owner"}));
+        let any = |by: &str| json!({"cmd": "host_wear_any", "op": "back", "by": by, "device": "591813612", "owner": "fake-owner"});
+        assert_eq!(request(back(), &on, t.path()), any("owner"), "with the owner's token it is the owner");
+        assert_eq!(request(back(), &Opts { by: Some("host"), ..on }, t.path()), any("host"), "unless a Host says it is its own: then it is held to its rules");
         let on = Opts { on: Some("托尼".into()), ..Opts::default() };
         assert_eq!(request(json!({"op": "ls"}), &on, t.path()), json!({"cmd": "host_wear", "op": "ls", "device": "托尼"}), "reading takes no token");
         assert_eq!((exit_of("owner only"), exit_of("center_down"), exit_of("refused")), (5, 4, 1));
@@ -408,27 +430,30 @@ mod tests {
     }
 
     #[test]
-    fn what_the_round_table_kept_goes_oldest_first_and_never_over_newer() {
+    fn what_the_round_table_kept_goes_oldest_first() {
         let t = tempfile::tempdir().unwrap();
         let w = t.path().join("wardrobe/591813612");
         pack_in(&w.join("outfits/l3-dev"), 10, Some((3, "dev")), "2026-12-30");
         pack_in(&w.join("outfits/legacy"), 90, None, "2026-12-28");
         pack_in(&w.join("outfits/.l3-dev.tmp"), 10, Some((3, "dev")), "2026-12-30");
         std::fs::write(w.join("state.json"), r#"{"v":1,"wearing":"l3-dev","since":"2026-12-30T00:00:00Z","by":"host"}"#).unwrap();
-        let (packs, state) = kept(t.path(), "591813612").unwrap();
+        std::fs::create_dir_all(w.join("outfits/l4-ops")).unwrap();
+        let Kept { packs, state, bad } = kept(t.path(), "591813612").unwrap();
+        assert!(bad.len() == 1 && bad[0].starts_with("l4-ops\t没搬："), "one that cannot be read does not stop the others: {bad:?}");
         assert_eq!(packs.iter().map(|p| name_of(&p.manifest)).collect::<Vec<_>>(), ["legacy", "l3-dev"]);
         assert_eq!(state["wearing"], "l3-dev");
+        // The center service's went on in its place meanwhile: what this computer wore until then, and since when.
+        std::fs::write(w.join("state.json"), r#"{"v":1,"wearing":null,"since":"2026-12-31T00:00:00Z","by":"owner","handed":{"outfit":"legacy","since":"2026-12-29T00:10:00Z"}}"#).unwrap();
+        let state = kept(t.path(), "591813612").unwrap().state;
+        assert_eq!((state["wearing"].clone(), state["since"].clone()), (json!("legacy"), json!("2026-12-29T00:10:00Z")));
+        // A copy of the center service's is not this computer's own.
+        pack_in(&t.path().join("characters/100200301"), 5, None, "2026-12-27");
+        std::fs::write(t.path().join("characters/100200301/.center.json"), "{}").unwrap();
+        assert!(kept(t.path(), "100200301").is_err());
         // Before the wardrobe there was only what is worn.
         pack_in(&t.path().join("characters/785642303"), 5, None, "2026-12-27");
-        let (packs, state) = kept(t.path(), "785642303").unwrap();
+        let Kept { packs, state, .. } = kept(t.path(), "785642303").unwrap();
         assert_eq!((packs.len(), state["wearing"].clone()), (1, json!("legacy")));
-        assert!(kept(t.path(), "100200300").unwrap_err().ends_with("里没有 100200300 的角色包"));
-
-        let there = |made: &str| json!({"outfits": {"of-a": {"name": "legacy", "made_at": "2026-12-01", "replaced": true}, "of-b": {"name": "legacy", "made_at": made, "replaced": false}}});
-        assert!(newer_there(&there("2026-12-29"), "legacy", "2026-12-28"));
-        assert!(!newer_there(&there("2026-12-28"), "legacy", "2026-12-28") && !newer_there(&there("2026-12-29"), "l3-dev", "2026-12-28") && !newer_there(&Value::Null, "legacy", ""));
-        let worn = json!({"worn": {"outfit": "of-a", "since": "2026-12-30T00:00:00Z"}});
-        assert!(!goes_on(&worn, Some("2026-12-29T00:00:00Z")) && goes_on(&worn, Some("2026-12-31T00:00:00Z")) && !goes_on(&worn, None));
-        assert!(goes_on(&Value::Null, Some("2026-12-29T00:00:00Z")) && goes_on(&json!({"worn": null}), None));
+        assert!(kept(t.path(), "100200300").err().unwrap().ends_with("里没有 100200300 的角色包"));
     }
 }

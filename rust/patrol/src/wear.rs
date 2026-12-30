@@ -179,6 +179,45 @@ pub fn add(doc: &Value, card: &str, mut outfit: Value, id: &str, by: By, now: &N
     Ok(d)
 }
 
+/// Puts in what the round table kept on some computer (`rapp host wear import`), and gives its id. Computers come in any
+/// order, so nothing worn is touched and the newest drawing of a name stays the one of that name; the older go in as
+/// `replaced`. The very same pictures under that name are in already.
+pub fn bring(doc: &Value, card: &str, mut outfit: Value, id: &str, now: &Now) -> Result<(Value, String), Refused> {
+    let mut d = whole(doc, card);
+    let there = outfits(&d).into_iter().flatten().find(|(_, o)| o["name"] == outfit["name"] && o["files"] == outfit["files"]);
+    if let Some(there) = there.map(|(id, _)| id.clone()) {
+        return Ok((d, there));
+    }
+    if outfits(&d).map_or(0, Map::len) >= OUTFITS_MAX {
+        return Err(Refused::TooMany);
+    }
+    let before = outfit["name"].as_str().and_then(|n| find(&d, n));
+    let made = |o: &Value| o["made_at"].as_str().unwrap_or("").to_string();
+    let older = before.as_ref().is_some_and(|b| made(&d["outfits"][b.as_str()]) >= made(&outfit));
+    outfit["added_at"] = json!(now.iso());
+    outfit["by"] = json!(By::Owner.as_str());
+    outfit["replaced"] = json!(older);
+    if let Some(b) = before.filter(|_| !older) {
+        d["outfits"][b.as_str()]["replaced"] = json!(true);
+    }
+    d["outfits"][id] = outfit;
+    Ok((d, id.into()))
+}
+
+/// Puts on what a computer wore since `since`, as of then; what the wardrobe says was put on (or taken off) later stays.
+pub fn bring_on(doc: &Value, outfit: &str, since: Option<&str>, now: &Now) -> Result<Value, Refused> {
+    let id = find(doc, outfit).ok_or(Refused::UnknownOutfit)?;
+    let mut d = whole(doc, doc["id"].as_str().unwrap_or_default());
+    let since = since.and_then(|s| s.parse::<DateTime<Utc>>().ok()).map(|t| t.min(now.utc));
+    if d["worn"].is_object() && since.is_none_or(|here| time(&d["worn"]["since"]).is_none_or(|there| here <= there)) {
+        return Ok(d);
+    }
+    if worn(&d) != Some(&id) {
+        change(&mut d, Some(&id), By::Owner, &Now { utc: since.unwrap_or(now.utc), offset: now.offset }, true);
+    }
+    Ok(d)
+}
+
 /// Whether the Host changed by itself today already.
 fn host_changed_today(doc: &Value, now: &Now) -> bool {
     let today = |v: &Value| time(v).is_some_and(|t| now.day(t) == now.day(now.utc));
@@ -402,6 +441,35 @@ mod tests {
         assert_eq!(wear(&taken_off, "c", By::Host, &at(1), Some(&seen)), Err(Refused::OwnerFirst));
         assert!(wear(&owner, "c", By::Host, &at(1), Some(&owner["worn"])).is_ok(), "seen, then its own change");
         assert!(wear(&owner, "c", By::Owner, &at(1), Some(&seen)).is_ok());
+    }
+
+    #[test]
+    fn what_several_computers_kept() {
+        let made = |sha: &str, day: &str| {
+            let mut o = outfit("legacy", sha);
+            o["made_at"] = json!(day);
+            o
+        };
+        let (d, a) = bring(&Value::Null, CARD, made("a", "2026-12-28"), "of-1", &at(0)).unwrap();
+        let d = bring_on(&d, &a, Some("2026-12-29T00:10:00Z"), &at(0)).unwrap();
+        assert_eq!((worn(&d), d["worn"]["since"].as_str()), (Some("of-1"), Some("2026-12-29T00:10:00Z")), "since then, not since the move");
+        // Drawn the same day, other pictures: kept, not in the place of what is worn; worn earlier, it does not go on.
+        let (d, b) = bring(&d, CARD, made("b", "2026-12-28"), "of-2", &at(1)).unwrap();
+        assert_eq!((worn(&d), d["outfits"]["of-2"]["replaced"].clone(), find(&d, "legacy").as_deref()), (Some("of-1"), json!(true), Some("of-1")));
+        assert_eq!(worn(&bring_on(&d, &b, Some("2026-12-29T00:09:00Z"), &at(1)).unwrap()), Some("of-1"));
+        assert_eq!(worn(&bring_on(&d, &b, None, &at(1)).unwrap()), Some("of-1"), "no telling since when");
+        // Worn later there: that is what goes on, though moved after.
+        let on = bring_on(&d, &b, Some("2026-12-29T10:48:23Z"), &at(1)).unwrap();
+        assert_eq!((worn(&on), on["log"][0]["outfit"].clone(), on["log"][0]["to"].clone()), (Some("of-2"), json!("of-1"), json!("2026-12-29T10:48:23Z")));
+        // A newer drawing takes the name and not the place.
+        let (new, c) = bring(&d, CARD, made("c", "2026-12-30"), "of-3", &at(2)).unwrap();
+        assert_eq!((worn(&new), find(&new, "legacy"), new["outfits"]["of-1"]["replaced"].clone()), (Some("of-1"), Some(c), json!(true)));
+        // Done again: nothing twice, the replaced one found too.
+        assert_eq!(bring(&new, CARD, made("b", "2026-12-28"), "of-4", &at(3)).unwrap(), (new.clone(), "of-2".into()));
+        // Taken off later than that: stays off. A clock ahead does not reach past now.
+        let bare = off(&d, By::Owner, &at(3), None).unwrap();
+        assert_eq!(worn(&bring_on(&bare, "of-2", Some("2026-12-29T10:48:23Z"), &at(4)).unwrap()), None);
+        assert_eq!(bring_on(&bare, "of-2", Some("2036-01-01T00:00:00Z"), &at(4)).unwrap()["worn"]["since"], json!(at(4).iso()));
     }
 
     #[test]
