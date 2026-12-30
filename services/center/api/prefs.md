@@ -70,6 +70,8 @@ the writer believes the service has (0 for none).
   non-negative integer, or no `data`.
 - 413 `{"error":"too large"}`: `data` is over 256 KiB serialized (or the body over 256 KiB + 4 KiB).
 - 404 `{"error":"not found"}`: not a valid name.
+- 500 `{"error":"save failed"}`: an `hfb-` document whose file could not be written; what was there stays. (204 for one
+  means it is on disk.)
 
 ## PUT /prefs/v1/usage/<device>
 
@@ -109,6 +111,10 @@ not valid is dropped (the rest loads). A file that cannot be read or parsed, or 
 `store`, is moved to `prefs.json.bad` and `prefs` starts empty with a new `store` (log
 `load_failed`); the other builtins' files are not touched. Without a data directory nothing is
 written.
+
+Since 2026-12-31 each `hfb-` document is a file of its own, `prefs-pieces/<name>.json` (`{"at","data"}`), written before
+the PUT is answered, so a changed setting does not write every picture again. A `prefs.json` from before has them in
+`docs`: at load they move out. Both are in the light backup tier and in `size.prefs`.
 
 Samples: `api/samples/prefs.ndjson` (a `GET /prefs/v1/all` reply with `panes` and `projects`,
 then watch pushes).

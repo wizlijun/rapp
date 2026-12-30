@@ -3,6 +3,7 @@
 //! device's own usage counts. Kept for good: nothing expires. Its API is `api/prefs.md`.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use hyper::body::Incoming;
@@ -13,6 +14,10 @@ use serde_json::{json, Map, Value};
 use crate::builtin::{Builtin, Disk, Fut};
 use crate::entry::{reply, Body, Ctx};
 use crate::web::{bad, is_store, new_store, no_content, not_allowed, not_found, read_object, Refused};
+use crate::Log;
+
+mod pieces;
+use pieces::Pieces;
 
 /// The names that are not documents: `all` is every document, `usage` each device's counts, and
 /// `store` would clash with the key of that name in `all`.
@@ -31,7 +36,7 @@ const PROJECTS_BEFORE: &str = "workspace";
 
 /// The documents that are only read by name: the pieces of the Hosts' pictures (host-face spec, `hfb-<sha>-<k>`), 240 KB
 /// each. `GET /prefs/v1/all` leaves them out and the watch pushes nothing for them, so an app syncing its settings does not
-/// pull every Host's pictures; `GET /prefs/v1/<name>` gives each as any other.
+/// pull every Host's pictures; `GET /prefs/v1/<name>` gives each as any other. Each is a file of its own ([`pieces`]).
 pub const BY_NAME_ONLY: &str = "hfb-";
 
 /// Whether document `name` is only read by name ([`BY_NAME_ONLY`]).
@@ -155,15 +160,40 @@ impl Prefs {
 
 pub(crate) struct PrefsBlock {
     prefs: Mutex<Prefs>,
+    /// The documents read by name only. Locked after `prefs` where both are.
+    pieces: Mutex<Pieces>,
 }
 
 impl PrefsBlock {
     pub(crate) fn new() -> PrefsBlock {
-        PrefsBlock { prefs: Mutex::new(Prefs::new()) }
+        PrefsBlock { prefs: Mutex::new(Prefs::new()), pieces: Mutex::default() }
     }
 
     fn lock(&self) -> MutexGuard<'_, Prefs> {
         self.prefs.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn pieces(&self) -> MutexGuard<'_, Pieces> {
+        self.pieces.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// One piece as it reads. One an old `prefs.json` had that could not be moved out is still in `prefs`.
+    fn piece(&self, p: &Prefs, pieces: &Pieces, name: &str) -> Result<Doc, String> {
+        Ok(pieces.get(name)?.unwrap_or_else(|| p.get(name)))
+    }
+
+    /// Writes one piece, on disk when this comes back. Ok(Err): the stored one, `base` is stale. Err: why it cannot be
+    /// read or written; nothing changed.
+    fn put_piece(&self, name: &str, at: u64, base: u64, data: Value) -> Result<Result<(), Doc>, String> {
+        let mut p = self.lock();
+        let mut pieces = self.pieces();
+        let current = self.piece(&p, &pieces, name)?;
+        if current.at != base {
+            return Ok(Err(current));
+        }
+        pieces.put(name, &Doc { at, data }).map_err(|e| format!("{:?}", e.kind()))?;
+        p.docs.remove(name);
+        Ok(Ok(()))
     }
 }
 
@@ -192,7 +222,15 @@ impl Builtin for PrefsBlock {
     }
 
     fn disk(&self) -> Disk {
-        Disk::File("prefs.json")
+        Disk::FileAndDir("prefs.json", "prefs-pieces")
+    }
+
+    fn open(&self, dir: Option<PathBuf>, _log: &Log) {
+        *self.pieces() = Pieces::open(dir);
+    }
+
+    fn mem_size(&self) -> u64 {
+        self.save().map_or(0, |b| b.len() as u64) + self.pieces().mem_size()
     }
 
     fn handle<'a>(&'a self, cx: &'a Ctx, req: Request<Incoming>, rest: &'a str) -> Fut<'a> {
@@ -204,7 +242,19 @@ impl Builtin for PrefsBlock {
     }
 
     fn load(&self, bytes: &[u8]) -> Result<(), String> {
-        *self.lock() = Prefs::from_file(bytes)?;
+        let mut p = Prefs::from_file(bytes)?;
+        // A file from before the pieces had files of their own has them in it: each moves to its own file. One that is there already and not older
+        // stays as it is (stopped half way the last time); one that cannot be written stays in `docs`.
+        let mut pieces = self.pieces();
+        let names: Vec<String> = p.docs.keys().filter(|n| by_name_only(n)).cloned().collect();
+        for n in names {
+            let there = matches!(pieces.get(&n), Ok(Some(d)) if d.at >= p.docs[&n].at);
+            if there || pieces.put(&n, &p.docs[&n]).is_ok() {
+                p.docs.remove(&n);
+            }
+        }
+        drop(pieces);
+        *self.lock() = p;
         Ok(())
     }
 }
@@ -220,6 +270,12 @@ async fn read_body(req: Request<Incoming>, with_base: bool) -> Result<(u64, u64,
         return Err(Refused::TooLarge);
     }
     Ok((at, base, data))
+}
+
+/// 500: a piece's file cannot be read or written.
+fn failed(cx: &Ctx, event: &str, error: &str, kind: &str) -> Response<Body> {
+    cx.log.emit(event, json!({"block": "prefs", "kind": kind}));
+    reply(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": error}))
 }
 
 impl PrefsBlock {
@@ -241,6 +297,13 @@ impl PrefsBlock {
             return not_found();
         }
         match *req.method() {
+            Method::GET if by_name_only(path) => {
+                let doc = self.piece(&self.lock(), &self.pieces(), path);
+                match doc {
+                    Ok(d) => reply(StatusCode::OK, json!(d)),
+                    Err(kind) => failed(cx, "load_failed", "read failed", &kind),
+                }
+            }
             Method::GET => reply(StatusCode::OK, json!(self.lock().get(path))),
             Method::PUT => self.put_doc(cx, path, req).await,
             _ => not_allowed(),
@@ -252,6 +315,17 @@ impl PrefsBlock {
             Ok(b) => b,
             Err(r) => return r.reply(),
         };
+        if by_name_only(name) {
+            // Read by name only: no app is sent it.
+            return match self.put_piece(name, at, base, data) {
+                Ok(Ok(())) => {
+                    cx.log.emit("prefs", json!({"doc": name}));
+                    no_content()
+                }
+                Ok(Err(current)) => reply(StatusCode::CONFLICT, json!(current)),
+                Err(kind) => failed(cx, "save_failed", "save failed", &kind),
+            };
+        }
         let result = {
             let mut p = self.lock();
             let r = p.put(name, at, base, data);
@@ -260,8 +334,6 @@ impl PrefsBlock {
                 let push = |n: &str| json!({"what": format!("prefs.{n}"), "doc": doc});
                 if kept_as(name) == PROJECTS {
                     cx.publish([push(PROJECTS), push(PROJECTS_BEFORE)]);
-                } else if by_name_only(name) {
-                    // Read by name only: no app is sent it.
                 } else {
                     cx.publish([push(name)]);
                 }

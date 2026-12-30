@@ -21,7 +21,7 @@ fn places() -> Vec<(&'static str, &'static str, bool)> {
     builtin::table(&Config::default())
         .iter()
         .map(|b| match b.disk() {
-            Disk::File(f) => (b.name(), f, false),
+            Disk::File(f) | Disk::FileAndDir(f, _) => (b.name(), f, false),
             Disk::Dir(d) => (b.name(), d, true),
         })
         .collect()

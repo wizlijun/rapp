@@ -351,17 +351,57 @@ async fn pieces_of_pictures_are_read_by_name_only() {
     assert!(rapp_center::prefs::by_name_only("hfb-x") && !rapp_center::prefs::by_name_only("host-face"));
 }
 
-/// Left out of `all`, still kept: saved and loaded again with the rest (a backup and a restart keep the pictures).
+/// Left out of `all`, still kept, each in a file of its own: a changed setting does not write the pictures again (round table
+/// data spec 2026-12-31 §4).
 #[tokio::test]
-async fn pieces_of_pictures_are_saved_with_the_rest() {
+async fn pieces_are_files_of_their_own() {
     let d = tempfile::tempdir().unwrap();
     run_and_save(data_cfg(&d), |addr| async move {
         assert_eq!(put(addr, "/prefs/v1/hfb-0123456789abcdef-0", &doc(5, 0, json!({"data":"QUJD"}))).await.0, 204);
+        assert_eq!(put(addr, "/prefs/v1/phrases", &doc(6, 0, json!(["a"]))).await.0, 204);
+        let size = get(addr, "/v1/health").await.1["size"]["prefs"].as_u64().unwrap();
+        assert!(size > 0, "the piece is on disk at once and counted");
     })
     .await;
-    let file: Value = serde_json::from_slice(&std::fs::read(d.path().join("data/prefs.json")).unwrap()).unwrap();
-    assert_eq!(file["docs"]["hfb-0123456789abcdef-0"], json!({"at":5,"data":{"data":"QUJD"}}));
+    let read = |p: &str| -> Value { serde_json::from_slice(&std::fs::read(d.path().join("data").join(p)).unwrap()).unwrap() };
+    assert_eq!(read("prefs.json")["docs"], json!({"phrases":{"at":6,"data":["a"]}}));
+    assert_eq!(read("prefs-pieces/hfb-0123456789abcdef-0.json"), json!({"at":5,"data":{"data":"QUJD"}}));
     let addr = start(data_cfg(&d)).await;
     assert_eq!(get(addr, "/prefs/v1/hfb-0123456789abcdef-0").await.1, json!({"at":5,"data":{"data":"QUJD"}}));
     assert!(get(addr, "/prefs/v1/all").await.1.get("hfb-0123456789abcdef-0").is_none());
+}
+
+/// A `prefs.json` from before holds the pieces of the identity cards: they move out, and nothing is lost.
+#[tokio::test]
+async fn pieces_in_an_old_file_move_out() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("data");
+    std::fs::create_dir_all(dir.join("prefs-pieces")).unwrap();
+    // Stopped half way the last time: x-1 is already out, and was written again since.
+    std::fs::write(dir.join("prefs-pieces/hfb-x-1.json"), json!({"at":9,"data":"new"}).to_string()).unwrap();
+    let old = json!({"store":"0123456789abcdef","docs":{"phrases":{"at":1,"data":[]},"hfb-x-0":{"at":3,"data":{"data":"QUJD"}},"hfb-x-1":{"at":4,"data":"old"}},"usage":{}});
+    std::fs::write(dir.join("prefs.json"), old.to_string()).unwrap();
+    run_and_save(data_cfg(&d), |addr| async move {
+        assert_eq!(get(addr, "/prefs/v1/hfb-x-0").await.1, json!({"at":3,"data":{"data":"QUJD"}}));
+        assert_eq!(get(addr, "/prefs/v1/hfb-x-1").await.1, json!({"at":9,"data":"new"}));
+    })
+    .await;
+    assert!(dir.join("prefs-pieces/hfb-x-0.json").exists());
+    let file: Value = serde_json::from_slice(&std::fs::read(dir.join("prefs.json")).unwrap()).unwrap();
+    assert_eq!(file["docs"], json!({"phrases":{"at":1,"data":[]}}));
+    assert_eq!(file["store"], "0123456789abcdef");
+}
+
+/// One that cannot be written is not taken: the writer hears of it, and what was there stays.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_piece_that_cannot_be_written_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("data");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("prefs-pieces"), "a file where the directory goes").unwrap();
+    let addr = start(data_cfg(&d)).await;
+    let (c, v) = put(addr, "/prefs/v1/hfb-x-0", &doc(5, 0, json!("a"))).await;
+    assert_eq!((c, v), (500, Some(json!({"error":"save failed"}))));
+    assert_eq!(put(addr, "/prefs/v1/phrases", &doc(5, 0, json!([]))).await.0, 204, "the settings still work");
 }
