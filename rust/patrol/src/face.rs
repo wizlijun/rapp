@@ -446,8 +446,8 @@ pub fn draft_into(doc: &Value, mut card: Value, me: &str, avoid: &[(String, Stri
         card["brief"] = brief(&card);
     }
     card["drafted"] = json!({"by": me, "at": now});
-    let mut doc = if doc["cards"].is_object() { doc.clone() } else { json!({"v": 1, "cards": {}}) };
-    doc["v"] = json!(1);
+    // The document as it was but this card: the other cards and the voices are kept.
+    let mut doc = cards_doc(doc);
     doc["cards"][&id] = card.clone();
     Ok((doc, card))
 }
@@ -499,8 +499,9 @@ pub fn sheets_into(mut card: Value, sheets: Value, me: &str, now: &str) -> Resul
     Ok(card)
 }
 
-/// A third Host's look at the sheets (spec §4.3): not this Host, not the one who drew them. Passed: `sheets`, ready for
-/// the owner to seal; not: it stays `picked` for the painter.
+/// A third Host's look at the sheets (spec §4.3): not this Host, not the one who drew them. Passed after the owner's pick:
+/// sealed at once, by the owner through that pick (onboard spec §8.2, `via: "pick"`); passed on a card with no pick on
+/// it: `sheets`, for the owner to seal; not passed: it stays `picked` for the painter.
 pub fn review_into(mut card: Value, pass: bool, note: Option<&str>, me: &str, now: &str) -> Result<Value, Fail> {
     status_in(&card, &["picked", "sheets"])?;
     if card["sheets"].is_null() {
@@ -511,31 +512,54 @@ pub fn review_into(mut card: Value, pass: bool, note: Option<&str>, me: &str, no
     }
     card["review"] = json!({"by": me, "at": now, "ok": pass, "note": note});
     card["status"] = json!(if pass { "sheets" } else { "picked" });
+    if pass && card["picked"].is_object() {
+        return Ok(sealed(card, now, Some("pick")));
+    }
     Ok(card)
 }
 
 /// The owner sealed the card (spec §2.5, §6.1): from `sheets` only. What never changes is fixed from now; the history
 /// has its first line.
-pub fn seal_into(mut card: Value, now: &str) -> Result<Value, Fail> {
+pub fn seal_into(card: Value, now: &str) -> Result<Value, Fail> {
     status_in(&card, &["sheets"])?;
+    Ok(sealed(card, now, None))
+}
+
+/// The card sealed by the owner, by hand or through their pick (`via`).
+fn sealed(mut card: Value, now: &str, via: Option<&str>) -> Value {
     card["status"] = json!("sealed");
-    card["sealed"] = json!({"at": now, "by": "owner"});
+    card["sealed"] = match via {
+        Some(via) => json!({"at": now, "by": "owner", "via": via}),
+        None => json!({"at": now, "by": "owner"}),
+    };
     let line = json!({"version": card["version"], "at": now, "by": "owner", "change": "定脸", "why": "入职", "sheets": {"face": card["sheets"]["face"]["sha256"]}});
     match card["history"].as_array_mut() {
         Some(h) => h.push(line),
         None => card["history"] = json!([line]),
     }
-    Ok(card)
+    card
+}
+
+/// `doc` with a `cards` object to write into, all else as it was.
+fn cards_doc(doc: &Value) -> Value {
+    let mut doc = if doc.is_object() { doc.clone() } else { json!({}) };
+    doc["v"] = json!(1);
+    if !doc["cards"].is_object() {
+        doc["cards"] = Value::Object(Map::new());
+    }
+    doc
 }
 
 /// The card `card` put back into `doc` under its number.
 pub fn put(doc: &Value, card: &Value) -> Value {
-    let mut doc = if doc["cards"].is_object() { doc.clone() } else { json!({"v": 1, "cards": Map::new()}) };
+    let mut doc = cards_doc(doc);
     if let Some(id) = card["id"].as_str() {
         doc["cards"][id] = card.clone();
     }
     doc
 }
+
+pub mod voice;
 
 #[cfg(test)]
 mod tests;

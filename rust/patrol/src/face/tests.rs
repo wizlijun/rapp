@@ -225,10 +225,11 @@ fn from_draft_to_sealed() {
     assert_eq!(review_into(card.clone(), true, None, "591813612", NOW).unwrap_err(), Fail::Code("self_review"), "not the Host itself");
     let failed = review_into(card.clone(), false, Some("手多了一指"), "183996212", NOW).unwrap();
     assert_eq!((failed["status"].clone(), failed["review"]["ok"].clone()), (json!("picked"), json!(false)));
+    // Passed after the owner's pick: sealed at once (onboard spec §8.2), and sealing it by hand is too late.
     let card = review_into(card, true, None, "183996212", NOW).unwrap();
-    assert_eq!(card["status"], "sheets");
-    let card = seal_into(card, NOW).unwrap();
-    assert_eq!((card["status"].clone(), card["sealed"]["by"].clone()), (json!("sealed"), json!("owner")));
+    assert_eq!(card["status"], "sealed");
+    assert_eq!(card["sealed"], json!({"at": NOW, "by": "owner", "via": "pick"}));
+    assert_eq!(seal_into(card.clone(), NOW).unwrap_err(), Fail::Code("state"));
     assert_eq!(card["history"][0]["change"], "定脸");
     assert_eq!(card["history"][0]["sheets"]["face"], "f");
     let f = ls_face(&card);
@@ -249,4 +250,44 @@ fn broken_documents_read_as_no_cards() {
     let mut retired = tony();
     retired["status"] = json!("retired");
     assert_eq!(card_of(&json!({"cards": {"hf-abcdefgh": retired}}), "591813612"), None);
+}
+
+#[test]
+fn review_pass_seals_after_pick() {
+    let (_, card) = draft_into(&json!(null), draft_of(three()), "591813612", &[], NOW, b"s").unwrap();
+    let card = candidates_into(card, &["a".into(), "b".into(), "c".into()], "785642303", NOW).unwrap();
+    let card = pick_into(card, 1, None, NOW).unwrap();
+    let card = sheets_into(card, json!({"face": {"sha256": "f"}, "turn": {"sha256": "t"}, "full": {"sha256": "u"}}), "785642303", NOW).unwrap();
+    let failed = review_into(card.clone(), false, Some("手多了一指"), "183996212", NOW).unwrap();
+    assert_eq!((failed["status"].clone(), failed["sealed"].clone()), (json!("picked"), Value::Null), "not passed: back to the painter");
+    let later = "2026-12-30T12:00:00+09:00";
+    let sealed = review_into(card, true, None, "183996212", later).unwrap();
+    assert_eq!((sealed["status"].clone(), sealed["sealed"]["via"].clone(), sealed["sealed"]["at"].clone()), (json!("sealed"), json!("pick"), json!(later)));
+    assert_eq!(sealed["history"], json!([{"version": 1, "at": later, "by": "owner", "change": "定脸", "why": "入职", "sheets": {"face": "f"}}]));
+    assert_eq!(sealed["review"]["ok"], true, "the review is kept");
+    // A card with sheets but no pick on it (written before picks were kept) waits for the owner's seal as before.
+    let mut old = sealed.clone();
+    for k in ["picked", "sealed", "history"] {
+        old.as_object_mut().unwrap().remove(k);
+    }
+    old["status"] = json!("picked");
+    let old = review_into(old, true, None, "183996212", NOW).unwrap();
+    assert_eq!(old["status"], "sheets");
+    assert_eq!(seal_into(old, NOW).unwrap()["sealed"], json!({"at": NOW, "by": "owner"}));
+}
+
+#[test]
+fn draft_keeps_the_voices() {
+    let voices = json!({"591813612": {"status": "picked", "version": 1}, "183996212": {"status": "candidates"}});
+    let doc = json!({"v": 1, "cards": {"hf-xiaobu22": xiaobu()}, "voices": voices});
+    let (doc, card) = draft_into(&doc, draft_of(three()), "591813612", &[], NOW, b"seed").unwrap();
+    assert_eq!(doc["voices"], voices, "a new draft takes the card's place, not the voices'");
+    let (doc, _) = draft_into(&doc, draft_of(three()), "591813612", &[], NOW, b"other").unwrap();
+    assert_eq!(doc["voices"], voices, "twice");
+    assert_eq!(put(&doc, &card)["voices"], voices);
+    // Voices but no card yet (a backfill before any draft).
+    let only = json!({"v": 1, "voices": voices});
+    let (doc, _) = draft_into(&only, draft_of(three()), "591813612", &[], NOW, b"seed").unwrap();
+    assert_eq!((doc["voices"].clone(), doc["cards"].as_object().unwrap().len()), (voices.clone(), 1));
+    assert_eq!(put(&only, &card)["voices"], voices);
 }

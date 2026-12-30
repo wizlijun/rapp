@@ -106,10 +106,12 @@ async fn tony_from_draft_to_sealed() {
     assert_eq!((r["card"]["status"].clone(), r["card"]["sheets"]["turn"]["w"].clone()), (json!("picked"), json!(3072)), "{r}");
     let r = run(Some(&d), &artist, &json!({"op": "review", "device": TONY, "pass": true}), 50).await;
     assert_eq!(r["error"], "self_review", "not the painter");
+    // Passed after the owner's pick: sealed at once (onboard spec §8.2); sealing it by hand then is too late.
     let r = run(Some(&d), &place(t.path(), XIAOBU, false), &json!({"op": "review", "device": TONY, "pass": true}), 50).await;
-    assert_eq!(r["card"]["status"], "sheets", "{r}");
-    let r = run(Some(&d), &owner, &json!({"op": "seal", "device": TONY}), 60).await;
     assert_eq!((r["card"]["status"].clone(), r["card"]["history"][0]["change"].clone()), (json!("sealed"), json!("定脸")), "{r}");
+    assert_eq!((r["card"]["sealed"]["by"].clone(), r["card"]["sealed"]["via"].clone()), (json!("owner"), json!("pick")), "{r}");
+    let r = run(Some(&d), &owner, &json!({"op": "seal", "device": TONY}), 60).await;
+    assert_eq!(r["error"], "state", "{r}");
 
     // Anybody gets the pictures back, checked by their sums.
     let r = run(Some(&d), &place(t.path(), "297283213", false), &json!({"op": "get", "device": TONY}), 70).await;

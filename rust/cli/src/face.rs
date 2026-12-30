@@ -311,6 +311,7 @@ pub async fn run(cmd: Cmd, json_out: bool) -> ! {
                 Cmd::Draft { .. } => "起草好了。下一步：照技能 rapp-host-face 请画师画候选",
                 Cmd::Candidates { .. } => "候选交上去了，等东家挑",
                 Cmd::Sheets { .. } => "定妆稿交上去了，等第三位把关",
+                Cmd::Review { pass: true, .. } if card["status"] == "sealed" => "把关过了，定下来了：脸和体型不再变",
                 Cmd::Review { pass: true, .. } => "把关过了，等东家点「定下来」",
                 Cmd::Review { .. } => "没过，退回画师",
                 Cmd::Pick { .. } => "挑好了",
