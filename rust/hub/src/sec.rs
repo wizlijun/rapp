@@ -2,13 +2,21 @@
 //! `{"cmd":"sec_scan","id"}` and `{"cmd":"sec_act","id","fid","act","days"?}` ask device `id` (the computer that sums
 //! up) once and answer an event of the same name with its reply, without `ok`. A device that does not sum up
 //! (`not_summarizer`, with who does) or one already running (`busy`) is an answer too: the event has its `error`.
+//!
+//! Android's lock screen (plan 「安卓」): while 后台提醒 is on, the hub asks the computer that sums up how many 高 are
+//! open ([`high_now`], at most every [`EVERY`]); more than it last said is a `sec_due {n}` (`push::Alerts`), with only
+//! the count in it.
 
 use crate::link::Refused;
 use crate::Hub;
 use anyhow::{Context, Result};
 use rapp_net::msg::Op;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::Arc;
+
+/// How often the phone asks the computer that sums up (plan 「安卓」).
+pub(crate) const EVERY: u64 = 15 * 60;
 
 fn days_of(v: &Value) -> Result<Option<u32>> {
     match v.get("days") {
@@ -59,6 +67,130 @@ fn event(cmd: &str, id: &str, mut r: Value) -> Value {
     r
 }
 
+/// What one device's `sec_ls` reply (or its refusal) says of who sums up.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Reading {
+    /// This one sums up: so many 高 are open.
+    High(u32),
+    /// That other device sums up.
+    There(String),
+    /// Nobody does.
+    Nobody,
+}
+
+/// [`Reading`] of device `id`'s reply `r`; None when it cannot be told.
+pub(crate) fn reading(id: &str, r: &Value) -> Option<Reading> {
+    let other = |w: &Value| w["device"].as_str().filter(|d| !d.is_empty() && *d != id).map(|d| Reading::There(d.into()));
+    if r["error"] == "not_summarizer" {
+        return other(&r["summarizer"]);
+    }
+    let s = r.get("status")?;
+    if s["me"] == true {
+        let n = s["open"]["high"].as_u64().unwrap_or(0);
+        return Some(Reading::High(u32::try_from(n).unwrap_or(u32::MAX)));
+    }
+    match &s["summarizer"] {
+        Value::Null => Some(Reading::Nobody),
+        w => other(w),
+    }
+}
+
+/// The 高 open on the computer that sums up, and which one it is: `first` (the one that did last) asked first, then
+/// `online` in order; one that names another as the one that sums up has that one asked next. Each asked once; a folded
+/// device never. None when nobody sums up, or none could tell.
+pub(crate) async fn high_now(hub: &Arc<Hub>, first: Option<String>, online: Vec<String>) -> Option<(String, u32)> {
+    let ask = |id: String| async move {
+        if hub.folded(&id) {
+            return None;
+        }
+        let host = hub.host(&id).ok()?;
+        match hub.request(&host, &Op::SecLs { days: Some(1) }).await {
+            Ok((_, r, _)) => Some(r),
+            Err(e) => e.downcast_ref::<Refused>().map(|r| r.reply.clone()),
+        }
+    };
+    high_of(first, online, ask).await
+}
+
+/// [`high_now`] with `ask` giving a device's `sec_ls` reply (or refusal); None: no answer.
+async fn high_of<F, Fut>(first: Option<String>, online: Vec<String>, mut ask: F) -> Option<(String, u32)>
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Option<Value>>,
+{
+    let mut order: Vec<String> = first.into_iter().chain(online).collect();
+    let mut tried = HashSet::new();
+    let mut i = 0;
+    while i < order.len() {
+        let id = order[i].clone();
+        i += 1;
+        if !tried.insert(id.clone()) {
+            continue;
+        }
+        let Some(r) = ask(id.clone()).await else { continue };
+        match reading(&id, &r) {
+            Some(Reading::High(n)) => return Some((id, n)),
+            Some(Reading::There(d)) if !tried.contains(&d) => order.insert(i, d),
+            Some(Reading::Nobody) => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether a count that grew is said now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Hold {
+    Say,
+    /// The quiet hours: kept, and said once they are over (if still more).
+    Quiet,
+    /// The app is in front: seen there, not said.
+    Front,
+}
+
+/// The phone's look at the 高 count: when it last asked, whether it is asking, the count it last said (or first read),
+/// and the computer that summed up then.
+#[derive(Default)]
+pub(crate) struct Watch {
+    asked: Option<u64>,
+    asking: bool,
+    told: Option<u32>,
+    pub(crate) summarizer: Option<String>,
+}
+
+impl Watch {
+    /// Whether to ask at `now`: not asking already, and not asked in the last [`EVERY`]. True marks it asked.
+    pub(crate) fn begin(&mut self, now: u64) -> bool {
+        if self.asking || self.asked.is_some_and(|at| now < at + EVERY) {
+            return false;
+        }
+        (self.asking, self.asked) = (true, Some(now));
+        true
+    }
+
+    /// What the asking found (`high_now`); the count to say, when it grew past the last one said. The first count read
+    /// is only kept: it may have been said before this hub started. One that went down is kept too, so the next new one
+    /// is said again.
+    pub(crate) fn read(&mut self, found: Option<(String, u32)>, hold: Hold) -> Option<u32> {
+        self.asking = false;
+        let (device, high) = found?;
+        self.summarizer = Some(device);
+        let Some(told) = self.told else {
+            self.told = Some(high);
+            return None;
+        };
+        if high <= told || hold == Hold::Front {
+            self.told = Some(high);
+            return None;
+        }
+        if hold == Hold::Quiet {
+            return None;
+        }
+        self.told = Some(high);
+        Some(high)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +225,89 @@ mod tests {
         );
         assert!(!answered(&rapp_net::line::err("not allowed")));
         assert_eq!(crate::host_profile::failure(&refused(rapp_net::line::err("unknown op"))), "old version");
+    }
+
+    #[test]
+    fn a_reply_tells_who_sums_up_and_its_high_count() {
+        let st = |s: Value| json!({"findings": [], "allow": [], "status": s});
+        assert_eq!(reading("1", &st(json!({"me": true, "open": {"high": 2, "medium": 1, "low": 0}}))), Some(Reading::High(2)));
+        assert_eq!(reading("1", &st(json!({"me": true}))), Some(Reading::High(0)), "no open counts yet: none");
+        let there = st(json!({"me": false, "summarizer": {"device": "2", "name": "M4"}, "open": {"high": 9}}));
+        assert_eq!(reading("1", &there), Some(Reading::There("2".into())), "another's counts are not this one's");
+        assert_eq!(reading("1", &st(json!({"on": false, "me": false}))), Some(Reading::Nobody));
+        assert_eq!(reading("1", &st(json!({"me": false, "summarizer": {"device": "1"}}))), None, "names itself, but not me");
+        let refused = json!({"ok": false, "error": "not_summarizer", "summarizer": {"device": "3", "name": "PodcastMan"}});
+        assert_eq!(reading("1", &refused), Some(Reading::There("3".into())));
+        assert_eq!(reading("1", &json!({"ok": false, "error": "not_summarizer"})), None);
+        assert_eq!(reading("1", &json!({"ok": false, "error": "unknown op"})), None, "an older device");
+    }
+
+    #[test]
+    fn asked_at_most_every_15_minutes_and_never_twice_at_once() {
+        let mut w = Watch::default();
+        assert!(w.begin(1000));
+        assert!(!w.begin(1001), "still asking");
+        w.read(None, Hold::Say);
+        assert!(!w.begin(1000 + EVERY - 1));
+        assert!(w.begin(1000 + EVERY));
+    }
+
+    #[test]
+    fn more_high_than_last_said_is_said_once() {
+        let mut w = Watch::default();
+        let at = |w: &mut Watch, n: u32, hold: Hold| {
+            w.asked = None;
+            assert!(w.begin(0));
+            w.read(Some(("1".into(), n)), hold)
+        };
+        assert_eq!(at(&mut w, 1, Hold::Say), None, "the first count is only kept");
+        assert_eq!(w.summarizer.as_deref(), Some("1"));
+        assert_eq!(at(&mut w, 1, Hold::Say), None);
+        assert_eq!(at(&mut w, 2, Hold::Say), Some(2));
+        assert_eq!(at(&mut w, 2, Hold::Say), None, "said once");
+        assert_eq!(at(&mut w, 0, Hold::Say), None, "dealt with");
+        assert_eq!(at(&mut w, 1, Hold::Say), Some(1), "a new one after: said again");
+        assert_eq!(at(&mut w, 3, Hold::Quiet), None, "the quiet hours");
+        assert_eq!(at(&mut w, 3, Hold::Say), Some(3), "said once they are over");
+        assert_eq!(at(&mut w, 4, Hold::Front), None, "in front: seen there");
+        assert_eq!(at(&mut w, 4, Hold::Say), None);
+        assert_eq!(w.read(None, Hold::Say), None, "could not tell: nothing");
+        assert_eq!(at(&mut w, 5, Hold::Say), Some(5));
+    }
+
+    #[tokio::test]
+    async fn the_one_that_sums_up_is_found_by_who_the_others_name() {
+        let replies: std::collections::HashMap<&str, Value> = [
+            ("a", json!({"status": {"me": false, "summarizer": {"device": "c", "name": "M4"}}})),
+            ("b", json!({"ok": false, "error": "not_summarizer", "summarizer": {"device": "c"}})),
+            ("c", json!({"status": {"me": true, "open": {"high": 2}}})),
+            ("x", json!({"status": {"on": false, "me": false}})),
+        ]
+        .into();
+        let asked = std::sync::Mutex::new(vec![]);
+        let ask = |id: String| {
+            asked.lock().unwrap().push(id.clone());
+            let r = replies.get(id.as_str()).cloned();
+            async move { r }
+        };
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(high_of(None, ids(&["off", "a", "b"]), ask).await, Some(("c".into(), 2)));
+        assert_eq!(*asked.lock().unwrap(), ids(&["off", "a", "c"]), "named next; an offline one passed over");
+        asked.lock().unwrap().clear();
+        assert_eq!(high_of(Some("c".into()), ids(&["a", "c"]), ask).await, Some(("c".into(), 2)));
+        assert_eq!(*asked.lock().unwrap(), ids(&["c"]), "the last one first");
+        asked.lock().unwrap().clear();
+        assert_eq!(high_of(None, ids(&["x", "c"]), ask).await, None, "nobody sums up: stops there");
+        assert_eq!(*asked.lock().unwrap(), ids(&["x"]));
+        let loops: std::collections::HashMap<&str, Value> = [
+            ("p", json!({"status": {"me": false, "summarizer": {"device": "q"}}})),
+            ("q", json!({"status": {"me": false, "summarizer": {"device": "p"}}})),
+        ]
+        .into();
+        let ask = |id: String| {
+            let r = loops.get(id.as_str()).cloned();
+            async move { r }
+        };
+        assert_eq!(high_of(None, ids(&["p"]), ask).await, None, "each asked once");
     }
 }

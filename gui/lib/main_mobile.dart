@@ -39,6 +39,8 @@ import 'hub_client.dart';
 import 'mobile_channel.dart';
 import 'mobile_id_change.dart';
 import 'pages/app_lock_section.dart';
+import 'pages/sec_page.dart' show openSecPage;
+import 'pages/sec_source.dart' show secSourceOf;
 import 'paths.dart';
 import 'keyboard_attached.dart' show watchKeyboardAttached;
 import 'platform_caps.dart' show watchHardwareKeys;
@@ -271,7 +273,8 @@ Future<void> mainMobile({
   if (hubClient != null && charTableCache != null) {
     charTableEntry.value = charTableEntryOf(state, nav, charTableCache(root), pad: pad);
   }
-  if (hubClient != null) _startPush(state: state, hub: hubClient, nav: nav, channel: channel, os: os, log: log);
+  final rootNav = GlobalKey<NavigatorState>();
+  if (hubClient != null) _startPush(state: state, hub: hubClient, nav: nav, channel: channel, os: os, log: log, root: rootNav);
   Widget mainWindow() => MainWindow(formChoice: nav.form, state: state, monitor: null, control: null, fullscreen: fullscreen, rime: rimeGlue,
       debugPanel: debugPanel?.call(state), onBack: onBack, androidUpdate: androidUpdate);
   // 看演示 takes the app's place with a state of its own; 退出 brings the app back as it was.
@@ -316,6 +319,7 @@ Future<void> mainMobile({
     lock: appLock,
     wipe: wipe,
     settings: true,
+    navigatorKey: rootNav,
     // Built once; lives as long as the app. The switch is MaterialApp.home, under the root Navigator (R25). Both
     // phones and a narrow iPad or Android window get the phone shell (Android spec §2.2, §7).
     home: phoneFormSwitch(
@@ -337,8 +341,11 @@ Size _windowSize() {
 }
 
 class _MobileApp extends StatelessWidget {
-  const _MobileApp({super.key, required this.home, this.state, this.lock, this.wipe, this.settings = false});
+  const _MobileApp({super.key, required this.home, this.state, this.lock, this.wipe, this.settings = false, this.navigatorKey});
   final Widget home;
+
+  /// The root Navigator, for a tapped push to open a page on (the 安全巡检 page); not in 看演示.
+  final GlobalKey<NavigatorState>? navigatorKey;
   final MainState? state;
 
   /// Over everything, the root Navigator included; the app switcher sees only the cover.
@@ -352,6 +359,7 @@ class _MobileApp extends StatelessWidget {
 
   MaterialApp _app(RappTheme theme, [AppLanguage? language]) => MaterialApp(
         title: 'rApp',
+        navigatorKey: navigatorKey,
         debugShowCheckedModeBanner: false,
         // 设置 › 语言, or the system's (i18n spec §3).
         locale: appLocale(language),
@@ -396,7 +404,8 @@ void _startPush(
     required PhoneNav nav,
     required MobileChannel channel,
     required String os,
-    required void Function(String) log}) {
+    required void Function(String) log,
+    required GlobalKey<NavigatorState> root}) {
   final ios = os == 'ios';
   void needsList() {
     if (state.phoneForm) {
@@ -420,7 +429,12 @@ void _startPush(
       words: () {
         final w = pagesNow;
         return AlertWords(
-            title: w.pushTitle, watching: w.pushWatching, needs: w.pushNeeds, alertsChannel: w.pushChannelNeeds, watchChannel: w.pushChannelWatch);
+            title: w.pushTitle,
+            watching: w.pushWatching,
+            needs: w.pushNeeds,
+            sec: w.pushSec,
+            alertsChannel: w.pushChannelNeeds,
+            watchChannel: w.pushChannelWatch);
       },
     ),
     gateway: PushGateway(),
@@ -434,6 +448,13 @@ void _startPush(
       if (!await state.goToPushed(device, term) || state.phoneForm) needsList();
     },
     needsList: needsList,
+    // The security check's (plan 「安卓」, iOS thread `sec`): its page, read from the computer that sums up.
+    secPage: () {
+      final ctx = root.currentContext;
+      final sec = secSourceOf(state);
+      if (ctx == null || sec == null) return needsList();
+      unawaited(openSecPage(ctx, sec));
+    },
     unlocked: () => _whenUnlocked(state),
     log: log,
     // Started by the system again with no window (Android restarting 后台提醒's service): behind.

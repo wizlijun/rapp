@@ -45,4 +45,14 @@ void main() {
       {'event': 'push_due', 'id': '123', 'n': 2, 'term': 't-1', 'seq': 3},
     ]);
   });
+
+  test('sec_due (the security check\'s 高 count) comes the same way', () async {
+    final due = <Map<String, dynamic>>[];
+    hub.pushDue.listen(due.add);
+    t.emit({'event': 'sec_due', 'n': 2});
+    await Future<void>.delayed(Duration.zero);
+    expect(due, [
+      {'event': 'sec_due', 'n': 2},
+    ]);
+  });
 }

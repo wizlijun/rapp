@@ -1569,7 +1569,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// [pushDue].
   Future<void> alerts(Map<String, Object?> body) => _request({...body, 'cmd': 'alerts'}, 'alerts');
 
-  /// `push_due {id, n, term, seq}` as the hub says them.
+  /// `push_due {id, n, term, seq}` as the hub says them, and `sec_due {n}` (the security check's 高 count, plan 「安卓」).
   Stream<Map<String, dynamic>> get pushDue => _pushDue.stream;
   final _pushDue = StreamController<Map<String, dynamic>>.broadcast();
   Future<Map<String, dynamic>> hostSet(String id, Map<String, dynamic> body) =>
@@ -2112,7 +2112,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
       case {'event': 'doc_moved'}:
         _moved.add(m);
         return;
-      case {'event': 'push_due'}:
+      case {'event': 'push_due'} || {'event': 'sec_due'}:
         _pushDue.add(m);
         return;
       case {'event': 'doc_more'}:
