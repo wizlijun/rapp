@@ -83,9 +83,9 @@ pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBuf
 /// the one that records; the Host and what it starts would otherwise hear the room.
 /// And any Host's wardrobe but one's own (round-table data spec 2026-12-31 §3.2); and which theme and recruit every device
 /// shows (`rt_set_own`, §2): a Host only puts candidates in.
-pub const OWNER_ONLY: [&str; 22] = [
+pub const OWNER_ONLY: [&str; 23] = [
     "connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore", "host_look_set", "chat_say_owner",
-    "voice_serve", "voice_start", "voice_stop", "host_face_pick", "host_face_seal", "host_wear_any", "rt_set_own", "sec_on", "sec_off", "sec_ok", "sec_quiet",
+    "voice_serve", "voice_start", "voice_stop", "host_face_pick", "host_face_seal", "host_face_voice", "host_wear_any", "rt_set_own", "sec_on", "sec_off", "sec_ok", "sec_quiet",
     "sec_mine", "sec_act", "sec_revoke",
 ];
 /// The answer to one of [`OWNER_ONLY`] without the owner's token.
@@ -395,7 +395,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "host_look" | "host_look_set" => crate::host::look::ipc(state, &cmd).await,
                     // `rapp host face` (host-face spec §8.1): picking and sealing are the owner's (`OWNER_ONLY`).
                     #[cfg(feature = "full")]
-                    "host_face" | "host_face_pick" | "host_face_seal" => crate::host::face::ipc(state, &cmd).await,
+                    "host_face" | "host_face_pick" | "host_face_seal" | "host_face_voice" => crate::host::face::ipc(state, &cmd).await,
                     // `rapp host wear` (round-table data spec §3.2): another Host's wardrobe is the owner's to change.
                     #[cfg(feature = "full")]
                     "host_wear" | "host_wear_any" => crate::host::wear::ipc(state, &cmd).await,

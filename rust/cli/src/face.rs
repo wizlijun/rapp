@@ -1,6 +1,6 @@
 //! `rapp host face` (host-face spec 2026-12-30 §8.1, F1): the Hosts' identity cards in the center service. Anybody reads
 //! them and gets the pictures; the Host drafts its own; a painter hands in candidates and sheets; a third Host reviews them;
-//! only the owner picks and seals (the owner's token: in a Host's terminal there is none, and it ends with 5, as
+//! the Host stores its voice sample until the card is sealed; only the owner picks, seals and changes the voice after that (the owner's token: in a Host's terminal there is none, and it ends with 5, as
 //! `rapp chat say --owner`).
 
 use crate::ipc::{self, Gone};
@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// A voice sample at most (round-table data spec 2026-12-31 §3.1; the service's `VOICE_MAX`).
+const VOICE_MAX: u64 = 1 << 20;
 /// Pictures go up in pieces, one request each: give it time.
 const CALL: Duration = Duration::from_secs(120);
 
@@ -18,13 +20,14 @@ pub enum Cmd {
     Draft { file: PathBuf, avoid: Vec<(String, String)> },
     Candidates { on: String, files: Vec<PathBuf> },
     Sheets { on: String, face: PathBuf, turn: PathBuf, full: PathBuf },
+    Voice { on: String, file: PathBuf },
     Review { on: String, pass: bool, note: Option<String> },
     Pick { on: String, n: u64, words: Option<String> },
     Seal { on: String },
     Get { on: String, to: Option<PathBuf> },
 }
 
-pub const USAGE: &str = "要写 ls、show、draft、candidates、sheets、review、pick、seal 或 get";
+pub const USAGE: &str = "要写 ls、show、draft、candidates、sheets、voice、review、pick、seal 或 get";
 
 /// `args`: what follows `rapp host face`. Gives the command and `--json`.
 pub fn parse(args: &[String]) -> Result<(Cmd, bool), String> {
@@ -79,6 +82,10 @@ pub fn parse(args: &[String]) -> Result<(Cmd, bool), String> {
             [on, f, t, u] => Cmd::Sheets { on: on.clone(), face: f.into(), turn: t.into(), full: u.into() },
             _ => return Err("要写设备和三张定妆稿：rapp host face sheets <设备> <face> <turn> <full>".into()),
         },
+        "voice" => match rest {
+            [on, f] => Cmd::Voice { on: on.clone(), file: f.into() },
+            _ => return Err("要写设备和一段声音：rapp host face voice <设备> <文件>（WAV、MP3、M4A、OGG，最多 1 MB）".into()),
+        },
         "review" => {
             only(rest, 2)?;
             let pass = match rest.get(1).map(String::as_str) {
@@ -108,6 +115,8 @@ pub fn parse(args: &[String]) -> Result<(Cmd, bool), String> {
 
 /// Only the owner picks and seals: here there is no owner's token to be had.
 pub const OWNER_LINE: &str = "没做 · 只有东家能挑、能定下来：这里拿不到 rApp 的东家凭据（Host、小弟和它们开的程序都拿不到）。在你自己的终端或 rApp 里做";
+const VOICE_OWNER_LINE: &str = "没存 · 卡定下来以后，声音只有东家能换；别的 Host 的声音也只有东家能换。请东家在自己的终端里做";
+const VOICE_BIG_LINE: &str = "没存 · 声音太大：一段最多 1 MB。剪短一点，或者存成 MP3";
 const OLD_SERVICE: &str = "没做 · 本机的 rApp 服务太旧，不认 host face；先升级";
 
 /// The exit code of a refusal `code`: 5 for what only the owner may do, 4 when the center service is not there.
@@ -134,6 +143,9 @@ fn status_word(s: &str) -> &'static str {
 /// What a refusal says.
 pub fn line_of(r: &Value) -> String {
     match r["error"].as_str().unwrap_or("") {
+        "owner only" if r["of"] == "voice" => VOICE_OWNER_LINE.into(),
+        "too_big" if r["of"] == "voice" && r["max"] == VOICE_MAX => VOICE_BIG_LINE.into(),
+        "not_audio" => "没存 · 只收 WAV、MP3、M4A、OGG".into(),
         "no_center" => "没写 · 这台没有接中心服务：身份卡放在中心服务里".into(),
         "center_down" => "中心服务连不上，什么也没写；过一会再来".into(),
         "clash" => {
@@ -147,7 +159,7 @@ pub fn line_of(r: &Value) -> String {
         "no_sheets" => "还没交定妆稿".into(),
         "no card" => "这位 Host 还没有身份卡（它自己先 rapp host face draft）".into(),
         "not_image" => "没交 · 只收 PNG、JPEG、WebP".into(),
-        "too_big" => "没交 · 图太大：一位的图加起来不超过 3 MB".into(),
+        "too_big" => "没交 · 太大了：一位的图和声音加起来不超过 3 MB".into(),
         "no_color" => "没交 · 分不出主色了：在座的颜色把色环占满了；自己写一个 color".into(),
         "owner only" => OWNER_LINE.into(),
         "unknown cmd" => OLD_SERVICE.into(),
@@ -162,6 +174,14 @@ fn read_pic(p: &Path) -> Result<Value, String> {
     #[cfg(feature = "full")]
     let b = if b.starts_with(&[0x89, b'P', b'N', b'G']) { crate::webp::to_webp(&b, false).unwrap_or(b) } else { b };
     Ok(json!({"data": data_encoding::BASE64.encode(&b)}))
+}
+
+fn read_voice(p: &Path) -> Result<Value, (String, String)> {
+    let no = |e: std::io::Error| ("usage".to_string(), format!("读不了 {}：{e}", p.display()));
+    if std::fs::metadata(p).map_err(no)?.len() > VOICE_MAX {
+        return Err(("too_big".into(), VOICE_BIG_LINE.into()));
+    }
+    Ok(json!({"data": data_encoding::BASE64.encode(&std::fs::read(p).map_err(no)?)}))
 }
 
 /// The request for `cmd`; `local`: the service's `local/`, where the owner's token is. `Err((code, line))` when it is not
@@ -184,6 +204,14 @@ pub fn request(cmd: &Cmd, local: &Path) -> Result<Value, (String, String)> {
         Cmd::Sheets { on, face, turn, full } => {
             json!({"cmd": "host_face", "op": "sheets", "device": on, "face": read_pic(face).map_err(usage)?, "turn": read_pic(turn).map_err(usage)?, "full": read_pic(full).map_err(usage)?})
         }
+        // The owner's when the owner's token is to be had; if not, as this device's Host, and the service says whether it may.
+        Cmd::Voice { on, file } => {
+            let file = read_voice(file)?;
+            match owner(json!({"cmd": "host_face_voice", "device": on, "file": file})) {
+                Err((code, _)) if code == "owner only" => json!({"cmd": "host_face", "op": "voice", "device": on, "file": file}),
+                r => r?,
+            }
+        }
         Cmd::Review { on, pass, note } => json!({"cmd": "host_face", "op": "review", "device": on, "pass": pass, "note": note}),
         Cmd::Pick { on, n, words } => owner(json!({"cmd": "host_face_pick", "device": on, "n": n, "words": words}))?,
         Cmd::Seal { on } => owner(json!({"cmd": "host_face_seal", "device": on}))?,
@@ -191,11 +219,15 @@ pub fn request(cmd: &Cmd, local: &Path) -> Result<Value, (String, String)> {
     })
 }
 
-/// The file a picture `name` of type `mime` is written to.
+/// The file a picture, or the voice, `name` of type `mime` is written to.
 pub fn file_name(name: &str, mime: &str) -> String {
     let ext = match mime {
         "image/png" => "png",
         "image/jpeg" => "jpg",
+        "audio/wav" => "wav",
+        "audio/mpeg" => "mp3",
+        "audio/mp4" => "m4a",
+        "audio/ogg" => "ogg",
         _ => "webp",
     };
     format!("{name}.{ext}")
@@ -227,6 +259,9 @@ pub fn card_lines(card: &Value) -> Vec<String> {
     } else {
         out.push(format!("发型 {}（{}）", s(&card["slow"]["hair"]["silhouette"]), s(&card["slow"]["hair"]["color"])));
         out.push(format!("身高 {}，体格 {}", s(&card["body"]["height"]), s(&card["body"]["build"])));
+    }
+    if let Some(n) = card["voice"]["size"].as_u64() {
+        out.push(format!("有声音样本（{} KB）", n.div_ceil(1024)));
     }
     out
 }
@@ -314,6 +349,7 @@ pub async fn run(cmd: Cmd, json_out: bool) -> ! {
                 Cmd::Draft { .. } => "起草好了。下一步：照技能 rapp-host-face 请画师画候选",
                 Cmd::Candidates { .. } => "候选交上去了，等东家挑",
                 Cmd::Sheets { .. } => "定妆稿交上去了，等第三位把关",
+                Cmd::Voice { .. } => "声音存好了",
                 Cmd::Review { pass: true, .. } => "把关过了，等东家点「定下来」",
                 Cmd::Review { .. } => "没过，退回画师",
                 Cmd::Pick { .. } => "挑好了",
@@ -343,6 +379,7 @@ mod tests {
         assert_eq!(p("draft --file c.json").unwrap().0, Cmd::Draft { file: "c.json".into(), avoid: vec![] });
         assert_eq!(p("candidates tony a.png b.png c.png").unwrap().0, Cmd::Candidates { on: "tony".into(), files: vec!["a.png".into(), "b.png".into(), "c.png".into()] });
         assert_eq!(p("sheets tony f t u").unwrap().0, Cmd::Sheets { on: "tony".into(), face: "f".into(), turn: "t".into(), full: "u".into() });
+        assert_eq!(p("voice tony a.wav --json").unwrap(), (Cmd::Voice { on: "tony".into(), file: "a.wav".into() }, true));
         assert_eq!(p("review tony fail --note 手多了一指").unwrap().0, Cmd::Review { on: "tony".into(), pass: false, note: Some("手多了一指".into()) });
         assert_eq!(p("pick tony 2 --words 头发再短一点").unwrap().0, Cmd::Pick { on: "tony".into(), n: 2, words: Some("头发再短一点".into()) });
         assert_eq!(p("seal tony").unwrap().0, Cmd::Seal { on: "tony".into() });
@@ -356,6 +393,7 @@ mod tests {
             ("candidates tony", "要写 1 到 3 张候选图，一个候选一张"),
             ("candidates tony a b c d", "要写 1 到 3 张候选图，一个候选一张"),
             ("sheets tony f t", "要写设备和三张定妆稿：rapp host face sheets <设备> <face> <turn> <full>"),
+            ("voice tony", "要写设备和一段声音：rapp host face voice <设备> <文件>（WAV、MP3、M4A、OGG，最多 1 MB）"),
             ("review tony ok", "review 后面写设备和 pass 或 fail"),
             ("pick tony 4", "pick 后面写设备和第几个（1 到 3）"),
             ("pick tony", "pick 后面写设备和第几个（1 到 3）"),
@@ -386,6 +424,30 @@ mod tests {
         assert_eq!((exit_of("center_down"), exit_of("no_center"), exit_of("clash")), (4, 4, 1));
         assert_eq!(line_of(&json!({"error": "center_down"})), "中心服务连不上，什么也没写；过一会再来");
         assert_eq!(line_of(&json!({"error": "clash", "reasons": ["主色和小布太近：色相只差 8°，要差 30° 以上"]})), "没交 · 和在座的分不开：\n- 主色和小布太近：色相只差 8°，要差 30° 以上");
+    }
+
+    /// The owner's token there: the owner's command. None to be had: this device's Host's, for the service to look at.
+    #[test]
+    fn a_voice_goes_as_the_owner_or_as_the_host() {
+        let t = tempfile::tempdir().unwrap();
+        let wav = t.path().join("a.wav");
+        std::fs::write(&wav, b"RIFF....WAVE").unwrap();
+        let data = data_encoding::BASE64.encode(b"RIFF....WAVE");
+        let cmd = Cmd::Voice { on: "1".into(), file: wav.clone() };
+        assert_eq!(request(&cmd, t.path()).unwrap_err().0, "unsupported", "a service from before the token");
+        std::fs::write(t.path().join("owner.token"), "").unwrap();
+        assert_eq!(request(&cmd, t.path()).unwrap(), json!({"cmd": "host_face", "op": "voice", "device": "1", "file": {"data": data}}));
+        std::fs::write(t.path().join("owner.token"), "fake-owner\n").unwrap();
+        assert_eq!(request(&cmd, t.path()).unwrap(), json!({"cmd": "host_face_voice", "device": "1", "file": {"data": data}, "owner": "fake-owner"}));
+        std::fs::write(&wav, vec![0; (1 << 20) + 1]).unwrap();
+        assert_eq!(request(&cmd, t.path()).unwrap_err(), ("too_big".to_string(), VOICE_BIG_LINE.to_string()));
+        assert_eq!(request(&Cmd::Voice { on: "1".into(), file: t.path().join("no") }, t.path()).unwrap_err().0, "usage");
+        assert_eq!(line_of(&json!({"error": "owner only", "of": "voice"})), VOICE_OWNER_LINE);
+        assert_eq!(line_of(&json!({"error": "too_big", "of": "voice", "max": 1 << 20})), VOICE_BIG_LINE);
+        assert!(line_of(&json!({"error": "too_big", "of": "voice", "max": 3 << 20})).contains("3 MB"));
+        let got = json!({"files": {"voice": {"mime": "audio/wav", "data": data}}});
+        assert_eq!(write_pictures(&got, &t.path().join("out")).unwrap(), vec![("voice".to_string(), t.path().join("out/voice.wav"))]);
+        assert_eq!(["audio/mpeg", "audio/mp4", "audio/ogg"].map(|m| file_name("voice", m)), ["voice.mp3", "voice.m4a", "voice.ogg"]);
     }
 
     #[test]
