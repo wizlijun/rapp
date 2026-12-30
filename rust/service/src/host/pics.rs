@@ -119,19 +119,30 @@ pub(crate) async fn get_kept(c: Option<&mut Conn>, home: &Path, scope: &str, f: 
     Ok(bytes)
 }
 
+/// Document `name` over a connection there may be, and kept; the connection failing, it is given up (`None`) and the copy
+/// kept here is the answer.
+pub(crate) async fn doc_on(c: &mut Option<Conn>, home: &Path, name: &str) -> Value {
+    if let Some(conn) = c {
+        match get_with(conn, name).await {
+            Ok((_, doc)) => {
+                keep_doc(home, name, &doc);
+                return doc;
+            }
+            Err(_) => *c = None,
+        }
+    }
+    read_json(&kept(home).join(format!("{name}.json"))).unwrap_or(Value::Null)
+}
+
 /// Document `name` from the center service, kept here as `<folder>/<name>.json`; not reached, that copy. With the
 /// connection, when there is one: then the document is the center service's.
 pub(crate) async fn doc_kept<D: Dial>(d: Option<&D>, home: &Path, name: &str) -> (Value, Option<Conn>) {
-    let p = kept(home).join(format!("{name}.json"));
-    if let Some(d) = d {
-        if let Ok(mut c) = open(d).await {
-            if let Ok((_, doc)) = get_with(&mut c, name).await {
-                keep_doc(home, name, &doc);
-                return (doc, Some(c));
-            }
-        }
-    }
-    (read_json(&p).unwrap_or(Value::Null), None)
+    let mut c = match d {
+        Some(d) => open(d).await.ok(),
+        None => None,
+    };
+    let doc = doc_on(&mut c, home, name).await;
+    (doc, c)
 }
 
 pub(crate) fn keep_doc(home: &Path, name: &str, doc: &Value) {

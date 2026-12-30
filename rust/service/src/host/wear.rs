@@ -64,10 +64,15 @@ pub(crate) fn entries(blobs: &[Blob]) -> Value {
     Value::Object(blobs.iter().map(|b| (b.name.clone(), pics::entry(b))).collect())
 }
 
-/// The files `entries` names as an answer has them: all of them or none.
-pub(crate) async fn files_out(mut c: Option<Conn>, at: &Place, scope: &str, entries: &Value) -> Result<Value, &'static str> {
+/// The files `entries` names as an answer has them: all of them or none. One whose sum is in `have` (the asker has it)
+/// goes without its bytes.
+pub(crate) async fn files_out(mut c: Option<Conn>, at: &Place, scope: &str, entries: &Value, have: &Value) -> Result<Value, &'static str> {
     let mut out = Map::new();
     for (name, f) in entries.as_object().into_iter().flatten() {
+        if have.as_array().is_some_and(|h| h.contains(&f["sha256"])) {
+            out.insert(name.clone(), json!({"mime": f["mime"], "sha256": f["sha256"]}));
+            continue;
+        }
         let bytes = pics::get_kept(c.as_mut(), &at.home, scope, f).await?;
         out.insert(name.clone(), json!({"mime": f["mime"], "sha256": f["sha256"], "data": data_encoding::BASE64.encode(&bytes)}));
     }
@@ -98,7 +103,7 @@ pub(crate) async fn run<D: Dial>(d: Option<&D>, at: &Place, cmd: &Value, any: bo
             let (doc, c) = pics::doc_kept(d, &at.home, &doc_name(&id)).await;
             json!({"ok": true, "wardrobe": doc, "center": c.is_some()})
         }
-        "get" => get(d, at, &id, cmd["outfit"].as_str()).await,
+        "get" => get(d, at, &id, cmd["outfit"].as_str(), &cmd["have"]).await,
         "add" => add(d, at, &id, cmd, by, now).await,
         _ => {
             let (outfit, on) = (cmd["outfit"].as_str(), cmd["on"].as_bool());
@@ -115,7 +120,7 @@ pub(crate) async fn run<D: Dial>(d: Option<&D>, at: &Place, cmd: &Value, any: bo
     r
 }
 
-async fn get<D: Dial>(d: Option<&D>, at: &Place, id: &str, outfit: Option<&str>) -> Value {
+async fn get<D: Dial>(d: Option<&D>, at: &Place, id: &str, outfit: Option<&str>, have: &Value) -> Value {
     let (doc, c) = pics::doc_kept(d, &at.home, &doc_name(id)).await;
     let center = c.is_some();
     let which = match outfit {
@@ -129,7 +134,7 @@ async fn get<D: Dial>(d: Option<&D>, at: &Place, id: &str, outfit: Option<&str>)
         },
     };
     let o = &doc["outfits"][which.as_str()];
-    match files_out(c, at, scope_of(id), &o["files"]).await {
+    match files_out(c, at, scope_of(id), &o["files"], have).await {
         Ok(files) => json!({"ok": true, "outfit": which, "manifest": o["manifest"], "files": files, "center": center}),
         Err(e) => fail(e),
     }
@@ -171,11 +176,11 @@ async fn step<D: Dial>(d: Option<&D>, at: &Place, id: &str, now: &Now, op: &str,
     json!({"ok": true, "outfit": wear::worn(&doc), "worn": doc["worn"], "hold": doc["hold"], "center": true})
 }
 
-fn values(entries: &Value) -> Vec<Value> {
+pub(crate) fn values(entries: &Value) -> Vec<Value> {
     entries.as_object().map(|m| m.values().cloned().collect()).unwrap_or_default()
 }
 
-fn now_ms(now: &Now) -> u64 {
+pub(crate) fn now_ms(now: &Now) -> u64 {
     now.utc.timestamp_millis().max(0) as u64
 }
 

@@ -31,6 +31,7 @@ pub mod time;
 pub mod pic;
 pub mod tools;
 pub mod wear;
+pub mod rtset;
 
 pub use config::Config;
 pub use round::{Emit, Outcome, Patrol, Round};

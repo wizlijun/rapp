@@ -15,6 +15,7 @@ mod ledger;
 pub(crate) mod login;
 pub mod maze;
 pub(crate) mod pics;
+pub(crate) mod rtset;
 pub(crate) mod plan;
 pub(crate) mod send;
 pub(crate) mod serve;
