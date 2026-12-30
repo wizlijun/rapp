@@ -7,6 +7,7 @@ use super::cron;
 use super::ledger::Books;
 use super::login;
 use super::maze;
+use super::onboard;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::send;
 use super::stuck;
@@ -82,6 +83,8 @@ const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5
 const FILES_WAIT: Duration = Duration::from_secs(10);
 /// How often rapp-term is asked whether the terminals the machine took away came back, till the Host was woken with them.
 const BOOT_EVERY: Duration = Duration::from_secs(15);
+/// How often the onboarding of this device's Host is looked at (onboard spec R5.2).
+const ONBOARD_EVERY: Duration = Duration::from_secs(60);
 /// The most a round's directory part (`who_round`) may take: past it, it is given up for this round.
 const WHO_WAIT: Duration = Duration::from_secs(25);
 /// Shown while the patrol is on and the Host's directory has no rules.
@@ -360,6 +363,7 @@ impl Component<State> for HostComponent {
                 wake_noted: false,
                 boot_done: false,
                 boot_next: None,
+                onboard_at: None,
             };
             let (gen, mut orders) = host.state.host_ctl.open();
             // What an earlier run was still to tell the Host (new settings start a new run).
@@ -534,6 +538,8 @@ struct Host {
     /// (boot-resume spec §7.2); and when rapp-term is asked about it again till then.
     boot_done: bool,
     boot_next: Option<Instant>,
+    /// When the onboarding was last looked at ([`Host::onboard_tick`]).
+    onboard_at: Option<Instant>,
 }
 
 /// The component item's `detail`: `{cron_pending?, models?}`, Null when it has neither.
@@ -931,6 +937,7 @@ impl Host {
         if dir_ok {
             unless_stopped(ctx, self.cron(ctx)).await?;
             unless_stopped(ctx, self.look_models(ctx)).await?;
+            self.onboard_tick(ctx, &terms).await?;
         }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
@@ -1127,6 +1134,40 @@ impl Host {
             }
         }
         self.maze = Some(m);
+        Some(())
+    }
+
+    /// The onboarding of this device's Host (onboard spec R5.2, R5.6), at most every [`ONBOARD_EVERY`] and only while it
+    /// has its terminal: the lines that wait for it, and the nudge after an hour with no word from it. None when the
+    /// component is to stop.
+    async fn onboard_tick(&mut self, ctx: &Ctx, terms: &[TermRow]) -> Option<()> {
+        if self.onboard_at.is_some_and(|t| t.elapsed() < ONBOARD_EVERY) {
+            return Some(());
+        }
+        let Some(term) = terms.iter().find(|r| r.host_agent).map(|r| r.id.clone()) else { return Some(()) };
+        let (Some(me), Some(d)) = (crate::sink::own_id(&self.state), crate::center_doc::dest(&self.state)) else { return Some(()) };
+        self.onboard_at = Some(Instant::now());
+        // Each line claimed before it is sent: one that went but was not written off is not sent again.
+        while let Some(line) = onboard::claim(&d, &me, rapp_net::audit::now_ms()).await {
+            match self.deliver(ctx, &line, &|| None, false, false, false).await? {
+                // Went, or may have: never twice.
+                Ok(_) | Err((_, true)) => {
+                    if !onboard::delivered(&d, &me, &line, rapp_net::audit::now_ms()).await {
+                        return Some(());
+                    }
+                }
+                Err((_, false)) => {
+                    onboard::unclaim(&d, &me, &line).await;
+                    return Some(());
+                }
+            }
+        }
+        let state = self.state.clone();
+        let nudge = onboard::nudge(&d, &onboard::Live { state: &state, me: me.clone() }, &me, rapp_net::audit::now_ms()).await;
+        if let Some(mut body) = nudge {
+            body["session"] = json!(term);
+            emit(&self.state, "host_onboard_nudge", &rapp_patrol::onboard::key(&me), body);
+        }
         Some(())
     }
 

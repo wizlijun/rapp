@@ -483,13 +483,14 @@ async fn ls(state: &Arc<State>) -> Value {
     let started = Instant::now();
     let devs = fetch::devices(state);
     // Every piece at once, none waited for long (chat-ls-fast).
-    let (found, (s, at), context, events, face, cards, tv_doc) = tokio::join!(
+    let (found, (s, at), context, events, face, cards, tasks, tv_doc) = tokio::join!(
         found_all(state, &devs),
         seats_now(state),
         context_now(state),
         events_now(state),
         face_now(state),
         crate::host::face::cards_now(state, now()),
+        crate::host::onboard::tasks_now(state, now()),
         tv_now_doc(state)
     );
     let on_duty: Vec<String> = found.iter().filter(|f| matches!(f.0.row, Ok(Some(_)))).map(|f| f.0.dev.id.clone()).collect();
@@ -559,8 +560,8 @@ async fn ls(state: &Arc<State>) -> Value {
         hosts.push(v);
     }
     // Each Host's identity card (host-face spec §8.1): its number, step, colour and whether the sheets are there; never the
-    // pictures, only how to get them.
-    with_faces(&mut hosts, &cards);
+    // pictures, only how to get them; its voice and its onboarding (onboard spec §7).
+    with_faces(&mut hosts, &cards, &tasks);
     let mut r = json!({"hosts": hosts, "honor": s.honor(), "lead": s.lead(), "first": s.first(), "where": at.as_str()});
     // The owner's seat (owner-face spec): what it says and the picture in it; neither when there is none.
     if let Some(c) = owner::call(state, &s.seats, s.honor(), t).await {
@@ -581,12 +582,25 @@ async fn ls(state: &Arc<State>) -> Value {
     ok(r)
 }
 
-/// Puts each Host's `face` (`rapp_patrol::face::ls_face`) in its entry; one with no card has none.
-fn with_faces(hosts: &mut [Value], cards: &Value) {
+/// Puts each Host's `face` (`rapp_patrol::face::ls_face`) in its entry, with how far its voice is (`voice`) and, once
+/// it was started, its onboarding (`onboard`, onboard spec R7.1). One with no card (so no voice either) has only those
+/// two, when its onboarding was started; else none.
+fn with_faces(hosts: &mut [Value], cards: &Value, tasks: &Value) {
+    use rapp_patrol::face::{self, voice};
     for v in hosts {
-        if let Some(card) = v["device"].as_str().and_then(|d| rapp_patrol::face::card_of(cards, d)) {
-            v["face"] = rapp_patrol::face::ls_face(&card);
+        let Some(d) = v["device"].as_str().map(String::from) else { continue };
+        let (card, sound) = (face::card_of(cards, &d), voice::voice_of(cards, &d));
+        let rec = tasks["tasks"].get(&d).filter(|r| r.is_object());
+        let mut f = match &card {
+            Some(c) => face::ls_face(c),
+            None if rec.is_some() => json!({}),
+            None => continue,
+        };
+        f["voice"] = json!(voice::status(sound.as_ref()));
+        if let Some(r) = rec {
+            f["onboard"] = json!(rapp_patrol::onboard::state_of(Some(r), card.as_ref(), sound.as_ref()));
         }
+        v["face"] = f;
     }
 }
 
@@ -1170,11 +1184,38 @@ mod tests {
             "sheets": {"face": {"sha256": "ab"}}, "names": [{"name": "托尼 A"}]});
         let cards = json!({"v": 1, "cards": {"hf-abcdefgh": card}});
         let mut hosts = vec![json!({"device": "591813612"}), json!({"device": "183996212"})];
-        with_faces(&mut hosts, &cards);
+        with_faces(&mut hosts, &cards, &Value::Null);
         assert_eq!(hosts[0]["face"], json!({"id": "hf-abcdefgh", "status": "sealed", "version": 1, "color": "#7B4FB0", "face_sha256": "ab", "ready": true,
-            "get": "rapp host face get 591813612"}));
+            "get": "rapp host face get 591813612", "voice": "none"}));
         assert!(hosts[1].get("face").is_none(), "no card, no face");
-        with_faces(&mut hosts, &Value::Null);
+        with_faces(&mut hosts, &Value::Null, &Value::Null);
+    }
+
+    /// onboard spec §7 (T11): each face says how far its voice (on its card) is, and its onboarding only once it was
+    /// started; with no card, only the two once started, and none otherwise.
+    #[test]
+    fn chat_ls_voice_and_onboard() {
+        let card = |id: &str, device: &str, status: &str| json!({"v": 1, "id": id, "device": device, "status": status, "version": 1, "color": "#7B4FB0", "names": [{"name": "x"}]});
+        let cards = json!({"v": 1,
+            "cards": {"hf-aaaaaaaa": card("hf-aaaaaaaa", "111111111", "candidates"), "hf-bbbbbbbb": card("hf-bbbbbbbb", "222222222", "sealed"), "hf-cccccccc": card("hf-cccccccc", "333333333", "draft")}});
+        let mut cards = cards;
+        cards["cards"]["hf-bbbbbbbb"]["voice"] = json!({"sha256": "s", "mime": "audio/wav", "size": 9, "at": "2026-12-31T10:00:00+09:00", "by": "owner"});
+        cards["cards"]["hf-bbbbbbbb"]["voice_round"] = json!({"version": 1, "candidates": [{"n": 1, "sha256": "s"}], "picked": {"n": 1, "sha256": "s", "at": "2026-12-31T10:00:00+09:00"}});
+        cards["cards"]["hf-cccccccc"]["voice_round"] = json!({"version": 1, "candidates": [{"n": 1, "sha256": "t"}], "picked": null});
+        let tasks = json!({"v": 1, "tasks": {
+            "111111111": {"state": "sent", "want": ["face", "voice"]},
+            "222222222": {"state": "sent", "want": ["voice"]},
+            "444444444": {"state": "queued", "want": ["face", "voice"]}}});
+        let mut hosts: Vec<Value> = ["111111111", "222222222", "333333333", "444444444", "555555555"].iter().map(|d| json!({"device": d})).collect();
+        with_faces(&mut hosts, &cards, &tasks);
+        assert_eq!((hosts[0]["face"]["voice"].clone(), hosts[0]["face"]["onboard"].clone()), (json!("none"), json!("waiting_owner")), "{}", hosts[0]);
+        assert_eq!((hosts[1]["face"]["voice"].clone(), hosts[1]["face"]["onboard"].clone(), hosts[1]["face"]["status"].clone()), (json!("picked"), json!("done"), json!("sealed")));
+        assert_eq!((hosts[2]["face"]["voice"].clone(), hosts[2]["face"].get("onboard")), (json!("candidates"), None), "a voice, never started");
+        assert_eq!(hosts[3]["face"], json!({"voice": "none", "onboard": "queued"}), "started, nothing come yet");
+        assert!(hosts[4].get("face").is_none(), "neither");
+        let mut hosts = vec![json!({"device": "111111111"})];
+        with_faces(&mut hosts, &cards, &Value::Null);
+        assert!(hosts[0]["face"].get("onboard").is_none(), "never started: no onboard");
     }
 
     #[test]

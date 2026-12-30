@@ -19,12 +19,18 @@
 //! that wrote each kept in the card; picking and sealing only the owner's (`host_face_pick`, `host_face_seal` are
 //! `ipc::OWNER_ONLY`). The voice is this device's Host's to store until the card is sealed, then the owner's
 //! (`host_face_voice`, owner only too).
+//!
+//! A Host's voice (onboard spec §3) is on its card: the round as `voice_round`, the one the owner picked as the voice
+//! sample, the round's recordings in `host-voice-<card id>` ([`face_voice`]). `show` and `get` give it as `voice`, in the
+//! spec's shape.
 
 use crate::center_doc::{get_with, open, try_edit_with};
+use crate::host::face_voice;
 use crate::outbox::send::Conn;
 use crate::outbox::Dial;
 use crate::state::State;
-use rapp_patrol::face::{self, Fail};
+use rapp_net::log::Lvl;
+use rapp_patrol::face::{self, voice, Fail};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -38,11 +44,11 @@ pub const FILES_MAX: usize = 3 << 20;
 /// How long `chat ls` uses the cards it read last.
 const CARDS_EVERY: u64 = 30;
 
-fn files_doc(id: &str) -> String {
+pub(super) fn files_doc(id: &str) -> String {
     format!("host-face-{id}")
 }
 
-fn chunk_doc(sha: &str, k: usize) -> String {
+pub(super) fn chunk_doc(sha: &str, k: usize) -> String {
     format!("hfb-{}-{k}", &sha[..16])
 }
 
@@ -57,7 +63,7 @@ pub(crate) struct Place {
 }
 
 impl Place {
-    fn cache(&self) -> PathBuf {
+    pub(super) fn cache(&self) -> PathBuf {
         self.home.join("host-face")
     }
 }
@@ -66,7 +72,7 @@ pub(super) fn fail(code: &str) -> Value {
     json!({"ok": false, "error": code})
 }
 
-fn fail_of(f: Fail) -> Value {
+pub(super) fn fail_of(f: Fail) -> Value {
     match f {
         Fail::Usage(m) => json!({"ok": false, "error": "usage", "message": m}),
         Fail::Clash(r) => json!({"ok": false, "error": "clash", "reasons": r}),
@@ -113,7 +119,7 @@ pub(super) fn sha_of(b: &[u8]) -> String {
     Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn now_text() -> String {
+pub(super) fn now_text() -> String {
     chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%:z").to_string()
 }
 
@@ -137,7 +143,7 @@ pub(super) async fn read_cards<D: Dial>(d: Option<&D>, at: &Place) -> (Value, bo
     (read_json(&at.cache().join("cards.json")).unwrap_or(Value::Null), false)
 }
 
-fn keep_cards(at: &Place, doc: &Value) {
+pub(super) fn keep_cards(at: &Place, doc: &Value) {
     let _ = put_file(&at.cache().join("cards.json"), doc.to_string().as_bytes());
     for c in face::cards(doc) {
         mirror_card(at, &c);
@@ -150,7 +156,8 @@ pub(super) async fn writer<D: Dial>(d: Option<&D>) -> Result<Conn, Value> {
     open(d).await.map_err(|_| fail("center_down"))
 }
 
-/// `host_face`'s answer to `cmd` (`op`: ls, show, draft, candidates, sheets, voice, review, get; or, the owner's, pick, seal):
+/// `host_face`'s answer to `cmd` (`op`: ls, show, draft, candidates, sheets, voice, review, voices, get; or, the owner's,
+/// pick (the voice with `voice: true`), seal):
 /// the center service by `d`, this device's copy at `at`, the time `now_ms`.
 pub(crate) async fn run<D: Dial>(d: Option<&D>, at: &Place, cmd: &Value, now_ms: u64) -> Value {
     let op = cmd["op"].as_str().unwrap_or("");
@@ -162,12 +169,18 @@ pub(crate) async fn run<D: Dial>(d: Option<&D>, at: &Place, cmd: &Value, now_ms:
         }
         "show" => {
             let (doc, center) = read_cards(d, at).await;
+            // The card as it is (its `voice` is the sample), and the voice in the onboard spec's shape beside it.
             match face::card_of(&doc, &device) {
-                Some(card) => json!({"ok": true, "card": card, "center": center}),
+                Some(card) => json!({"ok": true, "voice": voice::section(&card), "card": card, "center": center}),
                 None => json!({"ok": false, "error": "no card", "device": device, "center": center}),
             }
         }
         "get" => get(d, at, &device).await,
+        "voices" => face_voice::voices(d, at, &device, cmd, now_ms).await,
+        "pick" if cmd["voice"] == true => match cmd["n"].as_u64() {
+            Some(n) => face_voice::pick(d, at, &device, n as usize, now_ms).await,
+            None => fail("usage"),
+        },
         "draft" => draft(d, at, cmd, now_ms).await,
         "candidates" | "sheets" => pictures(d, at, op, &device, cmd, now_ms).await,
         // As this device's Host. The owner's comes by `ipc`, from the command's name, never from a field here.
@@ -315,9 +328,9 @@ async fn pictures<D: Dial>(d: Option<&D>, at: &Place, op: &str, device: &str, cm
         return fail(e);
     }
     let r = step_on(&mut c, at, device, now_ms, &change).await;
-    // The pieces of the pictures put in place of others: cleared (the center service keeps a document for good).
+    // The pieces of the pictures put in place of others: cleared.
     for sha in &old {
-        clear_pieces(&mut c, sha, now_ms).await;
+        clear_pieces(&mut c, sha, FILES_MAX.div_ceil(CHUNK), now_ms).await;
     }
     for (n, p) in &pics {
         keep_pic(at, &id, n, p.mime, &p.bytes, &card);
@@ -326,11 +339,11 @@ async fn pictures<D: Dial>(d: Option<&D>, at: &Place, op: &str, device: &str, cm
 }
 
 /// The voice sample in a card's list of files, and the one it took the place of.
-const VOICE: &str = "voice";
+pub(super) const VOICE: &str = "voice";
 const VOICE_OLD: &str = "voice-old";
 
 /// What counts against [`FILES_MAX`].
-fn size_of(files: &serde_json::Map<String, Value>) -> usize {
+pub(super) fn size_of(files: &serde_json::Map<String, Value>) -> usize {
     files.iter().filter(|(k, _)| *k != VOICE_OLD).map(|(_, f)| f["size"].as_u64().unwrap_or(0) as usize).sum()
 }
 
@@ -342,28 +355,41 @@ async fn put_pieces(c: &mut Conn, p: &Pic, now_ms: u64) -> Result<(), Value> {
     Ok(())
 }
 
-async fn clear_pieces(c: &mut Conn, sha: &str, now_ms: u64) {
-    if sha.len() < 16 {
-        return;
-    }
-    for k in 0..FILES_MAX.div_ceil(CHUNK) {
-        if !matches!(get_with(c, &chunk_doc(sha, k)).await, Ok((_, Value::Object(_)))) {
-            break;
-        }
-        let _ = try_edit_with(c, &chunk_doc(sha, k), now_ms, &|_| Ok::<_, ()>(Value::Null)).await;
-    }
-}
-
-/// Whether any card's list of files in the center service names `sha`; not known, it is taken to.
-async fn is_named(c: &mut Conn, sha: &str) -> bool {
+/// Whether any card's list of files, or of its voice's round (`face_voice`), in the center service names `sha`; not
+/// known, it is taken to.
+pub(super) async fn is_named(c: &mut Conn, sha: &str) -> bool {
     let Ok((_, doc)) = get_with(c, DOC).await else { return true };
     for card in face::cards(&doc) {
-        match get_with(c, &files_doc(card["id"].as_str().unwrap_or_default())).await {
-            Ok((_, list)) if !list["files"].as_object().is_some_and(|f| f.values().any(|f| f["sha256"] == sha)) => {}
-            _ => return true,
+        let id = card["id"].as_str().unwrap_or_default();
+        for list in [files_doc(id), face_voice::voice_files_doc(id)] {
+            match get_with(c, &list).await {
+                Ok((_, list)) if !list["files"].as_object().is_some_and(|f| f.values().any(|f| f["sha256"] == sha)) => {}
+                _ => return true,
+            }
         }
     }
     false
+}
+
+/// The files of the card's list `list` with `entry` as the voice, the one before (another) as `voice-old`.
+pub(super) fn with_voice(list: &Value, entry: &Value) -> serde_json::Map<String, Value> {
+    let mut files = list["files"].as_object().cloned().unwrap_or_default();
+    if let Some(old) = files.insert(VOICE.into(), entry.clone()).filter(|f| f["sha256"] != entry["sha256"]) {
+        files.insert(VOICE_OLD.into(), old);
+    }
+    files
+}
+
+/// The list of card `id` written with `entry` as its voice, from the list as it is then; the one put aside in `before`
+/// (the list as read first) cleared after, unless a list still names it: two Hosts may have been given the same sample.
+pub(super) async fn list_voice(c: &mut Conn, id: &str, entry: &Value, before: &Value, now_ms: u64) -> Result<(), Value> {
+    try_edit_with(c, &files_doc(id), now_ms, &|list: Value| Ok::<_, ()>(json!({"v": 1, "id": id, "files": with_voice(&list, entry)}))).await.map_err(fail)?.ok();
+    if let Some(sha) = before["files"][VOICE_OLD]["sha256"].as_str().filter(|s| *s != entry["sha256"]) {
+        if !is_named(c, sha).await {
+            clear_pieces(c, sha, FILES_MAX.div_ceil(CHUNK), now_ms).await;
+        }
+    }
+    Ok(())
 }
 
 /// The voice sample `file` (`{"data": base64}`) for the card of the Host on `device`, asked by the owner or by this
@@ -394,15 +420,8 @@ async fn put_voice<D: Dial>(d: Option<&D>, at: &Place, device: &str, file: &Valu
     change(card.clone()).map_err(fail_of)?;
     let id = card["id"].as_str().unwrap_or_default().to_string();
     let entry = json!({"mime": p.mime, "sha256": p.sha, "size": p.bytes.len(), "parts": p.bytes.len().div_ceil(CHUNK)});
-    let with_voice = |list: &Value| {
-        let mut files = list["files"].as_object().cloned().unwrap_or_default();
-        if let Some(old) = files.insert(VOICE.into(), entry.clone()).filter(|f| f["sha256"] != entry["sha256"]) {
-            files.insert(VOICE_OLD.into(), old);
-        }
-        files
-    };
     let (_, list) = get_with(&mut c, &files_doc(&id)).await.map_err(fail)?;
-    let total = size_of(&with_voice(&list));
+    let total = size_of(&with_voice(&list, &entry));
     if total > FILES_MAX {
         return Err(json!({"ok": false, "error": "too_big", "size": total, "max": FILES_MAX}));
     }
@@ -411,18 +430,12 @@ async fn put_voice<D: Dial>(d: Option<&D>, at: &Place, device: &str, file: &Valu
     if r["ok"] != true {
         return Err(r);
     }
-    try_edit_with(&mut c, &files_doc(&id), now_ms, &|list: Value| Ok::<_, ()>(json!({"v": 1, "id": id, "files": with_voice(&list)}))).await.map_err(fail)?.ok();
-    // The one kept until now, unless a card still has it: two Hosts may have been given the same sample.
-    if let Some(sha) = list["files"][VOICE_OLD]["sha256"].as_str() {
-        if !is_named(&mut c, sha).await {
-            clear_pieces(&mut c, sha, now_ms).await;
-        }
-    }
+    list_voice(&mut c, &id, &entry, &list, now_ms).await?;
     keep_pic(at, &id, VOICE, p.mime, &p.bytes, &card);
     Ok(r)
 }
 
-async fn step_on(c: &mut Conn, at: &Place, device: &str, now_ms: u64, change: &(dyn Fn(Value) -> Result<Value, Fail> + Sync)) -> Value {
+pub(super) async fn step_on(c: &mut Conn, at: &Place, device: &str, now_ms: u64, change: &(dyn Fn(Value) -> Result<Value, Fail> + Sync)) -> Value {
     let r = try_edit_with(c, DOC, now_ms, &|doc: Value| {
         let card = face::card_of(&doc, device).ok_or(Fail::Code("no card"))?;
         Ok(face::put(&doc, &change(card)?))
@@ -438,9 +451,22 @@ async fn step_on(c: &mut Conn, at: &Place, device: &str, now_ms: u64, change: &(
     }
 }
 
+/// The pieces of the picture or recording `sha`, at most `parts`, cleared: the center service keeps a document for good.
+pub(super) async fn clear_pieces(c: &mut Conn, sha: &str, parts: usize, now_ms: u64) {
+    if sha.len() < 16 {
+        return;
+    }
+    for k in 0..parts {
+        if !matches!(get_with(c, &chunk_doc(sha, k)).await, Ok((_, Value::Object(_)))) {
+            break;
+        }
+        let _ = try_edit_with(c, &chunk_doc(sha, k), now_ms, &|_| Ok::<_, ()>(Value::Null)).await;
+    }
+}
+
 /// A picture, or the voice, of card `id` kept here, and in this device's Host's directory when the card is its own. A voice
 /// of another type under the same name goes.
-fn keep_pic(at: &Place, id: &str, name: &str, mime: &str, bytes: &[u8], card: &Value) {
+pub(super) fn keep_pic(at: &Place, id: &str, name: &str, mime: &str, bytes: &[u8], card: &Value) {
     let keep = |dir: PathBuf| {
         let _ = put_file(&dir.join(format!("{name}.{}", ext_of(mime))), bytes);
         if face::sound_ext(mime).is_some() {
@@ -455,55 +481,62 @@ fn keep_pic(at: &Place, id: &str, name: &str, mime: &str, bytes: &[u8], card: &V
     }
 }
 
-/// The pictures of the card of the Host on `device` (`rapp host face get`): from the center service, each checked by its
-/// sum, and kept here; not reached, the copy kept here.
+/// The pictures of the card of the Host on `device`, its voice sample and the recordings of its voice's round (`rapp host
+/// face get`): from the center service, each checked by its sum, and kept here; not reached, the copy kept here.
 async fn get<D: Dial>(d: Option<&D>, at: &Place, device: &str) -> Value {
     let (doc, center) = read_cards(d, at).await;
     let Some(card) = face::card_of(&doc, device) else { return json!({"ok": false, "error": "no card", "device": device, "center": center}) };
     let id = card["id"].as_str().unwrap_or_default().to_string();
-    let dir = at.cache().join(&id);
+    let mut c = match (center, d) {
+        (true, Some(d)) => open(d).await.ok(),
+        _ => None,
+    };
     let mut out = serde_json::Map::new();
-    let mut from_center = false;
-    if center {
-        if let Some(Ok(mut c)) = match d {
-            Some(d) => Some(open(d).await),
-            None => None,
-        } {
-            if let Ok((_, list)) = get_with(&mut c, &files_doc(&id)).await {
-                from_center = true;
-                let _ = put_file(&dir.join("files.json"), list.to_string().as_bytes());
-                for (name, f) in list["files"].as_object().cloned().unwrap_or_default() {
-                    let (Some(sha), Some(mime)) = (f["sha256"].as_str(), f["mime"].as_str()) else { continue };
-                    let mut bytes = Vec::new();
-                    for k in 0..f["parts"].as_u64().unwrap_or(0) as usize {
-                        match get_with(&mut c, &chunk_doc(sha, k)).await {
-                            Ok((_, v)) => match v["data"].as_str().and_then(|s| data_encoding::BASE64.decode(s.as_bytes()).ok()) {
-                                Some(b) => bytes.extend(b),
-                                None => break,
-                            },
-                            Err(_) => break,
-                        }
-                    }
-                    if sha_of(&bytes) != sha {
-                        continue;
-                    }
-                    keep_pic(at, &id, &name, mime, &bytes, &card);
-                    out.insert(name, json!({"mime": mime, "sha256": sha, "data": data_encoding::BASE64.encode(&bytes)}));
-                }
-            }
-        }
+    let mut from_center = c.is_some();
+    from_center &= files_into(c.as_mut(), at, &files_doc(&id), &id, &card, &mut out).await;
+    if voice::round_of(&card).is_some() {
+        from_center &= files_into(c.as_mut(), at, &face_voice::voice_files_doc(&id), &face_voice::voice_dir(&id), &card, &mut out).await;
     }
-    if !from_center {
-        let list = read_json(&dir.join("files.json")).unwrap_or(Value::Null);
-        for (name, f) in list["files"].as_object().cloned().unwrap_or_default() {
-            let (Some(sha), Some(mime)) = (f["sha256"].as_str(), f["mime"].as_str()) else { continue };
-            let Ok(bytes) = std::fs::read(dir.join(format!("{name}.{}", ext_of(mime)))) else { continue };
-            if sha_of(&bytes) == sha {
+    json!({"ok": true, "id": id, "device": device, "files": out, "voice": voice::section(&card), "center": from_center})
+}
+
+/// The files of the list `list` into `out`: from the center service by `c`, each checked by its sum and kept here in
+/// `host-face/<dir>/` with the list; with no `c`, or the list not read, the copy kept there. True: from the center service.
+async fn files_into(c: Option<&mut Conn>, at: &Place, list: &str, dir: &str, owner: &Value, out: &mut serde_json::Map<String, Value>) -> bool {
+    let path = at.cache().join(dir);
+    if let Some(c) = c {
+        if let Ok((_, list)) = get_with(c, list).await {
+            let _ = put_file(&path.join("files.json"), list.to_string().as_bytes());
+            for (name, f) in list["files"].as_object().cloned().unwrap_or_default() {
+                let (Some(sha), Some(mime)) = (f["sha256"].as_str(), f["mime"].as_str()) else { continue };
+                let mut bytes = Vec::new();
+                for k in 0..f["parts"].as_u64().unwrap_or(0) as usize {
+                    match get_with(c, &chunk_doc(sha, k)).await {
+                        Ok((_, v)) => match v["data"].as_str().and_then(|s| data_encoding::BASE64.decode(s.as_bytes()).ok()) {
+                            Some(b) => bytes.extend(b),
+                            None => break,
+                        },
+                        Err(_) => break,
+                    }
+                }
+                if sha_of(&bytes) != sha {
+                    continue;
+                }
+                keep_pic(at, dir, &name, mime, &bytes, owner);
                 out.insert(name, json!({"mime": mime, "sha256": sha, "data": data_encoding::BASE64.encode(&bytes)}));
             }
+            return true;
         }
     }
-    json!({"ok": true, "id": id, "device": device, "files": out, "center": from_center})
+    let list = read_json(&path.join("files.json")).unwrap_or(Value::Null);
+    for (name, f) in list["files"].as_object().cloned().unwrap_or_default() {
+        let (Some(sha), Some(mime)) = (f["sha256"].as_str(), f["mime"].as_str()) else { continue };
+        let Ok(bytes) = std::fs::read(path.join(format!("{name}.{}", ext_of(mime)))) else { continue };
+        if sha_of(&bytes) == sha {
+            out.insert(name, json!({"mime": mime, "sha256": sha, "data": data_encoding::BASE64.encode(&bytes)}));
+        }
+    }
+    false
 }
 
 /// This device's place; none before it has an id.
@@ -531,12 +564,22 @@ pub(crate) async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
         _ if matches!(cmd["op"].as_str(), Some("pick" | "seal")) => return fail(crate::ipc::OWNER_REFUSED),
         _ => {}
     }
+    let device = cmd["device"].as_str().unwrap_or(&at.me).to_string();
     let d = crate::center_doc::dest(state);
     if cmd["cmd"] == "host_face_voice" {
-        let device = cmd["device"].as_str().unwrap_or(&at.me);
-        return voice(d.as_ref(), &at, device, &cmd["file"], true, rapp_net::audit::now_ms()).await;
+        return voice(d.as_ref(), &at, &device, &cmd["file"], true, rapp_net::audit::now_ms()).await;
     }
-    run(d.as_ref(), &at, &cmd, rapp_net::audit::now_ms()).await
+    let r = run(d.as_ref(), &at, &cmd, rapp_net::audit::now_ms()).await;
+    if r["ok"] == true {
+        if cmd["op"] == "pick" {
+            crate::host::onboard::after_pick(state, &device).await;
+        } else if r["backfilled"] == true {
+            state.log.event(Lvl::Info, "host_voice_backfill", face_voice::backfill_event(&device, &at.me, &r));
+        }
+    } else if let Some(e) = face_voice::backfill_refused(&device, &at.me, &cmd, &r) {
+        state.log.event(Lvl::Warn, "host_voice_backfill_refused", e);
+    }
+    r
 }
 
 /// The cards for `chat ls`, read again at most every [`CARDS_EVERY`] seconds: (doc, from the center service).

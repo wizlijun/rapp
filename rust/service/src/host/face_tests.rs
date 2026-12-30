@@ -88,10 +88,12 @@ async fn tony_from_draft_to_sealed() {
     assert_eq!((r["card"]["status"].clone(), r["card"]["sheets"]["turn"]["w"].clone()), (json!("picked"), json!(3072)), "{r}");
     let r = run(Some(&d), &artist, &json!({"op": "review", "device": TONY, "pass": true}), 50).await;
     assert_eq!(r["error"], "self_review", "not the painter");
+    // Passed after the owner's pick: sealed at once (onboard spec §8.2); sealing it by hand then is too late.
     let r = run(Some(&d), &place(t.path(), XIAOBU, false), &json!({"op": "review", "device": TONY, "pass": true}), 50).await;
-    assert_eq!(r["card"]["status"], "sheets", "{r}");
-    let r = run(Some(&d), &owner, &json!({"op": "seal", "device": TONY}), 60).await;
     assert_eq!((r["card"]["status"].clone(), r["card"]["history"][0]["change"].clone()), (json!("sealed"), json!("定脸")), "{r}");
+    assert_eq!((r["card"]["sealed"]["by"].clone(), r["card"]["sealed"]["via"].clone()), (json!("owner"), json!("pick")), "{r}");
+    let r = run(Some(&d), &owner, &json!({"op": "seal", "device": TONY}), 60).await;
+    assert_eq!(r["error"], "state", "{r}");
 
     // Anybody gets the pictures back, checked by their sums.
     let r = run(Some(&d), &place(t.path(), "297283213", false), &json!({"op": "get", "device": TONY}), 70).await;
@@ -227,8 +229,8 @@ async fn a_voice_is_part_of_the_card() {
     run(Some(&d), &owner, &json!({"op": "pick", "device": TONY, "n": 1}), 31).await;
     let sheets = [png(64, 64, 7, 3000), png(64, 64, 8, 3000), png(64, 64, 9, 3000)];
     run(Some(&d), &artist, &json!({"op": "sheets", "device": TONY, "face": data(&sheets[0]), "turn": data(&sheets[1]), "full": data(&sheets[2])}), 32).await;
-    run(Some(&d), &place(t.path(), XIAOBU, false), &json!({"op": "review", "device": TONY, "pass": true}), 33).await;
-    let r = run(Some(&d), &owner, &json!({"op": "seal", "device": TONY}), 34).await;
+    // Passed, a picked card is sealed at once (host-onboard spec §8).
+    let r = run(Some(&d), &place(t.path(), XIAOBU, false), &json!({"op": "review", "device": TONY, "pass": true}), 33).await;
     assert_eq!((r["card"]["status"].clone(), r["card"]["voice"]["sha256"].clone()), (json!("sealed"), json!(sha_of(&one))), "{r}");
     let other = place(t.path(), "297283213", false);
     let r = run(Some(&d), &other, &json!({"op": "get", "device": TONY}), 35).await;

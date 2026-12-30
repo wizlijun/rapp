@@ -84,6 +84,8 @@ pub const PARTS: &[Part] = &[
     part("tv-frame", "tv", 3072, 1728, true, false),
     part("talk-box", "talk", 1536, 512, true, false),
     part("fx-ring", "fx", 512, 512, true, false),
+    // The onboarding page's background (round table v0.3.22): without it the page has its own.
+    part("onboard-bg", "onboard", 3072, 1728, false, false),
 ];
 
 /// A recruit's pictures, as every character's: four states of this size, see-through around the figure.
@@ -456,6 +458,26 @@ mod tests {
         let more = put(&["talk"], json!({"fill": "#100d0afb", "line": "#ffffff29", "ink": "#ffffff", "inset": [0.1, 0.1, 0.9, 0.9]}));
         assert_eq!(check(Kind::Theme, &more, &least), Vec::<String>::new());
         assert_eq!(check(Kind::Theme, &put(&["fx"], json!({"ring": 0.5, "link": 1})), &least), Vec::<String>::new());
+    }
+
+    /// The onboarding page's background (round table v0.3.22): as big as the room, not see-through, and a theme may leave
+    /// it out (the page has its own).
+    #[test]
+    fn the_onboarding_background_may_be_given() {
+        let least: BTreeMap<String, Option<Size>> = all_parts().into_iter().filter(|(n, _)| n == "table-bg.webp" || n == "table-fg.webp").collect();
+        assert!(!least.contains_key("onboard-bg.webp"));
+        assert_eq!(check(Kind::Theme, &config(), &least), Vec::<String>::new(), "a theme without it");
+        let with = |s: Option<Size>| {
+            let mut f = least.clone();
+            f.insert("onboard-bg.webp".into(), s);
+            check(Kind::Theme, &config(), &f)
+        };
+        assert_eq!(with(Some(Size { w: 3072, h: 1728, alpha: false })), Vec::<String>::new(), "the right one");
+        assert_eq!(with(Some(Size { w: 3072, h: 1728, alpha: true })), Vec::<String>::new(), "see-through is no harm, as for table-bg");
+        assert_eq!(with(Some(Size { w: 1920, h: 1080, alpha: false })), ["onboard-bg.webp 是 1920×1080，要 3072×1728"]);
+        assert_eq!(with(None), ["onboard-bg.webp 打不开"]);
+        let p = PARTS.iter().find(|p| p.name == "onboard-bg").unwrap();
+        assert_eq!((p.frame, p.w, p.h, p.alpha, p.need), ("onboard", 3072, 1728, false, false));
     }
 
     #[test]

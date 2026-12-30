@@ -31,6 +31,8 @@ mod host;
 #[cfg(feature = "full")]
 mod host_cron;
 #[cfg(feature = "full")]
+mod onboard;
+#[cfg(feature = "full")]
 mod pack;
 #[cfg(feature = "full")]
 mod wear;

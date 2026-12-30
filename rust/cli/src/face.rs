@@ -1,7 +1,8 @@
 //! `rapp host face` (host-face spec 2026-12-30 §8.1, F1): the Hosts' identity cards in the center service. Anybody reads
 //! them and gets the pictures; the Host drafts its own; a painter hands in candidates and sheets; a third Host reviews them;
-//! the Host stores its voice sample until the card is sealed; only the owner picks, seals and changes the voice after that (the owner's token: in a Host's terminal there is none, and it ends with 5, as
-//! `rapp chat say --owner`).
+//! the Host stores its voice sample until the card is sealed; only the owner picks, seals and changes the voice after that
+//! (the owner's token: in a Host's terminal there is none, and it ends with 5, as `rapp chat say --owner`). Voices
+//! (host-onboard spec 2026-12-31 §4): the device that makes them hands them in, the owner picks one.
 
 use crate::ipc::{self, Gone};
 use serde_json::{json, Value};
@@ -22,16 +23,24 @@ pub enum Cmd {
     Sheets { on: String, face: PathBuf, turn: PathBuf, full: PathBuf },
     Voice { on: String, file: PathBuf },
     Review { on: String, pass: bool, note: Option<String> },
-    Pick { on: String, n: u64, words: Option<String> },
+    /// `voice`: the owner picks one of the voices (1 to 5) instead of a face (1 to 3).
+    Pick { on: String, n: u64, words: Option<String>, voice: bool },
     Seal { on: String },
     Get { on: String, to: Option<PathBuf> },
+    /// Host-onboard spec §4: the device that makes voices (`svc:<it>:tts` in the directory) hands in 1 to 5 recordings.
+    /// `backfill`: the one recording the owner locked on 12-30, for one of the seven (the backfill of 12-31).
+    Voices { on: String, files: Vec<PathBuf>, text: String, desc: String, meta: Option<PathBuf>, backfill: bool, note: Option<String> },
 }
 
-pub const USAGE: &str = "要写 ls、show、draft、candidates、sheets、voice、review、pick、seal 或 get";
+/// How many voices one round has at most (`rapp_patrol::face::voice::VOICES_MAX`).
+const VOICES: usize = 5;
+
+pub const USAGE: &str = "要写 ls、show、draft、candidates、sheets、voice、review、pick、seal、get 或 voices";
 
 /// `args`: what follows `rapp host face`. Gives the command and `--json`.
 pub fn parse(args: &[String]) -> Result<(Cmd, bool), String> {
     let (mut json, mut words, mut note, mut said, mut to, mut file, mut avoid) = (false, Vec::new(), None, None, None, None, Vec::new());
+    let (mut text, mut desc, mut meta, mut backfill, mut voice) = (None, None, None, false, false);
     let mut it = args.iter();
     let value = |it: &mut std::slice::Iter<String>, flag: &str| it.next().filter(|v| !v.is_empty()).cloned().ok_or_else(|| format!("{flag} 后面要写东西"));
     while let Some(a) = it.next() {
@@ -41,6 +50,11 @@ pub fn parse(args: &[String]) -> Result<(Cmd, bool), String> {
             "--words" => said = Some(value(&mut it, "--words")?),
             "--to" => to = Some(PathBuf::from(value(&mut it, "--to")?)),
             "--file" => file = Some(PathBuf::from(value(&mut it, "--file")?)),
+            "--text" => text = Some(value(&mut it, "--text")?),
+            "--desc" => desc = Some(value(&mut it, "--desc")?),
+            "--meta" => meta = Some(PathBuf::from(value(&mut it, "--meta")?)),
+            "--backfill-locked" => backfill = true,
+            "--voice" => voice = true,
             "--avoid" => {
                 let v = value(&mut it, "--avoid")?;
                 let (name, color) = v.split_once('=').filter(|(n, c)| !n.is_empty() && c.starts_with('#')).ok_or_else(|| format!("--avoid 要写成 名字=#RRGGBB：{v}"))?;
@@ -51,6 +65,13 @@ pub fn parse(args: &[String]) -> Result<(Cmd, bool), String> {
         }
     }
     let Some((verb, rest)) = words.split_first() else { return Err(USAGE.into()) };
+    let voices_only = [("--text", text.is_some()), ("--desc", desc.is_some()), ("--meta", meta.is_some()), ("--backfill-locked", backfill)];
+    if let Some((flag, _)) = voices_only.iter().find(|(_, given)| *given).filter(|_| verb != "voices") {
+        return Err(format!("{flag} 只用在 voices"));
+    }
+    if voice && verb != "pick" {
+        return Err("--voice 只用在 pick".into());
+    }
     let dev = |rest: &[String]| rest.first().cloned().ok_or_else(|| "要写设备（名字或编号，rapp hosts 看）".to_string());
     let only = |rest: &[String], n: usize| match rest.get(n) {
         Some(w) => Err(format!("多写了：{w}")),
@@ -97,8 +118,17 @@ pub fn parse(args: &[String]) -> Result<(Cmd, bool), String> {
         }
         "pick" => {
             only(rest, 2)?;
-            let n = rest.get(1).and_then(|n| n.parse::<u64>().ok()).filter(|n| (1..=3).contains(n)).ok_or("pick 后面写设备和第几个（1 到 3）")?;
-            Cmd::Pick { on: dev(rest)?, n, words: said.take() }
+            let n = rest.get(1).and_then(|n| n.parse::<u64>().ok());
+            if voice {
+                if said.is_some() {
+                    return Err("挑声音不带 --words".into());
+                }
+                let n = n.filter(|n| (1..=VOICES as u64).contains(n)).ok_or("pick --voice 后面写设备和第几段（1 到 5）")?;
+                Cmd::Pick { on: dev(rest)?, n, words: None, voice }
+            } else {
+                let n = n.filter(|n| (1..=3).contains(n)).ok_or("pick 后面写设备和第几个（1 到 3）")?;
+                Cmd::Pick { on: dev(rest)?, n, words: said.take(), voice }
+            }
         }
         "seal" => {
             only(rest, 1)?;
@@ -107,6 +137,19 @@ pub fn parse(args: &[String]) -> Result<(Cmd, bool), String> {
         "get" => {
             only(rest, 1)?;
             Cmd::Get { on: dev(rest)?, to: to.take() }
+        }
+        "voices" => {
+            let on = dev(rest)?;
+            let files: Vec<PathBuf> = rest[1..].iter().map(PathBuf::from).collect();
+            if backfill && files.len() != 1 {
+                return Err("补录只交一段：12-30 定下的那一段".into());
+            }
+            if files.is_empty() || files.len() > VOICES {
+                return Err("要写 1 到 5 段声音候选（WAV）".into());
+            }
+            let text = text.take().ok_or("要写 --text <参考句>")?;
+            let desc = desc.take().ok_or("要写 --desc <声音的描述>")?;
+            Cmd::Voices { on, files, text, desc, meta: meta.take(), backfill, note: note.take() }
         }
         v => return Err(format!("不认识的命令：host face {v}")),
     };
@@ -128,7 +171,7 @@ pub fn exit_of(code: &str) -> i32 {
     }
 }
 
-fn status_word(s: &str) -> &'static str {
+pub(crate) fn status_word(s: &str) -> &'static str {
     match s {
         "draft" => "在起草",
         "candidates" => "等东家挑",
@@ -158,6 +201,18 @@ pub fn line_of(r: &Value) -> String {
         "self_review" => "把关要第三位：不是这位 Host，也不是画定妆稿的那位".into(),
         "no_sheets" => "还没交定妆稿".into(),
         "no card" => "这位 Host 还没有身份卡（它自己先 rapp host face draft）".into(),
+        "voice_picked" => "没交 · 这位的声音东家已经挑定了；东家说「再来三个」以后才收新的一轮".into(),
+        "no_recording" if r["picked"] == true => "东家挑的记下了，但中心服务里找不到这一段录音：东家说「再来三个」重出一轮".into(),
+        "no_recording" => "没挑 · 中心服务里找不到这一段录音：让管念字的那台重交这一轮".into(),
+        "not_voice_maker" => "没交 · 这台在名录里没有登记「念字」服务（tts），只收管念字的那台交的声音".into(),
+        "not_wav" => match r["n"].as_u64() {
+            Some(n) => format!("没交 · 第 {n} 段：{}", r["message"].as_str().unwrap_or("不是能收的 WAV")),
+            None => format!("没交 · {}", r["message"].as_str().unwrap_or("不是能收的 WAV")),
+        },
+        "backfill_device" => "没补 · 这个设备号不在补录的七位里".into(),
+        "backfill_maker" => "没补 · 补录只收高桥那台（537063009）交的".into(),
+        "backfill_done" => "没补 · 这位的声音已经定了，补录每位只能一次".into(),
+        "backfill_closed" => "没补 · 补录 2027-01-15 起关了".into(),
         "not_image" => "没交 · 只收 PNG、JPEG、WebP".into(),
         "too_big" => "没交 · 太大了：一位的图和声音加起来不超过 3 MB".into(),
         "no_color" => "没交 · 分不出主色了：在座的颜色把色环占满了；自己写一个 color".into(),
@@ -168,6 +223,48 @@ pub fn line_of(r: &Value) -> String {
     }
 }
 
+/// [`line_of`] for the answer to `cmd`: a voice that is too big is not a picture; a voice with no round to pick from is
+/// not a card's step.
+pub fn line_for(cmd: &Cmd, r: &Value) -> String {
+    match (cmd, r["error"].as_str()) {
+        (Cmd::Voices { .. }, Some("too_big")) => "没交 · 声音太大：每段不超过 1 MB，一轮加起来不超过 5 MB".into(),
+        (Cmd::Pick { voice: true, .. }, Some("state")) => "这位还没有声音候选".into(),
+        _ => line_of(r),
+    }
+}
+
+/// What a voice handed in or picked says first.
+pub fn voice_head(cmd: &Cmd, r: &Value) -> &'static str {
+    match cmd {
+        Cmd::Voices { backfill, .. } if *backfill || r["backfilled"] == true => "补录好了：记成东家 12-30 定的那一段",
+        Cmd::Voices { .. } => "声音候选交上去了，等东家在圆桌里挑",
+        _ => "声音挑好了",
+    }
+}
+
+/// What a card's voice says, in lines.
+pub fn voice_lines(v: &Value) -> Vec<String> {
+    match v["status"].as_str() {
+        Some("candidates") => {
+            let mut out = vec![format!("声音 · 等东家挑（第 {} 轮）", v["version"].as_u64().unwrap_or(1))];
+            for c in v["candidates"].as_array().into_iter().flatten() {
+                let mut line = format!("第 {} 段 · {} 秒", c["n"], c["seconds"].as_f64().unwrap_or(0.0));
+                if c["too_close"] == true {
+                    line.push_str(&format!(" · 和{}太像", c["closest"]["name"].as_str().unwrap_or("在座的一位")));
+                }
+                out.push(line);
+            }
+            out
+        }
+        Some("picked") => vec![match v["picked"]["n"].as_u64() {
+            Some(n) => format!("声音 · 挑定了：第 {n} 段"),
+            None => format!("声音 · 挑定了（{}）", v["picked"]["source"].as_str().unwrap_or("东家定的")),
+        }],
+        _ => vec!["还没有声音候选".into()],
+    }
+}
+
+/// A file as the service takes it: base64.
 fn read_pic(p: &Path) -> Result<Value, String> {
     let b = std::fs::read(p).map_err(|e| format!("读不了 {}：{e}", p.display()))?;
     // A PNG goes up as WebP (round-table data spec 2026-12-31 §4); another kind, or one that does not open, as it is.
@@ -213,9 +310,26 @@ pub fn request(cmd: &Cmd, local: &Path) -> Result<Value, (String, String)> {
             }
         }
         Cmd::Review { on, pass, note } => json!({"cmd": "host_face", "op": "review", "device": on, "pass": pass, "note": note}),
-        Cmd::Pick { on, n, words } => owner(json!({"cmd": "host_face_pick", "device": on, "n": n, "words": words}))?,
+        Cmd::Pick { on, n, voice: true, .. } => owner(json!({"cmd": "host_face_pick", "device": on, "n": n, "voice": true}))?,
+        Cmd::Pick { on, n, words, .. } => owner(json!({"cmd": "host_face_pick", "device": on, "n": n, "words": words}))?,
         Cmd::Seal { on } => owner(json!({"cmd": "host_face_seal", "device": on}))?,
         Cmd::Get { on, .. } => json!({"cmd": "host_face", "op": "get", "device": on}),
+        Cmd::Voices { on, files, text, desc, meta, backfill, note } => {
+            let data = files.iter().map(|f| read_pic(f)).collect::<Result<Vec<_>, _>>().map_err(usage)?;
+            let meta = match meta {
+                None => Value::Null,
+                Some(m) => {
+                    let t = std::fs::read_to_string(m).map_err(|e| usage(format!("读不了 {}：{e}", m.display())))?;
+                    let v: Value = serde_json::from_str(&t).map_err(|e| usage(format!("{} 不是 JSON：{e}", m.display())))?;
+                    let n = v.as_array().ok_or_else(|| usage(format!("{} 不是 JSON 数组：一段录音一项", m.display())))?.len();
+                    if n != files.len() {
+                        return Err(usage(format!("{} 有 {n} 项，录音有 {} 段：要一样多", m.display(), files.len())));
+                    }
+                    v
+                }
+            };
+            json!({"cmd": "host_face", "op": "voices", "device": on, "files": data, "text": text, "desc": desc, "meta": meta, "backfill": backfill, "note": note})
+        }
     })
 }
 
@@ -301,7 +415,7 @@ pub async fn run(cmd: Cmd, json_out: bool) -> ! {
     };
     if r["ok"] != true {
         let code = r["error"].as_str().unwrap_or("").to_string();
-        refused(json_out, &code, &line_of(&r), &r)
+        refused(json_out, &code, &line_for(&cmd, &r), &r)
     }
     let center = r["center"] == false;
     let copy = || "（读不到中心服务：这是本机的副本）".to_string();
@@ -322,20 +436,29 @@ pub async fn run(cmd: Cmd, json_out: bool) -> ! {
         }
         Cmd::Show(_) => {
             let mut lines = card_lines(&r["card"]);
+            // The voice in the onboard spec's shape, beside the card (the card's own `voice` is the sample).
+            if r["voice"].is_object() {
+                lines.extend(voice_lines(&r["voice"]));
+            }
             if center {
                 lines.push(copy());
             }
             put(json_out, &r["card"], &lines)
         }
+        c @ (Cmd::Voices { .. } | Cmd::Pick { voice: true, .. }) => {
+            let mut lines = vec![voice_head(&c, &r).to_string()];
+            lines.extend(voice_lines(&r["voice"]));
+            put(json_out, &r, &lines)
+        }
         Cmd::Get { on: _, to } => {
-            let dir = to.unwrap_or_else(|| PathBuf::from(r["id"].as_str().unwrap_or("face")));
+            let dir = to.unwrap_or_else(|| PathBuf::from(r["id"].as_str().or(r["device"].as_str()).unwrap_or("face")));
             let written = match write_pictures(&r, &dir) {
                 Ok(w) => w,
                 Err(e) => refused(json_out, "write", &e, &json!({})),
             };
             let mut lines: Vec<String> = written.iter().map(|(n, p)| format!("{n}\t{}", p.display())).collect();
             if lines.is_empty() {
-                lines.push("这张卡还没有图".into());
+                lines.push("这张卡还没有图，也没有声音".into());
             }
             if center {
                 lines.push(copy());
@@ -350,6 +473,7 @@ pub async fn run(cmd: Cmd, json_out: bool) -> ! {
                 Cmd::Candidates { .. } => "候选交上去了，等东家挑",
                 Cmd::Sheets { .. } => "定妆稿交上去了，等第三位把关",
                 Cmd::Voice { .. } => "声音存好了",
+                Cmd::Review { pass: true, .. } if card["status"] == "sealed" => "把关过了，定下来了：脸和体型不再变",
                 Cmd::Review { pass: true, .. } => "把关过了，等东家点「定下来」",
                 Cmd::Review { .. } => "没过，退回画师",
                 Cmd::Pick { .. } => "挑好了",
@@ -381,7 +505,7 @@ mod tests {
         assert_eq!(p("sheets tony f t u").unwrap().0, Cmd::Sheets { on: "tony".into(), face: "f".into(), turn: "t".into(), full: "u".into() });
         assert_eq!(p("voice tony a.wav --json").unwrap(), (Cmd::Voice { on: "tony".into(), file: "a.wav".into() }, true));
         assert_eq!(p("review tony fail --note 手多了一指").unwrap().0, Cmd::Review { on: "tony".into(), pass: false, note: Some("手多了一指".into()) });
-        assert_eq!(p("pick tony 2 --words 头发再短一点").unwrap().0, Cmd::Pick { on: "tony".into(), n: 2, words: Some("头发再短一点".into()) });
+        assert_eq!(p("pick tony 2 --words 头发再短一点").unwrap().0, Cmd::Pick { on: "tony".into(), n: 2, words: Some("头发再短一点".into()), voice: false });
         assert_eq!(p("seal tony").unwrap().0, Cmd::Seal { on: "tony".into() });
         assert_eq!(p("get tony --to out").unwrap().0, Cmd::Get { on: "tony".into(), to: Some("out".into()) });
         for (bad, why) in [
@@ -413,7 +537,7 @@ mod tests {
         let seal = Cmd::Seal { on: "591813612".into() };
         let (code, line) = request(&seal, t.path()).unwrap_err();
         assert_eq!((code.as_str(), line.as_str(), exit_of(&code)), ("owner only", OWNER_LINE, 5));
-        let pick = Cmd::Pick { on: "591813612".into(), n: 2, words: None };
+        let pick = Cmd::Pick { on: "591813612".into(), n: 2, words: None, voice: false };
         assert_eq!(exit_of(&request(&pick, t.path()).unwrap_err().0), 5);
         assert_eq!(exit_of(&request(&seal, &t.path().join("none")).unwrap_err().0), 5, "a service from before: still nothing done");
         std::fs::write(t.path().join("owner.token"), "fake-owner\n").unwrap();
@@ -423,6 +547,9 @@ mod tests {
         assert_eq!(line_of(&json!({"error": "owner only"})), OWNER_LINE);
         assert_eq!((exit_of("center_down"), exit_of("no_center"), exit_of("clash")), (4, 4, 1));
         assert_eq!(line_of(&json!({"error": "center_down"})), "中心服务连不上，什么也没写；过一会再来");
+        assert_eq!(line_of(&json!({"error": "voice_picked"})), "没交 · 这位的声音东家已经挑定了；东家说「再来三个」以后才收新的一轮");
+        assert_eq!(line_of(&json!({"error": "no_recording", "picked": false})), "没挑 · 中心服务里找不到这一段录音：让管念字的那台重交这一轮");
+        assert_eq!(line_of(&json!({"error": "no_recording", "picked": true})), "东家挑的记下了，但中心服务里找不到这一段录音：东家说「再来三个」重出一轮");
         assert_eq!(line_of(&json!({"error": "clash", "reasons": ["主色和小布太近：色相只差 8°，要差 30° 以上"]})), "没交 · 和在座的分不开：\n- 主色和小布太近：色相只差 8°，要差 30° 以上");
     }
 
@@ -464,5 +591,116 @@ mod tests {
         assert_eq!(std::fs::read(t.path().join("out/face.png")).unwrap(), png);
         assert!(t.path().join("out/turn.webp").exists());
         assert_eq!(file_name("c1", "image/jpeg"), "c1.jpg");
+        assert_eq!(file_name("v1", "audio/wav"), "v1.wav");
+        assert_eq!(file_name("vh2", "audio/wav"), "vh2.wav");
+    }
+
+    fn voices(files: &[&str], meta: Option<&str>, backfill: bool, note: Option<&str>) -> Cmd {
+        Cmd::Voices {
+            on: "537063009".into(),
+            files: files.iter().map(PathBuf::from).collect(),
+            text: "你好".into(),
+            desc: "明亮的女声".into(),
+            meta: meta.map(PathBuf::from),
+            backfill,
+            note: note.map(String::from),
+        }
+    }
+
+    /// Host-onboard spec §4: 1 to 5 recordings, the sentence and the description always; a backfill is the one recording.
+    #[test]
+    fn voices_parse() {
+        assert_eq!(p("voices 537063009 a.wav b.wav --text 你好 --desc 明亮的女声").unwrap(), (voices(&["a.wav", "b.wav"], None, false, None), false));
+        assert_eq!(p("voices 537063009 1 2 3 4 5 --desc 明亮的女声 --text 你好 --meta m.json --json").unwrap(), (voices(&["1", "2", "3", "4", "5"], Some("m.json"), false, None), true));
+        assert_eq!(
+            p("voices 537063009 ref.wav --text 你好 --desc 明亮的女声 --backfill-locked --note 和高桥c1相似0.9877").unwrap().0,
+            voices(&["ref.wav"], None, true, Some("和高桥c1相似0.9877"))
+        );
+        for (bad, why) in [
+            ("voices", "要写设备（名字或编号，rapp hosts 看）"),
+            ("voices x a.wav --desc d", "要写 --text <参考句>"),
+            ("voices x a.wav --text t", "要写 --desc <声音的描述>"),
+            ("voices x --text t --desc d", "要写 1 到 5 段声音候选（WAV）"),
+            ("voices x 1 2 3 4 5 6 --text t --desc d", "要写 1 到 5 段声音候选（WAV）"),
+            ("voices x a.wav b.wav --text t --desc d --backfill-locked", "补录只交一段：12-30 定下的那一段"),
+            ("voices x --text t --desc d --backfill-locked", "补录只交一段：12-30 定下的那一段"),
+            ("voices x a.wav --text t --desc d --voice", "--voice 只用在 pick"),
+            ("pick x 1 --backfill-locked", "--backfill-locked 只用在 voices"),
+            ("candidates x a.png --text t", "--text 只用在 voices"),
+        ] {
+            assert_eq!(p(bad).unwrap_err(), why, "{bad}");
+        }
+    }
+
+    #[test]
+    fn voices_request() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("a.wav"), b"RIFF").unwrap();
+        let a = t.path().join("a.wav").display().to_string();
+        let cmd = |meta: Option<&Path>, backfill, note: Option<&str>| Cmd::Voices { on: "537063009".into(), files: vec![a.clone().into()], text: "你好".into(), desc: "明亮".into(), meta: meta.map(Path::to_path_buf), backfill, note: note.map(String::from) };
+        let data = data_encoding::BASE64.encode(b"RIFF");
+        assert_eq!(
+            request(&cmd(None, false, None), t.path()).unwrap(),
+            json!({"cmd": "host_face", "op": "voices", "device": "537063009", "files": [{"data": data}], "text": "你好", "desc": "明亮", "meta": null, "backfill": false, "note": null}),
+            "no owner's token: the device that makes voices hands them in"
+        );
+        let r = request(&cmd(None, true, Some("东家定的")), t.path()).unwrap();
+        assert_eq!((r["backfill"].clone(), r["note"].clone(), r.get("owner")), (json!(true), json!("东家定的"), None));
+        let m = t.path().join("m.json");
+        std::fs::write(&m, r#"[{"made_by": {"service": "rapp-tts"}, "too_close": false}]"#).unwrap();
+        assert_eq!(request(&cmd(Some(&m), false, None), t.path()).unwrap()["meta"], json!([{"made_by": {"service": "rapp-tts"}, "too_close": false}]));
+        for (bad, why) in [(r#"{"a": 1}"#, "不是 JSON 数组"), ("[1, 2]", "有 2 项，录音有 1 段：要一样多"), ("nope", "不是 JSON")] {
+            std::fs::write(&m, bad).unwrap();
+            let (code, line) = request(&cmd(Some(&m), false, None), t.path()).unwrap_err();
+            assert_eq!(code, "usage");
+            assert!(line.contains(why), "{bad}: {line}");
+        }
+        let (code, _) = request(&Cmd::Voices { on: "x".into(), files: vec![t.path().join("no.wav")], text: "t".into(), desc: "d".into(), meta: None, backfill: false, note: None }, t.path()).unwrap_err();
+        assert_eq!(code, "usage");
+    }
+
+    #[test]
+    fn pick_voice_parse() {
+        assert_eq!(p("pick tony 5 --voice").unwrap().0, Cmd::Pick { on: "tony".into(), n: 5, words: None, voice: true });
+        assert_eq!(p("pick tony 1 --voice --json").unwrap(), (Cmd::Pick { on: "tony".into(), n: 1, words: None, voice: true }, true));
+        for (bad, why) in [
+            ("pick tony 6 --voice", "pick --voice 后面写设备和第几段（1 到 5）"),
+            ("pick tony 0 --voice", "pick --voice 后面写设备和第几段（1 到 5）"),
+            ("pick tony --voice", "pick --voice 后面写设备和第几段（1 到 5）"),
+            ("pick tony 4", "pick 后面写设备和第几个（1 到 3）"),
+            ("pick tony 2 --voice --words 再亮一点", "挑声音不带 --words"),
+        ] {
+            assert_eq!(p(bad).unwrap_err(), why, "{bad}");
+        }
+    }
+
+    /// What the voice refusals and answers say (host-onboard spec §4, R3.4, the backfill of 12-31).
+    #[test]
+    fn voice_lines_and_heads() {
+        let v = voices(&["a.wav"], None, false, None);
+        let line = |r: Value| line_for(&v, &r);
+        assert_eq!(line(json!({"error": "not_voice_maker"})), "没交 · 这台在名录里没有登记「念字」服务（tts），只收管念字的那台交的声音");
+        assert_eq!(line(json!({"error": "not_wav", "n": 2, "message": "只收单声道"})), "没交 · 第 2 段：只收单声道");
+        assert_eq!(line(json!({"error": "backfill_device"})), "没补 · 这个设备号不在补录的七位里");
+        assert_eq!(line(json!({"error": "backfill_maker"})), "没补 · 补录只收高桥那台（537063009）交的");
+        assert_eq!(line(json!({"error": "backfill_done"})), "没补 · 这位的声音已经定了，补录每位只能一次");
+        assert_eq!(line(json!({"error": "backfill_closed"})), "没补 · 补录 2027-01-15 起关了");
+        let pick = Cmd::Pick { on: "x".into(), n: 1, words: None, voice: true };
+        assert_eq!(line_for(&pick, &json!({"error": "state"})), "这位还没有声音候选");
+        assert!(line_for(&Cmd::Pick { on: "x".into(), n: 1, words: None, voice: false }, &json!({"error": "state"})).contains("卡还没到这一步"));
+        assert_eq!(line(json!({"error": "too_big"})), "没交 · 声音太大：每段不超过 1 MB，一轮加起来不超过 5 MB");
+        assert_eq!(line_for(&Cmd::Candidates { on: "x".into(), files: vec![] }, &json!({"error": "too_big"})), "没交 · 太大了：一位的图和声音加起来不超过 3 MB");
+        assert_eq!(line(json!({"error": "center_down"})), "中心服务连不上，什么也没写；过一会再来");
+        assert_eq!((exit_of("not_voice_maker"), exit_of("backfill_done"), exit_of("not_wav")), (1, 1, 1));
+        assert_eq!(voice_head(&v, &json!({"voice": {}})), "声音候选交上去了，等东家在圆桌里挑");
+        assert_eq!(voice_head(&voices(&["a.wav"], None, true, None), &json!({"voice": {}, "backfilled": true})), "补录好了：记成东家 12-30 定的那一段");
+        assert_eq!(voice_head(&Cmd::Pick { on: "x".into(), n: 2, words: None, voice: true }, &json!({"voice": {}})), "声音挑好了");
+        let cands = json!({"status": "candidates", "version": 2, "candidates": [
+            {"n": 1, "seconds": 8.4, "too_close": false},
+            {"n": 2, "seconds": 6.0, "too_close": true, "closest": {"name": "小三", "similarity": 0.91}}]});
+        assert_eq!(voice_lines(&cands), ["声音 · 等东家挑（第 2 轮）", "第 1 段 · 8.4 秒", "第 2 段 · 6 秒 · 和小三太像"]);
+        assert_eq!(voice_lines(&json!({"status": "picked", "picked": {"n": 2, "by": "owner"}})), ["声音 · 挑定了：第 2 段"]);
+        assert_eq!(voice_lines(&json!({"status": "picked", "picked": {"n": null, "source": "从 rapp-tts 原来的锁定补录"}})), ["声音 · 挑定了（从 rapp-tts 原来的锁定补录）"]);
+        assert_eq!(voice_lines(&Value::Null), ["还没有声音候选"]);
     }
 }

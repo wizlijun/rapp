@@ -12,6 +12,7 @@ pub mod face;
 pub mod install;
 pub mod jsonc;
 pub mod names;
+pub mod onboard;
 pub mod people;
 pub mod ledger;
 pub mod lessons;

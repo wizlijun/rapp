@@ -154,7 +154,7 @@ pub fn desk_tag(device: &str) -> String {
 }
 
 /// This device's name, for [`desk_tag`]: what it is called, else 本机.
-fn own_name(state: &State) -> String {
+pub(crate) fn own_name(state: &State) -> String {
     let name = state.own_name.name.get();
     if name.trim().is_empty() {
         "本机".into()
