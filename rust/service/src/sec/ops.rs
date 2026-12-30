@@ -10,6 +10,7 @@ use crate::state::{Peer, State};
 use rapp_net::line::{err, ok};
 use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
+use rapp_sec::finding::rank;
 use rapp_sec::local::Local;
 use rapp_sec::time;
 use serde_json::{json, Value};
@@ -95,8 +96,10 @@ pub fn fit(mut l: Local, max: usize) -> Local {
         drop += 1;
     }
     l.counts.drain(..drop);
+    // Findings go the lowest first, the oldest of a level first: a 高 is the last to go.
     while size(&l) > max && !l.findings.is_empty() {
-        l.findings.remove(0);
+        let i = l.findings.iter().enumerate().min_by(|(_, a), (_, b)| rank(&a.level).cmp(&rank(&b.level)).then(a.last.cmp(&b.last))).map_or(0, |(i, _)| i);
+        l.findings.remove(i);
     }
     let from = l.counts.first().map(|c| c.hour.clone()).unwrap_or_default();
     l.coverage.push(format!("账太长，只回了 {from} 以后的"));
@@ -168,5 +171,34 @@ mod tests {
         assert_eq!(got.counts.last(), l.counts.last(), "the newest are kept");
         assert!(got.coverage[0].starts_with("账太长"));
         assert_eq!(fit(Local::default(), max), Local::default());
+    }
+
+    fn finding(level: &str, last: &str, size: usize) -> rapp_sec::Finding {
+        serde_json::from_value(json!({
+            "id": format!("{level}{last}"), "rule": ["L7"], "level": level, "title": "x".repeat(size), "subject": {"mine": false},
+            "count": 1, "first": last, "last": last, "evidence": [], "actions": [], "state": "新"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_cut_drops_the_lowest_findings_first() {
+        use rapp_sec::finding::{HIGH, LOW, MEDIUM};
+        let l = Local {
+            findings: vec![
+                finding(HIGH, "2026-12-30T01:00:00Z", 30_000),
+                finding(MEDIUM, "2026-12-30T01:00:00Z", 30_000),
+                finding(LOW, "2026-12-30T02:00:00Z", 30_000),
+                finding(LOW, "2026-12-30T00:00:00Z", 30_000),
+            ],
+            ..Local::default()
+        };
+        let lasts = |l: &Local| l.findings.iter().map(|f| (f.level.clone(), f.last.clone())).collect::<Vec<_>>();
+        let got = fit(l.clone(), 100 * 1024);
+        assert_eq!(lasts(&got), lasts(&l)[..3], "the oldest 低 goes first");
+        let got = fit(l.clone(), 64 * 1024);
+        assert_eq!(lasts(&got).iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), [HIGH, MEDIUM], "then the other 低; 高 stays");
+        let got = fit(l, 40 * 1024);
+        assert_eq!(lasts(&got).iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), [HIGH]);
     }
 }
