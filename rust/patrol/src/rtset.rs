@@ -491,6 +491,55 @@ mod tests {
         assert_eq!(bad.len(), 3 + 1 + 3 + 1, "{bad:?}");
     }
 
+    const THEME_SPEC: &str = include_str!("../../../docs/roundtable/theme-spec.md");
+    const RECRUIT_SPEC: &str = include_str!("../../../docs/roundtable/recruit-spec.md");
+
+    /// The one JSON example in a document.
+    fn example(doc: &str) -> Value {
+        let mut all = doc.split("```json\n").skip(1).map(|r| r.split("```").next().unwrap());
+        let one = serde_json::from_str(all.next().expect("an example")).unwrap();
+        assert!(all.next().is_none(), "one example, the whole one");
+        one
+    }
+
+    #[test]
+    fn the_spec_lists_every_part() {
+        for p in PARTS {
+            let row = THEME_SPEC.lines().find(|l| l.starts_with(&format!("| `{}` |", p.name))).unwrap_or_else(|| panic!("{} is not in the spec", p.name));
+            assert!(row.contains(&format!("{}×{}", p.w, p.h)), "{row}");
+            assert!(row.contains(if p.alpha { "透明底" } else { "不透明" }), "{row}");
+            assert!(row.contains(if p.need { "必须有" } else { "可以没有" }), "{row}");
+        }
+        for key in [
+            "size", "rim", "wood", "span", "head", "one", "two", "two.back", "two.haze", "light", "sit", "near", "screen", "screens", "docs.paper", "docs.width",
+            "talk.fill", "talk.line", "talk.ink", "talk.inset", "fx.ring", "fx.link",
+        ] {
+            assert!(THEME_SPEC.lines().any(|l| l.starts_with(&format!("| `{key}` |"))), "{key} is not in the spec");
+        }
+    }
+
+    #[test]
+    fn the_specs_examples_pass() {
+        let theme = example(THEME_SPEC);
+        assert_eq!(check(Kind::Theme, &theme, &all_parts()), Vec::<String>::new());
+        for f in ["docs", "talk", "fx"] {
+            assert!(theme[f].is_object(), "the example has {f} too");
+        }
+        // The CLI writes the states' names itself: the pictures handed in may be PNG.
+        let mut recruit = example(RECRUIT_SPEC);
+        let (w, h) = FIGURE;
+        assert!(RECRUIT_SPEC.contains(&format!("{w}×{h}")));
+        let mut files = BTreeMap::new();
+        for s in STATES {
+            assert!(RECRUIT_SPEC.lines().any(|l| l.starts_with(&format!("| `{s}` |"))), "{s} is not in the spec");
+            assert_eq!(recruit["states"][s], format!("{s}.png"));
+            recruit["states"][s] = json!(format!("{s}.webp"));
+            files.insert(format!("{s}.webp"), Some(Size { w, h, alpha: true }));
+            files.insert(format!("tint/{s}.webp"), Some(Size { w, h, alpha: false }));
+        }
+        assert_eq!(check(Kind::Recruit, &recruit, &files), Vec::<String>::new());
+    }
+
     #[test]
     fn a_candidate_is_kept_before_it_is_used() {
         let d = submit(&Value::Null, "th-a", "夜里", "591813612", T, 9, false).unwrap();

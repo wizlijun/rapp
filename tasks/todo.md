@@ -68,6 +68,30 @@
 - [ ] §8 的 7、8 两条验收
 - [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
 
+## 圆桌数据进中心服务：没做完和真机检查（规格 `docs/superpowers/specs/2026-12-31-rapp-roundtable-data-design.md`，计划 `docs/superpowers/plans/2026-12-31-rapp-roundtable-data-store.md`，分支 `feat/rt-data`）
+
+合并前：
+
+- [ ] Windows 门禁（`scripts/check-windows.ps1`）。`rapp` 命令新带了一个 C 库 libwebp，Windows 和无界面 Linux 包都要看编不编得过
+
+装好新版以后，按这个顺序，前一条没做不做后一条：
+
+- [ ] 搬家：在有角色包的那台 Mac 上，东家在自己的终端里跑一次 `rapp host wear import`，把本机 `~/.rapp-roundtable/` 里七位的衣服存进中心服务。还没跑过
+- [ ] 会读中心服务的圆桌窗口装好、看到衣服和主题都对，才把技能 `rapp-host-look`、`rapp-host-draw` 里的 `rapp-roundtable wardrobe` 换成 `rapp host wear`（用词有测试钉着：`rust/patrol/src/install.rs`）。换早了，Host 换的衣服窗口看不见
+- [ ] 手机也装了新版、不再问电脑要导出以后，才退掉 `rt_index`、`rt_file` 和 `rapp-roundtable export`
+
+真机检查（都没验过）：
+
+- [ ] 一位 Host 在一台电脑上换一身，另一台电脑和手机的圆桌都换成这一身
+- [ ] 存两套主题，`rapp rt theme use` 来回切：电脑和手机都跟着换，切回去不用重传图；`use --default` 换回自带的
+- [ ] 照 `docs/roundtable/theme-spec.md` 让 Codex 做一套，再只换一块用 `--base` 交：交得上去，摆出来对
+- [ ] 断网：桌子和角色照样摆出来，标成离线；连上以后自己更新
+- [ ] 清掉本机缓存再打开圆桌：自己重新拉齐；中心服务连不上、本机又没有缓存时，用自带的主题和新人
+- [ ] 在 Host 的终端里跑 `rapp rt theme use`：被拒（退出码 5）；`submit` 能交
+- [ ] 东家「先别换」「换回去」照旧管用；东家点名的那一身不受拦
+- [ ] 带图的备份和恢复：`rapp center backup` 以后在另一台 `rapp center restore`，主题、衣服、身份的图都在
+- [ ] 声音样本：存进中心服务，另一台取得到、放得出
+
 ## 会话运行看板：真机检查（RAPP-261224-02，规格 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md` §10.1.1，计划 `docs/superpowers/plans/2026-12-25-rapp-session-board.md`，分支 `feat/rt-board`）
 - [ ] 新版装好后，在 Mac 的 rApp 里打开项目 rapp 的画布「rt-board-test」（本机测试画布，配置 `canvas/rt-board-test.board.json`）：每分钟跑一次 `scripts/canvas-live-sessions.sh --config canvas/rt-board-test.board.json` 后，每个 agent 会话一张卡，组名在行头，「未分组」在最后
 - [ ] 让一个会话停在权限确认框上：卡片 3 秒内变「等确认」，第三行是程序那一句，不出现要跑的命令；点一下进终端
