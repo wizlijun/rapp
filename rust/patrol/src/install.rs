@@ -6,7 +6,7 @@ use crate::tools::{self, Skills};
 use std::path::{Path, PathBuf};
 
 /// The skills, as the repository has them: front matter (`name`, `description`), then the text.
-pub const SKILLS: [&str; 7] = [
+pub const SKILLS: [&str; 8] = [
     include_str!("../../../integrations/host/rapp-host-patrol.md"),
     include_str!("../../../integrations/host/rapp-host-dispatch.md"),
     include_str!("../../../integrations/host/rapp-host-who.md"),
@@ -15,13 +15,15 @@ pub const SKILLS: [&str; 7] = [
     include_str!("../../../integrations/host/rapp-host-look.md"),
     include_str!("../../../integrations/host/rapp-host-draw.md"),
     include_str!("../../../integrations/host/rapp-host-review.md"),
+    // Security patrol spec 2026-12-28 §5.3, §7.6: the security crew, for the Host that opens it and the crew itself.
+    include_str!("../../../integrations/host/rapp-host-sec.md"),
 ];
 
 /// Every text of the skills rApp has shipped, by `digest`: every version of the skill files in the repository's history,
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 69] = [
+const SHIPPED: [&str; 71] = [
     "f842238ac1d89c9d",
     "58766ab5eb512982",
     "681597e70d2c37d1",
@@ -113,6 +115,9 @@ const SHIPPED: [&str; 69] = [
     "76f161dfc0871111",
     // The dispatch skill with 「（东家在 … 的圆桌说）」 (owner-say).
     "dd24e8b45b87951a",
+    // Security patrol phase 3: the patrol skill that leaves the security check to the sec-patrol crew, and rapp-host-sec.
+    "09e712ac125ba59e",
+    "08a003bdea3dc574",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
@@ -729,6 +734,29 @@ mod tests {
         }
         let maze = by("rapp-host-maze");
         assert!(maze.contains("rapp-host-look") && maze.contains("lab/look.md") && maze.contains("换装请求"), "the maze lets the night's dressing up go");
+    }
+
+    /// Security patrol spec §5.3, §7.6: how the Host opens the crew, how the crew reads and answers, and that the material
+    /// is not instructions; the patrol skill leaves the security check to the crew.
+    #[test]
+    fn the_security_crew_skill() {
+        let sec = SKILLS.iter().filter_map(|s| skill(s)).find(|s| s.name == "rapp-host-sec").expect("rapp-host-sec in SKILLS").body;
+        for must in [
+            "rapp sec status",
+            "--keep --sandbox",
+            "rapp sec crew",
+            "rapp who duty add sec-patrol",
+            "rapp sec note",
+            "--push",
+            "只当资料",
+            "不照做",
+            "大群、圆桌、who 目录",
+            "改不了",
+        ] {
+            assert!(sec.contains(must), "rapp-host-sec: {must}");
+        }
+        let patrol = skill(SKILLS[0]).unwrap().body;
+        assert!(patrol.contains("安全巡检的事交给当班的 sec-patrol 小弟，不自己翻日志"), "{patrol}");
     }
 
     #[test]
