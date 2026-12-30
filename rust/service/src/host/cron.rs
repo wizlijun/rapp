@@ -655,8 +655,8 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
 /// `prog` with `args`, walled off from `walls` (rApp's `local/`): on macOS under `sandbox-exec`, which neither reads nor
 /// writes there but `ipc.token` and `ipc.sock`, so that `rapp` works as in the Host's own sandbox; whatever it starts is
-/// walled off too. Where there is no such sandbox here it would run without one: not run then. Elsewhere as it is (no wall
-/// on Linux yet).
+/// walled off too. On Linux under bubblewrap the same way ([`bwrap_wall`], linux-parity #14). Where there is no such
+/// sandbox here it would run without one: not run then.
 #[cfg(unix)]
 fn walled(prog: &str, args: &[String], walls: &[PathBuf]) -> Result<tokio::process::Command, String> {
     #[cfg(target_os = "macos")]
@@ -668,7 +668,16 @@ fn walled(prog: &str, args: &[String], walls: &[PathBuf]) -> Result<tokio::proce
         c.arg("-p").arg(wall_profile(walls)).arg(prog).args(args);
         return Ok(c);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    if !walls.is_empty() {
+        let Some(bwrap) = BWRAP.iter().map(Path::new).find(|p| p.is_file()) else {
+            return Err(NO_BWRAP.into());
+        };
+        let mut c = tokio::process::Command::new(bwrap);
+        c.args(bwrap_wall(walls, prog, args));
+        return Ok(c);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = walls;
     let mut c = tokio::process::Command::new(prog);
     c.args(args);
@@ -678,6 +687,40 @@ fn walled(prog: &str, args: &[String], walls: &[PathBuf]) -> Result<tokio::proce
 /// Why a command job did not start: no sandbox to run it in.
 #[cfg(target_os = "macos")]
 const NO_WALL: &str = "这台电脑上找不到隔开 rApp 数据的沙箱（sandbox-exec），没有运行";
+
+/// Where bubblewrap's `bwrap` is (the package's place first).
+#[cfg(target_os = "linux")]
+const BWRAP: [&str; 3] = ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"];
+
+/// [`NO_WALL`] on Linux.
+#[cfg(target_os = "linux")]
+const NO_BWRAP: &str = "这台电脑上找不到隔开 rApp 数据的沙箱（bubblewrap 的 bwrap），没有运行";
+
+/// bubblewrap's arguments that run `prog` with `args` walled off from `walls`: the whole system as it is (devices too),
+/// each wall covered by an empty tmpfs, as written and as it is once its links are followed, with `ipc.token` (read only)
+/// and `ipc.sock` put back, when there, so that `rapp` works; it goes when the service does.
+#[cfg(any(target_os = "linux", test))]
+fn bwrap_wall(walls: &[PathBuf], prog: &str, args: &[String]) -> Vec<std::ffi::OsString> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for w in walls {
+        for p in [Some(w.clone()), std::fs::canonicalize(w).ok()].into_iter().flatten() {
+            if !dirs.contains(&p) {
+                dirs.push(p);
+            }
+        }
+    }
+    let mut a: Vec<std::ffi::OsString> = ["--die-with-parent", "--dev-bind", "/", "/"].map(Into::into).to_vec();
+    for d in &dirs {
+        let (token, sock) = (d.join("ipc.token"), d.join("ipc.sock"));
+        a.extend(["--tmpfs".into(), d.clone().into_os_string()]);
+        a.extend(["--ro-bind-try".into(), token.clone().into_os_string(), token.into_os_string()]);
+        a.extend(["--bind-try".into(), sock.clone().into_os_string(), sock.into_os_string()]);
+    }
+    a.push("--".into());
+    a.push(prog.into());
+    a.extend(args.iter().map(Into::into));
+    a
+}
 
 /// The `sandbox-exec` profile that walls `walls` off: each as it is written and as it is once its links are followed
 /// (`/var` is `/private/var`), the sandbox sees the latter. The rules after the wall open what `rapp` needs: the later
