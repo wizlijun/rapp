@@ -434,7 +434,8 @@ void _startPush(
             needs: w.pushNeeds,
             sec: w.pushSec,
             alertsChannel: w.pushChannelNeeds,
-            watchChannel: w.pushChannelWatch);
+            watchChannel: w.pushChannelWatch,
+            secChannel: w.pushChannelSec);
       },
     ),
     gateway: PushGateway(),

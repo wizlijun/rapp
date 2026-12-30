@@ -3271,6 +3271,12 @@ abstract class PagesL10n {
   /// **'Background alerts'**
   String get pushChannelWatch;
 
+  /// 安卓通知渠道名：安全巡检的提醒，系统设置里能单独关
+  ///
+  /// In en, this message translates to:
+  /// **'Security check'**
+  String get pushChannelSec;
+
   /// 放行页一节的标题（审批分档）：人在卡片上按了「这个会话都允许」「在项目里都允许」留下的规则
   ///
   /// In en, this message translates to:

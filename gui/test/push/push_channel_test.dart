@@ -94,17 +94,18 @@ void main() {
             needs: (k) => '$k need you',
             sec: (k) => 'Security check: $k',
             alertsChannel: 'Needs',
-            watchChannel: 'Watch'),
+            watchChannel: 'Watch',
+            secChannel: 'Security check'),
       );
       await n.start(2);
       await n.notify('111', 3, 't-1', 4);
       await n.notifySec(2);
       await n.stop();
       expect(calls.map((c) => [c.method, c.arguments]), [
-        ['alertsStart', {'count': 2, 'title': 'rApp', 'text': 'watching 2', 'alertsChannel': 'Needs', 'watchChannel': 'Watch'}],
+        ['alertsStart', {'count': 2, 'title': 'rApp', 'text': 'watching 2', 'alertsChannel': 'Needs', 'watchChannel': 'Watch', 'secChannel': 'Security check'}],
         ['alertsNotify', {'id': '111', 'n': 3, 'term': 't-1', 'seq': 4, 'title': 'rApp', 'text': '3 need you', 'alertsChannel': 'Needs'}],
-        // Its own notification (not a device's), the count only; a tap gives back `sec`.
-        ['alertsNotify', {'id': 'sec', 'n': 2, 'term': 'sec', 'seq': 0, 'title': 'rApp', 'text': 'Security check: 2', 'alertsChannel': 'Needs'}],
+        // Its own notification (not a device's) on its own channel, the count only; a tap gives back `sec`.
+        ['alertsNotify', {'id': 'sec', 'n': 2, 'term': 'sec', 'seq': 0, 'title': 'rApp', 'text': 'Security check: 2', 'secChannel': 'Security check'}],
         ['alertsStop', null],
       ]);
     });

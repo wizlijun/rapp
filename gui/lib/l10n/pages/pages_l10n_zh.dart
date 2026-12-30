@@ -1830,6 +1830,9 @@ class PagesL10nZh extends PagesL10n {
   String get pushChannelWatch => '后台提醒';
 
   @override
+  String get pushChannelSec => '安全巡检';
+
+  @override
   String get trustApproveHeading => '审批放行';
 
   @override

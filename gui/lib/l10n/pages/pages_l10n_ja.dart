@@ -1830,6 +1830,9 @@ class PagesL10nJa extends PagesL10n {
   String get pushChannelWatch => 'バックグラウンド通知';
 
   @override
+  String get pushChannelSec => 'セキュリティ点検';
+
+  @override
   String get trustApproveHeading => '承認の許可';
 
   @override

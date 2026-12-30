@@ -530,6 +530,7 @@
   "pushWatching": "{n, plural, =0{rApp が対応待ちを見ています} other{rApp が {n} 台のコンピュータを見ています}}",
   "pushChannelNeeds": "対応待ち",
   "pushChannelWatch": "バックグラウンド通知",
+  "pushChannelSec": "セキュリティ点検",
   "trustApproveHeading": "承認の許可",
   "trustApproveNote": "AI ツールのこれらの種類のリクエストは、確認なしで許可されます。危険なコマンドは毎回確認します。",
   "trustApproveSession": "このセッション · {term}",

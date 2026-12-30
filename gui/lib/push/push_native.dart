@@ -69,7 +69,8 @@ class AlertWords {
       required this.needs,
       required this.sec,
       required this.alertsChannel,
-      required this.watchChannel});
+      required this.watchChannel,
+      required this.secChannel});
   final String title;
   final String Function(int count) watching;
   final String Function(int n) needs;
@@ -77,6 +78,9 @@ class AlertWords {
   /// 「安全巡检：有 N 件要你看」.
   final String Function(int n) sec;
   final String alertsChannel, watchChannel;
+
+  /// The security check's own channel (Android `sec`), to be turned off on its own in the system settings.
+  final String secChannel;
 }
 
 Map<String, Object?> _map(Object? v) => v is Map ? {for (final e in v.entries) if (e.key is String) e.key as String: e.value} : const {};
@@ -142,7 +146,13 @@ class ChannelPushNative implements PushNative {
     final w = words?.call();
     return _quiet('alertsStart', {
       'count': count,
-      if (w != null) ...{'title': w.title, 'text': w.watching(count), 'alertsChannel': w.alertsChannel, 'watchChannel': w.watchChannel},
+      if (w != null) ...{
+        'title': w.title,
+        'text': w.watching(count),
+        'alertsChannel': w.alertsChannel,
+        'watchChannel': w.watchChannel,
+        'secChannel': w.secChannel,
+      },
     });
   }
 
@@ -169,7 +179,7 @@ class ChannelPushNative implements PushNative {
       'n': n,
       'term': pushSecTap,
       'seq': 0,
-      if (w != null) ...{'title': w.title, 'text': w.sec(n), 'alertsChannel': w.alertsChannel},
+      if (w != null) ...{'title': w.title, 'text': w.sec(n), 'secChannel': w.secChannel},
     });
   }
 

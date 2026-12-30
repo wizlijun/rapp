@@ -1894,6 +1894,9 @@ class PagesL10nEn extends PagesL10n {
   String get pushChannelWatch => 'Background alerts';
 
   @override
+  String get pushChannelSec => 'Security check';
+
+  @override
   String get trustApproveHeading => 'Approvals you allowed';
 
   @override

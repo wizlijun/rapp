@@ -529,6 +529,7 @@
   "pushWatching": "{n, plural, =0{rApp 在替你看着有没有事等你} other{rApp 在替你看着 {n} 台电脑}}",
   "pushChannelNeeds": "等你的事",
   "pushChannelWatch": "后台提醒",
+  "pushChannelSec": "安全巡检",
   "trustApproveHeading": "审批放行",
   "trustApproveNote": "AI 工具的这几类请求会自动放行，不再问你。危险命令照样每次问。",
   "trustApproveSession": "这个会话 · {term}",
