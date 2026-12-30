@@ -216,6 +216,12 @@ pub enum Op {
     /// on the list itself, and `more` how many are left out. Listing it counts as a person's tap on the folder. An older
     /// device answers "unknown op".
     ResDir { term: String, path: String },
+    /// What `path`, written as a person saw it in what session `term` said (its Host's answers in the round table, the
+    /// owner's own lines to it, or its screen and history: rt-doc-open), is on the device asked: a relative path from the
+    /// session's directories, `~/` from that device's home. Found, it goes on the list as one found on the screen, for the
+    /// person who tapped it: `{"ok":true,"path","addr","dir"?}`. Refused as `res_get` is (`not handed over`: it was not
+    /// said there; `gone`: nothing is there; `denied`; `no session`). An older device answers "unknown op".
+    ResFind { term: String, path: String },
     /// The bytes of `path`, which `term` has handed over, from `offset` on. `ui`: a person tapped it.
     ResGet {
         term: String,
@@ -984,6 +990,9 @@ mod tests {
         let dir = json!({"op":"res_dir","term":"t","path":"/p"});
         assert_eq!(serde_json::from_value::<Op>(dir.clone()).unwrap(), Op::ResDir { term: "t".into(), path: "/p".into() });
         assert_eq!(serde_json::to_value(Op::ResDir { term: "t".into(), path: "/p".into() }).unwrap(), dir);
+        let find = json!({"op":"res_find","term":"t","path":"docs/周报.md"});
+        assert_eq!(serde_json::from_value::<Op>(find.clone()).unwrap(), Op::ResFind { term: "t".into(), path: "docs/周报.md".into() });
+        assert_eq!(serde_json::to_value(Op::ResFind { term: "t".into(), path: "docs/周报.md".into() }).unwrap(), find);
         let open = json!({"op":"res_open","term":"t","path":"/p"});
         // (res_link has its own test below)
         assert_eq!(serde_json::from_value::<Op>(open.clone()).unwrap(), Op::ResOpen { term: "t".into(), path: "/p".into() });

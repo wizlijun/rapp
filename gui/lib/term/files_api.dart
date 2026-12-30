@@ -201,6 +201,23 @@ class FileError implements Exception {
   String toString() => why;
 }
 
+/// What a person tapped that a session said, found on its device (rt-doc-open: a path in a Host's answer at the round
+/// table). Its own interface: not every [FilesApi] has it.
+abstract class SaidFiles {
+  /// What [written], as it was seen in what session [term] of [device] said, is there: its file or folder, on that session's
+  /// list now, so that [FilesApi.get] gets it as a tap. Fails with a [FileError] in the device's words (`not handed over`:
+  /// not said there; `gone`; `denied`; `no session`; `unknown op` or `old version`: an older device; `offline`).
+  Future<TermFile> find(String device, String term, String written);
+}
+
+/// Of a `res_find` reply: the file or folder [written] means, as one found on the screen. Fails with a [FileError]
+/// (`bad reply`) without a path or an address.
+TermFile foundIn(Map<String, dynamic> m, String written) => switch (m) {
+      {'path': final String path, 'addr': final String addr} when path.isNotEmpty && addr.startsWith('rapp://') =>
+        TermFile(addr: addr, path: path, how: 'screen', dir: m['dir'] == true, seen: [written]),
+      _ => throw const FileError('bad reply'),
+    };
+
 /// More must come than the get was to take without a question ([FilesApi.get]): nothing came.
 class FileTooBig extends FileError {
   const FileTooBig(this.size) : super('big');

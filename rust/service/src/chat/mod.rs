@@ -122,7 +122,7 @@ struct Found {
 }
 
 async fn find(state: &Arc<State>, dev: Dev) -> Found {
-    let row = fetch::host_of(state, &dev).await;
+    let row = fetch::host_with_docs(state, &dev).await;
     let (mut rows, mut old) = (vec![], false);
     if let Ok(Some(r)) = &row {
         if let Some(id) = r["id"].as_str() {
@@ -203,6 +203,10 @@ fn entry(f: &Found, seat: Option<usize>, s: &Seats, roles: &Value, events: &[Val
             v["last"] = last_to_owner(&f.rows);
             v["from_host"] = from_host(&f.rows, devs);
             v["stale_at"] = Value::Null;
+            // What it handed the owner that the owner has not opened (rt-docs): none, no key.
+            if row["docs"].is_object() {
+                v["docs"] = row["docs"].clone();
+            }
         }
         Ok(None) => {
             v["status"] = json!(Status::Offline.as_str());
@@ -1049,6 +1053,22 @@ mod tests {
         let f = found(vec![said(30, Who::Term { device: Some(String::new()), label: "Elsewhere 阿远".into(), num: String::new() }, "好")]);
         let v = entry(&f, Some(0), &s, &json!({}), &[], &devs);
         assert_eq!((v["last"].clone(), v["from_host"]["device"].clone(), v["unseen"].clone()), (Value::Null, json!(""), json!(0)));
+    }
+
+    /// rt-docs: what the Host handed the owner and the owner has not opened, as its device's row has it; none, no key.
+    #[test]
+    fn the_hosts_papers_come_as_its_device_has_them() {
+        let devs = vec![Dev { id: "d1".into(), name: "Taichi".into(), local: true }];
+        let s = Seats { seats: vec!["d1".into()], ..Default::default() };
+        let docs = json!({"unseen": 1, "items": [{"addr": "rapp://d1/term:pty:h/w/a.md", "path": "/w/a.md", "name": "a.md", "at": 1}]});
+        let mut f = found(vec![]);
+        if let Ok(Some(row)) = &mut f.row {
+            row["docs"] = docs.clone();
+        }
+        assert_eq!(entry(&f, Some(0), &s, &json!({}), &[], &devs)["docs"], docs);
+        assert!(entry(&found(vec![]), Some(0), &s, &json!({}), &[], &devs).get("docs").is_none());
+        let off = Found { row: Err("offline".into()), ..found(vec![]) };
+        assert!(entry(&off, Some(0), &s, &json!({}), &[], &devs).get("docs").is_none());
     }
 
     /// chat-agy-reply 12-30: a line said to a Host whose device's clock is behind this one's. When it went, by that clock,

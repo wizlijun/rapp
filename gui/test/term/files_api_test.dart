@@ -51,4 +51,14 @@ void main() {
       }
     });
   });
+
+  test('what a Host said, found on its device (rt-doc-open): a file as one found on the screen, or a folder', () {
+    const written = 'docs/周 报.md';
+    final f = foundIn({'event': 'res_find', 'id': '1', 'path': '/w/docs/周 报.md', 'addr': 'rapp://1/t/w/docs/%E5%91%A8', 'dir': false}, written);
+    expect(f, const TermFile(addr: 'rapp://1/t/w/docs/%E5%91%A8', path: '/w/docs/周 报.md', how: 'screen', seen: [written]));
+    expect(foundIn({'path': '/w/out', 'addr': 'rapp://1/t/w/out', 'dir': true}, 'out/').dir, isTrue);
+    for (final m in <Map<String, dynamic>>[{}, {'path': '', 'addr': 'rapp://1/t/a'}, {'path': '/a', 'addr': 'file:///a'}, {'path': 3, 'addr': 'rapp://1/t/a'}]) {
+      expect(() => foundIn(m, written), throwsA(isA<FileError>().having((e) => e.why, 'why', 'bad reply')), reason: '$m');
+    }
+  });
 }

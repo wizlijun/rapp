@@ -215,6 +215,7 @@ enum CharTableShell {
 ///   say    {device | null, text, queue, trace?}  always the owner's (`owner: true` to Dart); no device: everyone
 ///   stop   {device}
 ///   view   {target, device?}               a path or an http(s) address, nothing else
+///          {addr}                          or a file a Host handed over, by its `rapp://device/session/path` (rt-docs)
 ///   voice  {action: start | stop | cancel}
 enum CharTableRt {
   static let name = "rt"
@@ -235,7 +236,9 @@ enum CharTableRt {
     return s
   }
 
-  /// A web address (http, https) or a path (`/…`, `~/…`, `C:\…`): what `view` opens.
+  /// A web address (http, https) or a path as a Host wrote it, of its device: `/…`, `~/…`, `C:\…` (also with the `\\?\`
+  /// that following links puts before it), or relative to where the Host works (rt-doc-open). What `view` opens. Not a
+  /// share (`//x`, `\\x`), nothing that reads as a flag, nothing with another scheme.
   static func isTarget(_ s: String) -> Bool {
     guard !s.isEmpty, s.count <= 4096, s.trimmingCharacters(in: .whitespacesAndNewlines) == s,
       !s.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f })
@@ -244,7 +247,27 @@ enum CharTableRt {
       guard !s.contains(" "), let host = URL(string: s)?.host, !host.isEmpty else { return false }
       return true
     }
-    return (s.hasPrefix("/") && !s.hasPrefix("//")) || s.hasPrefix("~/") || s.prefixMatch(of: #/[A-Za-z]:[\\\/]/#) != nil
+    if s.prefixMatch(of: #/(\\\\\?\\)?[A-Za-z]:[\\\/]/#) != nil { return true }
+    if s.prefixMatch(of: #/[A-Za-z][A-Za-z0-9+.\-]*:/#) != nil || s.hasPrefix("//") || s.hasPrefix(#"\\"#) || s.hasPrefix("-") {
+      return false
+    }
+    return true
+  }
+
+  /// Whether a path [isTarget] takes is relative: it means a file only on the device of the Host that wrote it.
+  static func isRelative(_ s: String) -> Bool {
+    !(s.hasPrefix("/") || s.hasPrefix("~/") || s.hasPrefix(#"~\"#) || s.prefixMatch(of: #/(\\\\\?\\)?[A-Za-z]:[\\\/]/#) != nil)
+  }
+
+  /// A file a Host handed over, by its address: `rapp://<device id>/<session>/<path>`, as the service writes it (every
+  /// byte that is not a letter, a digit or `- . _ ~ :` written as `%XX`, so never a blank or a control character).
+  static func isAddr(_ s: String) -> Bool {
+    guard s.count <= 4096, s.hasPrefix("rapp://"),
+      !s.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7f })
+    else { return false }
+    let parts = s.dropFirst("rapp://".count).split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
+    guard parts.count == 3, device(String(parts[0])) != nil, !parts[1].isEmpty, !parts[2].isEmpty else { return false }
+    return true
   }
 
   /// The op and what Dart gets for the page's message [body], or why it is refused.
@@ -274,12 +297,18 @@ enum CharTableRt {
     case "stop":
       guard let d = device(m["device"]) else { return .failure(Refused(why: "device")) }
       return .success((op, ["device": d]))
+    case "view" where !none(m["addr"]):
+      guard let addr = m["addr"] as? String, isAddr(addr) else { return .failure(Refused(why: "addr")) }
+      return .success((op, ["addr": addr]))
     case "view":
       guard let target = m["target"] as? String, isTarget(target) else { return .failure(Refused(why: "target")) }
       var args: [String: Any] = ["target": target]
       if !none(m["device"]) {
         guard let d = device(m["device"]) else { return .failure(Refused(why: "device")) }
         args["device"] = d
+      } else if !target.hasPrefix("http://") && !target.hasPrefix("https://") && isRelative(target) {
+        // From where the Host works: without its device, no file at all.
+        return .failure(Refused(why: "device"))
       }
       return .success((op, args))
     case "voice":

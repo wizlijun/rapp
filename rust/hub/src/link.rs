@@ -224,6 +224,7 @@ fn aside(op: &Op) -> bool {
         op,
         Op::ResList { .. }
             | Op::ResDir { .. }
+            | Op::ResFind { .. }
             | Op::ResGet { .. }
             | Op::ResPreview { .. }
             | Op::ResPut { .. }
@@ -1547,7 +1548,9 @@ mod tests {
         let preview = Op::ResPreview { term: "t".into(), path: "/a.png".into(), offset: 0, ui: true };
         assert!(super::aside(&preview) && repeatable(&preview));
         let dir = Op::ResDir { term: "t".into(), path: "/a".into() };
-        for op in [Op::ResList { term: "t".into(), dirs: false }, dir, get, put, open, preview] {
+        let find = Op::ResFind { term: "t".into(), path: "a.md".into() };
+        assert!(super::aside(&find) && repeatable(&find));
+        for op in [Op::ResList { term: "t".into(), dirs: false }, dir, find, get, put, open, preview] {
             assert!(spares(&op, &Link::Relay, &late) && !spares(&op, &Link::Relay, &lost), "{op:?}");
         }
         assert!(!spares(&Op::ListApps, &Link::Relay, &late));

@@ -1451,7 +1451,7 @@ class ServiceLeases implements LeaseApi {
 }
 
 /// The files of sessions on a computer: its service asks the other device, each time on a connection of its own.
-class ServiceFiles implements FilesApi, LinkApi {
+class ServiceFiles implements FilesApi, LinkApi, SaidFiles {
   ServiceFiles(this.monitor);
   final ServiceMonitor monitor;
 
@@ -1490,6 +1490,20 @@ class ServiceFiles implements FilesApi, LinkApi {
     try {
       c = await monitor.ownConnection();
       return DirListing.from(await c.request({'cmd': 'res_dir', 'addr': addr}));
+    } on ServiceException catch (e) {
+      // Only this computer's own service answers `unknown cmd`.
+      throw FileError(e.message == 'unknown cmd' ? oldService : e.message);
+    } finally {
+      c?.close();
+    }
+  }
+
+  @override
+  Future<TermFile> find(String device, String term, String written) async {
+    ServiceConnection? c;
+    try {
+      c = await monitor.ownConnection();
+      return foundIn(await c.request({'cmd': 'res_find', 'device': device, 'term': term, 'path': written}), written);
     } on ServiceException catch (e) {
       // Only this computer's own service answers `unknown cmd`.
       throw FileError(e.message == 'unknown cmd' ? oldService : e.message);

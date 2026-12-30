@@ -278,8 +278,15 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         None => err("count"),
                     },
                     // `rapp view` (rapp-view spec): the window's answer only from the window, which says the owner's token.
+                    // What a Host said on another device (rt-doc-open) is the owner's to open: a Host or its crew could
+                    // otherwise read another Host's files through it.
                     #[cfg(feature = "full")]
-                    "view" => crate::view::ipc(state, &cmd).await,
+                    "view" if !cmd["from"].is_null() && !owner => {
+                        state.log.event(Lvl::Warn, "owner_only_refused", json!({"cmd": "view"}));
+                        json!({"ok": false, "code": "denied", "error": crate::view::OWNER_VIEW})
+                    }
+                    #[cfg(feature = "full")]
+                    "view" => attended(lines.get_mut(), |asker| crate::view::ipc(state, &cmd, asker)).await,
                     #[cfg(feature = "full")]
                     "view_done" if owner => crate::view::done(state, &cmd),
                     #[cfg(feature = "full")]
@@ -615,6 +622,11 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "res_open" => crate::res::there::ask(state, &cmd).await,
                     #[cfg(feature = "full")]
                     "res_dir" => crate::res::dir::ask(state, &cmd).await,
+                    // The app's tap on what a session said (rt-doc-open): the owner's only, as `view` with `from` is.
+                    #[cfg(feature = "full")]
+                    "res_find" if owner => crate::res::find::ask(state, &cmd).await,
+                    #[cfg(feature = "full")]
+                    "res_find" => err(OWNER_REFUSED),
                     #[cfg(feature = "full")]
                     "res_link" => crate::res::link::ask(state, &cmd).await,
                     #[cfg(feature = "full")]

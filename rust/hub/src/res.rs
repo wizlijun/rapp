@@ -195,6 +195,25 @@ pub(crate) async fn dir(hub: &Hub, v: &Value) -> Result<Value> {
     }
 }
 
+/// What `path`, as a person saw it written in session `term` of device `id` (its Host's answer in the round table), is there
+/// (rt-doc-open): `{"event":"res_find","id","path","addr","dir"}`, now on that session's list for a person's `res_get`. The
+/// address is made here, of `id`. A refusal (`not handed over`: not said there; `gone`; `denied`; `no session`; `unknown op`
+/// from an older device) is the error.
+pub(crate) async fn find(hub: &Hub, v: &Value) -> Result<Value> {
+    let id = v["id"].as_str().context("missing id")?;
+    let term = v["term"].as_str().filter(|t| !t.is_empty()).context("missing term")?;
+    let path = v["path"].as_str().filter(|p| !p.is_empty()).context("missing path")?;
+    let reply = match hub.request(&hub.host(id)?, &Op::ResFind { term: term.into(), path: path.into() }).await {
+        Ok((_, r, _)) => r,
+        Err(e) => err(&why(&e)),
+    };
+    if let Some(e) = reply["error"].as_str() {
+        bail!("{e}");
+    }
+    let found = reply["path"].as_str().filter(|p| !p.is_empty()).context("bad reply")?;
+    Ok(json!({"event":"res_find","id":id,"path":found,"addr":rapp_net::res_addr::format(id, term, found),"dir":reply["dir"] == true}))
+}
+
 /// The session and the path of the `addr` in `v`, which is one of device `id`.
 fn place(v: &Value, id: &str) -> Result<(String, String)> {
     let addr = v["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(d, ..)| d == id && rapp_net::crypto::is_valid_id(d));

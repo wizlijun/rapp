@@ -21,8 +21,8 @@ import '../l10n/phone/phone_now.dart';
 import '../l10n/words.dart';
 import '../phone/phone_nav.dart';
 import '../roundtable/roundtable_page.dart' show rtChatMinWidth;
-import '../term/files_api.dart' show FileList;
-import '../term/open_file.dart' show openTarget;
+import '../term/files_api.dart' show FileError, FileList, SaidFiles;
+import '../term/open_file.dart' show fileWords, openTarget;
 import '../term/term_select.dart' show FileTarget;
 import '../ui/main_state.dart';
 import '../ui/popup_motion.dart';
@@ -424,17 +424,18 @@ CharTableBridge charTableBridgeOf(BuildContext context, MainState s, HubChatSour
       return b.hosts.where((h) => h.device == b.lead && h.status != ChatStatus.offline).firstOrNull?.device;
     },
     stop: (device) => hub.chat(device, 'stop', {'device': device}),
-    view: (target, device) => charTableView(context, s, target, device: device, board: board()),
+    view: (target, device, {addr}) => charTableView(context, s, target, device: device, addr: addr, board: board()),
     voice: s.voice == null ? null : CharTableVoice(() => s.voice),
     deviceName: s.deviceName,
   );
 }
 
 /// `view` on a phone or tablet: a web address in the built-in browser ([openLink]: another device's own address is leased
-/// from it); a path as the phone's file list opens it: from [device]'s Host's terminal, which hands over only what is on
-/// its list, then the reader or the viewer.
+/// from it); a path as the phone's file list opens it: from [device]'s Host's terminal (with [addr], the session of that
+/// address: `charRtAddrOf`), which hands over only what is on its list, then the reader or the viewer. Getting it is a
+/// person's tap, which tells that device the owner opened it (rt-docs).
 Future<CharRtAnswer> charTableView(BuildContext context, MainState s, String target,
-    {String? device, ChatBoard? board, ChatL10n? words}) async {
+    {String? device, String? addr, ChatBoard? board, ChatL10n? words}) async {
   final w = words ?? lookupChatL10n(currentLanguage.locale);
   switch (charRtTargetOf(target)) {
     case null:
@@ -444,9 +445,9 @@ Future<CharRtAnswer> charTableView(BuildContext context, MainState s, String tar
       unawaited(openLink(context, target, device: device == null ? '' : s.deviceName(device), deviceId: device));
       return {'ok': true, 'shown': browserHere ? shownBrowser : shownSystem};
     case CharRtTarget.path:
-      final term = board?.hosts.where((h) => h.device == device).firstOrNull?.term;
-      if (device == null || term == null) return charRtFailed('not_found', embedNow.openFileNotHanded);
-      final opener = s.fileOpenerFor(device, term);
+      final session = charRtAddrOf(addr)?.term ?? board?.hosts.where((h) => h.device == device).firstOrNull?.term;
+      if (device == null || session == null) return charRtFailed('not_found', embedNow.openFileNotHanded);
+      final opener = s.fileOpenerFor(device, session);
       if (opener == null) return charRtFailed('unsupported', phoneWordsNow.viewLinkLeadsOut);
       final FileList? list;
       try {
@@ -454,13 +455,42 @@ Future<CharRtAnswer> charTableView(BuildContext context, MainState s, String tar
       } catch (e) {
         return charRtFailed('offline', chatWhyWord(w, 'offline', device: s.deviceName(device)));
       }
-      final f = list?.items.where((f) => f.path == target || f.seen.contains(target)).firstOrNull;
+      var f = list?.items.where((f) => (addr != null && f.addr == addr) || f.path == target || f.seen.contains(target)).firstOrNull;
+      // Not on its list (gone from the screen, never handed over: only in the Host's answer): its device looks for it in what
+      // the Host said, from where it works (rt-doc-open).
+      final api = opener.api;
+      final said = api is SaidFiles ? api as SaidFiles : null;
+      if (f == null && addr == null && said != null) {
+        try {
+          f = await said.find(device, session, target).timeout(const Duration(seconds: 25));
+        } on TimeoutException {
+          return charRtFailed('offline', chatWhyWord(w, 'offline', device: s.deviceName(device)));
+        } on FileError catch (e) {
+          return charRtFailed(charRtSaidCode(e.why), charRtSaidWords(e.why, w, s.deviceName(device)));
+        }
+      }
       if (f == null) return charRtFailed('not_found', embedNow.openFileNotHanded);
       if (!context.mounted) return charRtFailed('failed', embedNow.openFileNotHanded);
       openTarget(context, FileTarget(f, target), opener, phone: true);
       return {'ok': true, 'shown': f.dir ? shownFolder : charTableShown(f.path)};
   }
 }
+
+/// The page's code for why a path a Host said was not found on its device (rt-doc-open), from that device's refusal.
+String charRtSaidCode(String why) => switch (why) {
+      'offline' => 'offline',
+      'denied' || 'not handed over' => 'denied',
+      'gone' || 'no session' => 'not_found',
+      'unknown op' || 'old version' => 'unsupported',
+      _ => 'failed',
+    };
+
+/// The words for it: [device] is that device's name.
+String charRtSaidWords(String why, ChatL10n w, String device) => switch (why) {
+      'offline' => chatWhyWord(w, 'offline', device: device),
+      'unknown op' || 'old version' => embedNow.folderPageOldVersion,
+      _ => fileWords(why),
+    };
 
 /// Where a file of a phone's [openTarget] shows ([openView]'s choice).
 String charTableShown(String path) => switch (shownKindOf(path)) {

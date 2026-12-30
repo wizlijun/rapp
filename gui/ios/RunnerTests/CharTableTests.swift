@@ -372,7 +372,9 @@ final class CharTableTests: XCTestCase {
 
   func testViewOpensOnlyAPathOrAWebAddress() throws {
     let b = Bridge()
-    let fine = ["https://e.test/a?b=1", "http://localhost:5173/", "/Users/me/notes/a.md", "~/sotvault/x.md", #"C:\Users\me\a.md"#]
+    // rt-doc-open: relative, Windows with \\?\, a blank and Chinese, as a Host wrote them on its device
+    let fine = ["https://e.test/a?b=1", "http://localhost:5173/", "/Users/me/notes/a.md", "~/sotvault/x.md", #"C:\Users\me\a.md"#,
+      "notes/a.md", "./a.md", "docs/周 报.md", #"\\?\C:\w\a.md"#]
     for target in fine {
       b.send(["op": "view", "target": target, "device": "d1"])
       XCTAssertEqual(b.asked.last?.1["target"] as? String, target, target)
@@ -383,7 +385,7 @@ final class CharTableTests: XCTestCase {
     let asked = b.asked.count
     let no: [Any] = [
       "javascript:alert(1)", "file:///etc/passwd", "rapp-do:open?key=summary", "rapp-chars://table/index.html",
-      "data:text/html,x", "notes/a.md", "//e.test/x", " /Users/me/a.md", "/Users/me/a\nb.md", "", "https://",
+      "data:text/html,x", "//e.test/x", #"\\server\a"#, "-a.md", " /Users/me/a.md", "/Users/me/a\nb.md", "", "https://",
       "https://e.test/a b", 7, NSNull(),
     ]
     for target in no {
@@ -395,7 +397,30 @@ final class CharTableTests: XCTestCase {
     XCTAssertEqual(b.lastError, "target")
     b.send(["op": "view", "target": "/a.md", "device": "a b"])
     XCTAssertEqual(b.lastError, "device")
+    // Relative, with no device: it is a file only on the device of the Host that wrote it.
+    b.send(["op": "view", "target": "notes/a.md"])
+    XCTAssertEqual(b.lastError, "device")
     XCTAssertEqual(b.asked.count, asked, "nothing refused reached Dart")
+  }
+
+  /// rt-docs: a paper on a Host's desk is opened by its address; Dart finds its device and session in it.
+  func testViewTakesTheAddressOfAFileAHostHandedOver() throws {
+    let b = Bridge()
+    let addr = "rapp://297283213/term:pty:1798438389T00/Users/bruce/git/x/%E5%91%A8%E6%8A%A5.md"
+    b.send(["op": "view", "addr": addr])
+    XCTAssertEqual(b.asked.last?.0, "view")
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["addr": addr], "the address alone")
+    let asked = b.asked.count
+    let no: [Any] = [
+      "https://e.test/a", "rapp://297283213/term:pty:1", "rapp:///term:pty:1/a.md", "rapp://a b/term:pty:1/a.md",
+      "rapp://297283213/term:pty:1/a b.md", "rapp://297283213/term:pty:1/a\nb.md", "rapp://297283213//a.md", "", 7,
+    ]
+    for a in no {
+      b.send(["op": "view", "addr": a])
+      XCTAssertEqual(b.lastError, "addr", "\(a)")
+    }
+    XCTAssertEqual(b.asked.count, asked, "nothing refused reached Dart")
+    XCTAssertTrue(CharTableRt.isAddr(addr))
   }
 
   func testOnlyTheTablesOwnPageMayAsk() throws {

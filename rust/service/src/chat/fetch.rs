@@ -51,7 +51,20 @@ pub fn host_row(reply: &Value) -> Option<Value> {
 
 /// The device's Host terminal row, none when it has no Host; the error when the device could not be asked.
 pub async fn host_of(state: &Arc<State>, dev: &Dev) -> Result<Option<Value>, String> {
+    host_row_of(state, dev, false).await
+}
+
+/// [`host_of`], the row with `docs` (rt-docs): what the Host handed the owner that the owner has not opened, as its device
+/// has it. An older device gives none.
+pub async fn host_with_docs(state: &Arc<State>, dev: &Dev) -> Result<Option<Value>, String> {
+    host_row_of(state, dev, true).await
+}
+
+async fn host_row_of(state: &Arc<State>, dev: &Dev, docs: bool) -> Result<Option<Value>, String> {
     let mut cmd = json!({"cmd": "term_ls"});
+    if docs {
+        cmd["docs"] = json!(true);
+    }
     if !dev.local {
         cmd["device"] = json!(dev.id);
     }

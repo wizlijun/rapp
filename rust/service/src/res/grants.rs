@@ -46,6 +46,10 @@ pub struct Grant {
     /// A folder, not a file. Files written before there were folders have none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dir: bool,
+    /// The owner opened this file (rt-docs): a person's tap on it in rApp, on any device (`ui`). Never a program's read.
+    /// Files written before there was this have none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opened: bool,
 }
 
 impl Grant {
@@ -271,6 +275,17 @@ impl Grants {
         tapped
     }
 
+    /// A person (the owner) opened the file `path` of `term`'s list in rApp (rt-docs): it is no longer one the owner has not
+    /// seen. True when it was not marked so before. A folder item at `path` is not the file.
+    pub fn mark_opened(&self, term: &str, path: &Path) -> bool {
+        let Lists { of, turn } = &mut *self.lists.lock().unwrap();
+        let Some(g) = of.get_mut(term).and_then(|l| l.items.iter_mut().find(|x| x.path == path && !x.dir && !x.opened)) else { return false };
+        g.opened = true;
+        // An untapped `Screen` item is not in the file; one that was opened is tapped by then.
+        *turn += u64::from(lasting(term) && !g.untapped());
+        true
+    }
+
     /// A person opened `path`, a file in a folder of `term`'s list: it joins the list as a tapped `Screen` item, so what
     /// follows from a listed file (pictures it refers to, its card) follows from it too. Already listed: as `mark_ok` for a
     /// file, and a folder item at `path` (one that was there before) stays as it is. A full list makes room as for a file
@@ -282,7 +297,7 @@ impl Grants {
             tap(v, &path, false)
         } else {
             self.make_room(v);
-            v.push(Grant { path, how: How::Screen, by: term.to_string(), at, seen: None, ok: true, dir: false });
+            v.push(Grant { path, how: How::Screen, by: term.to_string(), at, seen: None, ok: true, dir: false, opened: false });
             true
         };
         *turn += u64::from(tapped && lasting(term));
@@ -325,7 +340,7 @@ fn lasting(id: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn g(p: &str, how: How, at: u64) -> Grant { Grant { path: PathBuf::from(p), how, by: "t".into(), at, seen: None, ok: false, dir: false } }
+    fn g(p: &str, how: How, at: u64) -> Grant { Grant { path: PathBuf::from(p), how, by: "t".into(), at, seen: None, ok: false, dir: false, opened: false } }
     fn folder(p: &str, how: How) -> Grant { Grant { dir: true, ..g(p, how, 1) } }
 
     #[test]
@@ -338,6 +353,40 @@ mod tests {
         assert_eq!(s.terms_with(Path::new("/w/x.md")), ["a", "b", "d"]);
         assert_eq!(s.terms_with(Path::new("/w/d/z.md")), ["b"]);
         assert!(s.terms_with(Path::new("/v/x.md")).is_empty());
+    }
+
+    #[test]
+    fn opened_marks_a_file_once_and_is_kept() {
+        let t = tempfile::tempdir().unwrap();
+        let (s, _) = Grants::load(t.path());
+        s.add(A, g("/a.md", How::Said, 1));
+        s.add(A, folder("/d", How::Said));
+        s.save().unwrap();
+        assert!(!s.mark_opened(A, Path::new("/d")), "a folder is not a file opened");
+        assert!(!s.mark_opened(A, Path::new("/none.md")) && !s.mark_opened("other", Path::new("/a.md")));
+        assert!(!s.unsaved());
+        assert!(s.mark_opened(A, Path::new("/a.md")));
+        assert!(s.list(A)[0].opened && s.unsaved());
+        assert!(!s.mark_opened(A, Path::new("/a.md")), "once");
+        s.save().unwrap();
+        let text = std::fs::read_to_string(t.path().join(FILE)).unwrap();
+        assert_eq!(text.matches(r#""opened""#).count(), 1, "only the opened one says so: {text}");
+        let (r, why) = Grants::load(t.path());
+        assert!(why.is_none());
+        assert!(r.list(A)[0].opened && !r.list(A)[1].opened);
+        // Handed over again: still opened (the owner opened it once, rt-docs).
+        r.add(A, g("/a.md", How::Said, 9));
+        assert!(r.list(A).iter().find(|x| x.path == Path::new("/a.md")).unwrap().opened);
+    }
+
+    #[test]
+    fn a_screen_item_opened_stays_opened_when_it_is_handed_over() {
+        let s = Grants::default();
+        assert!(s.add_tapped(A, PathBuf::from("/x.md"), 1));
+        assert!(s.mark_opened(A, Path::new("/x.md")));
+        s.add(A, g("/x.md", How::Said, 2));
+        let x = &s.list(A)[0];
+        assert_eq!((x.how, x.opened), (How::Said, true));
     }
 
     #[test]

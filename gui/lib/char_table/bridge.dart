@@ -13,6 +13,9 @@
 //   stop   {device}                   `chat stop` to the Host's own device, as the chat page's 停
 //   view   {target, device?}          a web address in the built-in browser; a path of the Host's terminal on [device], got
 //                                     and shown as the phone's file list does
+//          {addr}                     a file a Host handed over, by its `rapp://device/session/path` (rt-docs, `chat ls`'s
+//                                     `docs`): got from that session and shown the same way; that tells its device the owner
+//                                     opened it
 //   voice  {action: start|stop|cancel} hold to talk's recogniser, as `rapp voice` borrows it ([CharTableVoice]); partials and
 //                                     errors are pushed to the page as rt.voice({partial}) / rt.voice({error, message})
 // Replies are `rapp chat … --json`'s: the service's answer as it came; one that did not go through is
@@ -53,7 +56,28 @@ final _deviceId = RegExp(r'^[A-Za-z0-9._:-]{1,64}$');
 /// A line's number as the service keeps it (`chat::trace_of`): letters, digits and `-`, at most 32.
 final _trace = RegExp(r'^[A-Za-z0-9-]{1,32}$');
 
-/// A web address or a path: what `view` opens. Null for anything else (another scheme, a relative path, a blank).
+/// The device, session and path of `rapp://device/session/path` (the service's `res_addr`); null for anything else.
+({String device, String term, String path})? charRtAddrOf(Object? v) {
+  if (v is! String || v.length > 4096 || !v.startsWith('rapp://')) return null;
+  final parts = v.substring('rapp://'.length).split('/');
+  if (parts.length < 3 || parts.skip(2).every((p) => p.isEmpty)) return null;
+  String? decoded(String s) {
+    try {
+      return Uri.decodeComponent(s);
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  final device = decoded(parts[0]), term = decoded(parts[1]);
+  final segments = parts.skip(2).map(decoded).toList();
+  if (device == null || !_deviceId.hasMatch(device) || term == null || term.isEmpty || segments.contains(null)) return null;
+  final path = '/${segments.join('/')}';
+  if (path.contains(RegExp(r'[\x00-\x1f\x7f]'))) return null;
+  return (device: device, term: term, path: path);
+}
+
+/// A web address or a path: what `view` opens. Null for anything else (another scheme, a share, a blank).
 enum CharRtTarget { url, path }
 
 CharRtTarget? charRtTargetOf(String s) {
@@ -62,9 +86,17 @@ CharRtTarget? charRtTargetOf(String s) {
     final uri = Uri.tryParse(s);
     return uri != null && uri.host.isNotEmpty && !s.contains(' ') ? CharRtTarget.url : null;
   }
-  final path = (s.startsWith('/') && !s.startsWith('//')) || s.startsWith('~/') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(s);
-  return path ? CharRtTarget.path : null;
+  // A path as the Host wrote it, of its device (rt-doc-open): absolute, from home, a drive of Windows (with the `\\?\` that
+  // following links puts before it, too), or relative to where the Host works. Not a share (`//x`, `\\x`), nothing that
+  // reads as a flag, nothing with a scheme.
+  final drive = RegExp(r'^(\\\\\?\\)?[A-Za-z]:[\\/]');
+  if (drive.hasMatch(s)) return CharRtTarget.path;
+  if (RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:').hasMatch(s) || s.startsWith('//') || s.startsWith(r'\\') || s.startsWith('-')) return null;
+  return CharRtTarget.path;
 }
+
+/// Whether [s], a path, is relative: it means something only on the device of the Host that wrote it.
+bool charRtRelative(String s) => !(s.startsWith('/') || s.startsWith('~/') || s.startsWith('~\\') || RegExp(r'^(\\\\\?\\)?[A-Za-z]:[\\/]').hasMatch(s));
 
 CharRtAnswer charRtFailed(String error, String message, [Map<String, dynamic> more = const {}]) =>
     {...more, 'ok': false, 'error': error, 'message': message};
@@ -99,8 +131,9 @@ class CharTableBridge {
   /// Stops [device]'s Host: the answer as it came; throws [HubException].
   final Future<Map<String, dynamic>> Function(String device) stop;
 
-  /// Opens [target] ([charRtTargetOf]), a path on [device]'s Host's terminal; null: nothing can be opened here.
-  final Future<CharRtAnswer> Function(String target, String? device)? view;
+  /// Opens [target] ([charRtTargetOf]), a path on [device]'s Host's terminal; with [addr] ([charRtAddrOf]) the file of that
+  /// address, [target] its path. Null: nothing can be opened here.
+  final Future<CharRtAnswer> Function(String target, String? device, {String? addr})? view;
 
   /// The recogniser; null: there is none (or 「内置语音输入」 is off).
   final CharTableVoice? voice;
@@ -126,11 +159,19 @@ class CharTableBridge {
       case 'stop':
         final device = _device(args['device']);
         return _asked(device, () => stop(device), why: (code) => code == 'asking' ? _words().chatWhyBlocked : null);
+      case 'view' when args['addr'] != null:
+        final a = charRtAddrOf(args['addr']);
+        if (a == null) throw CharRtRefused('addr');
+        final v = view;
+        if (v == null) return charRtFailed('unsupported', phoneWordsNow.viewLinkLeadsOut);
+        return v(a.path, a.device, addr: args['addr'] as String);
       case 'view':
         final target = args['target'];
         if (target is! String || charRtTargetOf(target) == null) throw CharRtRefused('target');
         final d = args['device'];
         final device = d == null ? null : _device(d);
+        // From where the Host works: without its device, no file at all.
+        if (device == null && charRtTargetOf(target) == CharRtTarget.path && charRtRelative(target)) throw CharRtRefused('device');
         final v = view;
         if (v == null) return charRtFailed('unsupported', phoneWordsNow.viewLinkLeadsOut);
         return v(target, device);
