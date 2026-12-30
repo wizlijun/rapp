@@ -2,7 +2,7 @@
 //! finding a line, 90 days): what each scan finds is merged into it by the fixed id, so scans every 15 minutes over
 //! windows that overlap neither count a thing twice nor bring it up as new again.
 
-use crate::finding::{finding_id, rank, Finding, HIGH, LOW, MEDIUM};
+use crate::finding::{rank, Finding, HIGH, LOW, MEDIUM};
 use crate::time;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -54,28 +54,19 @@ fn secs(s: &str) -> u64 {
     time::parse(s).unwrap_or(0)
 }
 
-/// The rule and subject a finding's id was made of (§4.4: rule + fp8 or IP range + day), found by making the id
-/// again; else its first rule and subject.
-fn lead(f: &Finding) -> (String, String) {
-    let keys: Vec<String> = [f.subject.fp8.clone(), f.from.as_ref().map(|x| x.ip2.clone()), f.scope.clone()]
-        .into_iter()
-        .flatten()
-        .filter(|k| !k.is_empty())
-        .collect();
-    let (first, last) = (secs(&f.first), secs(&f.last));
-    let mut day = first - first % DAY;
-    while day <= last.max(first) {
-        let d = time::day(day);
-        for r in &f.rule {
-            for k in &keys {
-                if finding_id(r, k, &d) == f.id {
-                    return (r.clone(), k.clone());
-                }
-            }
-        }
-        day += DAY;
+/// Who a finding is about, as the book matches findings whose id differs: of a device its fp8, else the address
+/// range it came from.
+fn subject_of(f: &Finding) -> Option<(bool, &str)> {
+    match (f.subject.fp8.as_deref(), f.from.as_ref()) {
+        (Some(fp8), _) if !fp8.is_empty() => Some((true, fp8)),
+        (_, Some(from)) if !from.ip2.is_empty() => Some((false, from.ip2.as_str())),
+        _ => None,
     }
-    (f.rule.first().cloned().unwrap_or_default(), keys.into_iter().next().unwrap_or_default())
+}
+
+/// The parts of a day the hours of `by_hour` fall in.
+fn hour_segs(f: &Finding) -> u32 {
+    crate::finding::segs_of(f.by_hour.keys().filter_map(|h| time::parse(h)))
 }
 
 impl Book {
@@ -89,24 +80,33 @@ impl Book {
         self.findings.iter().filter_map(|f| serde_json::to_string(f).ok()).map(|l| l + "\n").collect()
     }
 
-    /// Merges what a scan found. The same id, or the same rule and subject seen again within `SAME_GAP` of the last
-    /// time, is the same finding, under its first id: its count does not grow by what an overlapping window saw
-    /// again; it is as bad as the worse of the two; it comes back as 新 when the owner had said 正常 or handled it and
-    /// it got worse. A 低 seen in 3 parts of a day is 中.
+    /// Merges what a scan found. The same id is the same finding; so is one of the same subject (fp8, or the range
+    /// of a finding without a device) with a rule in common, seen the same UTC day or within `SAME_GAP` of it (its id
+    /// differs when another rule leads it now, or it names the day before): of several such, the one whose id is
+    /// smaller (§4.4). It stays under its first id: hour by hour (`by_hour`) its count does not grow by what an
+    /// overlapping window saw again, nor lose what an earlier window saw; it is as bad as the worse of the two; it
+    /// comes back as 新 when the owner had said 正常 or handled it and it got worse. A 低 seen in 3 parts of a day is 中.
     pub fn merge(&mut self, found: Vec<Finding>, now: u64) -> Merged {
         let mut m = Merged::default();
         for f in found {
             let (nf, nl) = (secs(&f.first), secs(&f.last));
             let at = self.findings.iter().rposition(|o| o.id == f.id).or_else(|| {
-                let key = lead(&f);
-                self.findings.iter().rposition(|o| {
-                    let (of, ol) = (secs(&o.first), secs(&o.last));
-                    nf < ol.saturating_add(SAME_GAP) && nl.saturating_add(SAME_GAP) > of && lead(o) == key
-                })
+                let who = subject_of(&f)?;
+                let day = time::day(nf);
+                self.findings
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| {
+                        let (of, ol) = (secs(&o.first), secs(&o.last));
+                        let near = time::day(of) == day || (nf < ol.saturating_add(SAME_GAP) && nl.saturating_add(SAME_GAP) > of);
+                        near && subject_of(o) == Some(who) && o.rule.iter().any(|r| f.rule.contains(r))
+                    })
+                    .min_by(|a, b| a.1.id.cmp(&b.1.id))
+                    .map(|(i, _)| i)
             });
             let Some(i) = at else {
                 let mut f = f;
-                f.segs = f.segs.max(1);
+                f.segs = f.segs.max(hour_segs(&f)).max(1);
                 let id = f.id.clone();
                 self.findings.push(f);
                 let o = self.findings.last_mut().expect("just pushed");
@@ -121,12 +121,20 @@ impl Book {
             let o = &mut self.findings[i];
             let (of, ol) = (secs(&o.first), secs(&o.last));
             let overlap = nf <= ol;
-            o.segs = o.segs.max(1);
-            // A new part: it starts, or (of a window that holds the old ones too) goes on, over 2 hours after the last.
-            if (!overlap && nf > ol.saturating_add(SAME_GAP)) || (overlap && nl > ol.saturating_add(SAME_GAP)) {
-                o.segs += 1;
+            if !o.by_hour.is_empty() && !f.by_hour.is_empty() {
+                // Hour by hour, the most any window saw of it; the parts of the day are those of the hours together.
+                for (h, n) in &f.by_hour {
+                    let e = o.by_hour.entry(h.clone()).or_default();
+                    *e = (*e).max(*n);
+                }
+                o.count = o.by_hour.values().fold(0u64, |a, n| a.saturating_add(*n));
+                o.segs = o.segs.max(f.segs).max(hour_segs(o)).max(1);
+            } else {
+                // Of a finding without hours: a window that overlaps saw it again; one 2 hours after is a new part.
+                o.by_hour.clear();
+                o.count = if overlap { o.count.max(f.count) } else { o.count.saturating_add(f.count) };
+                o.segs = if !overlap && nf > ol.saturating_add(SAME_GAP) { o.segs.max(1).saturating_add(f.segs.max(1)) } else { o.segs.max(f.segs).max(1) };
             }
-            o.count = if overlap { o.count.max(f.count) } else { o.count.saturating_add(f.count) };
             if nf < of {
                 o.first = f.first.clone();
             }
@@ -135,6 +143,9 @@ impl Book {
             }
             let rules: BTreeSet<String> = o.rule.drain(..).chain(f.rule.iter().cloned()).collect();
             o.rule = rules.into_iter().collect();
+            for (rule, scope) in &f.scopes {
+                o.scopes.entry(rule.clone()).or_insert_with(|| scope.clone());
+            }
             for e in f.evidence {
                 match o.evidence.iter_mut().find(|x| x.source == e.source && x.date == e.date) {
                     Some(x) => x.n = if overlap { x.n.max(e.n) } else { x.n.saturating_add(e.n) },
@@ -233,13 +244,14 @@ fn low_to_medium(f: &mut Finding) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::finding::{finding_id, Evidence, Subject, HIGH, LOW, MEDIUM};
+    use crate::finding::{by_hour, finding_id, Evidence, Subject, HIGH, LOW, MEDIUM};
 
     const FP8: &str = "90b4b70c";
     const D1: u64 = 1_798_588_800; // 2026-12-30T00:00:00Z
     const H: u64 = 3600;
 
-    /// A finding of rule `rule` of the phone, seen from `first` to `last`, with the id of its first day.
+    /// A finding of rule `rule` of the phone, seen from `first` to `last` (all of `count` in the first one's hour),
+    /// with the id of its first day.
     fn f(rule: &str, level: &str, first: u64, last: u64, count: u64) -> Finding {
         Finding {
             id: finding_id(rule, FP8, &time::day(first)),
@@ -262,7 +274,67 @@ mod tests {
             note: None,
             segs: 0,
             quiet_until: None,
+            scopes: Default::default(),
+            by_hour: by_hour([(first, count)]),
         }
+    }
+
+    /// Of a scan whose window saw `hours` (hour offsets from D1, one each).
+    fn seen(rule: &str, level: &str, hours: &[u64]) -> Finding {
+        let mut x = f(rule, level, D1 + hours[0] * H, D1 + hours[hours.len() - 1] * H, hours.len() as u64);
+        x.by_hour = by_hour(hours.iter().map(|h| (D1 + h * H, 1)));
+        x.segs = crate::finding::segs_of(hours.iter().map(|h| D1 + h * H));
+        x
+    }
+
+    #[test]
+    fn sliding_windows_keep_old_hours_and_add_new_ones() {
+        let mut b = Book::default();
+        let mut one = f("L7", MEDIUM, D1 + H, D1 + 2 * H, 5);
+        one.by_hour = by_hour([(D1 + H, 3), (D1 + 2 * H, 2)]);
+        b.merge(vec![one], D1 + 2 * H);
+        // The next window starts in hour 2 and sees hour 3 too.
+        let mut two = f("L7", MEDIUM, D1 + 2 * H, D1 + 3 * H, 6);
+        two.by_hour = by_hour([(D1 + 2 * H, 2), (D1 + 3 * H, 4)]);
+        b.merge(vec![two], D1 + 3 * H);
+        assert_eq!(b.findings.len(), 1);
+        assert_eq!(b.findings[0].count, 9, "{:?}", b.findings[0].by_hour);
+        assert_eq!(b.findings[0].by_hour.len(), 3);
+        // A window that saw only part of an hour does not take away what an earlier one saw of it.
+        let mut part = f("L7", MEDIUM, D1 + H, D1 + H, 1);
+        part.by_hour = by_hour([(D1 + H, 1)]);
+        b.merge(vec![part], D1 + 3 * H);
+        assert_eq!(b.findings[0].count, 9);
+    }
+
+    #[test]
+    fn another_rule_leading_later_that_day_is_the_same_one() {
+        let mut b = Book::default();
+        let low = f("L8", LOW, D1 + H, D1 + H, 1);
+        b.merge(vec![low.clone()], D1 + H);
+        // Five hours later A2 comes with it and leads: another id, the same device and day, L8 in common.
+        let mut worse = f("A2", HIGH, D1 + 6 * H, D1 + 6 * H, 2);
+        worse.rule.push("L8".into());
+        assert_ne!(worse.id, low.id);
+        let m = b.merge(vec![worse], D1 + 6 * H);
+        assert!(m.new.is_empty(), "{m:?}");
+        assert_eq!(m.raised, vec![low.id.clone()]);
+        assert_eq!(b.findings.len(), 1);
+        assert_eq!((b.findings[0].id.as_str(), b.findings[0].level.as_str()), (low.id.as_str(), HIGH));
+        // The next day is another one.
+        let m = b.merge(vec![f("L8", LOW, D1 + 30 * H, D1 + 30 * H, 1)], D1 + 30 * H);
+        assert_eq!(m.new.len(), 1);
+        // Of two it could be, the one whose id is smaller.
+        let mut b = Book::default();
+        let (l8, a2) = (f("L8", LOW, D1 + H, D1 + H, 1), f("A2", MEDIUM, D1 + 2 * H, D1 + 2 * H, 1));
+        b.merge(vec![l8.clone(), a2.clone()], D1 + 2 * H);
+        assert_eq!(b.findings.len(), 2);
+        let mut both = f("A1", MEDIUM, D1 + 8 * H, D1 + 8 * H, 1);
+        both.rule = vec!["A2".into(), "L8".into()];
+        b.merge(vec![both], D1 + 8 * H);
+        assert_eq!(b.findings.len(), 2);
+        let smaller = l8.id.clone().min(a2.id.clone());
+        assert_eq!(b.get(&smaller).map(|x| x.rule.len()), Some(2), "{:#?}", b.findings);
     }
 
     #[test]
@@ -326,15 +398,27 @@ mod tests {
         let m = b.merge(vec![f("L8", LOW, D1 + 8 * H, D1 + 8 * H, 1)], D1 + 8 * H);
         assert_eq!((b.findings[0].segs, b.findings[0].level.as_str()), (3, MEDIUM));
         assert_eq!(m.raised, vec![b.findings[0].id.clone()]);
-        // Scans of 24 hours that overlap: the window grows past the last by more than 2 hours.
+        // Seen every hour, by windows of 6 hours that overlap: one part, however far the windows reach.
         let mut b = Book::default();
-        b.merge(vec![f("L8", LOW, D1 + H, D1 + H, 1)], D1 + H);
-        b.merge(vec![f("L8", LOW, D1 + H, D1 + H, 1)], D1 + H + 900);
-        b.merge(vec![f("L8", LOW, D1 + H, D1 + 4 * H, 2)], D1 + 4 * H);
+        for end in 1..=10u64 {
+            let hours: Vec<u64> = (end.saturating_sub(5).max(1)..=end).collect();
+            let m = b.merge(vec![seen("L8", LOW, &hours)], D1 + end * H);
+            assert!(m.raised.is_empty(), "hour {end}: {m:?}");
+        }
+        assert_eq!((b.findings.len(), b.findings[0].segs, b.findings[0].level.as_str(), b.findings[0].count), (1, 1, LOW, 10));
+        // Windows that overlap and saw it in hours 1, 4 and 7: three parts.
+        let mut b = Book::default();
+        b.merge(vec![seen("L8", LOW, &[1, 4])], D1 + 4 * H);
+        b.merge(vec![seen("L8", LOW, &[1, 4])], D1 + 4 * H + 900);
         assert_eq!((b.findings[0].segs, b.findings[0].count), (2, 2));
-        let m = b.merge(vec![f("L8", LOW, D1 + H, D1 + 7 * H, 3)], D1 + 7 * H);
+        let m = b.merge(vec![seen("L8", LOW, &[4, 7])], D1 + 7 * H);
         assert_eq!((b.findings[0].segs, b.findings[0].level.as_str(), b.findings[0].count), (3, MEDIUM, 3));
         assert_eq!(m.raised.len(), 1);
+        // A window that saw all three at once.
+        let mut b = Book::default();
+        let m = b.merge(vec![seen("L8", LOW, &[1, 4, 7])], D1 + 7 * H);
+        assert_eq!((b.findings[0].segs, b.findings[0].level.as_str()), (3, MEDIUM));
+        assert_eq!((m.new.len(), m.raised.len()), (1, 1));
     }
 
     #[test]
@@ -392,6 +476,18 @@ mod tests {
         b.prune(now);
         assert_eq!(b.findings.len(), 1);
         assert_eq!(b.findings[0].rule, vec!["L7".to_string()]);
+    }
+
+    #[test]
+    fn a_finding_over_thousands_of_years_merges_at_once() {
+        let mut b = Book::default();
+        let mut wide = f("L8", LOW, 0, 0, 1);
+        (wide.id, wide.last) = ("ffffffffffff".into(), "9999-12-31T23:59:59Z".into());
+        let start = std::time::Instant::now();
+        b.merge(vec![f("L8", LOW, D1, D1, 1)], D1);
+        b.merge(vec![wide.clone()], D1);
+        b.merge(vec![wide], D1);
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
     }
 
     #[test]

@@ -91,6 +91,8 @@ struct Part {
     count: u64,
     first: u64,
     last: u64,
+    /// `count` by time.
+    times: Vec<(u64, u64)>,
 }
 
 impl Part {
@@ -118,8 +120,8 @@ fn first_burst(list: &[(u64, u64)]) -> Option<u64> {
     let (mut lo, mut sum) = (0, 0u64);
     for hi in 0..list.len() {
         sum = sum.saturating_add(list[hi].1);
-        while list[hi].0 - list[lo].0 > L7_SECS {
-            sum -= list[lo].1;
+        while list[hi].0.saturating_sub(list[lo].0) > L7_SECS {
+            sum = sum.saturating_sub(list[lo].1);
             lo += 1;
         }
         if sum >= L7_TIMES {
@@ -130,7 +132,8 @@ fn first_burst(list: &[(u64, u64)]) -> Option<u64> {
 }
 
 /// The findings and counts of `events` from `since` on (`source`: where they came from, for the evidence). One
-/// finding per device (or address range, of events that name no device) and UTC day.
+/// finding per device (or address range, of events that name no device) and UTC day; of wrong passwords, the day a
+/// burst started (one over midnight is one).
 pub fn local(events: &[Event], since: u64, source: &str) -> Local {
     let mut timed: Vec<(u64, &Event)> = events.iter().filter_map(|e| Some((time::parse(&e.t)?, e))).filter(|(t, _)| *t >= since).collect();
     timed.sort_by_key(|(t, _)| *t);
@@ -138,14 +141,13 @@ pub fn local(events: &[Event], since: u64, source: &str) -> Local {
     // Of one device and day: the parts, and its events (the last says who it is).
     let mut parts: BTreeMap<(String, String), Vec<Part>> = BTreeMap::new();
     let mut of_key: BTreeMap<(String, String), Vec<&Event>> = BTreeMap::new();
-    let mut bad: BTreeMap<(String, String), Vec<(u64, u64)>> = BTreeMap::new();
+    let mut bad: BTreeMap<String, Vec<(u64, u64, &Event)>> = BTreeMap::new();
     let mut once: BTreeMap<(String, String, u8, Option<u16>), Part> = BTreeMap::new();
     for (t, e) in &timed {
         let key = (key_of(e), time::day(*t));
         let (order, what) = match (&e.ev[..], e.result.as_deref(), e.reason.as_deref()) {
             ("trust", Some("refused"), Some("bad password")) => {
-                bad.entry(key.clone()).or_default().push((*t, e.n));
-                of_key.entry(key).or_default().push(e);
+                bad.entry(key.0).or_default().push((*t, e.n, e));
                 continue;
             }
             ("password_locked", _, _) => (0, What::Locked),
@@ -157,27 +159,61 @@ pub fn local(events: &[Event], since: u64, source: &str) -> Local {
             What::Forward { port } => port,
             _ => None,
         };
-        let p = once.entry((key.0.clone(), key.1.clone(), order, port)).or_insert(Part { what, count: 0, first: *t, last: *t });
+        let p = once.entry((key.0.clone(), key.1.clone(), order, port)).or_insert(Part { what, count: 0, first: *t, last: *t, times: Vec::new() });
         p.count = p.count.saturating_add(e.n);
         p.last = *t;
+        p.times.push((*t, e.n));
         of_key.entry(key).or_default().push(e);
     }
     for ((key, day, _, _), p) in once {
         parts.entry((key, day)).or_default().push(p);
     }
-    // L7: 3 wrong in 10 minutes; 低 when the same device then logged in.
+    // L7: 3 wrong in 10 minutes; 低 when the same device then logged in. Wrong ones of a device within 2 hours of
+    // each other are one run, across midnight too; a run with a burst is the device's on the day the burst started.
     for (key, list) in bad {
-        let Some(start) = first_burst(&list) else { continue };
-        let device = of_key.get(&key).and_then(|v| v.iter().find_map(|e| fp8_of(e)));
-        let logged_in = device.is_some_and(|fp8| {
-            timed.iter().any(|(t, e)| *t >= start && e.ev == "trust" && e.result.as_deref() == Some("logged_in") && fp8_of(e) == Some(fp8))
-        });
-        let count = list.iter().fold(0u64, |a, (_, n)| a.saturating_add(*n));
-        let (first, last) = (list[0].0, list[list.len() - 1].0);
-        // The parts before it are the lock and the change: a burst goes after them.
-        let v = parts.entry(key).or_default();
-        let at = v.iter().position(|p| matches!(p.what, What::Forward { .. })).unwrap_or(v.len());
-        v.insert(at, Part { what: What::Bad { logged_in }, count, first, last });
+        let mut runs: Vec<&[(u64, u64, &Event)]> = Vec::new();
+        let mut from = 0;
+        for i in 1..=list.len() {
+            if i == list.len() || list[i].0 > list[i - 1].0.saturating_add(crate::finding::SEG_GAP) {
+                runs.push(&list[from..i]);
+                from = i;
+            }
+        }
+        let mut days: BTreeMap<String, Part> = BTreeMap::new();
+        for run in runs {
+            let times: Vec<(u64, u64)> = run.iter().map(|(t, n, _)| (*t, *n)).collect();
+            let Some(start) = first_burst(&times) else { continue };
+            let device = run.iter().find_map(|(_, _, e)| fp8_of(e));
+            let logged_in = device.is_some_and(|fp8| {
+                timed.iter().any(|(t, e)| *t >= start && e.ev == "trust" && e.result.as_deref() == Some("logged_in") && fp8_of(e) == Some(fp8))
+            });
+            let count = times.iter().fold(0u64, |a, (_, n)| a.saturating_add(*n));
+            let (first, last) = (times[0].0, times[times.len() - 1].0);
+            let day = time::day(start);
+            let evs = of_key.entry((key.clone(), day.clone())).or_default();
+            evs.extend(run.iter().map(|(_, _, e)| *e));
+            evs.sort_by_key(|e| time::parse(&e.t));
+            match days.get_mut(&day) {
+                // Another run that day: still 中 unless every one was followed by a login.
+                Some(p) => {
+                    p.count = p.count.saturating_add(count);
+                    (p.first, p.last) = (p.first.min(first), p.last.max(last));
+                    p.times.extend(times);
+                    if let What::Bad { logged_in: l } = &mut p.what {
+                        *l &= logged_in;
+                    }
+                }
+                None => {
+                    days.insert(day, Part { what: What::Bad { logged_in }, count, first, last, times });
+                }
+            }
+        }
+        for (day, p) in days {
+            // The parts before it are the lock and the change: a burst goes after them.
+            let v = parts.entry((key.clone(), day)).or_default();
+            let at = v.iter().position(|p| matches!(p.what, What::Forward { .. })).unwrap_or(v.len());
+            v.insert(at, p);
+        }
     }
 
     let mut findings = Vec::new();
@@ -251,6 +287,14 @@ fn finding(key: &str, day: &str, parts: &[Part], events: &[&Event], source: &str
     let rules: BTreeSet<&str> = parts.iter().map(Part::rule).collect();
     let first = parts.iter().map(|p| p.first).min().unwrap_or(0);
     let end = parts.iter().map(|p| p.last).max().unwrap_or(first);
+    // A4's port: the lead's, else the first part's.
+    let mut scopes: BTreeMap<String, String> = BTreeMap::new();
+    for p in std::iter::once(lead).chain(parts) {
+        if let What::Forward { port: Some(port) } = p.what {
+            scopes.entry("A4".into()).or_insert_with(|| port.to_string());
+        }
+    }
+    let segs = crate::finding::segs_of(parts.iter().flat_map(|p| p.times.iter().map(|(t, _)| *t)));
     Finding {
         id: finding_id(lead.rule(), key, day),
         rule: rules.iter().map(|r| r.to_string()).collect(),
@@ -270,8 +314,10 @@ fn finding(key: &str, day: &str, parts: &[Part], events: &[&Event], source: &str
         state: "新".into(),
         scope,
         note: None,
-        segs: 0,
+        segs,
         quiet_until: None,
+        scopes,
+        by_hour: crate::finding::by_hour(lead.times.iter().copied()),
     }
 }
 
@@ -329,6 +375,27 @@ mod tests {
         assert!(f.subject.fp8.is_none());
         // What happened before `since` is not looked at.
         assert!(local(&[bad(T0), bad(T0 + 120), bad(T0 + 500)], T0 + 100, "x").findings.is_empty());
+    }
+
+    #[test]
+    fn l7_across_utc_midnight_is_one_burst() {
+        let midnight = T0 - 3600; // 2026-12-30T00:00:00Z
+        let l = local(&[bad(midnight - 120), bad(midnight - 60), bad(midnight + 60)], midnight - 3600, "x");
+        assert_eq!(l.findings.len(), 1, "{:#?}", l.findings);
+        let f = &l.findings[0];
+        assert_eq!((f.level.as_str(), f.count), (MEDIUM, 3));
+        assert_eq!(f.id, finding_id("L7", FP8, "2026-12-29"), "dated by the burst's start");
+        // Two wrong ones before midnight and one long after are not a burst.
+        assert!(local(&[bad(midnight - 120), bad(midnight - 60), bad(midnight + 3600)], midnight - 3600, "x").findings.is_empty());
+    }
+
+    #[test]
+    fn l7_huge_counts_do_not_overflow() {
+        let mut huge = bad(T0);
+        huge.n = u64::MAX;
+        let l = local(&[huge.clone(), bad(T0 + 700), { let mut h = huge.clone(); h.t = time::format(T0 + 1400); h }, bad(T0 + 2100)], T0 - 3600, "x");
+        assert_eq!(l.findings.len(), 1, "{:#?}", l.findings);
+        assert_eq!(l.findings[0].count, u64::MAX);
     }
 
     #[test]

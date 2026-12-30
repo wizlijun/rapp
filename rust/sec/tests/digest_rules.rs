@@ -97,6 +97,13 @@ fn a5_moved_is_medium() {
     assert_eq!((f.rule.clone(), f.level.as_str()), (vec!["A5".to_string()], "中"));
     assert!(f.fix.as_deref().unwrap().contains("另一家的 key"), "{:?}", f.fix);
     assert_eq!(f.from.as_ref().unwrap().ip, IP);
+    // A device that registers and connects within its family as usual has not moved.
+    let usual = [
+        line(T0, "register", json!({"fp": x, "id": "777777777", "from": format!("{IP}:5000"), "result": "ok"})),
+        line(T0 + 60, "connect", json!({"fp": x, "to": DUO_ID, "from": format!("{IP}:5000"), "result": "ok"})),
+    ];
+    let r = scan(&digest(T0 - 3600, &usual), &known(), "x");
+    assert!(r.findings.iter().all(|f| !f.rule.contains(&"A5".to_string())), "{:#?}", r.findings);
 }
 
 #[test]

@@ -89,6 +89,8 @@ struct Part {
     fix: String,
     actions: &'static [&'static str],
     sources: BTreeMap<String, u64>,
+    /// `count` by hour.
+    hours: BTreeMap<u64, u64>,
 }
 
 impl Part {
@@ -105,6 +107,7 @@ impl Part {
             fix: String::new(),
             actions: &["正常", "30 天别报"],
             sources: BTreeMap::new(),
+            hours: BTreeMap::new(),
         }
     }
 
@@ -114,6 +117,8 @@ impl Part {
         self.last = self.last.max(t);
         let s = self.sources.entry(source).or_default();
         *s = s.saturating_add(n);
+        let h = self.hours.entry(t - t % 3600).or_default();
+        *h = h.saturating_add(n);
     }
 }
 
@@ -260,13 +265,10 @@ fn devices(rows: &[Row], d: Option<&Digest>, base: &Baseline, now: u64, tz_min: 
             .filter_map(|r| Some((*r, tier_named(&r.c.kind)?)))
             .filter(|(_, t)| *t != Tier::List && !tiers_seen.is_some_and(|s| s.contains(t)))
             .collect();
-        // A1: a visit at an hour it is not seen at.
+        // A1: a visit in the quiet hours; once learned, only at one of them it is not seen at.
         let night = |t: u64| -> bool {
             let wh = time::week_hour(t, tz_min);
-            match seen {
-                Some(s) if learned => !s.hours.contains(&wh),
-                _ => quiet.contains(wh % 24),
-            }
+            quiet.contains(wh % 24) && !(learned && seen.is_some_and(|s| s.hours.contains(&wh)))
         };
         let visits: Vec<&Row> = rows.iter().copied().filter(|r| VISITS.contains(&r.c.kind.as_str()) && went_through(r.c) && night(r.t)).collect();
         // A7: logs of 3 computers or more within an hour.
@@ -299,6 +301,14 @@ fn devices(rows: &[Row], d: Option<&Digest>, base: &Baseline, now: u64, tz_min: 
             }
             for r in rows.iter().filter(|r| ranges.contains_key(&r.c.ip2)) {
                 p.last = p.last.max(r.t);
+                let h = p.hours.entry(r.t - r.t % 3600).or_default();
+                *h = h.saturating_add(r.c.n);
+            }
+            // A range only the relay saw counts once, at its hour.
+            for (range, (_, t, _, _)) in &ranges {
+                if !rows.iter().any(|r| r.c.ip2 == *range) {
+                    *p.hours.entry(t - t % 3600).or_default() += 1;
+                }
             }
             let (range, (_, _, ip, _)) = ranges.iter().max_by(|a, b| a.1 .0.cmp(&b.1 .0).then(b.0.cmp(a.0))).expect("not empty");
             p.title = format!("{who} 从一个没见过的地方来连（{range}）");
@@ -374,6 +384,9 @@ fn finding(key: &str, day: &str, parts: Vec<Part>, subject: Subject, learning: O
         }
     }
     let baseline_rule = matches!(lead.rule, "L8" | "A1" | "A2");
+    let scopes = parts.iter().filter_map(|p| Some((p.rule.to_string(), p.scope.clone()?))).collect();
+    let segs = crate::finding::segs_of(parts.iter().flat_map(|p| p.hours.keys().copied()));
+    let by_hour = crate::finding::by_hour(lead.hours.iter().map(|(h, n)| (*h, *n)));
     Finding {
         id: id_of(lead),
         rule: rules.iter().map(|r| r.to_string()).collect(),
@@ -393,8 +406,10 @@ fn finding(key: &str, day: &str, parts: Vec<Part>, subject: Subject, learning: O
         state: "新".into(),
         scope: lead.scope.clone(),
         note: None,
-        segs: 0,
+        segs,
         quiet_until: None,
+        scopes,
+        by_hour,
     }
 }
 

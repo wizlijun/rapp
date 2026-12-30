@@ -55,8 +55,12 @@ pub fn tier_named(kind: &str) -> Option<Tier> {
     })
 }
 
-/// Whether a count is of something the device did, not of something it was turned away from.
+/// Whether a count is of something the device did, not of something it was turned away from. A request (a tier's
+/// kind) went through only when its result is `ok`: the ledger writes the error text of one that failed.
 pub fn went_through(c: &Count) -> bool {
+    if tier_named(&c.kind).is_some() {
+        return c.result == "ok";
+    }
     !c.result.starts_with("refused")
         && !matches!(c.kind.as_str(), "forward_refused" | "relay_revoked" | "relay_bad_key" | "password_locked")
 }
@@ -151,6 +155,8 @@ mod tests {
             count("aaaaaaaa", "27.38.x.x", "logs", "ok"),
             count("aaaaaaaa", "112.97.x.x", "trust", "refused:bad password"),
             count("aaaaaaaa", "113.1.x.x", "screen", "refused"),
+            // A request that failed: the ledger writes its error text.
+            count("aaaaaaaa", "114.1.x.x", "settings", "no such terminal"),
             count("bbbbbbbb", "27.38.x.x", "settings", "ok"),
             count("", "27.38.x.x", "term", "ok"),
         ];

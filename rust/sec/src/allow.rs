@@ -45,15 +45,17 @@ impl Item {
 }
 
 impl Allow {
-    /// The owner said 「正常」 of `f`: each of its rules, of its device and scope, for `days`.
+    /// The owner said 「正常」 of `f`: each of its rules, of its device and that rule's scope (`Finding::scope_of`),
+    /// for `days`.
     pub fn ok(&mut self, f: &Finding, days: u32, now: u64) {
         let fp8 = fp8_of(f).to_string();
         for rule in &f.rule {
-            self.items.retain(|i| !(i.why == "ok" && &i.rule == rule && i.fp8 == fp8 && i.scope == f.scope));
+            let scope = f.scope_of(rule);
+            self.items.retain(|i| !(i.why == "ok" && &i.rule == rule && i.fp8 == fp8 && i.scope == scope));
             self.items.push(Item {
                 rule: rule.clone(),
                 fp8: fp8.clone(),
-                scope: f.scope.clone(),
+                scope,
                 why: "ok".into(),
                 at: now,
                 until: Some(now.saturating_add(u64::from(days) * DAY)),
@@ -74,8 +76,8 @@ impl Allow {
         !fp8.is_empty() && self.items.iter().any(|i| i.why == "mine" && i.fp8 == fp8)
     }
 
-    /// Whether the owner already said `f` is usual: every rule of it is on the list, of the same device and scope
-    /// (an item without a scope covers any), and not run out. 「是我加的」 covers the new device (L4) only: what the
+    /// Whether the owner already said `f` is usual: every rule of it is on the list, of the same device and that
+    /// rule's scope (an item without a scope covers any), and not run out. 「是我加的」 covers the new device (L4) only: what the
     /// device does later is still compared against the baseline (spec §10 item 9).
     pub fn covers(&self, f: &Finding, now: u64) -> bool {
         let fp8 = fp8_of(f);
@@ -86,7 +88,7 @@ impl Allow {
                         "mine" => rule == "L4",
                         _ => i.rule == *rule || i.rule == "*",
                     };
-                    rule_ok && i.fp8 == fp8 && (i.scope.is_none() || i.scope == f.scope) && i.live(now)
+                    rule_ok && i.fp8 == fp8 && (i.scope.is_none() || i.scope == f.scope_of(rule)) && i.live(now)
                 })
             })
     }
@@ -131,7 +133,38 @@ mod tests {
             note: None,
             segs: 0,
             quiet_until: None,
+            scopes: Default::default(),
+            by_hour: Default::default(),
         }
+    }
+
+    #[test]
+    fn ok_of_merged_rules_keeps_each_rule_s_scope() {
+        // A1 leads (no scope of its own); L8 came from 112.97.x.x.
+        let mut f = finding(&["A1", "L8"], Some("90b4b70c"), None);
+        f.scopes.insert("L8".into(), "112.97.x.x".into());
+        let mut a = Allow::default();
+        a.ok(&f, OK_DAYS, T0);
+        let l8: Vec<&Item> = a.items.iter().filter(|i| i.rule == "L8").collect();
+        assert_eq!(l8.len(), 1);
+        assert_eq!(l8[0].scope.as_deref(), Some("112.97.x.x"), "not every range");
+        assert!(a.covers(&f, T0 + DAY));
+        let mut other = finding(&["L8"], Some("90b4b70c"), Some("113.1.x.x"));
+        other.scopes.insert("L8".into(), "113.1.x.x".into());
+        assert!(!a.covers(&other, T0 + DAY), "another range is reported");
+        let mut both = f.clone();
+        both.scopes.insert("L8".into(), "113.1.x.x".into());
+        assert!(!a.covers(&both, T0 + DAY));
+        // A2 led with L8: the tier and the range, each to its rule.
+        let mut g = finding(&["A2", "L8"], Some("90b4b70c"), Some("term"));
+        g.scopes = [("A2".to_string(), "term".to_string()), ("L8".to_string(), "112.97.x.x".to_string())].into();
+        let mut a = Allow::default();
+        a.ok(&g, OK_DAYS, T0);
+        let scopes: Vec<(&str, Option<&str>)> = a.items.iter().map(|i| (i.rule.as_str(), i.scope.as_deref())).collect();
+        assert_eq!(scopes, vec![("A2", Some("term")), ("L8", Some("112.97.x.x"))]);
+        let mut screen = g.clone();
+        screen.scopes.insert("A2".into(), "screen".into());
+        assert!(!a.covers(&screen, T0 + DAY));
     }
 
     #[test]

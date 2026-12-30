@@ -2,6 +2,7 @@
 //! rules on every computer's hourly counts, the baseline and the 「正常」 list.
 
 use rapp_sec::allow::Allow;
+use rapp_sec::book::Book;
 use rapp_sec::baseline::{Baseline, Seen, LEARN_SECS};
 use rapp_sec::digest::{Digest, Enroll};
 use rapp_sec::event::Tier;
@@ -144,6 +145,51 @@ fn l8_with_a2_is_high() {
     let f = &fs[0];
     assert_eq!(f.rule, vec!["A2".to_string(), "L8".to_string()]);
     assert_eq!(f.level, HIGH);
+    // 「正常」: this tier from this range.
+    let mut allow = Allow::default();
+    allow.ok(f, 90, T0);
+    let at = |ip2: &str, kind: &str| run(&[on("111111111", vec![count(T0 + DAY, FP8, ip2, kind, "ok", 1)])], &learned(&[Tier::List]), T0 + DAY);
+    assert!(allow.covers(&at("112.97.x.x", "term")[0], T0 + DAY));
+    assert!(!allow.covers(&at("113.1.x.x", "term")[0], T0 + DAY), "another range");
+    assert!(!allow.covers(&at("112.97.x.x", "screen")[0], T0 + DAY), "another tier");
+}
+
+#[test]
+fn ok_of_a1_with_l8_keeps_only_that_range_quiet() {
+    // Learned; at 03:00, a quiet hour it is not seen at, from a new range: A1 leads (中), with L8.
+    let mut base = learned(&[Tier::List, Tier::Files]);
+    let night = T0 + 2 * 3600;
+    base.devices.get_mut(FP8).unwrap().hours.remove(&time::week_hour(night, 0));
+    let visit = |ip2: &str, t: u64| vec![on("111111111", vec![count(t, FP8, ip2, "files", "ok", 1)])];
+    let fs = run(&visit("112.97.x.x", night), &base, night);
+    assert_eq!(fs.len(), 1, "{fs:#?}");
+    assert_eq!((fs[0].rule.clone(), fs[0].level.as_str()), (vec!["A1".to_string(), "L8".to_string()], MEDIUM));
+    assert_eq!(fs[0].scope_of("L8").as_deref(), Some("112.97.x.x"));
+    let mut allow = Allow::default();
+    allow.ok(&fs[0], 90, night);
+    // The same range a week later: quiet. Another range: reported.
+    let week = night + 7 * DAY;
+    assert!(allow.covers(&run(&visit("112.97.x.x", week), &base, week)[0], week));
+    let other = run(&visit("113.1.x.x", week), &base, week);
+    assert_eq!(other.len(), 1);
+    assert!(!allow.covers(&other[0], week), "{:?}", allow.items);
+}
+
+#[test]
+fn low_in_three_parts_of_a_day_is_medium_in_the_book() {
+    let base = learned(&[Tier::List]);
+    let at = |h: u64| count(T0 + h * 3600, FP8, "112.97.x.x", "list", "ok", 1);
+    let fs = run(&[on("111111111", vec![at(0), at(3), at(7)])], &base, T0 + 8 * 3600);
+    assert_eq!(fs.len(), 1, "{fs:#?}");
+    assert_eq!((fs[0].level.as_str(), fs[0].segs, fs[0].count, fs[0].by_hour.len()), (LOW, 3, 3, 3));
+    let mut book = Book::default();
+    let m = book.merge(fs, T0 + 8 * 3600);
+    assert_eq!(book.findings[0].level, MEDIUM);
+    assert_eq!(m.raised.len(), 1);
+    // Every hour of the day is one part.
+    let all: Vec<Count> = (0..8).map(at).collect();
+    let fs = run(&[on("111111111", all)], &base, T0 + 8 * 3600);
+    assert_eq!(fs[0].segs, 1);
 }
 
 #[test]
@@ -163,14 +209,22 @@ fn a1_night_visit_is_low_learning() {
     // The quiet hours are this computer's local ones: 03:00 UTC is 11:00 in Beijing.
     let fs = family(&[on("111111111", vec![count(night, FP8, HOME, "session_start", "ok", 1)])], None, &base, night, 480, Quiet::default());
     assert!(fs.is_empty(), "{fs:#?}");
-    // Learned: by the hours it was seen at, not the quiet hours.
+    // Learned: a quiet hour it was not seen at.
     let mut base = learned(&[Tier::List, Tier::Term, Tier::Files]);
-    base.devices.get_mut(FP8).unwrap().hours.remove(&time::week_hour(noon, 0));
-    let fs = run(&[on("111111111", vec![count(noon, FP8, HOME, "files", "ok", 1)])], &base, noon);
+    base.devices.get_mut(FP8).unwrap().hours.remove(&time::week_hour(night, 0));
+    let fs = run(&[on("111111111", vec![count(night, FP8, HOME, "files", "ok", 1)])], &base, night);
     assert_eq!(with(&fs, "A1").len(), 1, "{fs:#?}");
     assert!(fs[0].hint.is_none());
+    // An hour outside the quiet ones is not, even one it was not seen at.
+    base.devices.get_mut(FP8).unwrap().hours.remove(&time::week_hour(noon, 0));
+    let fs = run(&[on("111111111", vec![count(noon, FP8, HOME, "files", "ok", 1)])], &base, noon);
+    assert!(fs.is_empty(), "{fs:#?}");
+    // Nor a quiet hour it is seen at.
+    let usual = learned(&[Tier::List, Tier::Term, Tier::Files]);
+    let fs = run(&[on("111111111", vec![count(night, FP8, HOME, "files", "ok", 1)])], &usual, night);
+    assert!(fs.is_empty(), "{fs:#?}");
     // With a new range: 中.
-    let fs = run(&[on("111111111", vec![count(noon, FP8, "112.97.x.x", "files", "ok", 1)])], &base, noon);
+    let fs = run(&[on("111111111", vec![count(night, FP8, "112.97.x.x", "files", "ok", 1)])], &base, night);
     assert_eq!(fs.len(), 1, "{fs:#?}");
     assert_eq!(fs[0].rule, vec!["A1".to_string(), "L8".to_string()]);
     assert_eq!(fs[0].level, MEDIUM);
@@ -187,6 +241,8 @@ fn a2_new_tier_is_medium_after_learning() {
     // Listing is not a tier it has to learn; a refused request did not do it.
     assert!(run(&[on("111111111", vec![count(T0, FP8, HOME, "list", "ok", 4)])], &base, T0).is_empty());
     assert!(run(&[on("111111111", vec![count(T0, FP8, HOME, "term", "refused", 4)])], &base, T0).is_empty());
+    // A request that failed (the ledger writes its error text) did not do it either: A2 is of requests that went through.
+    assert!(run(&[on("111111111", vec![count(T0, FP8, HOME, "term", "no such terminal", 4)])], &base, T0).is_empty());
     // Learning: 低.
     let mut young = base.clone();
     young.from = T0 - DAY;

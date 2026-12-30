@@ -106,12 +106,29 @@ struct Case {
     taken: u64,
     taken_id: Option<String>,
     taken_of: Option<String>,
+    /// Every time it was seen at, for the parts of the day.
+    times: Vec<u64>,
+    /// What each count is of, by time: `fails` (the failed connects in `fails`), `L3`, `L4`, `L5`, `A5`, `A6`.
+    by: BTreeMap<&'static str, Vec<(u64, u64)>>,
 }
 
 impl Case {
     fn seen(&mut self, t: u64) {
         self.first = Some(self.first.map_or(t, |f| f.min(t)));
         self.last = Some(self.last.map_or(t, |l| l.max(t)));
+        self.times.push(t);
+    }
+
+    fn tally(&mut self, what: &'static str, t: u64, n: u64) {
+        self.by.entry(what).or_default().push((t, n));
+    }
+
+    /// A target's failed connects, by slot, into `fails` (once).
+    fn fail(&mut self, to: &str, slots: &BTreeMap<u64, u64>) {
+        if self.fails.insert(to.to_string(), slots.values().sum()).is_none() {
+            let v = self.by.entry("fails").or_default();
+            v.extend(slots.iter().map(|(t, n)| (*t, *n)));
+        }
     }
 }
 
@@ -174,7 +191,7 @@ pub fn scan(d: &Digest, k: &Known, source: &str) -> Report {
         }
         let c = cases.entry(fp.to_string()).or_default();
         c.rules.insert("L1");
-        c.fails.insert(to.to_string(), slots.values().sum());
+        c.fail(to, slots);
         for t in slots.keys() {
             // A slot's counts may come from anywhere in it.
             c.seen(*t);
@@ -188,8 +205,8 @@ pub fn scan(d: &Digest, k: &Known, source: &str) -> Report {
         let c = cases.entry(fp.to_string()).or_default();
         c.rules.insert("A3");
         c.a3_ids = slots.values().flatten().collect::<BTreeSet<_>>().len();
-        for (to, n) in per_target.iter().filter(|((f, _), _)| f == fp).map(|((_, to), s)| (to, s.values().sum::<u64>())) {
-            c.fails.insert(to.to_string(), n);
+        for ((_, to), s) in per_target.iter().filter(|((f, _), _)| f == fp) {
+            c.fail(to, s);
         }
         for t in slots.keys() {
             // A slot's counts may come from anywhere in it.
@@ -210,6 +227,7 @@ pub fn scan(d: &Digest, k: &Known, source: &str) -> Report {
         c.enrolls += 1;
         c.enroll_ip.get_or_insert_with(|| e.ip.clone());
         c.seen(t);
+        c.tally("L4", t, 1);
     }
     // L3: a device still on the old key: 3 times in a UTC day, or on two days running.
     let mut wrong: BTreeMap<&str, BTreeMap<u64, Vec<&Enroll>>> = BTreeMap::new();
@@ -230,6 +248,7 @@ pub fn scan(d: &Digest, k: &Known, source: &str) -> Report {
             *c.ips.entry(e.ip.clone()).or_insert(0) += 1;
             if let Some(t) = time::parse(&e.t) {
                 c.seen(t);
+                c.tally("L3", t, 1);
             }
         }
     }
@@ -248,6 +267,7 @@ pub fn scan(d: &Digest, k: &Known, source: &str) -> Report {
             *c.ips.entry(r.ip.clone()).or_insert(0) += 1;
             if let Some(t) = time::parse(&r.t) {
                 c.seen(t);
+                c.tally("L5", t, 1);
             }
         }
     }
@@ -268,10 +288,12 @@ pub fn scan(d: &Digest, k: &Known, source: &str) -> Report {
             None => {
                 c.rules.insert("A5");
                 c.moved += g.n;
+                c.tally("A5", t, g.n);
             }
             Some((to, owner)) => {
                 c.rules.insert("A6");
                 c.taken += g.n;
+                c.tally("A6", t, g.n);
                 c.taken_id.get_or_insert_with(|| to.to_string());
                 c.taken_of.get_or_insert_with(|| owner.to_string());
             }
@@ -428,15 +450,17 @@ fn device_finding(fp: &str, c: &Case, s: Subject, hit: Option<&BTreeSet<String>>
     let last = c.last.unwrap_or(first);
     let target = c.fails.iter().max_by_key(|(to, n)| (**n, std::cmp::Reverse((*to).clone()))).map(|(to, _)| to.clone()).filter(|t| !t.is_empty());
     let fails: u64 = c.fails.values().sum();
-    let count = match lead {
-        "L3" => c.key_changed,
-        "L5" => c.revoked,
-        "A5" => c.moved,
-        "A6" => c.taken,
-        _ if fails > 0 => fails,
-        _ if c.enrolls > 0 => c.enrolls,
-        _ => c.locked_n.max(c.locks.len() as u64),
+    let (count, of) = match lead {
+        "L3" => (c.key_changed, Some("L3")),
+        "L5" => (c.revoked, Some("L5")),
+        "A5" => (c.moved, Some("A5")),
+        "A6" => (c.taken, Some("A6")),
+        _ if fails > 0 => (fails, Some("fails")),
+        _ if c.enrolls > 0 => (c.enrolls, Some("L4")),
+        // Locked connects have no hours of their own here: the book merges these as before.
+        _ => (c.locked_n.max(c.locks.len() as u64), None),
     };
+    let by_hour = of.and_then(|w| c.by.get(w)).map(|v| crate::finding::by_hour(v.iter().copied())).unwrap_or_default();
     let ip = c.ips.iter().max_by_key(|(_, n)| **n).map(|(ip, _)| ip.clone()).or(c.enroll_ip.clone());
     let hit: Vec<Subject> = hit.map(|h| h.iter().map(|f| subject(f)).collect()).unwrap_or_default();
     let effect = effect_of(&c.locks, hit, false);
@@ -527,8 +551,10 @@ fn device_finding(fp: &str, c: &Case, s: Subject, hit: Option<&BTreeSet<String>>
         state: "新".into(),
         scope: None,
         note: None,
-        segs: 0,
+        segs: crate::finding::segs_of(c.times.iter().copied()),
         quiet_until: None,
+        scopes: Default::default(),
+        by_hour,
     }
 }
 
@@ -557,8 +583,10 @@ fn other_finding(ip: &str, locks: &[Lockout], hit: Vec<Subject>, locked_n: u64, 
         state: "新".into(),
         scope: None,
         note: None,
-        segs: 0,
+        segs: crate::finding::segs_of(times.iter().copied()),
         quiet_until: None,
+        scopes: Default::default(),
+        by_hour: Default::default(),
     }
 }
 

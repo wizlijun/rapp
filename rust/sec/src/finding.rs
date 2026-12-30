@@ -2,10 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use std::collections::BTreeMap;
 
 pub const HIGH: &str = "高";
 pub const MEDIUM: &str = "中";
 pub const LOW: &str = "低";
+/// A part of a day starts more than this long after the last time it was seen (spec §4.4).
+pub const SEG_GAP: u64 = 2 * 3600;
 
 /// 3 for 高, 2 for 中, 1 for 低.
 pub fn rank(level: &str) -> u8 {
@@ -107,6 +110,57 @@ pub struct Finding {
     /// 「30 天别报」 until then (RFC 3339): still kept, not reminded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quiet_until: Option<String>,
+    /// Each rule's scope (`scope` is the lead rule's): what 「正常」 writes for that rule.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scopes: BTreeMap<String, String>,
+    /// `count` by hour (the hour's start, RFC 3339 UTC): what the book merges hour by hour, so windows that overlap
+    /// neither count an hour twice nor lose one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_hour: BTreeMap<String, u64>,
+}
+
+impl Finding {
+    /// What the 「正常」 list knows `rule` of this finding by: its own scope; without one (a finding from before
+    /// `scopes`), of a finding of one rule its `scope`, of L8 and L6 the range it came from, of A2 a tier's name and of
+    /// A4 a port in `scope`.
+    pub fn scope_of(&self, rule: &str) -> Option<String> {
+        if let Some(s) = self.scopes.get(rule) {
+            return Some(s.clone());
+        }
+        if self.rule.len() == 1 {
+            return self.scope.clone();
+        }
+        let scope = self.scope.as_deref().unwrap_or_default();
+        match rule {
+            "L8" | "L6" => self.from.as_ref().map(|f| f.ip2.clone()),
+            "A2" if crate::baseline::tier_named(scope).is_some_and(|t| t.name() == scope) => Some(scope.into()),
+            "A4" if !scope.is_empty() && scope.bytes().all(|b| b.is_ascii_digit()) => Some(scope.into()),
+            _ => None,
+        }
+    }
+}
+
+/// The parts of a day `times` (seconds, any order) fall in: a part starts more than `SEG_GAP` after the time before.
+pub fn segs_of(times: impl IntoIterator<Item = u64>) -> u32 {
+    let mut ts: Vec<u64> = times.into_iter().collect();
+    ts.sort_unstable();
+    let mut segs = 0u32;
+    for (i, t) in ts.iter().enumerate() {
+        if i == 0 || *t > ts[i - 1].saturating_add(SEG_GAP) {
+            segs = segs.saturating_add(1);
+        }
+    }
+    segs
+}
+
+/// Counts (time, n) by the hour they fall in, as `by_hour` keeps them.
+pub fn by_hour(counts: impl IntoIterator<Item = (u64, u64)>) -> BTreeMap<String, u64> {
+    let mut by: BTreeMap<u64, u64> = BTreeMap::new();
+    for (t, n) in counts {
+        let e = by.entry(t - t % 3600).or_default();
+        *e = e.saturating_add(n);
+    }
+    by.into_iter().map(|(h, n)| (crate::time::format(h), n)).collect()
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -155,6 +209,10 @@ pub fn merge(a: Finding, b: Finding) -> Finding {
     m.effect = m.effect.or(o.effect);
     m.fix = m.fix.or(o.fix);
     m.scope = m.scope.or(o.scope);
+    for (rule, scope) in o.scopes {
+        m.scopes.entry(rule).or_insert(scope);
+    }
+    m.segs = m.segs.max(o.segs);
     m.note = m.note.or(o.note);
     for e in o.evidence {
         if !m.evidence.contains(&e) {
@@ -263,7 +321,34 @@ mod tests {
             note: None,
             segs: 0,
             quiet_until: None,
+            scopes: BTreeMap::new(),
+            by_hour: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn segs_and_hours() {
+        let h = 3600;
+        assert_eq!(segs_of([]), 0);
+        assert_eq!(segs_of([5 * h, h, 3 * h]), 1, "2 hours apart is the same part");
+        assert_eq!(segs_of([h, 3 * h + 1, 8 * h]), 3);
+        assert_eq!(segs_of([u64::MAX, 0]), 2);
+        let by = by_hour([(1_798_592_400 + 10, 2), (1_798_592_400 + 3599, 1), (1_798_592_400 + 3600, 4)]);
+        assert_eq!(by.into_iter().collect::<Vec<_>>(), vec![("2026-12-30T01:00:00Z".to_string(), 3), ("2026-12-30T02:00:00Z".to_string(), 4)]);
+    }
+
+    #[test]
+    fn scope_of_each_rule() {
+        let mut f = finding("aaaaaaaaaaaa", "A1", MEDIUM, "2026-12-30T01:00:00Z", "2026-12-30T01:00:00Z");
+        f.rule.push("L8".into());
+        f.from = Some(From { ip: "112.97.1.1".into(), ip2: "112.97.x.x".into() });
+        assert_eq!((f.scope_of("A1"), f.scope_of("L8")), (None, Some("112.97.x.x".to_string())), "from before scopes");
+        f.scopes.insert("L8".into(), "113.1.x.x".into());
+        assert_eq!(f.scope_of("L8").as_deref(), Some("113.1.x.x"));
+        let mut a2 = finding("bbbbbbbbbbbb", "A2", HIGH, "2026-12-30T01:00:00Z", "2026-12-30T01:00:00Z");
+        a2.rule.push("L8".into());
+        a2.scope = Some("term".into());
+        assert_eq!((a2.scope_of("A2").as_deref(), a2.scope_of("L8")), (Some("term"), None));
     }
 
     #[test]
@@ -275,6 +360,8 @@ mod tests {
         let mut local = finding("cccccccccccc", "A2", HIGH, "2026-12-30T01:00:00Z", "2026-12-30T02:30:00Z");
         local.subject.name = Some("iPhoneDuo".into());
         local.scope = Some("term".into());
+        local.scopes.insert("A2".into(), "term".into());
+        relay.scopes.insert("L8".into(), "27.38.x.x".into());
         for m in [merge(relay.clone(), local.clone()), merge(local.clone(), relay.clone())] {
             assert_eq!(m.id, "cccccccccccc");
             assert_eq!(m.level, HIGH);
@@ -286,6 +373,7 @@ mod tests {
             assert!(m.subject.mine);
             assert_eq!(m.from.as_ref().map(|f| f.ip2.as_str()), Some("27.38.x.x"));
             assert_eq!(m.evidence.len(), 2);
+            assert_eq!(m.scopes.len(), 2, "each rule keeps its own scope");
         }
         // As bad: the smaller id leads.
         let a = finding("aaaaaaaaaaaa", "L8", MEDIUM, "2026-12-30T01:00:00Z", "2026-12-30T01:00:00Z");
