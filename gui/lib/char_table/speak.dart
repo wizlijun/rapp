@@ -5,9 +5,18 @@
 //   - `POST <gateway>/v1/audio/speech`, `Authorization: Bearer <key>`, `{"model":"tts-lite","input":<words>,"voice":<the
 //     Host's device id>,"response_format":"wav","stream":true}` (R3.3).
 //   - The WAV's head gives the rate; its PCM goes to the page as it comes: `rt.speak({token, sampleRate})` once, then
-//     `{token, pcm}` (base64, 16-bit little-endian mono as it came, an even number of bytes, 20–100 ms each), and always
+//     `{token, pcm}` (base64, 16-bit little-endian mono as it came, an even number of bytes), and always
 //     `{token, end: true}` last, stopped or failed too. The start's answer comes when the line is done: `{ok: true}`, or
 //     `{ok: false, error, message}` with rapp speak's codes (R3.10), `stopped` when it was stopped.
+//   - Kept back to smooth it out (phone-speak-stutter): the first [speakPrime] of sound, or all of a shorter line, goes at
+//     once; after that pieces of 100–300 ms ([speakPieceMin], [speakPieceMax]; 20 ms when the page has little left). When
+//     the page has played all it had before more came (as far as the clock here tells), the next [speakPrime] is kept
+//     back again: one short wait, not a stutter. The page plays a piece that comes late 80 ms after it came, so before,
+//     each late piece was a gap of its own.
+//   - `play: native` (iOS, [CharSpeakSound]): the app plays the PCM itself, in its own audio session, which the ring
+//     switch does not silence; the page gets the rate, the level ([CharSpeakSound] pushes it) and the end, no PCM. The
+//     answer comes once the sound has played.
+//   - One record per line in rt-say.log ([onStats]): timings, sizes, how often the page ran dry. No words, no key.
 //   - 20 s to the first sound after the head, 20 s between pieces after it, 120 s in all (R3.7, §10.4).
 //   - A stop may come before its start: its token is kept [CharTableSpeak.keepStopped], and that start stops at once.
 //   - The key is in no push, no answer and no log (A2: scrubbed from what the gateway says back); the words are logged
@@ -27,6 +36,34 @@ const speakModel = 'tts-lite';
 
 /// The most characters a line may have (R3.2).
 const speakMaxChars = 2000;
+
+/// The sound kept back before a line starts, and again after the page ran dry.
+const speakPrime = Duration(milliseconds: 300);
+
+/// Pieces to the page once the line plays, but when it has little left ([speakLow]): then from 20 ms.
+const speakPieceMin = Duration(milliseconds: 100), speakPieceMax = Duration(milliseconds: 300);
+const speakLow = Duration(milliseconds: 150);
+
+/// A piece that comes late plays this much after it came on the page (its AudioOut's lead): the page ran dry only once
+/// what was pushed has played and this has gone by too.
+const speakLead = Duration(milliseconds: 80);
+
+/// Where a line plays when the page asks for `play: native` (iOS): the app's own audio session, `.playback`, which
+/// the ring switch does not silence. A web view's Web Audio is ambient sound to iOS whatever the app sets (WebKit plays
+/// it in its own session), so the ring switch silenced it there.
+abstract class CharSpeakSound {
+  /// Line [token] plays at [rate]; one that played before is stopped.
+  Future<void> begin(String token, int rate);
+
+  /// 16-bit little-endian mono, an even number of bytes, after what came before.
+  Future<void> feed(String token, Uint8List pcm);
+
+  /// Done once all of [token] has played: `{dry: n}`, how often it ran out before more came.
+  Future<Map<String, Object?>> end(String token);
+
+  /// What is left of [token] is dropped.
+  Future<void> stop(String token);
+}
 
 /// The most bytes of a refusal's body that are read.
 const _errorMax = 64 << 10;
@@ -106,7 +143,16 @@ class CharTableSpeak {
   /// Before each line: makes the sound play (on iOS the audio session; the native side does it).
   Future<void> Function()? ready;
 
+  /// Where `play: native` plays; null: nowhere, the page plays every line.
+  CharSpeakSound? sound;
+
+  /// A line's timings when it is done (rt-say.log): no words, no key.
+  void Function(Map<String, Object?> stats)? onStats;
+
   final _on = <String, _Line>{};
+
+  /// Lines whose stream is done, playing out in [sound].
+  final _draining = <String, _Line>{};
   final _stopped = <String, DateTime>{};
 
   /// A gateway is set up here, of the kind this speaks to: `hello` lists `speak`.
@@ -116,14 +162,15 @@ class CharTableSpeak {
   }
 
   /// Says [text] in the voice of [device]'s Host, pushed under [token]: `{ok: true}` once it is said.
-  Future<CharRtAnswer> start(String device, String text, String token) {
-    if (_on.containsKey(token)) throw CharRtRefused('token');
+  /// With [native] (and a [sound]), the app plays it.
+  Future<CharRtAnswer> start(String device, String text, String token, {bool native = false}) {
+    if (_on.containsKey(token) || _draining.containsKey(token)) throw CharRtRefused('token');
     _forget();
     if (_stopped.remove(token) != null) {
       push?.call({'token': token, 'end': true});
       return Future.value(charRtFailed('stopped', _words().rtSpeakStopped));
     }
-    final line = _on[token] = _Line(token);
+    final line = _on[token] = _Line(token, _clock, native ? sound : null);
     unawaited(_run(line, device, text));
     return line.done.future;
   }
@@ -131,12 +178,12 @@ class CharTableSpeak {
   /// Stops the line of [token] (one not started yet, when it is); every line without one.
   CharRtAnswer stop(String? token) {
     if (token == null) {
-      for (final l in [..._on.values]) {
+      for (final l in [..._on.values, ..._draining.values]) {
         _finish(l, _stoppedAnswer());
       }
       return {'ok': true};
     }
-    final l = _on[token];
+    final l = _on[token] ?? _draining[token];
     if (l != null) {
       _finish(l, _stoppedAnswer());
     } else {
@@ -150,7 +197,7 @@ class CharTableSpeak {
   }
 
   /// A line is being said.
-  bool get speaking => _on.isNotEmpty;
+  bool get speaking => _on.isNotEmpty || _draining.isNotEmpty;
 
   CharRtAnswer _stoppedAnswer() => charRtFailed('stopped', _words().rtSpeakStopped);
 
@@ -160,15 +207,53 @@ class CharTableSpeak {
   }
 
   void _finish(_Line l, CharRtAnswer answer) {
-    if (l.ended) return;
+    final stopped = answer['error'] == 'stopped';
+    if (l.ended) {
+      // Stopped while it plays out: the rest is dropped.
+      if (stopped && identical(_draining.remove(l.token), l)) {
+        unawaited(l.sound!.stop(l.token).catchError((_) {}));
+        _done(l, answer);
+      }
+      return;
+    }
     l.ended = true;
     l.wait?.cancel();
     l.all?.cancel();
     l.client?.close(force: true);
     if (identical(_on[l.token], l)) _on.remove(l.token);
-    if (answer['ok'] == true) l.flush(push);
+    // What came plays out, cut off midway too; only a stop drops it.
+    if (!stopped) l.flush(push);
+    final s = l.sound;
+    if (s != null && l.fed) {
+      if (stopped) {
+        unawaited(s.stop(l.token).catchError((_) {}));
+      } else {
+        _draining[l.token] = l;
+        // As long as the sound left to play, and a while more: a sound that never says it is done ends anyway.
+        final left = l.playsUntil?.difference(_clock()) ?? Duration.zero;
+        unawaited(s.end(l.token).timeout(left + const Duration(seconds: 10)).then((r) {
+          final dry = r['dry'];
+          if (dry is int) l.dryThere = dry;
+        }, onError: (_) {}).whenComplete(() {
+          if (identical(_draining.remove(l.token), l)) _done(l, answer);
+        }));
+        return;
+      }
+    }
+    _done(l, answer);
+  }
+
+  void _done(_Line l, CharRtAnswer answer) {
+    if (l.done.isCompleted) return;
     push?.call({'token': l.token, 'end': true});
     l.done.complete(answer);
+    final st = onStats;
+    if (st == null) return;
+    try {
+      st(l.stats(answer));
+    } catch (_) {
+      // A record that cannot be made never stops a line.
+    }
   }
 
   Future<void> _run(_Line line, String device, String text) async {
@@ -187,6 +272,7 @@ class CharTableSpeak {
       // The page plays what it can.
     }
     if (line.ended) return;
+    line.asked = _clock();
     final client = line.client = HttpClient()
       ..findProxy = ((_) => 'DIRECT')
       ..connectionTimeout = first
@@ -203,6 +289,7 @@ class CharTableSpeak {
           {'model': speakModel, 'input': text, 'voice': device, 'response_format': 'wav', 'stream': true})));
       final res = await req.close();
       answered = true;
+      line.head = _clock();
       if (line.ended) return;
       final json = (res.headers.contentType?.mimeType ?? '').toLowerCase().contains('json');
       if (res.statusCode != 200 || json) {
@@ -224,6 +311,8 @@ class CharTableSpeak {
           line.toldRate = true;
           line.rate = wav.rate!;
           push?.call({'token': line.token, 'sampleRate': wav.rate});
+          final s = line.sound;
+          if (s != null) unawaited(s.begin(line.token, wav.rate!).catchError((_) {}));
         }
         if (pcm.isEmpty) continue;
         sound = true;
@@ -253,8 +342,12 @@ class CharTableSpeak {
 }
 
 class _Line {
-  _Line(this.token);
+  _Line(this.token, this._clock, this.sound);
   final String token;
+  final DateTime Function() _clock;
+
+  /// Where it plays when the app plays it (`play: native`); null: the page.
+  final CharSpeakSound? sound;
   final done = Completer<CharRtAnswer>();
   HttpClient? client;
   Timer? wait, all;
@@ -262,28 +355,109 @@ class _Line {
   int rate = 24000;
   final _pending = BytesBuilder();
 
+  /// Kept back until [speakPrime] is in: at the start, and after the page ran dry.
+  bool _priming = true;
+
+  /// When what went out has played, as far as the clock here tells (the page's lead aside); null: nothing went yet.
+  DateTime? playsUntil;
+
+  /// Something went to [sound].
+  bool fed = false;
+
+  // What [stats] says.
+  DateTime? asked, head, firstSound, _lastPiece;
+  final _between = <int>[];
+  int _bytes = 0, _pieces = 0, _sent = 0, dryHere = 0;
+  int? dryThere;
+  Duration _held = Duration.zero;
+
   void arm(Duration d, void Function() then) {
     wait?.cancel();
     wait = Timer(d, then);
   }
 
-  /// [pcm] to the page in pieces of 20–100 ms, each an even number of bytes; what is short of 20 ms waits for more.
+  int _bytesOf(Duration d) => _even(rate * 2 * d.inMicroseconds ~/ 1000000);
+  Duration _length(int bytes) => Duration(microseconds: bytes * 1000000 ~/ (rate * 2));
+
+  /// [pcm] as it came from the gateway: kept back or sent on (the top of this file says how).
   void out(Uint8List pcm, void Function(Map<String, Object?>)? push) {
+    final now = _clock();
+    firstSound ??= now;
+    if (_lastPiece != null) _between.add(now.difference(_lastPiece!).inMilliseconds);
+    _lastPiece = now;
+    _bytes += pcm.length;
+    _pieces++;
     _pending.add(pcm);
-    final least = _even(rate * 2 ~/ 50), most = _even(rate * 2 ~/ 10);
-    while (_pending.length >= least) {
+    final until = playsUntil;
+    if (!_priming && until != null && now.isAfter(until.add(speakLead))) {
+      // The page played all it had before this came: keep back enough to go on smoothly.
+      _priming = true;
+      dryHere++;
+    }
+    if (_priming) {
+      if (_pending.length < _bytesOf(speakPrime)) return;
+      _priming = false;
+      if (until == null && asked != null) _held = now.difference(firstSound!);
+      _send(_bytesOf(speakPieceMax), push, least: 2);
+      return;
+    }
+    final low = until == null || until.difference(now) < speakLow;
+    _send(_bytesOf(speakPieceMax), push, least: low ? _bytesOf(const Duration(milliseconds: 20)) : _bytesOf(speakPieceMin));
+  }
+
+  /// What waited, at the end (an odd last byte is no sample).
+  void flush(void Function(Map<String, Object?>)? push) => _send(_bytesOf(speakPieceMax), push, least: 2);
+
+  /// What waits, in pieces of at most [most] bytes, while at least [least] is there.
+  void _send(int most, void Function(Map<String, Object?>)? push, {required int least}) {
+    while (_pending.length >= least && _pending.length >= 2) {
       final b = _pending.takeBytes();
       final n = _even(b.length < most ? b.length : most);
-      push?.call({'token': token, 'pcm': base64Encode(Uint8List.sublistView(b, 0, n))});
+      final piece = Uint8List.sublistView(b, 0, n);
+      final now = _clock();
+      final from = playsUntil == null || now.isAfter(playsUntil!) ? now : playsUntil!;
+      playsUntil = from.add(_length(n));
+      _sent++;
+      final s = sound;
+      if (s != null) {
+        fed = true;
+        unawaited(s.feed(token, Uint8List.fromList(piece)).catchError((_) {}));
+      } else {
+        push?.call({'token': token, 'pcm': base64Encode(piece)});
+      }
       _pending.add(Uint8List.sublistView(b, n));
     }
   }
 
-  /// What waited, at the end (an odd last byte is no sample).
-  void flush(void Function(Map<String, Object?>)? push) {
-    final b = _pending.takeBytes();
-    final n = _even(b.length);
-    if (n > 0) push?.call({'token': token, 'pcm': base64Encode(Uint8List.sublistView(b, 0, n))});
+  /// This line's record (rt-say.log): how long to the answer's head and to the first sound, how long the sound was and
+  /// the time it took to come (over 1: it came slower than it plays), the waits between pieces, how often the page ran
+  /// dry (as the clock here tells; and as the app's player counted, when it played it).
+  Map<String, Object?> stats(CharRtAnswer answer) {
+    int? ms(DateTime? a, DateTime? b) => a == null || b == null ? null : b.difference(a).inMilliseconds;
+    final end = _lastPiece;
+    final audio = _length(_bytes).inMilliseconds;
+    final came = ms(firstSound, end);
+    final s = [..._between]..sort();
+    int? pct(double p) => s.isEmpty ? null : s[((s.length - 1) * p).round()];
+    return {
+      'token': token,
+      'result': answer['ok'] == true ? 'ok' : '${answer['error']}',
+      'play': sound == null ? 'page' : 'native',
+      'rate': rate,
+      'ms_head': ms(asked, head),
+      'ms_first': ms(asked, firstSound),
+      'ms_held': _held.inMilliseconds,
+      'audio_ms': audio,
+      'came_ms': came,
+      'came_per_played': came == null || audio == 0 ? null : double.parse((came / audio).toStringAsFixed(2)),
+      'pieces_in': _pieces,
+      'pieces_out': _sent,
+      'gap_p50': pct(.5),
+      'gap_p95': pct(.95),
+      'gap_max': s.isEmpty ? null : s.last,
+      'dry': dryHere,
+      'dry_there': ?dryThere,
+    };
   }
 
   static int _even(int n) => n & ~1;

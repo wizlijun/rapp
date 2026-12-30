@@ -39,6 +39,13 @@ class RtSayLog {
       'device': ?device,
       'everyone': ?everyone,
     };
+    _write(r);
+  }
+
+  /// One line a Host's voice said on the phone (`ev: rt_speak`, speak.dart's stats): timings and sizes, never the words.
+  void speak(Map<String, Object?> stats) => _write({'ts': _clock().toUtc().toIso8601String(), 'ev': 'rt_speak', ...stats});
+
+  void _write(Map<String, Object?> r) {
     onNote?.call(r);
     final d = dir();
     if (d == null || d.isEmpty) return;
