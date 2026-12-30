@@ -137,6 +137,10 @@ pub async fn get(state: &Arc<State>) -> Value {
     );
     // The maze (host roles and maze spec §11): also when the component is off or the Host has no role. A center service
     // that keeps it waiting leaves it out: the settings page then shows no status line.
+    // The program the Host runs (onboard spec R4.1 `harness`).
+    if v["error"].is_null() && !program.is_empty() {
+        v["program"] = json!(program);
+    }
     if v["error"].is_null() {
         let view = tokio::time::timeout(MAZE_WAIT, super::maze::run::view_now(state, &maze_dir, &program)).await;
         if let Ok(m) = view {
