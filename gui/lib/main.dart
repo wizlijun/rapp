@@ -166,6 +166,12 @@ Future<void> main(List<String> args) async {
   }
   final serviceExe = findBinary('rapp-service', bin, os);
   final control = serviceExe == null ? null : ServiceController(serviceExe: serviceExe, env: env);
+  // Linux: no package step installs the user service, so the first open does (the Mac's pkg does it on install).
+  if (control != null && !args.contains('--cm')) {
+    unawaited(control.firstStart().then((e) {
+      if (e != null) stderr.writeln('rapp: service first start: $e');
+    }));
+  }
 
   final prefs = UiPrefs.load(data.prefsDir() ?? data.localDir);
   // The 快捷区 docs: quick.json, built from gui.json's phrases the first time; memory only without a device id.

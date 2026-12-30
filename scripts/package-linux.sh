@@ -323,9 +323,10 @@ localhost and do not need inbound LAN rules. UDP 22026 is for a separate relay.
 Use Local / 本机 for the actual port and read-only UFW diagnostics; an empty log
 does not prove that the network or firewall allows the connection.
 Local configuration and saved hosts are not included.
-The package does not automatically start a background service at installation.
-In rApp, open Local / 本机 and click Start / 启动 to install and enable the user
-systemd service. Multi-device data (layouts, projects, phrases, input history,
+The package does not start a background service at installation. The first time
+rApp opens, it installs and enables the user systemd service by itself; later,
+Local / 本机 → Start / 启动 does the same, and a stopped service stays stopped.
+The service is brought back however often it fails (StartLimitIntervalSec=0). Multi-device data (layouts, projects, phrases, input history,
 pins, rules, apps) syncs through `rapp-center` without requiring git.
 Start/restart also refreshes the executable path after moving a portable bundle.
 Stop stops the current process; to turn off login startup, run:
