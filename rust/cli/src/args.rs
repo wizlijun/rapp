@@ -229,6 +229,8 @@ rapp sec show <发现编号> [--json]     看一条的全部证据（IP 不打�
 rapp sec ok <发现编号> [--days 90]    这个正常，这么多天内同样的事不再报
 rapp sec quiet <发现编号>             30 天别报：照样记，只是不提醒
 rapp sec mine <指纹前 8 位>           是我加的设备
+rapp sec crew <终端> | --off          （Host 用）登记当班的安全巡检小弟；换人再跑一次
+rapp sec note <发现编号> <说明> [--push]   （小弟用）交回说明；--push：这条「中」要马上告诉东家
 rapp lock                  看状态：有没有锁、是谁的电脑、错了几次、还要等多久
 rapp lock set              设密码；已有就先问旧的
 rapp lock off              关掉锁（要密码）

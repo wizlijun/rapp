@@ -7,6 +7,10 @@
 //! Phase 2 (plan 2026-12-30 Task 11): `rapp sec on|off|status|ls|show|ok|quiet|mine`, each one IPC call to the service
 //! (`sec_on`…); `on`, `off`, `ok`, `quiet` and `mine` change things and go with the owner's token.
 //!
+//! Phase 3: `rapp sec crew <会话>` / `--off` (the Host puts its security crew on duty) and `rapp sec note <编号> <说明>
+//! [--push]` (that crew's note for a finding it was given); neither wants the owner's token: the service tells who asks by
+//! the process.
+//!
 //! What it prints names full IP addresses and device names: for this machine's own terminal only.
 
 use crate::ipc;
@@ -27,7 +31,7 @@ const CALL: Duration = Duration::from_secs(10);
 /// `--days` of `ls` (the service keeps 90 days) and of `ok`.
 const LS_DAYS_MAX: u32 = 90;
 const OK_DAYS_MAX: u32 = 365;
-const USAGE_LINE: &str = "用法：rapp sec scan|on|off|status|ls|show|ok|quiet|mine（rapp --help 里有每一条的写法）";
+const USAGE_LINE: &str = "用法：rapp sec scan|on|off|status|ls|show|ok|quiet|mine|crew|note（rapp --help 里有每一条的写法）";
 const OLD_SERVICE: &str = "本机的 rApp 服务版本旧，还不会安全巡检";
 
 /// `rapp sec …`: what was asked, and whether as JSON.
@@ -51,6 +55,9 @@ pub enum What {
     Ok { id: String, days: Option<u32> },
     Quiet { id: String },
     Mine { fp8: String },
+    /// `term`: the terminal to put on duty (its id, number or name); none with `--off`.
+    Crew { term: Option<String> },
+    Note { id: String, text: String, push: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -134,10 +141,10 @@ pub fn parse(args: &[String]) -> Result<Sec, String> {
         let s = parse_scan(&args[1..])?;
         return Ok(Sec { json: s.json, what: What::Scan(s) });
     }
-    if !["on", "off", "status", "ls", "show", "ok", "quiet", "mine"].contains(&sub) {
+    if !["on", "off", "status", "ls", "show", "ok", "quiet", "mine", "crew", "note"].contains(&sub) {
         return Err(format!("不认识的命令：sec {sub}\n{USAGE_LINE}"));
     }
-    let (mut json, mut take) = (false, false);
+    let (mut json, mut take, mut push, mut off) = (false, false, false, false);
     let (mut every_h, mut daily, mut level, mut days) = (None, None, None, None);
     let mut words: Vec<&str> = Vec::new();
     let mut it = args[1..].iter();
@@ -148,6 +155,8 @@ pub fn parse(args: &[String]) -> Result<Sec, String> {
             ("on", "--every") => every_h = Some(parse_every(value("间隔，比如 6h")?)?),
             ("on", "--daily") => daily = Some(parse_daily(value("早报的时刻，比如 08:30")?)?),
             ("on", "--take") => take = true,
+            ("note", "--push") => push = true,
+            ("crew", "--off") => off = true,
             ("ls", "--level") => level = Some(parse_level(value("高、中 或 低")?)?),
             ("ls", "--days") => days = Some(parse_days(value("几天")?, LS_DAYS_MAX)?),
             ("ok", "--days") => days = Some(parse_days(value("几天")?, OK_DAYS_MAX)?),
@@ -172,7 +181,14 @@ pub fn parse(args: &[String]) -> Result<Sec, String> {
         "show" => What::Show { id: one("发现编号")? },
         "ok" => What::Ok { id: one("发现编号")?, days },
         "quiet" => What::Quiet { id: one("发现编号")? },
-        _ => What::Mine { fp8: parse_fp8(&one("指纹的前 8 位")?)? },
+        "mine" => What::Mine { fp8: parse_fp8(&one("指纹的前 8 位")?)? },
+        "crew" if off => none().map(|_| What::Crew { term: None })?,
+        "crew" => What::Crew { term: Some(one("终端（rapp term ls 里的编号或名字），或者 --off")?) },
+        _ => match words.split_first() {
+            Some((id, text)) if !text.is_empty() => What::Note { id: id.to_string(), text: text.join(" "), push },
+            Some(_) => return Err("rapp sec note 后面要写说明：rapp sec note <发现编号> <说明> [--push]".into()),
+            None => return Err("rapp sec note 后面要写发现编号和说明".into()),
+        },
     };
     Ok(Sec { what, json })
 }
@@ -265,6 +281,9 @@ pub fn request(w: &What) -> Value {
         What::Ok { id, .. } => json!({"cmd": "sec_ok", "id": id}),
         What::Quiet { id } => json!({"cmd": "sec_quiet", "id": id}),
         What::Mine { fp8 } => json!({"cmd": "sec_mine", "fp8": fp8}),
+        What::Crew { term: Some(t) } => json!({"cmd": "sec_crew", "term": t}),
+        What::Crew { term: None } => json!({"cmd": "sec_crew", "off": true}),
+        What::Note { id, text, push } => json!({"cmd": "sec_note", "id": id, "text": text, "push": push}),
     };
     match w {
         What::On { every_h, daily, take } => {
@@ -308,7 +327,16 @@ pub fn failure(v: &Value) -> Option<(&'static str, String, Value)> {
         ipc::OWNER_REFUSED => ("not_owner", ipc::OWNER_ONLY_LINE.into(), json!({})),
         "held" => ("held", held_line(&v["summarizer"]), json!({"summarizer": v["summarizer"]})),
         "busy" => ("busy", "安全巡检正在跑，等一会儿再试".into(), json!({})),
-        _ => ("failed", format!("没有成功：{e}"), json!({})),
+        "not_host" => ("not_host", "只有 Host 或你自己能登记安全巡检小弟".into(), json!({})),
+        "not_summarizer" => match v["summarizer"].is_object() {
+            true => ("not_summarizer", format!("这台不在汇总。到 {} 上登记", who_name(&v["summarizer"])), json!({"summarizer": v["summarizer"]})),
+            false => ("not_summarizer", "这台不在汇总。先在这台打开定时巡检：rapp sec on".into(), json!({})),
+        },
+        "no_term" => ("no_term", "找不到这个终端。rapp term ls 看看它的编号".into(), json!({})),
+        "is_host" => ("is_host", "Host 自己不能当安全巡检小弟。先开一个小弟，再登记它".into(), json!({})),
+        "not_crew" => ("not_crew", "只有当班的安全巡检小弟能交说明（Host 用 rapp sec crew 登记）".into(), json!({})),
+        "not_given" => ("not_given", "这条发现没交给过你，或者已经过了 7 天".into(), json!({})),
+        "text" => ("failed", "说明是空的".into(), json!({})),        _ => ("failed", format!("没有成功：{e}"), json!({})),
     })
 }
 
@@ -373,6 +401,18 @@ pub fn status_text(s: &Value, at: &dyn Fn(&str) -> String) -> String {
     }
     if let Some(n) = s["fails"].as_u64().filter(|&n| n > 0) {
         line(format!("连着 {n} 次没跑成"));
+    }
+    if s["crew"].is_object() {
+        let c = &s["crew"];
+        let name = c["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("一个终端");
+        let mut l = format!("安全巡检小弟：{name} 在当班，今天叫了 {}/{} 次", c["used"].as_u64().unwrap_or(0), c["max"].as_u64().unwrap_or(0));
+        if let Some(n) = c["waiting"].as_u64().filter(|&n| n > 0) {
+            l.push_str(&format!("，{n} 条在等它的说明"));
+        }
+        if c["missed"].as_u64().unwrap_or(0) >= 2 {
+            l.push_str("，最近两次没回");
+        }
+        line(l);
     }
     if s["open"].is_object() {
         line(format!("还没处理：{}", counts_line(&s["open"])));
@@ -457,6 +497,16 @@ pub fn reply_text(w: &What, v: &Value, at: &dyn Fn(&str) -> String) -> Result<St
         What::Ok { id, days } => format!("记成正常：{}，{} 天内同样的事不再报\n", id_of(id), days.unwrap_or(90)),
         What::Quiet { id } => format!("{}：30 天别报。照样记，只是不提醒\n", id_of(id)),
         What::Mine { fp8 } => format!("记下了：{fp8} 是你加的设备\n"),
+        What::Crew { term: Some(_) } => {
+            let name = v["crew"]["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("这个终端");
+            format!("安全巡检小弟登记好了：{name}。有新的「中」「高」时会叫它\n")
+        }
+        What::Crew { term: None } => "安全巡检小弟撤下了\n".into(),
+        What::Note { id, push, .. } => match (*push, v["finding"]["level"].as_str()) {
+            (true, Some("中")) => format!("说明交上了：{}。这条「中」会推给东家（一天最多一次）\n", id_of(id)),
+            (true, _) => format!("说明交上了：{}。只有「中」才会因为 --push 推出去\n", id_of(id)),
+            _ => format!("说明交上了：{}\n", id_of(id)),
+        },
     })
 }
 
@@ -475,7 +525,13 @@ async fn ask(w: What, json: bool) {
             Err(e) => out.fail("failed", &e, None),
         };
     }
-    let wait = if matches!(w, What::On { .. }) { ON_WAIT } else { CALL };
+    if matches!(w, What::Crew { .. } | What::Note { .. }) {
+        // The service goes by the process; by this only when the system does not say which process it is.
+        if let Some(t) = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty()) {
+            cmd["caller"] = json!(t);
+        }
+    }
+    let wait = if matches!(w, What::On { .. } | What::Crew { .. }) { ON_WAIT } else { CALL };
     let mut v = match ipc::call(cmd, wait).await {
         Ok(v) => v,
         Err(ipc::Gone) => out.fail("not_running", crate::NOT_RUNNING, None),
@@ -615,8 +671,45 @@ mod tests {
         for bad in [&["off", "--take"][..], &["status", "--level", "高"], &["quiet", "x", "--days", "3"], &["ls", "--every", "6h"], &["off", "x"]] {
             assert!(q(bad).is_err(), "{bad:?}");
         }
-        assert!(q(&["crew"]).is_err());
+        assert!(q(&["crew"]).is_err(), "which terminal");
+        assert_eq!(w(&["crew", "安全巡检"]), What::Crew { term: Some("安全巡检".into()) });
+        assert_eq!(w(&["crew", "--off"]), What::Crew { term: None });
+        assert!(q(&["crew", "--off", "x"]).is_err());
+        assert!(q(&["crew", "a", "b"]).is_err());
+        assert_eq!(w(&["note", "a1", "是东家换了网"]), What::Note { id: "a1".into(), text: "是东家换了网".into(), push: false });
+        assert_eq!(w(&["note", "a1", "像是", "扫编号", "--push"]), What::Note { id: "a1".into(), text: "像是 扫编号".into(), push: true });
+        assert!(q(&["note", "a1"]).is_err(), "no note");
+        assert!(q(&["note"]).is_err());
+        assert!(q(&["ok", "a1", "--push"]).is_err(), "--push is the note's");
         assert!(q(&[]).is_err());
+    }
+
+    #[test]
+    fn crew_and_note_requests() {
+        assert_eq!(request(&w(&["crew", "7"])), json!({"cmd": "sec_crew", "term": "7"}));
+        assert_eq!(request(&w(&["crew", "--off"])), json!({"cmd": "sec_crew", "off": true}));
+        assert_eq!(request(&w(&["note", "a1", "说明", "--push"])), json!({"cmd": "sec_note", "id": "a1", "text": "说明", "push": true}));
+        assert!(!owner_only(&w(&["crew", "7"])) && !owner_only(&w(&["note", "a1", "x"])), "the Host and its crew run them");
+        for (e, code) in [("not_host", "not_host"), ("no_term", "no_term"), ("is_host", "is_host"), ("not_crew", "not_crew"), ("not_given", "not_given")] {
+            assert_eq!(failure(&json!({"ok": false, "error": e})).unwrap().0, code);
+        }
+        let (_, msg, _) = failure(&json!({"ok": false, "error": "not_summarizer", "summarizer": {"device": "2", "name": "PodcastMan"}})).unwrap();
+        assert_eq!(msg, "这台不在汇总。到 PodcastMan 上登记");
+        let at = |t: &str| t.to_string();
+        let on = reply_text(&w(&["crew", "7"]), &json!({"ok": true, "crew": {"name": "安全巡检"}}), &at).unwrap();
+        assert_eq!(on, "安全巡检小弟登记好了：安全巡检。有新的「中」「高」时会叫它\n");
+        let mid = reply_text(&w(&["note", "a1", "x", "--push"]), &json!({"ok": true, "finding": {"id": "a1", "level": "中"}}), &at).unwrap();
+        assert!(mid.contains("会推给东家"), "{mid}");
+        let high = reply_text(&w(&["note", "a1", "x", "--push"]), &json!({"ok": true, "finding": {"id": "a1", "level": "高"}}), &at).unwrap();
+        assert!(high.contains("只有「中」"), "{high}");
+    }
+
+    #[test]
+    fn status_says_the_crew() {
+        let s = json!({"me": true, "crew": {"name": "安全巡检", "used": 2, "max": 6, "waiting": 3, "missed": 2}});
+        let t = status_text(&s, &|t: &str| t.to_string());
+        assert!(t.contains("安全巡检小弟：安全巡检 在当班，今天叫了 2/6 次，3 条在等它的说明，最近两次没回"), "{t}");
+        assert!(!status_text(&json!({"me": true, "crew": null}), &|t: &str| t.to_string()).contains("小弟"));
     }
 
     #[test]
