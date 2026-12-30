@@ -215,6 +215,7 @@ enum CharTableShell {
 ///   say    {device | null, text, queue, trace?}  always the owner's (`owner: true` to Dart); no device: everyone
 ///   stop   {device}
 ///   view   {target, device?}               a path or an http(s) address, nothing else
+///          {addr}                          or a file a Host handed over, by its `rapp://device/session/path` (rt-docs)
 ///   voice  {action: start | stop | cancel}
 enum CharTableRt {
   static let name = "rt"
@@ -247,6 +248,17 @@ enum CharTableRt {
     return (s.hasPrefix("/") && !s.hasPrefix("//")) || s.hasPrefix("~/") || s.prefixMatch(of: #/[A-Za-z]:[\\\/]/#) != nil
   }
 
+  /// A file a Host handed over, by its address: `rapp://<device id>/<session>/<path>`, as the service writes it (every
+  /// byte that is not a letter, a digit or `- . _ ~ :` written as `%XX`, so never a blank or a control character).
+  static func isAddr(_ s: String) -> Bool {
+    guard s.count <= 4096, s.hasPrefix("rapp://"),
+      !s.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7f })
+    else { return false }
+    let parts = s.dropFirst("rapp://".count).split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
+    guard parts.count == 3, device(String(parts[0])) != nil, !parts[1].isEmpty, !parts[2].isEmpty else { return false }
+    return true
+  }
+
   /// The op and what Dart gets for the page's message [body], or why it is refused.
   static func check(_ body: Any) -> Result<(op: String, args: [String: Any]), Refused> {
     guard let m = body as? [String: Any], let op = m["op"] as? String else { return .failure(Refused(why: "op")) }
@@ -274,6 +286,9 @@ enum CharTableRt {
     case "stop":
       guard let d = device(m["device"]) else { return .failure(Refused(why: "device")) }
       return .success((op, ["device": d]))
+    case "view" where !none(m["addr"]):
+      guard let addr = m["addr"] as? String, isAddr(addr) else { return .failure(Refused(why: "addr")) }
+      return .success((op, ["addr": addr]))
     case "view":
       guard let target = m["target"] as? String, isTarget(target) else { return .failure(Refused(why: "target")) }
       var args: [String: Any] = ["target": target]

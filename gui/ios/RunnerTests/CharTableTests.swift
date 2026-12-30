@@ -398,6 +398,26 @@ final class CharTableTests: XCTestCase {
     XCTAssertEqual(b.asked.count, asked, "nothing refused reached Dart")
   }
 
+  /// rt-docs: a paper on a Host's desk is opened by its address; Dart finds its device and session in it.
+  func testViewTakesTheAddressOfAFileAHostHandedOver() throws {
+    let b = Bridge()
+    let addr = "rapp://297283213/term:pty:1798438389T00/Users/bruce/git/x/%E5%91%A8%E6%8A%A5.md"
+    b.send(["op": "view", "addr": addr])
+    XCTAssertEqual(b.asked.last?.0, "view")
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["addr": addr], "the address alone")
+    let asked = b.asked.count
+    let no: [Any] = [
+      "https://e.test/a", "rapp://297283213/term:pty:1", "rapp:///term:pty:1/a.md", "rapp://a b/term:pty:1/a.md",
+      "rapp://297283213/term:pty:1/a b.md", "rapp://297283213/term:pty:1/a\nb.md", "rapp://297283213//a.md", "", 7,
+    ]
+    for a in no {
+      b.send(["op": "view", "addr": a])
+      XCTAssertEqual(b.lastError, "addr", "\(a)")
+    }
+    XCTAssertEqual(b.asked.count, asked, "nothing refused reached Dart")
+    XCTAssertTrue(CharTableRt.isAddr(addr))
+  }
+
   func testOnlyTheTablesOwnPageMayAsk() throws {
     let b = Bridge()
     b.send(["op": "hello"], mainFrame: false)

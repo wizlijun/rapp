@@ -424,17 +424,18 @@ CharTableBridge charTableBridgeOf(BuildContext context, MainState s, HubChatSour
       return b.hosts.where((h) => h.device == b.lead && h.status != ChatStatus.offline).firstOrNull?.device;
     },
     stop: (device) => hub.chat(device, 'stop', {'device': device}),
-    view: (target, device) => charTableView(context, s, target, device: device, board: board()),
+    view: (target, device, {addr}) => charTableView(context, s, target, device: device, addr: addr, board: board()),
     voice: s.voice == null ? null : CharTableVoice(() => s.voice),
     deviceName: s.deviceName,
   );
 }
 
 /// `view` on a phone or tablet: a web address in the built-in browser ([openLink]: another device's own address is leased
-/// from it); a path as the phone's file list opens it: from [device]'s Host's terminal, which hands over only what is on
-/// its list, then the reader or the viewer.
+/// from it); a path as the phone's file list opens it: from [device]'s Host's terminal (with [addr], the session of that
+/// address: `charRtAddrOf`), which hands over only what is on its list, then the reader or the viewer. Getting it is a
+/// person's tap, which tells that device the owner opened it (rt-docs).
 Future<CharRtAnswer> charTableView(BuildContext context, MainState s, String target,
-    {String? device, ChatBoard? board, ChatL10n? words}) async {
+    {String? device, String? addr, ChatBoard? board, ChatL10n? words}) async {
   final w = words ?? lookupChatL10n(currentLanguage.locale);
   switch (charRtTargetOf(target)) {
     case null:
@@ -444,9 +445,9 @@ Future<CharRtAnswer> charTableView(BuildContext context, MainState s, String tar
       unawaited(openLink(context, target, device: device == null ? '' : s.deviceName(device), deviceId: device));
       return {'ok': true, 'shown': browserHere ? shownBrowser : shownSystem};
     case CharRtTarget.path:
-      final term = board?.hosts.where((h) => h.device == device).firstOrNull?.term;
-      if (device == null || term == null) return charRtFailed('not_found', embedNow.openFileNotHanded);
-      final opener = s.fileOpenerFor(device, term);
+      final session = charRtAddrOf(addr)?.term ?? board?.hosts.where((h) => h.device == device).firstOrNull?.term;
+      if (device == null || session == null) return charRtFailed('not_found', embedNow.openFileNotHanded);
+      final opener = s.fileOpenerFor(device, session);
       if (opener == null) return charRtFailed('unsupported', phoneWordsNow.viewLinkLeadsOut);
       final FileList? list;
       try {
@@ -454,7 +455,7 @@ Future<CharRtAnswer> charTableView(BuildContext context, MainState s, String tar
       } catch (e) {
         return charRtFailed('offline', chatWhyWord(w, 'offline', device: s.deviceName(device)));
       }
-      final f = list?.items.where((f) => f.path == target || f.seen.contains(target)).firstOrNull;
+      final f = list?.items.where((f) => (addr != null && f.addr == addr) || f.path == target || f.seen.contains(target)).firstOrNull;
       if (f == null) return charRtFailed('not_found', embedNow.openFileNotHanded);
       if (!context.mounted) return charRtFailed('failed', embedNow.openFileNotHanded);
       openTarget(context, FileTarget(f, target), opener, phone: true);
