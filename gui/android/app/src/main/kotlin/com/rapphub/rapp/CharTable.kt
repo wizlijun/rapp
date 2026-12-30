@@ -374,6 +374,9 @@ internal class CharTableSound {
         private set
     private var written = 0L
     private var started = false
+
+    /** Times it ran out before the next piece came, this line (as iOS counts them). */
+    private var dry = 0
     private val levels = CharTableLevels()
     private var draining: ((Map<String, Any?>) -> Unit)? = null
 
@@ -385,22 +388,23 @@ internal class CharTableSound {
         override fun run() {
             val t = track ?: return
             val token = token ?: return
-            val head = t.playbackHeadPosition.toLong() and 0xffffffffL
+            val head = head(t)
             levels.at(head)?.let { level?.invoke(token, it) }
             val done = draining
             if (done != null && head >= written) {
                 draining = null
-                val dry = dry()
+                val d = dry
                 release()
-                done(mapOf("dry" to dry))
+                done(mapOf("dry" to d))
                 return
             }
             main.postDelayed(this, 66)
         }
     }
 
-    private fun dry(): Int = try {
-        track?.underrunCount ?: 0
+    /** Where the track is playing now, in frames. */
+    private fun head(t: AudioTrack): Long = try {
+        t.playbackHeadPosition.toLong() and 0xffffffffL
     } catch (e: IllegalStateException) {
         0
     }
@@ -408,6 +412,7 @@ internal class CharTableSound {
     fun begin(token: String, rate: Int) {
         stop(null)
         this.token = token
+        dry = 0
         val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         track = try {
             AudioTrack.Builder()
@@ -432,23 +437,28 @@ internal class CharTableSound {
         val t = track
         if (token != this.token || t == null || pcm.size < 2) return
         val n = pcm.size / 2
+        // All that came before has played: it ran dry before this piece.
+        if (started && head(t) >= written) dry++
         levels.add(written, pcm, n)
         written += n
         val r = round
+        val first = !started
         writer.execute {
             if (round != r) return@execute
             try {
-                t.write(pcm, 0, n * 2, AudioTrack.WRITE_BLOCKING)
+                // The first piece goes in before the track plays (as much as fits: a write to a track that does not play
+                // waits for ever once it is full), so that it does not start empty.
+                var off = 0
+                if (first) {
+                    off = t.write(pcm, 0, n * 2, AudioTrack.WRITE_NON_BLOCKING).coerceAtLeast(0)
+                    t.play()
+                }
+                if (off < n * 2) t.write(pcm, off, n * 2 - off, AudioTrack.WRITE_BLOCKING)
             } catch (e: IllegalStateException) { // released meanwhile
             }
         }
-        if (!started) {
+        if (first) {
             started = true
-            try {
-                t.play()
-            } catch (e: IllegalStateException) {
-                Log.w("rapp", "char table sound did not play")
-            }
             main.removeCallbacks(tick)
             main.post(tick)
         }
@@ -457,11 +467,11 @@ internal class CharTableSound {
     /** [done] once all of [token] has played (at once when nothing is left, or it is not the line playing). */
     fun end(token: String, done: (Map<String, Any?>) -> Unit) {
         if (token != this.token || track == null || written == 0L) {
-            val d = dry()
+            val d = dry
             if (token == this.token) release()
             return done(mapOf("dry" to d))
         }
-        draining?.invoke(mapOf("dry" to dry()))
+        draining?.invoke(mapOf("dry" to dry))
         draining = done
     }
 
@@ -470,9 +480,9 @@ internal class CharTableSound {
         if (token != null && token != this.token) return
         val d = draining
         draining = null
-        val dry = dry()
+        val was = dry
         release()
-        d?.invoke(mapOf("dry" to dry, "stopped" to true))
+        d?.invoke(mapOf("dry" to was, "stopped" to true))
     }
 
     private fun release() {
@@ -522,6 +532,7 @@ internal class CharTableFactory(private val app: Context, messenger: BinaryMesse
                 }
             },
             IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+            Context.RECEIVER_NOT_EXPORTED,
         )
         power?.addThermalStatusListener(app.mainExecutor) { powerChanged() }
     }
