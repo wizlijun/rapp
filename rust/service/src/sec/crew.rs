@@ -30,6 +30,7 @@ pub const INBOX: &str = "crew/sec-patrol/inbox";
 pub const NOT_HOST: &str = "not_host";
 pub const NO_TERM: &str = "no_term";
 pub const IS_HOST: &str = "is_host";
+pub const RISK: &str = "risk";
 /// How long serve has to find a terminal, or to take the line.
 const ASK: Duration = Duration::from_secs(20);
 /// What the material says to do with each finding.
@@ -45,7 +46,7 @@ pub fn save(dir: &Path, c: &Crew) -> Result<(), String> {
 
 /// The seconds a round has: `RAPP_SEC_CREW_WAIT`, else ten minutes.
 pub fn wait_secs() -> u64 {
-    std::env::var("RAPP_SEC_CREW_WAIT").ok().and_then(|s| s.parse().ok()).filter(|n| *n > 0).unwrap_or(plan::WAIT_SECS)
+    notify::crew_wait()
 }
 
 /// The local day (`YYYY-MM-DD`) of `secs` at `tz_min` minutes east of UTC.
@@ -66,14 +67,31 @@ pub fn status_into(state: &State, v: &mut Value) {
     v["host"] = json!(host_now(state).is_some());
 }
 
-/// `sec_crew {term}` or `{off: true}`. `by`: the terminal the asking process runs in, none for no terminal (the owner, the
-/// app): only the Host's terminal or none may.
-pub async fn crew_ipc(state: &Arc<State>, cmd: &Value, by: Option<String>) -> Value {
+/// The terminal of this device the process `pid` runs in, as serve says now: none when it runs in none (or is gone);
+/// `Err` when that cannot be told (the system did not say which process asks, or serve did not answer). Never what the
+/// request says (`RAPP_TERM`).
+pub async fn asker(state: &Arc<State>, pid: Option<u32>) -> Result<Option<String>, ()> {
+    let pid = pid.ok_or(())?;
+    if !crate::term::usable(state) {
+        return Ok(None);
+    }
+    crate::term_cmd::whose(state, pid).await.map(|t| t.map(|(term, _)| term))
+}
+
+/// `sec_crew {term}` or `{off: true}`: from the owner (their token), or from the Host's own terminal (`by`, the
+/// terminal the asking process runs in); from anything else `not_host`.
+pub async fn crew_ipc(state: &Arc<State>, cmd: &Value, owner: bool, by: Result<Option<String>, ()>) -> Value {
     let host = host_now(state);
     let host_term = host.as_ref().and_then(|h| h.term.clone());
-    if by.is_some() && by != host_term {
-        state.log.event(Lvl::Warn, "sec_crew_refused", json!({"reason": NOT_HOST}));
-        return err(NOT_HOST);
+    if !owner {
+        match by {
+            Ok(Some(t)) if Some(&t) == host_term.as_ref() => {}
+            Err(()) => return err("busy"),
+            _ => {
+                state.log.event(Lvl::Warn, "sec_crew_refused", json!({"reason": NOT_HOST}));
+                return err(NOT_HOST);
+            }
+        }
     }
     let dir = ledger::dir(&state.home);
     if cmd["off"] == true {
@@ -103,6 +121,10 @@ pub async fn crew_ipc(state: &Arc<State>, cmd: &Value, by: Option<String>) -> Va
     };
     if host_term.as_deref() == Some(term.as_str()) {
         return err(IS_HOST);
+    }
+    // A terminal marked 外部风险 (a bot people outside talk to) is never given the material.
+    if crate::origin::marks(state).is_none_or(|m| m.contains(&term)) {
+        return err(RISK);
     }
     let name = found["name"].as_str().unwrap_or_default().to_string();
     let now = time::now();
@@ -144,7 +166,8 @@ pub fn take_note(dir: &Path, id: &str, by: Option<&str>, text: &str, now: u64, w
 }
 
 /// `sec_note {id, text, push?}` from terminal `by` (the one the asking process runs in).
-pub async fn note_ipc(state: &Arc<State>, cmd: &Value, by: Option<String>) -> Value {
+pub async fn note_ipc(state: &Arc<State>, cmd: &Value, by: Result<Option<String>, ()>) -> Value {
+    let Ok(by) = by else { return err("busy") };
     let (id, text) = (cmd["id"].as_str().unwrap_or("").to_string(), cmd["text"].as_str().unwrap_or("").to_string());
     let push = cmd["push"] == true;
     let dir = ledger::dir(&state.home);
@@ -226,9 +249,13 @@ pub fn expire_in(dir: &Path, now: u64) {
     }
 }
 
-/// After a run: wakes the crew with what `merged` brought of 中 and 高, if there is a crew and a Host here.
+/// After a run: wakes the crew with what `merged` brought of 中 and 高, if this computer sums up and there is a crew and a
+/// Host here.
 pub async fn after(state: &Arc<State>, merged: &Merged, book: &Book) {
     let Some(host) = host_now(state) else { return };
+    if !engine::summing(state) {
+        return;
+    }
     let mut seen: Vec<&str> = Vec::new();
     let found: Vec<Finding> = merged
         .new

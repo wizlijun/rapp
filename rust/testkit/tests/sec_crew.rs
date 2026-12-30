@@ -263,10 +263,15 @@ async fn the_crew_reads_masked_material_and_only_notes() {
     let (crew, crew_dir) = r.bot("安全巡检").await;
     let (_other, other_dir) = r.bot("别的").await;
 
-    // Only the Host (or the owner) puts a crew on duty: another terminal is refused.
+    // Only the Host (or the owner) puts a crew on duty: another terminal is refused. Neither reads `owner.token` in their
+    // sandbox, nor here while it is shut.
+    let token = r.home().join("owner.token");
+    let shut = |mode: u32| std::fs::set_permissions(&token, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    shut(0o000);
     let no = r.in_bot(&other_dir, &format!("\"$RAPP\" sec crew {crew}")).await;
     assert!(no.code != 0 && no.err.contains("只有 Host"), "{no:?}");
     let (code, out) = r.in_host(&format!("'{}' sec crew {crew}", cli_bin().display())).await;
+    shut(0o600);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("安全巡检小弟登记好了：安全巡检"), "{out}");
     let st = r.ipc(json!({"cmd": "sec_status"})).await;

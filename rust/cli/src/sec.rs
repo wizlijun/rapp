@@ -327,7 +327,8 @@ pub fn failure(v: &Value) -> Option<(&'static str, String, Value)> {
         ipc::OWNER_REFUSED => ("not_owner", ipc::OWNER_ONLY_LINE.into(), json!({})),
         "held" => ("held", held_line(&v["summarizer"]), json!({"summarizer": v["summarizer"]})),
         "busy" => ("busy", "安全巡检正在跑，等一会儿再试".into(), json!({})),
-        "not_host" => ("not_host", "只有 Host 或你自己能登记安全巡检小弟".into(), json!({})),
+        "not_host" => ("not_host", "只有 Host 能登记安全巡检小弟（你自己在 rApp 里或自己的终端里也行）".into(), json!({})),
+        "risk" => ("risk", "这个终端标了外部风险，不能当安全巡检小弟".into(), json!({})),
         "not_summarizer" => match v["summarizer"].is_object() {
             true => ("not_summarizer", format!("这台不在汇总。到 {} 上登记", who_name(&v["summarizer"])), json!({"summarizer": v["summarizer"]})),
             false => ("not_summarizer", "这台不在汇总。先在这台打开定时巡检：rapp sec on".into(), json!({})),
@@ -336,7 +337,8 @@ pub fn failure(v: &Value) -> Option<(&'static str, String, Value)> {
         "is_host" => ("is_host", "Host 自己不能当安全巡检小弟。先开一个小弟，再登记它".into(), json!({})),
         "not_crew" => ("not_crew", "只有当班的安全巡检小弟能交说明（Host 用 rapp sec crew 登记）".into(), json!({})),
         "not_given" => ("not_given", "这条发现没交给过你，或者已经过了 7 天".into(), json!({})),
-        "text" => ("failed", "说明是空的".into(), json!({})),        _ => ("failed", format!("没有成功：{e}"), json!({})),
+        "text" => ("failed", "说明是空的".into(), json!({})),
+        _ => ("failed", format!("没有成功：{e}"), json!({})),
     })
 }
 
@@ -525,10 +527,11 @@ async fn ask(w: What, json: bool) {
             Err(e) => out.fail("failed", &e, None),
         };
     }
-    if matches!(w, What::Crew { .. } | What::Note { .. }) {
-        // The service goes by the process; by this only when the system does not say which process it is.
-        if let Some(t) = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty()) {
-            cmd["caller"] = json!(t);
+    // The owner may put a crew on duty from anywhere: with their token when this program can read it (the Host cannot;
+    // the service knows the Host by its terminal).
+    if matches!(w, What::Crew { .. }) {
+        if let Ok(c) = ipc::with_owner(cmd.clone()) {
+            cmd = c;
         }
     }
     let wait = if matches!(w, What::On { .. } | What::Crew { .. }) { ON_WAIT } else { CALL };

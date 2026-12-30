@@ -86,7 +86,7 @@ fn load_sent(dir: &Path) -> Sent {
 fn save_sent(dir: &Path, sent: &mut Sent, now: u64) {
     sent.at.retain(|_, at| at.saturating_add(KEEP_SECS) > now);
     let at = &sent.at;
-    sent.alias.retain(|id, _| at.contains_key(id));
+    sent.alias.retain(|id, _| at.contains_key(id) || at.contains_key(&mid_key(id)));
     let Ok(text) = serde_json::to_vec(sent) else { return };
     let _ = std::fs::create_dir_all(dir);
     let tmp = dir.join("sent.json.tmp");
@@ -194,6 +194,12 @@ pub(crate) fn plan_daily(sent: &Sent, book: &Book, allow: &Allow, crew: &Crew, n
     Some(body("info", KEY_DAILY, &daily_text(book, allow, crew, now, tz_min)))
 }
 
+/// When a 中 was told for the crew is kept apart from when it was told as a 高: a finding that gets to 高 later is told
+/// then, whatever was said of it as a 中.
+fn mid_key(id: &str) -> String {
+    format!("mid:{id}")
+}
+
 /// 「安全巡检：有 N 件要你看（中）」.
 pub fn mid_text(n: u32) -> String {
     format!("安全巡检：有 {n} 件要你看（中）")
@@ -209,11 +215,12 @@ pub(crate) fn plan_mid(sent: &mut Sent, f: &Finding, book: &Book, now: u64) -> O
     if f.level != MEDIUM || !open(f) || f.quiet_until.as_deref().and_then(time::parse).is_some_and(|t| t > now) {
         return None;
     }
-    if sent.get(&f.id).is_some_and(|at| now < at.saturating_add(AGAIN_SECS)) {
+    let key = mid_key(&f.id);
+    if sent.get(&key).is_some_and(|at| now < at.saturating_add(AGAIN_SECS)) {
         return None;
     }
-    sent.insert(f.id.clone(), now);
-    let told = book.findings.iter().filter(|x| x.level == MEDIUM && open(x) && sent.contains_key(&x.id)).count();
+    sent.insert(key, now);
+    let told = book.findings.iter().filter(|x| x.level == MEDIUM && open(x) && sent.contains_key(&mid_key(&x.id))).count();
     let told = u32::try_from(told).unwrap_or(u32::MAX).max(1);
     let said = body("ask", &format!("sec-{}", sent.alias_of(&f.id)), &mid_text(told));
     Some((said, book.open().high.saturating_add(told)))
@@ -327,9 +334,17 @@ pub(crate) fn host_line(dir: &Path, now: u64, tz_min: i32) -> Option<String> {
     Some(daily_text(&book, &allow, &crew_of(dir), now, tz_min))
 }
 
-/// The crew's record in `dir` (`crew.json`).
+/// The crew's record in `dir` (`crew.json`), with the rounds whose time is up closed (a service started again did not
+/// close them).
 fn crew_of(dir: &Path) -> Crew {
-    std::fs::read(dir.join("crew.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let mut c: Crew = std::fs::read(dir.join("crew.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    c.expire(time::now(), crew_wait());
+    c
+}
+
+/// The seconds a round of the crew has: `RAPP_SEC_CREW_WAIT`, else ten minutes.
+pub fn crew_wait() -> u64 {
+    std::env::var("RAPP_SEC_CREW_WAIT").ok().and_then(|s| s.parse().ok()).filter(|n| *n > 0).unwrap_or(rapp_sec::crew::WAIT_SECS)
 }
 
 /// The line the Host's daily report carries: while this device is on and sums up, yesterday's counts.
@@ -495,6 +510,13 @@ mod tests {
             assert!(!said.to_string().contains(no), "{said} has {no}");
         }
         assert_eq!(plan_mid(&mut sent, &mid, &book, D1 + 3 * H), None, "once a day");
+        // Got to 高 after: told as a 高 is, the 中's push does not hold it back.
+        let raised = Merged { new: vec![], raised: vec![mid.id.clone()] };
+        let mut up = book.clone();
+        up.findings.iter_mut().find(|x| x.id == mid.id).unwrap().level = HIGH.into();
+        let (emits, _) = plan_after(&mut sent, &raised, &up, D1 + 3 * H);
+        assert_eq!(emits.len(), 1, "the 高 goes");
+        assert_eq!(emits[0]["key"], said["key"], "by the same alias");
         assert!(plan_mid(&mut sent, &mid, &book, D1 + 27 * H).is_some());
         // A 高 was told when it came; a 低 is not told.
         let high = book.get(&high.id).cloned().unwrap();

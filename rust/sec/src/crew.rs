@@ -217,8 +217,11 @@ struct Codes {
     of: Vec<(String, String)>,
     /// Each code's name, as the device said it.
     names: Vec<(String, String)>,
-    /// What to put for what in the texts: the longest first when used.
+    /// What to put for what in the texts, anywhere (IDs, fingerprints, addresses): the longest first when used.
     swap: Vec<(String, String)>,
+    /// Names to put as codes, only where a name stands on its own (between spaces, brackets or punctuation): a device that
+    /// names itself after the templates' words (「吊销」, 「不是」) changes none of them.
+    named: Vec<(String, String)>,
 }
 
 impl Codes {
@@ -258,9 +261,8 @@ impl Codes {
         if !self.names.iter().any(|(c, n)| c == code && n == name) {
             self.names.push((code.to_string(), name.to_string()));
         }
-        // A one-letter name is no text of its own: left in the texts.
-        if name.chars().count() >= 2 {
-            self.swap.push((name.to_string(), code.to_string()));
+        if !name.trim().is_empty() {
+            self.named.push((name.to_string(), code.to_string()));
         }
     }
 
@@ -269,7 +271,12 @@ impl Codes {
     fn mask(&mut self, s: &str) -> String {
         let mut swap = self.swap.clone();
         swap.sort_by_key(|a| std::cmp::Reverse(a.0.chars().count()));
+        let mut named = self.named.clone();
+        named.sort_by_key(|a| std::cmp::Reverse(a.0.chars().count()));
         let mut out = s.to_string();
+        for (from, to) in &named {
+            out = replace_alone(&out, from, to);
+        }
         for (from, to) in &swap {
             out = out.replace(from.as_str(), to);
         }
@@ -304,6 +311,33 @@ impl Codes {
         }
         out
     }
+}
+
+/// Whether `c` ends a name in a template's text: a space, a bracket or a punctuation mark.
+fn apart(c: Option<char>) -> bool {
+    c.is_none_or(|c| c.is_whitespace() || c.is_ascii_punctuation() || "（）「」『』【】：，。、；！？《》“”‘’…".contains(c))
+}
+
+/// `s` with `from` put as `to` where it stands alone: with a space, a bracket, a punctuation mark or the end on both sides.
+fn replace_alone(s: &str, from: &str, to: &str) -> String {
+    if from.is_empty() {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(from) {
+        let before = if i > 0 { rest[..i].chars().last() } else { out.chars().last() };
+        let after = rest[i + from.len()..].chars().next();
+        out.push_str(&rest[..i]);
+        if apart(before) && apart(after) {
+            out.push_str(to);
+        } else {
+            out.push_str(from);
+        }
+        rest = &rest[i + from.len()..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Every dotted IPv4 address in `s` cut to its first two parts (`27.38.x.x`).
@@ -350,8 +384,17 @@ pub fn material(round: &Round, book: &[Finding], names: &HashMap<String, String>
         let mut codes = Codes::default();
         let subject = codes.subject(&f.subject, names);
         let hit: Vec<String> = f.effect.iter().flat_map(|e| e.hit.iter()).map(|s| codes.subject(s, names)).collect();
-        if let Some(from) = &f.from {
-            codes.swap.push((from.ip.clone(), from.ip2.clone()));
+        // The family's other devices a text names (A6: 「… 想用 <name>（编号 <id>）的编号」): codes too.
+        let texts: Vec<&str> = [Some(&f.title), f.fix.as_ref(), f.hint.as_ref(), f.target.as_ref()].into_iter().flatten().map(String::as_str).collect();
+        let mut others: Vec<(&String, &String)> = names.iter().filter(|(id, n)| texts.iter().any(|t| t.contains(id.as_str()) || t.contains(n.as_str()))).collect();
+        others.sort();
+        for (id, n) in others {
+            codes.subject(&Subject { id: Some(id.clone()), name: Some(n.clone()), ..Subject::default() }, names);
+        }
+        // The address range anew from the address: another computer's finding may say anything there.
+        let from = f.from.as_ref().map(|x| (x.ip.clone(), mask_ips(&crate::digest::ip2(&x.ip))));
+        if let Some((ip, ip2)) = &from {
+            codes.swap.push((ip.clone(), ip2.clone()));
         }
         let mut one = json!({
             "id": f.id,
@@ -370,8 +413,8 @@ pub fn material(round: &Round, book: &[Finding], names: &HashMap<String, String>
         if let Some(fp8) = f.subject.fp8.as_deref().filter(|s| !s.is_empty()) {
             one["fp8"] = json!(fp8.chars().take(8).collect::<String>());
         }
-        if let Some(from) = &f.from {
-            one["from"] = json!(mask_ips(&from.ip2));
+        if let Some((_, ip2)) = &from {
+            one["from"] = json!(ip2);
         }
         if let Some(t) = &f.target {
             one["target"] = json!(codes.mask(t));
@@ -608,6 +651,50 @@ mod tests {
         assert_eq!(c.used, 2, "the day's wakes are the day's");
         assert_eq!(c.status(DAY)["name"], "新的");
         assert_eq!(Crew::default().status(DAY), Value::Null);
+    }
+
+    #[test]
+    fn another_devices_name_in_a_title_is_a_code_too() {
+        // A6's title names the family's device whose ID was taken.
+        let mut one = f("a6", MEDIUM);
+        one.rule = vec!["A6".into()];
+        one.title = "MacBook-Air 想用 Brece Mini（编号 333333333）的编号".into();
+        one.effect = None;
+        one.target = None;
+        let names = HashMap::from([("333333333".to_string(), "Brece Mini".to_string())]);
+        let mut c = crew();
+        let r = c.plan(&[&one], "r1", DAY, T0).unwrap();
+        let m = material(&r, std::slice::from_ref(&one), &names, "t", "a");
+        let x = &m["findings"][0];
+        assert_eq!(x["title"], "设备1 想用 设备2（编号 设备2）的编号");
+        assert_eq!(x["material"]["设备2"], "\"Brece Mini\"");
+    }
+
+    #[test]
+    fn a_name_of_the_templates_words_changes_none_of_them() {
+        let mut one = f("a1", MEDIUM);
+        one.subject.name = Some("吊销".into());
+        one.title = "吊销 一直在连一个已经不存在的编号".into();
+        let mut c = crew();
+        let r = c.plan(&[&one], "r1", DAY, T0).unwrap();
+        let m = material(&r, std::slice::from_ref(&one), &HashMap::new(), "t", "a");
+        let x = &m["findings"][0];
+        assert_eq!(x["title"], "设备1 一直在连一个已经不存在的编号");
+        assert!(x["fix"].as_str().unwrap().contains("在中继那边吊销"), "{}", x["fix"]);
+        assert_eq!(x["material"]["设备1"], "\"吊销\"");
+        assert_eq!(replace_alone("在 iPhone 上，iPhoneDuo", "iPhone", "设备1"), "在 设备1 上，iPhoneDuo");
+    }
+
+    #[test]
+    fn the_range_is_made_again_from_the_address() {
+        // Another computer's finding says anything in ip2: the material has the range of the address.
+        let mut one = f("a1", MEDIUM);
+        one.from = Some(From { ip: "203.0.113.7".into(), ip2: INJECT.into() });
+        let mut c = crew();
+        let r = c.plan(&[&one], "r1", DAY, T0).unwrap();
+        let m = material(&r, std::slice::from_ref(&one), &HashMap::new(), "t", "a");
+        assert_eq!(m["findings"][0]["from"], "203.0.x.x");
+        assert!(!m.to_string().contains(INJECT));
     }
 
     #[test]

@@ -403,6 +403,31 @@ async fn turning_on_learns_what_the_ledgers_have() {
     assert!(!found.iter().any(|f| f["subject"]["fp8"] == a_fp8.as_str()), "{r}");
 }
 
+/// The security crew (phase 3): a program in no terminal of rApp's without the owner's token (what a crew could start
+/// apart from its terminal) puts no crew on duty and takes none off; nor does it note. With the token the owner may.
+#[tokio::test]
+async fn a_crew_is_put_on_duty_by_the_host_or_the_owner_only() {
+    let _one = one().await;
+    let a = service().await;
+    let token = std::fs::read_to_string(a.home.path().join("ipc.token")).unwrap();
+    let mut other = Ipc::open_with(&a.svc, token.trim()).await;
+    for cmd in [json!({"cmd": "sec_crew", "term": "term:pty:0000000000000007"}), json!({"cmd": "sec_crew", "off": true})] {
+        let r = other.call(cmd.clone()).await;
+        assert_eq!(r["ok"], false, "{cmd}: {r}");
+        assert!(["not_host", "busy"].contains(&r["error"].as_str().unwrap_or("")), "{cmd}: {r}");
+    }
+    // Whatever terminal it says it is.
+    let r = other.call(json!({"cmd": "sec_crew", "term": "x", "caller": "term:pty:0000000000000001"})).await;
+    assert!(["not_host", "busy"].contains(&r["error"].as_str().unwrap_or("")), "{r}");
+    let r = other.call(json!({"cmd": "sec_note", "id": "0123456789ab", "text": "x", "caller": "term:pty:0000000000000007"})).await;
+    assert!(["not_crew", "busy"].contains(&r["error"].as_str().unwrap_or("")), "{r}");
+    assert!(!a.home.path().join("sec/crew.json").exists(), "nothing was put on duty");
+    // The owner may: here it is told this computer does not sum up.
+    let r = ipc(&a, json!({"cmd": "sec_crew", "term": "x"})).await;
+    assert_eq!(r["error"], "not_summarizer", "{r}");
+    assert_eq!(ipc(&a, json!({"cmd": "sec_crew", "off": true})).await["ok"], true);
+}
+
 /// What changes the check is the owner's: a program with only `ipc.token` (the Host) is told `owner only`.
 #[tokio::test]
 async fn sec_on_wants_the_owner() {
