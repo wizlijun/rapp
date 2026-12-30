@@ -198,6 +198,13 @@ rapp chat say [--on 设备] [--queue] [--owner] [--trace 编号] [--json] [--] <
                                                --owner：东家本人在自己的圆桌窗口里说，句尾写「（东家在 <设备名> 的圆桌说）」，不算哪个终端说的；凭本机 rApp 的东家凭据，Host、小弟和它们开的程序用不了（退出 5）
 rapp chat unsay --on <设备> <号> [--json]        撤回排着、还没送进去的一句（号是 say --queue 给的）
 rapp chat stop --on <设备> [--json]             让它停下手上这一轮（只在它干活时）
+rapp tv [ls] [--json]                          圆桌的电视：现在放的是什么、谁切的，和登记的台
+rapp tv show <台 | 文件 | 网址> [--title 字] [--for 秒 | --stay] [--as page|video|image] [--owner] [--json]   切过去；照片 2 分钟、视频放完（最长 30 分钟）回会议，网址一直放；
+                                               放文件要在 rApp 的终端里；本机网址（http://localhost:端口/…）要先 rapp share 那个端口；--owner 是东家本人切的（退出 5：拿不到东家凭据）
+rapp tv meeting [--if-seq N] [--owner] [--json]   切回会议；--if-seq：只有现在放的还是第 N 次切的才切
+rapp tv add <名字> <文件 | 网址> [--as page|video|image] [--json]   登记一个台，只登记不切；同名是改它
+rapp tv rm <名字> [--json]                     删掉一个台；正在放就回会议
+rapp tv now [--fetch] [--json]                 给圆桌用：现在放的在这台设备上从哪儿放；--fetch 把别的设备的文件取过来（最多等 60 秒）
 rapp chat note [--json] [--] <一句话>           往大群里放一条建议（只在 Host 终端里能用；不送进谁的终端）
 rapp mcp                             给 Claude 应用用的 MCP 服务（stdio）：列 Host、对 Host 说一句、读它的终端、等它停下；话尾带「来自 Claude 应用」，不能往终端送命令、不能答确认框
 rapp mcp config                      打印给 Claude 应用粘贴的配置（macOS、Windows 各一份），不替你改配置文件
@@ -320,6 +327,9 @@ pub enum Cmd {
     /// `rapp chat ls|log|seen|seat|say|stop|note` (round-table spec 2026-12-22 §11).
     #[cfg(feature = "full")]
     Chat { what: crate::chat::What, json: bool },
+    /// `rapp tv …` (rapp-tv spec 2026-12-30).
+    #[cfg(feature = "full")]
+    Tv { what: crate::tv::What, json: bool },
     /// `rapp voice start|stop|cancel` (rapp-voice spec 2026-12-29).
     #[cfg(feature = "full")]
     Voice { what: crate::voice::What, json: bool },
@@ -490,6 +500,8 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         },
         #[cfg(feature = "full")]
         "voice" => crate::voice::parse(rest).map(|(what, json)| Cmd::Voice { what, json }),
+        #[cfg(feature = "full")]
+        "tv" => crate::tv::parse(rest).map(|(what, json)| Cmd::Tv { what, json }),
         "emit" => emit(rest),
         #[cfg(feature = "full")]
         "doc" => crate::doc::parse(rest).map(|(what, json)| Cmd::Doc { what, json }),

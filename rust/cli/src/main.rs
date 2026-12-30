@@ -15,6 +15,8 @@ mod canvas;
 mod center;
 #[cfg(feature = "full")]
 mod chat;
+#[cfg(feature = "full")]
+mod tv;
 mod emit;
 #[cfg(feature = "full")]
 mod gather;
@@ -152,7 +154,7 @@ async fn main() {
             }
             // An agent asking for JSON gets its usage error as JSON too.
             let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe" | "diag" | "gather" | "canvas" | "who" | "doc" | "doctor" | "view")) && own {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe" | "diag" | "gather" | "canvas" | "who" | "doc" | "doctor" | "view" | "tv")) && own {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -261,6 +263,8 @@ async fn main() {
         Cmd::Who { what, json } => std::process::exit(who::run(what, json).await),
         #[cfg(feature = "full")]
         Cmd::Chat { what, json } => chat::run(what, json).await,
+        #[cfg(feature = "full")]
+        Cmd::Tv { what, json } => tv::run(what, json).await,
         #[cfg(feature = "full")]
         Cmd::Mcp { config } => mcp::run(config).await,
         #[cfg(feature = "full")]
