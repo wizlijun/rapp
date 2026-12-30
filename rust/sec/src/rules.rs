@@ -433,8 +433,11 @@ fn effect_of(locks: &[Lockout], hit: Vec<Subject>, other_cause: bool) -> Option<
     })
 }
 
-fn revoke_line(fp: &str) -> String {
-    format!("这台要在中继那边吊销：rapp-relay revoke {fp}，或者让中继管理员来做")
+/// How the owner revokes the device of fingerprint `fp` (P4): on a computer of the family, in the app or with the CLI (by
+/// the fingerprint's first 8 digits); the relay's admin last.
+pub(crate) fn revoke_line(fp: &str) -> String {
+    let fp8: String = fp.chars().take(8).collect();
+    format!("在电脑上的 rApp 里打开这条发现，点「吊销这台」；或者在电脑上跑 rapp sec revoke {fp8}；也可以让中继管理员来做")
 }
 
 fn device_finding(fp: &str, c: &Case, s: Subject, hit: Option<&BTreeSet<String>>, subject: &dyn Fn(&str) -> Subject, source: &str) -> Finding {

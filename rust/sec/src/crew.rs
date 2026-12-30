@@ -490,7 +490,7 @@ mod tests {
                 other_cause: false,
             }),
             evidence: vec![Evidence { source: "中继摘要".into(), date: DAY.into(), n: 2 }],
-            fix: Some("这台要在中继那边吊销：rapp-relay revoke 90b4b70c1122334455667788990011223344556677889900aabbccddeeff0011，或者让中继管理员来做".into()),
+            fix: Some("在电脑上的 rApp 里打开这条发现，点「吊销这台」；或者在电脑上跑 rapp sec revoke 90b4b70c1122334455667788990011223344556677889900aabbccddeeff0011；也可以让中继管理员来做".into()),
             actions: vec!["是我加的".into(), "吊销这台".into()],
             state: "新".into(),
             scope: None,
@@ -568,7 +568,7 @@ mod tests {
             assert!(!text.contains(no), "{no} in {text}");
         }
         assert!(x["title"].as_str().unwrap().starts_with("设备1"), "{}", x["title"]);
-        assert!(x["fix"].as_str().unwrap().contains("rapp-relay revoke 90b4b70c，"), "{}", x["fix"]);
+        assert!(x["fix"].as_str().unwrap().contains("rapp sec revoke 90b4b70c；"), "{}", x["fix"]);
     }
 
     #[test]
@@ -680,7 +680,7 @@ mod tests {
         let m = material(&r, std::slice::from_ref(&one), &HashMap::new(), "t", "a");
         let x = &m["findings"][0];
         assert_eq!(x["title"], "设备1 一直在连一个已经不存在的编号");
-        assert!(x["fix"].as_str().unwrap().contains("在中继那边吊销"), "{}", x["fix"]);
+        assert!(x["fix"].as_str().unwrap().contains("点「吊销这台」；或者在电脑上跑 rapp sec revoke"), "{}", x["fix"]);
         assert_eq!(x["material"]["设备1"], "\"吊销\"");
         assert_eq!(replace_alone("在 iPhone 上，iPhoneDuo", "iPhone", "设备1"), "在 设备1 上，iPhoneDuo");
     }

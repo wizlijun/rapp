@@ -49,7 +49,7 @@ Map<String, dynamic> secLsFixture({bool both = false, bool me = true, bool learn
           'evidence': [
             {'source': 'relay', 'date': '2026-12-29', 'n': 1},
           ],
-          'fix': '是你加的就不用管。不是的话，这台要在中继那边吊销：rapp-relay revoke deadbeef，或者让中继管理员来做',
+          'fix': '是你加的就不用管。不是的话，在电脑上的 rApp 里打开这条发现，点「吊销这台」；或者在电脑上跑 rapp sec revoke deadbeef；也可以让中继管理员来做',
           'actions': ['是我加的', '吊销这台', '稍后再说'],
           'state': '新',
         },

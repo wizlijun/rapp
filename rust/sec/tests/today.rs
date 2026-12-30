@@ -124,7 +124,12 @@ fn l4_new_device_is_high() {
     let f = &r.findings[0];
     assert_eq!((f.rule.clone(), f.level.as_str()), (vec!["L4".to_string()], "高"));
     assert_eq!(f.actions[0], "是我加的");
-    assert!(f.fix.as_deref().unwrap().contains(&x), "the revoke line names the device");
+    // The owner revokes it on a computer of the family; the relay's admin is the last way.
+    let fix = f.fix.as_deref().unwrap();
+    assert!(fix.starts_with("是你加的就不用管。不是的话，在电脑上的 rApp 里打开这条发现，点「吊销这台」"), "{fix}");
+    assert!(fix.contains(&format!("在电脑上跑 rapp sec revoke {}", &x[..8])), "the revoke line names the device: {fix}");
+    assert!(fix.ends_with("也可以让中继管理员来做"), "{fix}");
+    assert!(!fix.contains("rapp-relay") && !fix.contains(&x), "{fix}");
     // One this machine knows (a trusted device) is not new.
     let mine = Known { mine: HashSet::from([x.clone()]), ..known() };
     assert!(scan(&d, &mine, "x").findings.is_empty());

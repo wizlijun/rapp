@@ -122,6 +122,9 @@ fn l8_new_range_is_low_and_ok_keeps_it_quiet_90_days() {
     assert_eq!(f.scope.as_deref(), Some("112.97.x.x"));
     assert_eq!(f.subject.fp8.as_deref(), Some(FP8));
     assert!(f.hint.is_none(), "{:?}", f.hint);
+    let fix = f.fix.as_deref().unwrap();
+    assert!(fix.contains("不是你，就换一个设备密码，再吊销这台：在电脑上的 rApp 里打开这条发现，点「吊销这台」"), "{fix}");
+    assert!(fix.contains(&format!("rapp sec revoke {FP8}")) && !fix.contains("rapp-relay"), "{fix}");
     // From home: nothing.
     assert!(run(&from(T0, HOME), &base, T0).is_empty());
 
@@ -238,6 +241,8 @@ fn a2_new_tier_is_medium_after_learning() {
     let f = &fs[0];
     assert_eq!((f.rule.clone(), f.level.as_str(), f.count), (vec!["A2".to_string()], MEDIUM, 4));
     assert_eq!(f.scope.as_deref(), Some("term"));
+    let fix = f.fix.as_deref().unwrap();
+    assert!(fix.contains("不是你，就吊销这台：在电脑上的 rApp 里") && fix.contains(&format!("rapp sec revoke {FP8}")), "{fix}");
     // Listing is not a tier it has to learn; a refused request did not do it.
     assert!(run(&[on("111111111", vec![count(T0, FP8, HOME, "list", "ok", 4)])], &base, T0).is_empty());
     assert!(run(&[on("111111111", vec![count(T0, FP8, HOME, "term", "refused", 4)])], &base, T0).is_empty());

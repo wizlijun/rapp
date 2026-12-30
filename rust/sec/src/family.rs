@@ -210,7 +210,7 @@ fn act_of(t: Tier) -> &'static str {
 }
 
 fn revoke_line(fp8: &str) -> String {
-    format!("吊销这台：rapp-relay revoke {fp8}，或者让中继管理员来做")
+    format!("吊销这台：{}", crate::rules::revoke_line(fp8))
 }
 
 /// L8, A1, A2 and A7, one finding per device and day.
