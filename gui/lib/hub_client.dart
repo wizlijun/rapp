@@ -127,7 +127,7 @@ class RestoredTerms {
 }
 
 class HubHost {
-  const HubHost(this.id, this.name, {this.lan = const [], this.route, this.os, this.fp});
+  const HubHost(this.id, this.name, {this.lan = const [], this.route, this.os, this.fp, this.revoked = false});
   final String id;
   final String name;
 
@@ -144,6 +144,9 @@ class HubHost {
 
   /// The host's fingerprint, as the hub knows it; null when never heard.
   final String? fp;
+
+  /// Its fingerprint is on the relay's list of revoked devices, as the hub last heard it.
+  final bool revoked;
 }
 
 /// One of A's screens, as the `desktop:` entry of its app list names them (main first).
@@ -2144,7 +2147,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
                 lan: [for (final a in (h['lan'] as List? ?? const [])) '$a'],
                 route: h['route'] is String ? h['route'] as String : null,
                 os: _word(h['os']),
-                fp: _word(h['fp'])))
+                fp: _word(h['fp']),
+                revoked: h['revoked'] == true))
             .toList();
         // A removed host's link is gone with it.
         final ids = {for (final h in hosts) h.id};
@@ -2163,7 +2167,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         final was = hosts.where((h) => h.id == id).firstOrNull;
         hosts = [
           ...hosts.where((h) => h.id != id),
-          HubHost(id, '${m['name'] ?? ''}', lan: was?.lan ?? const [], route: was?.route, os: was?.os, fp: was?.fp),
+          HubHost(id, '${m['name'] ?? ''}',
+              lan: was?.lan ?? const [], route: was?.route, os: was?.os, fp: was?.fp, revoked: was?.revoked ?? false),
         ];
       case 'opened':
         if (m['sid'] != null) _sessions[m['sid'] as Object] = _session(m);

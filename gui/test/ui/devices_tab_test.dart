@@ -194,6 +194,37 @@ void main() {
     expect(find.byKey(const ValueKey('state-service-111')), findsNothing);
   });
 
+  testWidgets('a device the relay revoked says 已吊销: as the hub says, or as this computer\'s service says', (tester) async {
+    await pumpTab(tester);
+    await tester.runAsync(() async {
+      t.emit({
+        'event': 'hosts',
+        'hosts': [
+          {'id': '111', 'name': 'mini', 'fp': 'aa11bb22cc33dd44', 'revoked': true},
+          {'id': '222', 'name': 'far', 'fp': 'EE55FF6677889900'},
+        ],
+      });
+      await flush();
+    });
+    await tester.pumpAndSettle();
+    expect(s.hub!.hosts.map((h) => h.revoked), [true, false]);
+    await tester.tap(find.byKey(const Key('device-picker')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byKey(const Key('device-111')), matching: find.textContaining('mini，已吊销')), findsWidgets);
+    expect(find.descendant(of: find.byKey(const Key('device-222')), matching: find.textContaining('已吊销')), findsNothing);
+    await tester.tap(find.byKey(const Key('device-111')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('device-revoked-111')), findsOneWidget);
+    // Not on the hub's list, but on the relay's as this computer's service has it (sec_status's revoked).
+    s.noteSecRevoked(['ee55ff6677889900']);
+    await pick(tester, 'device-222');
+    expect(find.byKey(const Key('device-revoked-222')), findsOneWidget);
+    expect(s.deviceRevoked('222'), isTrue);
+    s.noteSecRevoked(const []);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('device-revoked-222')), findsNothing);
+  });
+
   testWidgets('lists saved devices from the hub on start', (tester) async {
     await pumpTab(tester);
     expect(t.sent.where((m) => m['cmd'] == 'hosts'), isNotEmpty);

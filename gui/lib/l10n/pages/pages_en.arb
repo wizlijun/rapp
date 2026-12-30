@@ -2255,7 +2255,7 @@
   },
   "secActRevoke": "Revoke",
   "@secActRevoke": {
-    "description": "按钮：吊销这台设备（这期只弹说明）"
+    "description": "按钮：吊销这台设备（电脑上先问再吊销，手机上只弹说明）"
   },
   "secActLater": "Later",
   "@secActLater": {
@@ -2265,9 +2265,44 @@
   "@secRevokeBody": {
     "description": "「吊销这台」弹出的说明，下面是一条命令"
   },
-  "secRevokeLater": "Later you'll be able to revoke it right here",
-  "@secRevokeLater": {
-    "description": "「吊销这台」说明的最后一句"
+  "secRevokeOnComputer": "You can also revoke it in rApp on a computer: open this finding and tap Revoke",
+  "@secRevokeOnComputer": {
+    "description": "手机上「吊销这台」说明的最后一句：到电脑上吊销"
+  },
+  "secRevokeAsk": "Revoke {name}?",
+  "@secRevokeAsk": {
+    "description": "电脑上「吊销这台」确认框的标题；name 是设备名或编号",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "secRevokeAskBody": "Once revoked, it has to be added again before it can connect. The relay disconnects it right away.",
+  "@secRevokeAskBody": {
+    "description": "电脑上「吊销这台」确认框的正文"
+  },
+  "secRevokeYes": "Revoke",
+  "@secRevokeYes": {
+    "description": "确认框里的吊销按钮（危险色）"
+  },
+  "secRevokeDone": "{name} is revoked. It has to be added again to connect",
+  "@secRevokeDone": {
+    "description": "吊销成功",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "secRevokeAlready": "{name} was already revoked",
+  "@secRevokeAlready": {
+    "description": "吊销时它已经是吊销的",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
   },
   "secStateNew": "New",
   "@secStateNew": {

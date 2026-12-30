@@ -455,6 +455,7 @@
   "ovModelFilterBusy": "在忙",
   "ovModelFilterStreaming": "在传画面",
   "ovModelRelayCut": "中继连不上",
+  "ovModelRevoked": "已吊销",
   "ovModelFolded": "没连接",
   "ovModelThisDevice": "本机",
   "ovModelOnline": "在线",

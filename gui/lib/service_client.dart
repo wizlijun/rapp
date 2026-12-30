@@ -975,6 +975,12 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   Future<SecFinding?> secAct({String? device, required String id, required String act, int? days}) async =>
       SecFinding.fromJson((await _remoteRequest({'cmd': 'sec_act', 'device': ?device, 'id': id, 'act': act, 'days': ?days}))['finding']);
 
+  /// `sec_revoke` (owner only): revokes [target] (a whole fingerprint, its first 8 or more, or an ID) on the relay, from
+  /// this computer. A refusal is an answer ([SecRevoke.error] and the service's [SecRevoke.msg]); a failed connection
+  /// throws.
+  Future<SecRevoke> secRevoke(String target) async =>
+      SecRevoke.fromJson(await (await _remoteConnection()).requestRaw({'cmd': 'sec_revoke', 'target': target}));
+
   /// `host_send` (`rapp host send`'s IPC): [text] to this computer's Host, from the app (no terminal of its own). Sent
   /// or queued behind someone typing is taken; anything else (no Host, refused) throws, with the service's code.
   Future<void> hostSend(String text) async {

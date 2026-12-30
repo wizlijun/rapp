@@ -102,6 +102,9 @@ class DeviceColumn {
 /// What the lamp of a device the relay keeps away says (spec 2026-12-18-rapp-service-down-banner §3.5).
 String get relayCutWord => uiMNow.ovModelRelayCut;
 
+/// What a device the relay revoked says beside its name (security patrol P4 plan design 3).
+String get revokedWord => uiMNow.ovModelRevoked;
+
 /// What the lamp of a device folded on 全景 says: it is left alone, so there is no link to tell of.
 String get foldedLampWord => uiMNow.ovModelFolded;
 

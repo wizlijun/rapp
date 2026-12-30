@@ -64,6 +64,9 @@ void main() {
             'sec_on' when c['take'] != true => {'ok': false, 'error': 'held', 'summarizer': {'device': '2', 'name': 'PodcastMan'}},
             'sec_on' || 'sec_off' => {'ok': true, ...(secLsFixture()['status'] as Map<String, dynamic>)},
             'sec_act' => {'ok': true, 'finding': {...((secLsFixture()['findings'] as List).first as Map), 'state': '正常'}},
+            'sec_revoke' when c['target'] == 'deadbeef00112233' =>
+              {'ok': true, 'changed': true, 'fp': 'deadbeef00112233', 'msg': '已吊销 deadbeef00112233。它要重新添加才能再用'},
+            'sec_revoke' => {'ok': false, 'error': 'own_device', 'msg': '这是本机，不能吊销自己'},
             'host_send' when c['text'] == 'queued' => {'ok': true, 'queued': true, 'id': 1, 'pos': 1},
             'host_send' when c['text'] == 'none' => {'ok': false, 'error': 'no host', 'code': 'no host'},
             'host_send' => {'ok': true, 'term': 'term:pty:00000000000000bb', 'name': 'Host'},
@@ -110,6 +113,22 @@ void main() {
       await m.hostSend('queued');
       await expectLater(m.hostSend('none'), throwsA(isA<ServiceException>()));
       expect(() => HubSecSource(HubClient(FakeTransport()), devices: () => []).handToHost('x'), throwsUnsupportedError);
+    });
+
+    test('吊销: sec_revoke from this computer even when another sums up; a refusal is an answer; done reads the devices again', () async {
+      here = 'elsewhere';
+      var after = 0;
+      final s = LocalSecSource(m, onRevoked: () async => after++);
+      await s.list();
+      final ok = await s.revoke('deadbeef00112233');
+      expect((ok.ok, ok.changed, ok.fp), (true, true, 'deadbeef00112233'));
+      final sent = svc.received.where((c) => c['cmd'] == 'sec_revoke').toList();
+      expect(sent.single, {'cmd': 'sec_revoke', 'target': 'deadbeef00112233', 'req': ?sent.single['req']});
+      expect(after, 1);
+      final no = await s.revoke('123456789');
+      expect((no.ok, no.error, no.msg), (false, 'own_device', '这是本机，不能吊销自己'));
+      expect(after, 1, reason: 'nothing changed');
+      expect(() => HubSecSource(HubClient(FakeTransport()), devices: () => const []).revoke('x'), throwsUnsupportedError);
     });
 
     test('summing up here, nothing names a device', () async {

@@ -191,6 +191,25 @@ void main() {
         expect(t.sent.where((m) => m['cmd'] == 'remove_host').map((m) => m['id']), ['m1']);
       });
 
+      testWidgets('a revoked device says 已吊销 on its row', (tester) async {
+        size(tester);
+        await boot(tester);
+        await tester.runAsync(() async {
+          t.emit({
+            'event': 'hosts',
+            'hosts': [
+              {'id': 'm1', 'name': 'mini', 'fp': 'aa11bb22cc33dd44', 'revoked': true},
+              {'id': 'm2', 'name': 'mac2'},
+            ],
+          });
+          await flush();
+        });
+        await tester.pumpWidget(app(th, DevicesPage(state: s, nav: nav)));
+        await tester.pump();
+        expect(tester.widget<Text>(find.byKey(const Key('phone-revoked-m1'))).data, '已吊销');
+        expect(find.byKey(const Key('phone-revoked-m2')), findsNothing);
+      });
+
       testWidgets('device rows are 56', (tester) async {
         size(tester);
         await boot(tester, apps: ['m1/a', 'm1/b', 'm2/a', 'm2/b']);

@@ -9374,7 +9374,8 @@ class MainState extends ChangeNotifier {
 
   /// Loads the saved devices from the hub, then probes each one.
   Future<void> refreshDevices() async {
-    if (!hubUsable) return;
+    final revoked = readSecRevoked();
+    if (!hubUsable) return revoked;
     try {
       await hub!.refreshHosts();
     } catch (e) {
@@ -9383,7 +9384,39 @@ class MainState extends ChangeNotifier {
     _remap();
     notifyListeners();
     probeAll();
+    await revoked;
   }
+
+  /// The fingerprints the relay revoked, as this computer's service last said (`sec_status`'s `revoked`), lower case;
+  /// empty on a phone.
+  Set<String> secRevoked = const {};
+
+  /// Keeps [fps] as [secRevoked].
+  void noteSecRevoked(Iterable<String> fps) {
+    final next = {for (final f in fps) f.toLowerCase()};
+    if (next.length == secRevoked.length && next.containsAll(secRevoked)) return;
+    secRevoked = next;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Reads [secRevoked] from this computer's service; a phone, or a service that does not answer, leaves it.
+  Future<void> readSecRevoked() async {
+    final m = monitor;
+    if (m == null || !caps.hasService) return;
+    try {
+      noteSecRevoked((await m.secStatus()).revoked);
+    } catch (_) {}
+  }
+
+  /// Device [id] is revoked on the relay: the hub says so, or its fingerprint is on [secRevoked].
+  bool deviceRevoked(String id) {
+    final h = hub?.hosts.where((h) => h.id == id).firstOrNull;
+    if (h == null) return false;
+    return h.revoked || (h.fp != null && secRevoked.contains(h.fp!.toLowerCase()));
+  }
+
+  /// After 吊销这台 here: the relay's list and the hosts again (the hub does not send the hosts on a new list).
+  Future<void> afterRevoke() => refreshDevices();
 
   void probeAll() {
     for (final h in hub?.hosts ?? const <HubHost>[]) {

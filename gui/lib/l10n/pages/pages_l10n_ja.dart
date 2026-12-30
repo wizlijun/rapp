@@ -2060,7 +2060,28 @@ class PagesL10nJa extends PagesL10n {
   String get secRevokeBody => 'この機器は中継側で失効させる必要があります。次のコマンドを中継の管理者に渡してください：';
 
   @override
-  String get secRevokeLater => '今後はここから直接失効できるようになります';
+  String get secRevokeOnComputer => 'パソコンの rApp でも失効できます：この項目を開いて「失効させる」を押してください';
+
+  @override
+  String secRevokeAsk(String name) {
+    return '$name を失効させますか？';
+  }
+
+  @override
+  String get secRevokeAskBody => '失効させると、もう一度追加しないとつながりません。中継はすぐに切断します。';
+
+  @override
+  String get secRevokeYes => '失効させる';
+
+  @override
+  String secRevokeDone(String name) {
+    return '$name を失効させました。もう一度追加しないとつながりません';
+  }
+
+  @override
+  String secRevokeAlready(String name) {
+    return '$name はもう失効しています';
+  }
 
   @override
   String get secStateNew => '新規';

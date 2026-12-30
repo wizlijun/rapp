@@ -2827,6 +2827,12 @@ abstract class UiML10n {
   /// **'Can’t reach the relay'**
   String get ovModelRelayCut;
 
+  /// 设备列表里设备名旁边的字：这台在中继上被吊销了
+  ///
+  /// In en, this message translates to:
+  /// **'Revoked'**
+  String get ovModelRevoked;
+
   /// 在全景里收起的设备：没去连它
   ///
   /// In en, this message translates to:

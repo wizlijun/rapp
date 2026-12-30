@@ -26,14 +26,21 @@ abstract class SecSource {
   /// 交给 Host (spec §5.3「谁开」): [text] to this computer's Host; throws when it did not take it. Only where
   /// [canSwitch]: a phone has no Host of its own.
   Future<void> handToHost(String text);
+
+  /// 吊销这台 (P4 plan design 3): revokes [target] (a fingerprint, its start, or an ID) on the relay. Always from this
+  /// computer's own service, wherever the findings are summed up; only where [canSwitch]: a phone cannot.
+  Future<SecRevoke> revoke(String target);
 }
 
 /// This computer, through its service. When another device sums up, the findings and the allow list are read from
 /// there (`sec_ls` with `device`), and 现在查一次 and the buttons go there; the status stays this one's. When this one
 /// sums up (or nobody does), nothing names a device.
 class LocalSecSource implements SecSource {
-  LocalSecSource(this.monitor);
+  LocalSecSource(this.monitor, {this.onRevoked});
   final ServiceMonitor monitor;
+
+  /// After a device was revoked here: the device list reads the hosts and the relay's list again.
+  final Future<void> Function()? onRevoked;
 
   /// The other device that summed up when last read; null when this one does, or nobody.
   String? _elsewhere;
@@ -82,6 +89,13 @@ class LocalSecSource implements SecSource {
 
   @override
   Future<void> handToHost(String text) => monitor.hostSend(text);
+
+  @override
+  Future<SecRevoke> revoke(String target) async {
+    final r = await monitor.secRevoke(target);
+    if (r.ok) await onRevoked?.call();
+    return r;
+  }
 }
 
 /// A phone's (or a computer without a service of its own): asks the devices [devices] names, in order, until one
@@ -142,13 +156,16 @@ class HubSecSource implements SecSource {
 
   @override
   Future<void> handToHost(String text) => throw UnsupportedError('a phone has no Host of its own');
+
+  @override
+  Future<SecRevoke> revoke(String target) => throw UnsupportedError('a phone does not revoke');
 }
 
 /// The page's source for [state]: this computer's service where it has one, else the devices the hub knows (online
 /// first); null with neither.
 SecSource? secSourceOf(MainState state) {
   final m = state.monitor;
-  if (m != null && caps.hasService) return LocalSecSource(m);
+  if (m != null && caps.hasService) return LocalSecSource(m, onRevoked: state.afterRevoke);
   final hub = state.hub;
   if (hub == null) return null;
   return HubSecSource(hub, devices: () {

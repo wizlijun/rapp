@@ -2060,7 +2060,28 @@ class PagesL10nZh extends PagesL10n {
   String get secRevokeBody => '这台要在中继那边吊销。把下面这条命令交给中继管理员：';
 
   @override
-  String get secRevokeLater => '以后能在这里直接吊销';
+  String get secRevokeOnComputer => '也可以到电脑上的 rApp 里吊销：打开这条发现，点「吊销这台」';
+
+  @override
+  String secRevokeAsk(String name) {
+    return '吊销 $name？';
+  }
+
+  @override
+  String get secRevokeAskBody => '吊销以后，这台要重新添加才能再连进来。中继会马上断开它。';
+
+  @override
+  String get secRevokeYes => '吊销';
+
+  @override
+  String secRevokeDone(String name) {
+    return '已吊销 $name。它要重新添加才能再连进来';
+  }
+
+  @override
+  String secRevokeAlready(String name) {
+    return '$name 已经吊销过了';
+  }
 
   @override
   String get secStateNew => '新';

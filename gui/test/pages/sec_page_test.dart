@@ -54,6 +54,18 @@ class FakeSec implements SecSource {
     if (handError case final e?) throw e;
   }
 
+  /// What 吊销 asked for, and what it answers (or throws).
+  final revoked = <String>[];
+  SecRevoke revokeReply = const SecRevoke(ok: true, changed: true, fp: 'deadbeef00112233');
+  Object? revokeError;
+
+  @override
+  Future<SecRevoke> revoke(String target) async {
+    revoked.add(target);
+    if (revokeError case final e?) throw e;
+    return revokeReply;
+  }
+
   @override
   Future<SecFinding?> act(String id, String act, {int? days}) async {
     asked.add('$id $act');
@@ -122,20 +134,100 @@ void main() {
     expect(f.asked, contains('6f04830ce915 ok'));
   });
 
-  testWidgets('吊销这台 only explains: the relay command, nothing sent', (tester) async {
-    final f = FakeSec();
-    await pump(tester, f);
-    await tester.tap(find.byKey(const Key('sec-finding-a1b2c3d4e5f6')));
-    await tester.pumpAndSettle();
-    f.asked.clear();
-    await tester.tap(find.byKey(const Key('sec-act-revoke')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('sec-revoke-dialog')), findsOneWidget);
-    Finder inDialog(Finder f) => find.descendant(of: find.byKey(const Key('sec-revoke-dialog')), matching: f);
-    expect(inDialog(find.textContaining('这台要在中继那边吊销')), findsOneWidget);
-    expect(inDialog(find.text('rapp-relay revoke deadbeef00112233')), findsOneWidget);
-    expect(inDialog(find.textContaining('以后能在这里直接吊销')), findsOneWidget);
-    expect(f.asked, isEmpty, reason: 'no revoke request this round (Q1 B)');
+  group('吊销这台', () {
+    final confirm = find.byKey(const Key('sec-revoke-confirm'));
+    Finder inBox(Finder box, Finder f) => find.descendant(of: box, matching: f);
+
+    /// Opens the new device's finding and taps 吊销这台.
+    Future<void> tapRevoke(WidgetTester tester, FakeSec f) async {
+      await pump(tester, f);
+      await tester.tap(find.byKey(const Key('sec-finding-a1b2c3d4e5f6')));
+      await tester.pumpAndSettle();
+      f.asked.clear();
+      await tester.tap(find.byKey(const Key('sec-act-revoke')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('on a computer it asks first; 取消 sends nothing', (tester) async {
+      final f = FakeSec();
+      await tapRevoke(tester, f);
+      expect(confirm, findsOneWidget);
+      expect(inBox(confirm, find.text('吊销 MacBook-Air？')), findsOneWidget);
+      expect(inBox(confirm, find.textContaining('吊销以后，这台要重新添加才能再连进来')), findsOneWidget);
+      expect(inBox(confirm, find.textContaining('中继会马上断开它')), findsOneWidget);
+      expect(find.byKey(const Key('sec-revoke-command')), findsNothing, reason: 'no relay command on a computer');
+      await tester.tap(find.byKey(const Key('sec-revoke-no')));
+      await tester.pumpAndSettle();
+      expect(confirm, findsNothing);
+      expect(f.revoked, isEmpty);
+      expect(f.asked, isEmpty);
+    });
+
+    testWidgets('吊销 sends one revoke for the whole fingerprint and says it is done', (tester) async {
+      final f = FakeSec();
+      await tapRevoke(tester, f);
+      await tester.tap(find.byKey(const Key('sec-revoke-yes')));
+      await tester.pumpAndSettle();
+      expect(confirm, findsNothing);
+      expect(f.revoked, ['deadbeef00112233']);
+      expect(find.text('已吊销 MacBook-Air。它要重新添加才能再连进来'), findsOneWidget);
+      // Already revoked: said so.
+      f.revokeReply = const SecRevoke(ok: true, fp: 'deadbeef00112233');
+      await tester.tap(find.byKey(const Key('sec-act-revoke')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sec-revoke-yes')));
+      await tester.pumpAndSettle();
+      expect(f.revoked, hasLength(2));
+      expect(find.text('MacBook-Air 已经吊销过了'), findsOneWidget);
+    });
+
+    testWidgets('a refusal says the service\'s words as they are', (tester) async {
+      final f = FakeSec();
+      await tapRevoke(tester, f);
+      await tester.tap(find.byKey(const Key('sec-revoke-no')));
+      await tester.pumpAndSettle();
+      for (final code in ['old_relay', 'no_relay', 'not_computer', 'own_device', 'unknown_device', 'ambiguous', 'limit', 'failed']) {
+        final msg = '服务说的话（$code）';
+        f.revokeReply = SecRevoke(error: code, msg: msg);
+        await tester.tap(find.byKey(const Key('sec-act-revoke')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('sec-revoke-yes')));
+        await tester.pumpAndSettle();
+        expect(find.text(msg), findsOneWidget, reason: code);
+        expect(find.textContaining('已吊销'), findsNothing, reason: code);
+      }
+      expect(f.revoked, hasLength(8));
+      // Without words of its own (an older service): the code; a failed call: why.
+      f.revokeReply = const SecRevoke(error: 'unknown cmd');
+      await tester.tap(find.byKey(const Key('sec-act-revoke')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sec-revoke-yes')));
+      await tester.pumpAndSettle();
+      expect(find.text('没做成：unknown cmd'), findsOneWidget);
+      f.revokeError = 'service not running';
+      await tester.tap(find.byKey(const Key('sec-act-revoke')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sec-revoke-yes')));
+      await tester.pumpAndSettle();
+      expect(find.text('没做成：service not running'), findsOneWidget);
+    });
+
+    testWidgets('on a phone it only explains, and says where to do it: nothing to send', (tester) async {
+      final f = FakeSec(canSwitch: false);
+      await tapRevoke(tester, f);
+      final box = find.byKey(const Key('sec-revoke-dialog'));
+      expect(box, findsOneWidget);
+      expect(confirm, findsNothing);
+      expect(inBox(box, find.textContaining('这台要在中继那边吊销')), findsOneWidget);
+      expect(inBox(box, find.text('rapp-relay revoke deadbeef00112233')), findsOneWidget);
+      expect(inBox(box, find.textContaining('到电脑上的 rApp 里吊销：打开这条发现，点「吊销这台」')), findsOneWidget);
+      expect(inBox(box, find.textContaining('以后能在这里直接吊销')), findsNothing);
+      expect(find.byKey(const Key('sec-revoke-yes')), findsNothing);
+      await tester.tap(inBox(box, find.text('关闭')));
+      await tester.pumpAndSettle();
+      expect(f.revoked, isEmpty);
+      expect(f.asked, isEmpty);
+    });
   });
 
   testWidgets('a name is shown as it is, never read as markup', (tester) async {

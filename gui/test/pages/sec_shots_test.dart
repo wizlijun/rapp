@@ -2,7 +2,8 @@
 //   flutter test test/pages/sec_shots_test.dart --dart-define=RAPP_SHOTS_DIR=<an existing directory>
 // Dark (matrix) and light (paper): the page's list, the 中 finding's detail (sketch 1), and the daily line as the phone's
 // home message card. Third round: 交给 Host (dark and light), the crew on duty, and Android's lock-screen notification of
-// the 高 count (a likeness drawn here, dark in Chinese and light in English). The IPs are documentation ones (203.0.113.x,
+// the 高 count (a likeness drawn here, dark in Chinese and light in English). Fourth round: 吊销这台 asked on a computer,
+// and explained on a phone (dark and light). The IPs are documentation ones (203.0.113.x,
 // 198.51.100.x, 192.0.2.x), not real homes.
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -116,11 +117,11 @@ Map<String, dynamic> _reply({bool? host, Map<String, dynamic>? crew}) {
 
 /// Answers the page from [_reply]; a button only changes the state, as the service would.
 class _Sec implements SecSource {
-  _Sec({bool? host, Map<String, dynamic>? crew}) : reply = _reply(host: host, crew: crew);
+  _Sec({bool? host, Map<String, dynamic>? crew, this.canSwitch = true}) : reply = _reply(host: host, crew: crew);
   final Map<String, dynamic> reply;
 
   @override
-  bool get canSwitch => true;
+  final bool canSwitch;
 
   @override
   Future<SecList> list({int days = 7}) async => SecList.fromJson(reply);
@@ -133,6 +134,9 @@ class _Sec implements SecSource {
 
   @override
   Future<void> handToHost(String text) async {}
+
+  @override
+  Future<SecRevoke> revoke(String target) async => const SecRevoke(ok: true, changed: true);
 
   @override
   Future<SecFinding?> act(String id, String act, {int? days}) async {
@@ -161,7 +165,8 @@ void main() {
   Future<void> shot(WidgetTester tester, String name) async {
     await tester.runAsync(() async {
       final b = tester.renderObject<RenderRepaintBoundary>(find.byKey(const Key('shot')));
-      // Logical sizes below stay under 800, so a picture's long side stays under 1600.
+      // Logical sizes below stay under 800, so a picture's long side stays under 1600; the phone's 390×844 does not
+      // (1688): shrink it before looking.
       final img = await b.toImage(pixelRatio: 2);
       final data = await img.toByteData(format: ui.ImageByteFormat.png);
       File('$_dir/$name.png').writeAsBytesSync(data!.buffer.asUint8List());
@@ -235,6 +240,30 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('已经交给 Host'), findsOneWidget);
       await shot(tester, 'sec-hand-$look');
+    });
+
+    testWidgets('吊销这台 on a computer: asked first ($look)', skip: skip != null, (tester) async {
+      await size(tester, const Size(560, 520));
+      await tester.pumpWidget(app(theme, SecPage(source: _Sec())));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sec-finding-a1b2c3d4e5f6')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sec-act-revoke')));
+      await tester.pumpAndSettle();
+      expect(find.text('吊销 MacBook-Air？'), findsOneWidget);
+      await shot(tester, 'sec-revoke-confirm-$look');
+    });
+
+    testWidgets('吊销这台 on a phone: how, and where to do it ($look)', skip: skip != null, (tester) async {
+      await size(tester, const Size(390, 844));
+      await tester.pumpWidget(app(theme, SecPage(source: _Sec(canSwitch: false))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sec-finding-a1b2c3d4e5f6')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sec-act-revoke')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('到电脑上的 rApp 里吊销'), findsOneWidget);
+      await shot(tester, 'sec-revoke-phone-$look');
     });
   }
 

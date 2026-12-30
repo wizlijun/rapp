@@ -1,6 +1,7 @@
 // A finding in full (security patrol spec §6.4 sketches 1 and 2): who, from where (the whole IP, only on the owner's
-// pages), what it went for, how many, what it caused, what to do; and its buttons (§6.5). 「吊销这台」 only explains
-// this round (Q1 B): the relay's command to hand to its admin. Opening a new one marks it 已看.
+// pages), what it went for, how many, what it caused, what to do; and its buttons (§6.5). 「吊销这台」 on a computer asks,
+// then revokes through this computer's service; on a phone it only explains (Q1 B): the relay's command to hand to its
+// admin, and that a computer can do it. Opening a new one marks it 已看.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -30,6 +31,9 @@ class _SecDetailState extends State<SecDetail> {
   bool _busy = false;
   String? _note;
 
+  /// [_note] says it was done, not that it went wrong.
+  bool _noteOk = false;
+
   @override
   void initState() {
     super.initState();
@@ -45,6 +49,7 @@ class _SecDetailState extends State<SecDetail> {
     setState(() {
       _busy = true;
       _note = null;
+      _noteOk = false;
     });
     try {
       final f = await widget.source.act(_f.id, act);
@@ -58,7 +63,58 @@ class _SecDetailState extends State<SecDetail> {
     }
   }
 
-  Future<void> _revoke() async {
+  Future<void> _revoke() => widget.source.canSwitch ? _revokeHere() : _revokeHow();
+
+  /// On a computer: asks, and only 吊销 sends `sec_revoke`; then says what came of it.
+  Future<void> _revokeHere() async {
+    final w = context.pagesWords;
+    final s = _f.subject;
+    final name = s.name ?? s.id ?? s.fp8 ?? '';
+    final target = s.revokeKey ?? s.id;
+    if (target == null) return _revokeHow();
+    final yes = await showDialog<bool>(
+      context: context,
+      animationStyle: popupMotion(context),
+      builder: (c) => AlertDialog(
+        key: const Key('sec-revoke-confirm'),
+        title: Text(w.secRevokeAsk(name)),
+        content: Text(w.secRevokeAskBody),
+        actions: [
+          TextButton(
+              key: const Key('sec-revoke-no'), autofocus: true, onPressed: () => Navigator.pop(c, false), child: Text(c.commonWords.cancel)),
+          TextButton(
+            key: const Key('sec-revoke-yes'),
+            style: TextButton.styleFrom(foregroundColor: RappTokens.of(c).danger),
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(w.secRevokeYes),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _note = null;
+      _noteOk = false;
+    });
+    try {
+      final r = await widget.source.revoke(target);
+      if (!mounted) return;
+      setState(() {
+        _noteOk = r.ok;
+        _note = r.ok
+            ? (r.changed ? w.secRevokeDone(name) : w.secRevokeAlready(name))
+            : r.msg ?? w.secFailed(r.error ?? '');
+      });
+    } catch (e) {
+      if (mounted) setState(() => _note = w.secFailed('$e'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// On a phone: the relay's command to hand to its admin, and that a computer can do it.
+  Future<void> _revokeHow() async {
     final w = context.pagesWords;
     final t = RappTokens.of(context);
     final command = secRevokeCommand(_f.subject);
@@ -72,7 +128,7 @@ class _SecDetailState extends State<SecDetail> {
           const SizedBox(height: 8),
           SelectableText(command, key: const Key('sec-revoke-command'), style: t.monoOf(TextStyle(color: t.text))),
           const SizedBox(height: 8),
-          Text(w.secRevokeLater, style: TextStyle(color: t.muted)),
+          Text(w.secRevokeOnComputer, style: TextStyle(color: t.muted)),
         ]),
         actions: [
           TextButton(
@@ -156,7 +212,12 @@ class _SecDetailState extends State<SecDetail> {
           ),
         const SizedBox(height: 4),
         Text([f.id, if (f.rule.isNotEmpty) f.rule.join(w.secListSep)].join(' · '), style: muted),
-        if (_note != null) ...[const SizedBox(height: 8), alertText(context, _note!, key: const Key('sec-detail-note'))],
+        if (_note != null) ...[
+          const SizedBox(height: 8),
+          _noteOk
+              ? Text(_note!, key: const Key('sec-detail-note'), style: TextStyle(color: t.ok))
+              : alertText(context, _note!, key: const Key('sec-detail-note')),
+        ],
         const SizedBox(height: 16),
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final a in f.actions)

@@ -2124,7 +2124,28 @@ class PagesL10nEn extends PagesL10n {
   String get secRevokeBody => 'This device has to be revoked on the relay. Give this command to the relay\'s admin:';
 
   @override
-  String get secRevokeLater => 'Later you\'ll be able to revoke it right here';
+  String get secRevokeOnComputer => 'You can also revoke it in rApp on a computer: open this finding and tap Revoke';
+
+  @override
+  String secRevokeAsk(String name) {
+    return 'Revoke $name?';
+  }
+
+  @override
+  String get secRevokeAskBody => 'Once revoked, it has to be added again before it can connect. The relay disconnects it right away.';
+
+  @override
+  String get secRevokeYes => 'Revoke';
+
+  @override
+  String secRevokeDone(String name) {
+    return '$name is revoked. It has to be added again to connect';
+  }
+
+  @override
+  String secRevokeAlready(String name) {
+    return '$name was already revoked';
+  }
 
   @override
   String get secStateNew => 'New';

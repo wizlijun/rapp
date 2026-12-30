@@ -108,4 +108,14 @@ void main() {
     final on = SecSwitch.fromJson({'ok': true, ...(secLsFixture()['status'] as Map<String, dynamic>)});
     expect((on.heldBy, on.status!.on, on.status!.me), (null, true, true));
   });
+
+  test('sec_status says the relay\'s list of revoked devices; sec_revoke\'s answers', () {
+    final s = SecStatus.fromJson({'revoked': ['deadbeef00112233', 7, '']});
+    expect(s.revoked, ['deadbeef00112233']);
+    expect(const SecStatus().revoked, isEmpty, reason: 'an older service says none');
+    final ok = SecRevoke.fromJson({'ok': true, 'changed': true, 'fp': 'deadbeef00112233', 'msg': '已吊销'});
+    expect((ok.ok, ok.changed, ok.fp, ok.error), (true, true, 'deadbeef00112233', null));
+    final no = SecRevoke.fromJson({'ok': false, 'error': 'own_device', 'msg': '这是本机，不能吊销自己'});
+    expect((no.ok, no.changed, no.error, no.msg), (false, false, 'own_device', '这是本机，不能吊销自己'));
+  });
 }

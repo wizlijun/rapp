@@ -184,8 +184,8 @@ class SecFinding {
   int get rank => secRank(level);
 }
 
-/// What a button of a finding asks the service to do (`sec_act`'s `act`); `revoke` sends nothing this round (Q1 B:
-/// the page explains how instead). Null for a button this app does not know.
+/// What a button of a finding asks the service to do (`sec_act`'s `act`); `revoke` is not `sec_act`'s: on a computer it
+/// is `sec_revoke` after asking, on a phone only how (Q1 B). Null for a button this app does not know.
 String? secActOf(String action) => switch (action) {
       '正常' => 'ok',
       '30 天别报' => 'quiet',
@@ -302,6 +302,7 @@ class SecStatus {
     this.learning = false,
     this.crew,
     this.host,
+    this.revoked = const [],
   });
   factory SecStatus.fromJson(Object? v) {
     final m = _map(v);
@@ -318,6 +319,7 @@ class SecStatus {
       learning: _bool(m['learning']),
       crew: SecCrew.fromJson(m['crew']),
       host: m['host'] is bool ? m['host'] as bool : null,
+      revoked: [for (final f in _strings(m['revoked'])) if (f.isNotEmpty) f],
     );
   }
 
@@ -354,8 +356,25 @@ class SecStatus {
   /// This device has a Host now; null: the service does not say (older than the third round).
   final bool? host;
 
+  /// The fingerprints the relay revoked, as this computer's relay link last heard (fourth round); empty: none, or an
+  /// older service.
+  final List<String> revoked;
+
   /// Someone else sums up.
   bool get elsewhere => summarizer != null && !me;
+}
+
+/// `sec_revoke`'s answer: revoked ([changed]: just now; else it already was), or why not ([error], one of
+/// `old_relay`, `no_relay`, `not_computer`, `own_device`, `unknown_device`, `ambiguous`, `limit`, `failed`), with the
+/// service's words for it ([msg], Chinese).
+class SecRevoke {
+  const SecRevoke({this.ok = false, this.changed = false, this.fp, this.error, this.msg});
+  factory SecRevoke.fromJson(Object? v) {
+    final m = _map(v);
+    return SecRevoke(ok: _bool(m['ok']), changed: _bool(m['changed']), fp: _str(m['fp']), error: _str(m['error']), msg: _str(m['msg']));
+  }
+  final bool ok, changed;
+  final String? fp, error, msg;
 }
 
 /// `sec_ls`: the findings of the days asked for, the allow list, and the status.

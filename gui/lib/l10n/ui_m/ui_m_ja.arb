@@ -456,6 +456,7 @@
   "ovModelFilterBusy": "作業中",
   "ovModelFilterStreaming": "画面を送信中",
   "ovModelRelayCut": "中継サーバーにつながりません",
+  "ovModelRevoked": "失効済み",
   "ovModelFolded": "未接続",
   "ovModelThisDevice": "このデバイス",
   "ovModelOnline": "オンライン",

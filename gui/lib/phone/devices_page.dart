@@ -149,7 +149,10 @@ class _DeviceListState extends State<DeviceList> {
                         style: style?.copyWith(color: c.offline ? t.muted : t.text, fontWeight: FontWeight.w600)),
                   ),
                   // The relay keeps it away (service-down spec §3.5): said in words, not only by the lamp.
-                  if (c.relayCut)
+                  // Revoked on the relay (security patrol P4): said in words, as 中继连不上 is.
+                  if (state.deviceRevoked(c.id!))
+                    Text(revokedWord, key: Key('phone-revoked-${c.id}'), style: style?.copyWith(color: t.muted))
+                  else if (c.relayCut)
                     Text(relayCutWord, key: Key('phone-relay-cut-${c.id}'), style: style?.copyWith(color: t.muted)),
                   // 清理 (term-clean spec §7.1): only where the device can.
                   if (!c.offline && state.canClean(c.id!))

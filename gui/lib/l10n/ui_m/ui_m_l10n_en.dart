@@ -1762,6 +1762,9 @@ class UiML10nEn extends UiML10n {
   String get ovModelRelayCut => 'Can’t reach the relay';
 
   @override
+  String get ovModelRevoked => 'Revoked';
+
+  @override
   String get ovModelFolded => 'Not connected';
 
   @override

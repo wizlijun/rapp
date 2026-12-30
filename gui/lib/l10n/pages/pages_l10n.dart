@@ -3637,7 +3637,7 @@ abstract class PagesL10n {
   /// **'I added it'**
   String get secActMine;
 
-  /// 按钮：吊销这台设备（这期只弹说明）
+  /// 按钮：吊销这台设备（电脑上先问再吊销，手机上只弹说明）
   ///
   /// In en, this message translates to:
   /// **'Revoke'**
@@ -3655,11 +3655,41 @@ abstract class PagesL10n {
   /// **'This device has to be revoked on the relay. Give this command to the relay\'s admin:'**
   String get secRevokeBody;
 
-  /// 「吊销这台」说明的最后一句
+  /// 手机上「吊销这台」说明的最后一句：到电脑上吊销
   ///
   /// In en, this message translates to:
-  /// **'Later you\'ll be able to revoke it right here'**
-  String get secRevokeLater;
+  /// **'You can also revoke it in rApp on a computer: open this finding and tap Revoke'**
+  String get secRevokeOnComputer;
+
+  /// 电脑上「吊销这台」确认框的标题；name 是设备名或编号
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke {name}?'**
+  String secRevokeAsk(String name);
+
+  /// 电脑上「吊销这台」确认框的正文
+  ///
+  /// In en, this message translates to:
+  /// **'Once revoked, it has to be added again before it can connect. The relay disconnects it right away.'**
+  String get secRevokeAskBody;
+
+  /// 确认框里的吊销按钮（危险色）
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke'**
+  String get secRevokeYes;
+
+  /// 吊销成功
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is revoked. It has to be added again to connect'**
+  String secRevokeDone(String name);
+
+  /// 吊销时它已经是吊销的
+  ///
+  /// In en, this message translates to:
+  /// **'{name} was already revoked'**
+  String secRevokeAlready(String name);
 
   /// 发现的状态：新
   ///
