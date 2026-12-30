@@ -6,7 +6,7 @@
 // of table pictures (rapp-roundtable `crates/pack/src/export.rs` `build`: `theme` is `{"files": {"table-bg.png": …,
 // "table-fg.png": …}}`, else the last export's, else null); a public build with no theme installed has none, and being
 // the newest it would leave the phone a table with no table. So the packs come from the newest export, the backdrop from
-// the newest export that has one ([rtHasBackdrop]); only when no online computer has one is there none.
+// the newest export that has one ([rtHasBackdrop]); when no online computer has one, the backdrop in use stays.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -130,10 +130,15 @@ class CharTableSync {
       if (rtHasBackdrop(a.index) && _newer(a, backdrop)) backdrop = a;
     }
     if (best == null) return SyncResult.none;
-    // The newest export, its backdrop the newest there is (its own when it has one).
-    final themeFrom = backdrop?.device;
-    final index = backdrop == null || backdrop == best ? best.index : {...best.index, 'theme': backdrop.index['theme']};
+    // The newest export, its backdrop the newest there is (its own when it has one). None online has one: the one in use
+    // stays while its files are all here (森·太一 12-31: a Mac offline for a while must not take the table away).
     final old = await cache.index();
+    var themeFrom = backdrop?.device;
+    var index = backdrop == null || backdrop == best ? best.index : {...best.index, 'theme': backdrop.index['theme']};
+    if (backdrop == null && old != null && rtHasBackdrop(old) && await _allHere(old)) {
+      themeFrom = _themeFrom;
+      index = {...best.index, 'theme': old['theme']};
+    }
     if (old != null && jsonEncode(old) == jsonEncode(index)) {
       _from = best.device;
       _themeFrom = themeFrom;
@@ -147,6 +152,7 @@ class CharTableSync {
       final seen = <String>{};
       for (final f in files) {
         if (!seen.add(f.name) || await cache.has(f.name)) continue;
+        // A kept backdrop is all here already ([_allHere]), so a theme file asked for has its computer.
         final device = f.theme ? themeFrom! : best.device;
         final data = await _fetch(device, f) ?? await _fetch(device, f);
         if (data == null) return SyncResult.failed;
@@ -160,6 +166,18 @@ class CharTableSync {
     _from = best.device;
     _themeFrom = themeFrom;
     return SyncResult.updated;
+  }
+
+  /// Whether every table picture [index] names is in the cache.
+  Future<bool> _allHere(Map<String, Object?> index) async {
+    try {
+      for (final f in rtFiles({'theme': index['theme']})) {
+        if (!await cache.has(f.name)) return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Whether [a] beats [than]: made later, or as late and from the computer the export in use came from.

@@ -207,10 +207,43 @@ void main() {
     expect(json('routes.json')['theme/table-bg.png'], 'files/${_sha(a, 'theme/table-bg.png')}.png');
     expect(api.chunks.map((c) => c.device).toSet(), {'a'});
 
-    // None with a backdrop left online: no backdrop.
+    // None with a backdrop left online: the one in use stays (森·太一 12-31: a Mac offline for a while must not take the
+    // table away), and nothing is asked for.
     online.remove('a');
+    api.chunks.clear();
+    expect(await s.once(), SyncResult.same);
+    expect((s.from, s.themeFrom), ('c', 'a'));
+    expect((await cache.index())!['theme'], a.index['theme']);
+    expect(api.chunks, isEmpty);
+  });
+
+  test('none online has a backdrop: the cached one stays, with the newest packs', () async {
+    final a = _make('2026-12-28T10:00:00Z', content: bg('a'));
+    expect(await sync(_Api({'a': a}), ['a']).once(), SyncResult.updated);
+    // A restart; the Mac with the backdrop is offline, a public one has a newer export.
+    final b = _make('2026-12-28T11:00:00Z', content: {'250068177/idle.png': utf8.encode('new outfit')}, backdrop: false);
+    final api = _Api({'b': b});
+    final s = sync(api, ['b']);
     expect(await s.once(), SyncResult.updated);
-    expect(s.themeFrom, isNull);
+    expect(s.from, 'b');
+    final index = (await cache.index())!;
+    expect(index['made_at'], '2026-12-28T11:00:00Z');
+    expect(index['packs'], b.index['packs']);
+    expect(index['theme'], a.index['theme']);
+    expect(json('routes.json')['theme/table-bg.png'], 'files/${_sha(a, 'theme/table-bg.png')}.png');
+    expect(api.chunks.where((c) => c.name.startsWith(_sha(a, 'theme/table-bg.png'))), isEmpty);
+    api.chunks.clear();
+    expect(await s.once(), SyncResult.same);
+    expect(api.chunks, isEmpty);
+  });
+
+  test('a cached backdrop whose files are gone is not kept', () async {
+    final a = _make('2026-12-28T10:00:00Z', content: bg('a'));
+    expect(await sync(_Api({'a': a}), ['a']).once(), SyncResult.updated);
+    File('${root.path}/files/${_sha(a, 'theme/table-bg.png')}.png').deleteSync();
+    final b = _make('2026-12-28T11:00:00Z', backdrop: false);
+    final s = sync(_Api({'b': b}), ['b']);
+    expect(await s.once(), SyncResult.updated);
     expect((await cache.index())!['theme'], isNull);
   });
 
