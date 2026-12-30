@@ -221,6 +221,12 @@ rapp tv meeting [--if-seq N] [--owner] [--json]   切回会议；--if-seq：只�
 rapp tv add <名字> <文件 | 网址> [--as page|video|image] [--json]   登记一个台，只登记不切；同名是改它
 rapp tv rm <名字> [--json]                     删掉一个台；正在放就回会议
 rapp tv now [--fetch] [--json]                 给圆桌用：现在放的在这台设备上从哪儿放；--fetch 把别的设备的文件取过来（最多等 60 秒）
+rapp rt theme|recruit ls [--json]              圆桌的主题、缺省新人：有哪些、在用哪个
+rapp rt theme|recruit get [哪一个] [--to 目录]  取下来；不写就取在用的那个
+rapp rt theme|recruit submit <目录> --name <名字> [--base <哪一个>]   交一个候选；--base：目录里没有的部件照那一个
+rapp rt theme|recruit save <目录> --name <名字> [--base <哪一个>] [--use]   东家直接存；--use 存好就换上
+rapp rt theme|recruit keep|use|rm <哪一个> | use --default   留下候选、换上、删掉、换回自带的（只有东家能用，退出 5）
+rapp rt pull --to <目录> [--json]              给圆桌窗口用：把在用的主题、新人和每位 Host 身上那一身取到一个目录里
 rapp chat note [--json] [--] <一句话>           往大群里放一条建议（只在 Host 终端里能用；不送进谁的终端）
 rapp mcp                             给 Claude 应用用的 MCP 服务（stdio）：列 Host、对 Host 说一句、读它的终端、等它停下；话尾带「来自 Claude 应用」，不能往终端送命令、不能答确认框
 rapp mcp install [--dry-run]         把 rapp 装进 Claude 应用的配置（只加 rapp 一项，别的不动，改前留备份）；只有你自己的终端能做
@@ -365,6 +371,9 @@ pub enum Cmd {
     /// `rapp tv …` (rapp-tv spec 2026-12-30).
     #[cfg(feature = "full")]
     Tv { what: crate::tv::What, json: bool },
+    /// `rapp rt theme|recruit|pull` (round-table data spec 2026-12-31).
+    #[cfg(feature = "full")]
+    Rt { what: crate::rt::Cmd, json: bool },
     /// `rapp voice start|stop|cancel` (rapp-voice spec 2026-12-29).
     #[cfg(feature = "full")]
     Voice { what: crate::voice::What, json: bool },
@@ -538,6 +547,8 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "speak" => crate::speak::parse(rest).map(Cmd::Speak),
         #[cfg(feature = "full")]
         "tv" => crate::tv::parse(rest).map(|(what, json)| Cmd::Tv { what, json }),
+        #[cfg(feature = "full")]
+        "rt" => crate::rt::parse(rest).map(|(what, json)| Cmd::Rt { what, json }),
         "emit" => emit(rest),
         #[cfg(feature = "full")]
         "doc" => crate::doc::parse(rest).map(|(what, json)| Cmd::Doc { what, json }),

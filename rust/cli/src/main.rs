@@ -17,6 +17,8 @@ mod center;
 mod chat;
 #[cfg(feature = "full")]
 mod tv;
+#[cfg(feature = "full")]
+mod rt;
 mod emit;
 mod face;
 #[cfg(feature = "full")]
@@ -289,6 +291,8 @@ async fn main() {
         Cmd::Chat { what, json } => chat::run(what, json).await,
         #[cfg(feature = "full")]
         Cmd::Tv { what, json } => tv::run(what, json).await,
+        #[cfg(feature = "full")]
+        Cmd::Rt { what, json } => rt::run(what, json).await,
         #[cfg(feature = "full")]
         Cmd::Mcp(what) => mcp::run(what).await,
         #[cfg(feature = "full")]
