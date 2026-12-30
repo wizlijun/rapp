@@ -21,7 +21,7 @@ pub const SKILLS: [&str; 7] = [
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 69] = [
+const SHIPPED: [&str; 70] = [
     "f842238ac1d89c9d",
     "58766ab5eb512982",
     "681597e70d2c37d1",
@@ -113,6 +113,8 @@ const SHIPPED: [&str; 69] = [
     "76f161dfc0871111",
     // The dispatch skill with 「（东家在 … 的圆桌说）」 (owner-say).
     "dd24e8b45b87951a",
+    // rapp-tv: the dispatch skill tells of the round table's TV.
+    "d25236ec21e70872",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
@@ -729,6 +731,15 @@ mod tests {
         }
         let maze = by("rapp-host-maze");
         assert!(maze.contains("rapp-host-look") && maze.contains("lab/look.md") && maze.contains("换装请求"), "the maze lets the night's dressing up go");
+    }
+
+    /// rapp-tv spec §10: the dispatch skill tells the Host when to put a picture on the owner's TV, and what never.
+    #[test]
+    fn the_dispatch_skill_says_how_to_use_the_tv() {
+        let s = SKILLS.iter().filter_map(|s| skill(s)).find(|s| s.name == "rapp-host-dispatch").unwrap();
+        for must in ["rapp tv show <文件或网址>", "一次汇报放一次就够", "我把 X 放到电视上了", "rapp tv add <名字> <网址>", "东家自己会切", "不要把带密码的页面放上去", "rapp share <端口>"] {
+            assert!(s.body.contains(must), "dispatch: {must}");
+        }
     }
 
     #[test]
