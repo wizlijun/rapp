@@ -1,19 +1,22 @@
 //! Identity cards in the center service (host-face spec 2026-12-30 §2.3, §2.5, §8.1; F1).
 //!
-//! - \`host-face\`: \`{"v": 1, "cards": {"<card id>": card}}\`, every Host's card, no pictures (\`rapp_patrol::face\`).
-//! - \`host-face-<card id>\`: what pictures the card has, \`{"v": 1, "id", "files": {"c1".."c3", "face", "turn", "full":
-//!   {"mime", "sha256", "size", "parts"}}}\`.
-//! - \`hfb-<first 16 of the sha256>-<k>\`: the pictures, cut in [\`CHUNK\`] pieces as base64 (\`{"data": …}\`): the center service takes
-//!   at most 256 KB a document (\`prefs::MAX_DATA\`), not the 4 MB the spec says. Each card's pictures at most [\`FILES_MAX\`].
+//! - `host-face`: `{"v": 1, "cards": {"<card id>": card}}`, every Host's card, no pictures (`rapp_patrol::face`).
+//! - `host-face-<card id>`: what pictures the card has, `{"v": 1, "id", "files": {"c1".."c3", "face", "turn", "full":
+//!   {"mime", "sha256", "size", "parts"}}}`.
+//! - `hfb-<first 16 of the sha256>-<k>`: the pictures, cut in [`CHUNK`] pieces as base64 (`{"data": …}`): the center service takes
+//!   at most 256 KB a document (`prefs::MAX_DATA`), not the 4 MB the spec says. Each card's pictures at most [`FILES_MAX`].
+//!   A center service from 2026-12-30 leaves them out of `GET /prefs/v1/all` and its watch (`prefs::BY_NAME_ONLY`), so the
+//!   apps' settings sync does not pull them; one from before still does, and the apps ignore them. Here they are only ever
+//!   read by name, with either.
 //!
-//! The copy on this device is kept by the card's own number, never the device's: \`<home>/host-face/cards.json\` (the whole
-//! \`host-face\`), \`<home>/host-face/<id>/\` (the pictures and their list); and the card of this device's Host in its directory,
-//! \`.rapp-host/face/\` (\`card.json\`, the sheets). With no center service reached what is read comes from the copy, and
-//! nothing is written, here or there (\`no_center\` / \`center_down\`).
+//! The copy on this device is kept by the card's own number, never the device's: `<home>/host-face/cards.json` (the whole
+//! `host-face`), `<home>/host-face/<id>/` (the pictures and their list); and the card of this device's Host in its directory,
+//! `.rapp-host/face/` (`card.json`, the sheets). With no center service reached what is read comes from the copy, and
+//! nothing is written, here or there (`no_center` / `center_down`).
 //!
 //! Who may do what (spec §2.5): drafting is this device's Host's; candidates, sheets and a review any Host's, the device
-//! that wrote each kept in the card; picking and sealing only the owner's (\`host_face_pick\`, \`host_face_seal\` are
-//! \`ipc::OWNER_ONLY\`).
+//! that wrote each kept in the card; picking and sealing only the owner's (`host_face_pick`, `host_face_seal` are
+//! `ipc::OWNER_ONLY`).
 
 use crate::center_doc::{get_with, open, try_edit_with};
 use crate::outbox::send::Conn;
@@ -30,7 +33,7 @@ pub const DOC: &str = "host-face";
 pub const CHUNK: usize = 180 * 1024;
 /// A card's pictures together, at most (spec §2.3).
 pub const FILES_MAX: usize = 3 << 20;
-/// How long \`chat ls\` uses the cards it read last.
+/// How long `chat ls` uses the cards it read last.
 const CARDS_EVERY: u64 = 30;
 
 fn files_doc(id: &str) -> String {
@@ -43,7 +46,7 @@ fn chunk_doc(sha: &str, k: usize) -> String {
 
 /// Where this device keeps its copy and who it is.
 pub(crate) struct Place {
-    /// The service's home: the copy goes in \`host-face/\` there.
+    /// The service's home: the copy goes in `host-face/` there.
     pub home: PathBuf,
     /// This device's id.
     pub me: String,
@@ -69,7 +72,7 @@ fn fail_of(f: Fail) -> Value {
     }
 }
 
-/// Writes \`bytes\` to \`p\` whole or not at all.
+/// Writes `bytes` to `p` whole or not at all.
 fn put_file(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
@@ -150,8 +153,8 @@ async fn writer<D: Dial>(d: Option<&D>) -> Result<Conn, Value> {
     open(d).await.map_err(|_| fail("center_down"))
 }
 
-/// \`host_face\`'s answer to \`cmd\` (\`op\`: ls, show, draft, candidates, sheets, review, get; or, the owner's, pick, seal):
-/// the center service by \`d\`, this device's copy at \`at\`, the time \`now_ms\`.
+/// `host_face`'s answer to `cmd` (`op`: ls, show, draft, candidates, sheets, review, get; or, the owner's, pick, seal):
+/// the center service by `d`, this device's copy at `at`, the time `now_ms`.
 pub(crate) async fn run<D: Dial>(d: Option<&D>, at: &Place, cmd: &Value, now_ms: u64) -> Value {
     let op = cmd["op"].as_str().unwrap_or("");
     let device = cmd["device"].as_str().unwrap_or(&at.me).to_string();
@@ -188,7 +191,7 @@ pub(crate) async fn run<D: Dial>(d: Option<&D>, at: &Place, cmd: &Value, now_ms:
     }
 }
 
-/// One step of the card of the Host on \`device\` in the center service; refused, nothing is written.
+/// One step of the card of the Host on `device` in the center service; refused, nothing is written.
 async fn step<D: Dial>(d: Option<&D>, at: &Place, device: &str, now_ms: u64, change: &(dyn Fn(Value) -> Result<Value, Fail> + Sync)) -> Value {
     match writer(d).await {
         Ok(mut c) => step_on(&mut c, at, device, now_ms, change).await,
@@ -216,7 +219,7 @@ async fn draft<D: Dial>(d: Option<&D>, at: &Place, cmd: &Value, now_ms: u64) -> 
     }
 }
 
-/// One picture as given: \`{"data": base64}\`, a PNG, JPEG or WebP.
+/// One picture as given: `{"data": base64}`, a PNG, JPEG or WebP.
 struct Pic {
     bytes: Vec<u8>,
     mime: &'static str,
@@ -230,7 +233,7 @@ fn pic_of(v: &Value) -> Result<Pic, Value> {
     Ok(Pic { bytes, mime, sha })
 }
 
-/// Candidates (\`files\`: one for each option) or sheets (\`face\`, \`turn\`, \`full\`) for the card of the Host on \`device\`: the
+/// Candidates (`files`: one for each option) or sheets (`face`, `turn`, `full`) for the card of the Host on `device`: the
 /// pictures first, their list, then the card. The card's step is looked at before anything is written, and again as it
 /// is written.
 async fn pictures<D: Dial>(d: Option<&D>, at: &Place, op: &str, device: &str, cmd: &Value, now_ms: u64) -> Value {
@@ -337,7 +340,7 @@ async fn step_on(c: &mut Conn, at: &Place, device: &str, now_ms: u64, change: &(
     }
 }
 
-/// A picture of card \`id\` kept here, and in this device's Host's directory when the card is its own.
+/// A picture of card `id` kept here, and in this device's Host's directory when the card is its own.
 fn keep_pic(at: &Place, id: &str, name: &str, mime: &str, bytes: &[u8], card: &Value) {
     let file = format!("{name}.{}", ext_of(mime));
     let _ = put_file(&at.cache().join(id).join(&file), bytes);
@@ -346,7 +349,7 @@ fn keep_pic(at: &Place, id: &str, name: &str, mime: &str, bytes: &[u8], card: &V
     }
 }
 
-/// The pictures of the card of the Host on \`device\` (\`rapp host face get\`): from the center service, each checked by its
+/// The pictures of the card of the Host on `device` (`rapp host face get`): from the center service, each checked by its
 /// sum, and kept here; not reached, the copy kept here.
 async fn get<D: Dial>(d: Option<&D>, at: &Place, device: &str) -> Value {
     let (doc, center) = read_cards(d, at).await;
@@ -397,7 +400,7 @@ async fn get<D: Dial>(d: Option<&D>, at: &Place, device: &str) -> Value {
     json!({"ok": true, "id": id, "device": device, "files": out, "center": from_center})
 }
 
-/// \`host_face\`, \`host_face_pick\`, \`host_face_seal\` from the IPC: a device named by its name is its id.
+/// `host_face`, `host_face_pick`, `host_face_seal` from the IPC: a device named by its name is its id.
 pub(crate) async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
     let Some(me) = crate::sink::own_id(state) else { return fail("no id") };
     let at = Place { home: state.home.clone(), me, host_dir: crate::host::settings::host_dir(state) };
@@ -417,7 +420,7 @@ pub(crate) async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
     run(d.as_ref(), &at, &cmd, rapp_net::audit::now_ms()).await
 }
 
-/// The cards for \`chat ls\`, read again at most every [\`CARDS_EVERY\`] seconds: (doc, from the center service).
+/// The cards for `chat ls`, read again at most every [`CARDS_EVERY`] seconds: (doc, from the center service).
 pub(crate) async fn cards_now(state: &Arc<State>, now: u64) -> Value {
     static HELD: OnceLock<Mutex<Option<(u64, Value)>>> = OnceLock::new();
     let held = HELD.get_or_init(Default::default);

@@ -1,7 +1,7 @@
-//! \`rapp host face\` (host-face spec 2026-12-30 §8.1, F1): the Hosts' identity cards in the center service. Anybody reads
+//! `rapp host face` (host-face spec 2026-12-30 §8.1, F1): the Hosts' identity cards in the center service. Anybody reads
 //! them and gets the pictures; the Host drafts its own; a painter hands in candidates and sheets; a third Host reviews them;
 //! only the owner picks and seals (the owner's token: in a Host's terminal there is none, and it ends with 5, as
-//! \`rapp chat say --owner\`).
+//! `rapp chat say --owner`).
 
 use crate::ipc::{self, Gone};
 use serde_json::{json, Value};
@@ -26,7 +26,7 @@ pub enum Cmd {
 
 pub const USAGE: &str = "要写 ls、show、draft、candidates、sheets、review、pick、seal 或 get";
 
-/// \`args\`: what follows \`rapp host face\`. Gives the command and \`--json\`.
+/// `args`: what follows `rapp host face`. Gives the command and `--json`.
 pub fn parse(args: &[String]) -> Result<(Cmd, bool), String> {
     let (mut json, mut words, mut note, mut said, mut to, mut file, mut avoid) = (false, Vec::new(), None, None, None, None, Vec::new());
     let mut it = args.iter();
@@ -110,7 +110,7 @@ pub fn parse(args: &[String]) -> Result<(Cmd, bool), String> {
 pub const OWNER_LINE: &str = "没做 · 只有东家能挑、能定下来：这里拿不到 rApp 的东家凭据（Host、小弟和它们开的程序都拿不到）。在你自己的终端或 rApp 里做";
 const OLD_SERVICE: &str = "没做 · 本机的 rApp 服务太旧，不认 host face；先升级";
 
-/// The exit code of a refusal \`code\`: 5 for what only the owner may do, 4 when the center service is not there.
+/// The exit code of a refusal `code`: 5 for what only the owner may do, 4 when the center service is not there.
 pub fn exit_of(code: &str) -> i32 {
     match code {
         "owner only" | "unsupported" => 5,
@@ -161,7 +161,7 @@ fn read_pic(p: &Path) -> Result<Value, String> {
     Ok(json!({"data": data_encoding::BASE64.encode(&b)}))
 }
 
-/// The request for \`cmd\`; \`local\`: the service's \`local/\`, where the owner's token is. \`Err((code, line))\` when it is not
+/// The request for `cmd`; `local`: the service's `local/`, where the owner's token is. `Err((code, line))` when it is not
 /// sent.
 pub fn request(cmd: &Cmd, local: &Path) -> Result<Value, (String, String)> {
     let usage = |e: String| ("usage".to_string(), e);
@@ -188,7 +188,7 @@ pub fn request(cmd: &Cmd, local: &Path) -> Result<Value, (String, String)> {
     })
 }
 
-/// The file a picture \`name\` of type \`mime\` is written to.
+/// The file a picture `name` of type `mime` is written to.
 pub fn file_name(name: &str, mime: &str) -> String {
     let ext = match mime {
         "image/png" => "png",
@@ -198,7 +198,7 @@ pub fn file_name(name: &str, mime: &str) -> String {
     format!("{name}.{ext}")
 }
 
-/// The pictures of a \`get\` answer written into \`dir\`: (name, path) of each.
+/// The pictures of a `get` answer written into `dir`: (name, path) of each.
 pub fn write_pictures(r: &Value, dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("建不了 {}：{e}", dir.display()))?;
     let mut out = Vec::new();
@@ -363,7 +363,7 @@ mod tests {
         }
     }
 
-    /// Spec §9 F1: \`seal\` in a Host's terminal ends with 5. Its sandbox has no owner's token: refused before anything is
+    /// Spec §9 F1: `seal` in a Host's terminal ends with 5. Its sandbox has no owner's token: refused before anything is
     /// sent; the service saying no is the same.
     #[test]
     fn pick_and_seal_take_the_owners_token() {

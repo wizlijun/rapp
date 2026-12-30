@@ -32,7 +32,7 @@ fn place(t: &Path, me: &str, host: bool) -> Place {
     Place { home: t.join("home"), me: me.into(), host_dir: host.then(|| t.join("host")) }
 }
 
-/// A made-up PNG of \`len\` bytes: the signature and an IHDR of \`w\` × \`h\`, then \`fill\`.
+/// A made-up PNG of `len` bytes: the signature and an IHDR of `w` × `h`, then `fill`.
 fn png(w: u32, h: u32, fill: u8, len: usize) -> Vec<u8> {
     let mut b = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
     b.extend(b"IHDR");
@@ -208,4 +208,72 @@ fn picking_and_sealing_are_the_owners() {
     assert_eq!(chunk_doc(&"a".repeat(64), 12).len(), 23);
     assert!(rapp_center::prefs::is_doc_name(&files_doc("hf-abcdefgh")), "a document name the center service takes");
     assert!(rapp_center::prefs::is_doc_name(&chunk_doc(&"0123456789abcdef".repeat(4), 17)));
+}
+
+/// A way to the center service through a relay that keeps what was asked (the request lines).
+#[derive(Clone)]
+struct Seen {
+    to: SocketAddr,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Dial for Seen {
+    async fn dial(&self) -> Result<rapp_conn::Pipe, DialErr> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (near, far) = tokio::io::duplex(1 << 20);
+        let up = TcpStream::connect(self.to).await.map_err(|_| DialErr::Down("refused"))?;
+        let asked = self.asked.clone();
+        tokio::spawn(async move {
+            let (mut nr, mut nw) = tokio::io::split(far);
+            let (mut ur, mut uw) = up.into_split();
+            let out = async {
+                let mut buf = vec![0u8; 64 << 10];
+                while let Ok(n) = nr.read(&mut buf).await {
+                    if n == 0 {
+                        break;
+                    }
+                    for l in String::from_utf8_lossy(&buf[..n]).lines().filter(|l| l.starts_with("GET ") || l.starts_with("PUT ")) {
+                        asked.lock().unwrap().push(l.to_string());
+                    }
+                    if uw.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            };
+            let back = async {
+                let _ = tokio::io::copy(&mut ur, &mut nw).await;
+            };
+            tokio::join!(out, back);
+        });
+        Ok(Box::new(near))
+    }
+}
+
+/// 森·太一 12-30: `all` leaves the pieces out on a new center service; an older one still has them there. rApp reads
+/// the cards, the lists and the pieces by name only, never `all` nor the watch: it works the same with either, and an
+/// app that syncs its settings from an older one only pulls more.
+#[tokio::test]
+async fn pictures_are_read_by_name_never_with_all() {
+    let t = tempfile::tempdir().unwrap();
+    let (d, _h) = center().await;
+    let to = d.0.lock().unwrap().unwrap();
+    let seen = Seen { to, asked: Arc::default() };
+    let host = place(t.path(), TONY, false);
+    assert_eq!(run(Some(&seen), &host, &json!({"op": "draft", "card": three()}), 10).await["ok"], true);
+    let cs: Vec<Value> = (1..=3).map(|n| data(&png(64, 64, n, 300 * 1024))).collect();
+    let artist = place(t.path(), XIAOSAN, false);
+    assert_eq!(run(Some(&seen), &artist, &json!({"op": "candidates", "device": TONY, "files": cs}), 20).await["ok"], true);
+    let r = run(Some(&seen), &place(t.path(), "297283213", false), &json!({"op": "get", "device": TONY}), 30).await;
+    assert_eq!(r["files"].as_object().unwrap().len(), 3, "{r}");
+    run(Some(&seen), &host, &json!({"op": "ls"}), 40).await;
+    let asked = seen.asked.lock().unwrap().clone();
+    assert!(asked.iter().any(|l| l.contains("/prefs/v1/hfb-")), "{asked:?}");
+    assert!(!asked.iter().any(|l| l.contains("/prefs/v1/all") || l.contains("/v1/watch")), "{asked:?}");
+    // On this (new) center the pieces are not in `all`; the cards and lists are.
+    let mut c = open(&d).await.unwrap();
+    let (status, body) = c.get("/prefs/v1/all", 8 << 20).await.unwrap();
+    let all: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200);
+    assert!(all.as_object().unwrap().keys().all(|k| !k.starts_with("hfb-")), "{}", all.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(","));
+    assert!(all.get("host-face").is_some() && all.as_object().unwrap().keys().any(|k| k.starts_with("host-face-hf-")));
 }

@@ -96,7 +96,7 @@ async fn the_owners_token_is_private_and_new_each_start() {
 }
 
 /// Host-face spec §2.5, §9 F1: picking a candidate and sealing an identity card are the owner's. The Host, with only
-/// \`ipc.token\`, is refused, by name and by \`op\`; \`rapp host face seal\` in its terminal (no owner's token to read) ends with 5.
+/// `ipc.token`, is refused, by name and by `op`; `rapp host face seal` in its terminal (no owner's token to read) ends with 5.
 #[tokio::test]
 async fn only_the_owner_picks_and_seals_a_face() {
     let a = service().await;

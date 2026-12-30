@@ -1,7 +1,7 @@
 //! The Host's identity card (host-face spec 2026-12-30 §2, §3.3, §6): what of its looks never changes, what changes slowly
 //! and only by the owner, its main colour and its style. Pure: the shape, the checks, the main colour shared out, the
 //! memory points compared with the others', the painter's brief and each step from a draft to a sealed card. The service
-//! keeps the cards in the center service (\`host-face\`) and a copy on disk; nothing here reads or writes either.
+//! keeps the cards in the center service (`host-face`) and a copy on disk; nothing here reads or writes either.
 //!
 //! A card is JSON (spec §2.2). Keys are English and the program reads only keys; values may be Chinese or English.
 
@@ -9,20 +9,20 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 /// The steps of a card (spec §2.2): drafted, three candidates drawn, the owner picked one, the sheets drawn and checked by a
-/// third Host, sealed by the owner. \`retired\`: this device has another Host now; the card is kept, not used.
+/// third Host, sealed by the owner. `retired`: this device has another Host now; the card is kept, not used.
 pub const STATUSES: [&str; 6] = ["draft", "candidates", "picked", "sheets", "sealed", "retired"];
 /// The style every card is drawn in until the owner says otherwise (spec §2.1: the squad's 3D style).
 pub const STYLE: &str = "squad-3d-v1";
-/// Two main colours at least this far apart in hue (the round table's \`placeholder.ts\` \`AWAY\`).
+/// Two main colours at least this far apart in hue (the round table's `placeholder.ts` `AWAY`).
 pub const AWAY: f64 = 30.0;
-/// Below this saturation a colour is grey: no colour to keep away from (\`placeholder.ts\`), and none to give.
+/// Below this saturation a colour is grey: no colour to keep away from (`placeholder.ts`), and none to give.
 pub const GREY: f64 = 0.15;
 /// How many candidates at most (spec §3.2).
 pub const OPTIONS_MAX: usize = 3;
 /// How many emblems a card has (spec §2.1: one or two, on every outfit).
 pub const EMBLEMS: std::ops::RangeInclusive<usize> = 1..=2;
 
-/// Why a step was refused: a word for the asker (\`Usage\`), the clashes with the others (\`Clash\`), or a code.
+/// Why a step was refused: a word for the asker (`Usage`), the clashes with the others (`Clash`), or a code.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Fail {
     Usage(String),
@@ -32,8 +32,8 @@ pub enum Fail {
 
 const ID_ABC: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
-/// A card's own number, \`hf-\` and 8 of \`[a-z2-7]\`, from \`seed\` (the service gives the device, the time and some noise).
-/// Lower case: a document name of the center service is \`[a-z][a-z0-9-]\`.
+/// A card's own number, `hf-` and 8 of `[a-z2-7]`, from `seed` (the service gives the device, the time and some noise).
+/// Lower case: a document name of the center service is `[a-z][a-z0-9-]`.
 pub fn new_id(seed: &[u8]) -> String {
     let d = Sha256::digest(seed);
     let bits = d[..5].iter().fold(0u64, |a, b| (a << 8) | u64::from(*b));
@@ -41,12 +41,12 @@ pub fn new_id(seed: &[u8]) -> String {
     format!("hf-{s}")
 }
 
-/// Whether \`s\` is a card's number as [\`new_id\`] makes them.
+/// Whether `s` is a card's number as [`new_id`] makes them.
 pub fn is_id(s: &str) -> bool {
     s.len() == 11 && s.starts_with("hf-") && s[3..].bytes().all(|b| ID_ABC.contains(&b))
 }
 
-/// \`#RRGGBB\` as hue (degrees), saturation and lightness (HSL, 0..1); none for anything else.
+/// `#RRGGBB` as hue (degrees), saturation and lightness (HSL, 0..1); none for anything else.
 pub fn hue_sat(hex: &str) -> Option<(f64, f64, f64)> {
     let h = hex.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
     let c = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok().map(|v| f64::from(v) / 255.0);
@@ -74,12 +74,12 @@ pub fn hue_gap(a: f64, b: f64) -> f64 {
     d.min(360.0 - d)
 }
 
-/// The hue of a colour that counts as one (not grey, \`placeholder.ts\`).
+/// The hue of a colour that counts as one (not grey, `placeholder.ts`).
 fn hue_of(hex: &str) -> Option<f64> {
     hue_sat(hex).filter(|x| x.1 >= GREY).map(|x| x.0)
 }
 
-/// A main colour that may be given (spec §2.4): \`#RRGGBB\`, not grey, neither too dark nor too light to be seen on a dark
+/// A main colour that may be given (spec §2.4): `#RRGGBB`, not grey, neither too dark nor too light to be seen on a dark
 /// and on a light ground.
 pub fn check_color(hex: &str) -> Result<(), String> {
     let Some((_, s, l)) = hue_sat(hex) else { return Err(format!("主色要写成 #RRGGBB：{hex}")) };
@@ -92,7 +92,7 @@ pub fn check_color(hex: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// HSL to \`#RRGGBB\`.
+/// HSL to `#RRGGBB`.
 fn hex_of(h: f64, s: f64, l: f64) -> String {
     let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
     let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
@@ -109,8 +109,8 @@ fn hex_of(h: f64, s: f64, l: f64) -> String {
     format!("#{:02X}{:02X}{:02X}", v(r), v(g), v(b))
 }
 
-/// A main colour for a new card (spec §2.4): the hue furthest from every colour \`taken\` (greys do not count), at least
-/// [\`AWAY\`] from each; none when there is no room. With nothing taken, a purple.
+/// A main colour for a new card (spec §2.4): the hue furthest from every colour `taken` (greys do not count), at least
+/// [`AWAY`] from each; none when there is no room. With nothing taken, a purple.
 pub fn pick_color(taken: &[String]) -> Option<String> {
     let hues: Vec<f64> = taken.iter().filter_map(|c| hue_of(c)).collect();
     let best = (0..360)
@@ -140,7 +140,7 @@ fn text(v: &Value) -> String {
 pub struct Points {
     pub hair: String,
     pub hair_color: String,
-    /// The kind of mark (\`none\` without one) and the emblems, sorted.
+    /// The kind of mark (`none` without one) and the emblems, sorted.
     pub mark: String,
     pub height: String,
     pub build: String,
@@ -224,8 +224,8 @@ pub fn check(card: &Value) -> Result<(), String> {
     check_color(color)
 }
 
-/// How \`card\` clashes with each of \`others\` (name, card) and with the colours \`avoid\` (name, colour; a character pack's
-/// colour, say) (spec §3.3): the main colour within [\`AWAY\`], the same hair outline, and both the marks and the height and
+/// How `card` clashes with each of `others` (name, card) and with the colours `avoid` (name, colour; a character pack's
+/// colour, say) (spec §3.3): the main colour within [`AWAY`], the same hair outline, and both the marks and the height and
 /// build the same. Empty: told apart from all.
 pub fn clashes(card: &Value, others: &[(String, Value)], avoid: &[(String, String)]) -> Vec<String> {
     let me = points(card);
@@ -262,7 +262,7 @@ pub fn variants(card: &Value) -> Vec<Value> {
     }
 }
 
-/// Option \`n\` (from 1) over the card: its \`body\` and \`slow\` keys over the card's, and its \`color\` when it has one. A card
+/// Option `n` (from 1) over the card: its `body` and `slow` keys over the card's, and its `color` when it has one. A card
 /// with no options is its own option 1.
 pub fn merged(card: &Value, n: usize) -> Option<Value> {
     let opts = card["options"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -307,7 +307,7 @@ fn s(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
-/// The painter's brief out of the card (spec §2.2 \`brief\`): one paragraph in English for the model that draws, one in
+/// The painter's brief out of the card (spec §2.2 `brief`): one paragraph in English for the model that draws, one in
 /// Chinese for people.
 pub fn brief(card: &Value) -> Value {
     let (b, w) = (&card["body"], &card["slow"]);
@@ -334,7 +334,7 @@ pub fn brief(card: &Value) -> Value {
     json!({"en": en, "zh": zh})
 }
 
-/// The cards of the document \`host-face\` (\`{"v":1,"cards":{"<id>": card}}\`) that are cards: a broken one is passed over.
+/// The cards of the document `host-face` (`{"v":1,"cards":{"<id>": card}}`) that are cards: a broken one is passed over.
 pub fn cards(doc: &Value) -> Vec<Value> {
     doc["cards"].as_object().map(|m| m.iter().filter(|(id, c)| is_draft_shaped(id, c)).map(|(_, c)| c.clone()).collect()).unwrap_or_default()
 }
@@ -345,12 +345,12 @@ fn is_draft_shaped(id: &str, c: &Value) -> bool {
     c["id"] == id && is_id(id) && c["device"].as_str().is_some_and(|d| !d.is_empty()) && c["status"].as_str().is_some_and(|s| STATUSES.contains(&s))
 }
 
-/// The card of the Host on \`device\` now: not retired.
+/// The card of the Host on `device` now: not retired.
 pub fn card_of(doc: &Value, device: &str) -> Option<Value> {
     cards(doc).into_iter().find(|c| c["device"] == device && c["status"] != "retired")
 }
 
-/// A row of \`rapp host face ls\`: who, where, how far, and the four memory points to compare a draft with (spec §3.3).
+/// A row of `rapp host face ls`: who, where, how far, and the four memory points to compare a draft with (spec §3.3).
 pub fn ls_row(card: &Value) -> Value {
     let p = points(card);
     json!({"id": card["id"], "device": card["device"], "name": name_of(card), "status": card["status"], "version": card["version"], "color": card["color"],
@@ -358,7 +358,7 @@ pub fn ls_row(card: &Value) -> Value {
             "height": card["body"]["height"], "build": card["body"]["build"], "color": p.color}})
 }
 
-/// \`face\` of a Host in \`chat ls\` (spec §8.1): never the pictures, only how to get them.
+/// `face` of a Host in `chat ls` (spec §8.1): never the pictures, only how to get them.
 pub fn ls_face(card: &Value) -> Value {
     let sha = card["sheets"]["face"]["sha256"].as_str();
     json!({"id": card["id"], "status": card["status"], "version": card["version"], "color": card["color"], "face_sha256": sha, "ready": sha.is_some(),
@@ -377,9 +377,9 @@ fn candidates_count(card: &Value) -> usize {
     card["options"].as_array().map_or(0, Vec::len).max(1)
 }
 
-/// What a draft may take of the cards there (spec §2.5, §3): \`card\` written for the Host on \`me\`, into the document \`doc\`.
+/// What a draft may take of the cards there (spec §2.5, §3): `card` written for the Host on `me`, into the document `doc`.
 /// The same device's card not retired keeps its number, so writing one twice leaves one; a sealed one is not drafted
-/// again (\`sealed\`; changing it is the owner's, later). No main colour: one is given, away from every card and \`avoid\`.
+/// again (`sealed`; changing it is the owner's, later). No main colour: one is given, away from every card and `avoid`.
 /// Each candidate is checked and compared with the others. Gives the document and the card as written.
 pub fn draft_into(doc: &Value, mut card: Value, me: &str, avoid: &[(String, String)], now: &str, seed: &[u8]) -> Result<(Value, Value), Fail> {
     if !card.is_object() {
@@ -452,7 +452,7 @@ pub fn draft_into(doc: &Value, mut card: Value, me: &str, avoid: &[(String, Stri
     Ok((doc, card))
 }
 
-/// The candidates drawn (spec §3.2): one picture for each option, by their sums; by the device \`me\`.
+/// The candidates drawn (spec §3.2): one picture for each option, by their sums; by the device `me`.
 pub fn candidates_into(mut card: Value, shas: &[String], me: &str, now: &str) -> Result<Value, Fail> {
     status_in(&card, &["draft", "candidates"])?;
     let want = candidates_count(&card);
@@ -465,7 +465,7 @@ pub fn candidates_into(mut card: Value, shas: &[String], me: &str, now: &str) ->
     Ok(card)
 }
 
-/// The owner picked candidate \`n\` (spec §3.2), maybe with words of what to change: that option goes into the card. Again
+/// The owner picked candidate `n` (spec §3.2), maybe with words of what to change: that option goes into the card. Again
 /// before the sheets is a new pick; the sheets drawn for another are dropped.
 pub fn pick_into(card: Value, n: usize, words: Option<&str>, now: &str) -> Result<Value, Fail> {
     status_in(&card, &["candidates", "picked"])?;
@@ -481,8 +481,8 @@ pub fn pick_into(card: Value, n: usize, words: Option<&str>, now: &str) -> Resul
     Ok(c)
 }
 
-/// The sheets drawn (spec §4.1): \`face\`, \`turn\`, \`full\`, each \`{"sha256", "w"?, "h"?}\`; by the device \`me\`. Not yet
-/// checked: the card stays \`picked\` until a third Host passes them.
+/// The sheets drawn (spec §4.1): `face`, `turn`, `full`, each `{"sha256", "w"?, "h"?}`; by the device `me`. Not yet
+/// checked: the card stays `picked` until a third Host passes them.
 pub fn sheets_into(mut card: Value, sheets: Value, me: &str, now: &str) -> Result<Value, Fail> {
     status_in(&card, &["picked", "sheets"])?;
     for k in ["face", "turn", "full"] {
@@ -499,8 +499,8 @@ pub fn sheets_into(mut card: Value, sheets: Value, me: &str, now: &str) -> Resul
     Ok(card)
 }
 
-/// A third Host's look at the sheets (spec §4.3): not this Host, not the one who drew them. Passed: \`sheets\`, ready for
-/// the owner to seal; not: it stays \`picked\` for the painter.
+/// A third Host's look at the sheets (spec §4.3): not this Host, not the one who drew them. Passed: `sheets`, ready for
+/// the owner to seal; not: it stays `picked` for the painter.
 pub fn review_into(mut card: Value, pass: bool, note: Option<&str>, me: &str, now: &str) -> Result<Value, Fail> {
     status_in(&card, &["picked", "sheets"])?;
     if card["sheets"].is_null() {
@@ -514,7 +514,7 @@ pub fn review_into(mut card: Value, pass: bool, note: Option<&str>, me: &str, no
     Ok(card)
 }
 
-/// The owner sealed the card (spec §2.5, §6.1): from \`sheets\` only. What never changes is fixed from now; the history
+/// The owner sealed the card (spec §2.5, §6.1): from `sheets` only. What never changes is fixed from now; the history
 /// has its first line.
 pub fn seal_into(mut card: Value, now: &str) -> Result<Value, Fail> {
     status_in(&card, &["sheets"])?;
@@ -528,7 +528,7 @@ pub fn seal_into(mut card: Value, now: &str) -> Result<Value, Fail> {
     Ok(card)
 }
 
-/// The card \`card\` put back into \`doc\` under its number.
+/// The card `card` put back into `doc` under its number.
 pub fn put(doc: &Value, card: &Value) -> Value {
     let mut doc = if doc["cards"].is_object() { doc.clone() } else { json!({"v": 1, "cards": Map::new()}) };
     if let Some(id) = card["id"].as_str() {
