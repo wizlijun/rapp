@@ -498,6 +498,7 @@ pub async fn collect(state: &Arc<State>, since_min: u32, wait: Duration) -> (Vec
     for (id, name, r) in got {
         match answer_of(&name, r).map(|l| clean(l, now)) {
             Ok(mut l) => {
+                from_computer(&mut l, &id);
                 l.device = Some(id);
                 locals.push(l);
             }
@@ -505,6 +506,14 @@ pub async fn collect(state: &Arc<State>, since_min: u32, wait: Duration) -> (Vec
         }
     }
     (locals, coverage)
+}
+
+/// Another computer's findings say they are of it, by its ID as the family's rules do: its 「本机」 is not this one's,
+/// and the same finding of two computers adds up (`join_same`).
+pub fn from_computer(l: &mut Local, id: &str) {
+    for e in l.findings.iter_mut().flat_map(|f| f.evidence.iter_mut()) {
+        e.source = if e.source == ledger::SOURCE { id.to_string() } else { format!("{id} {}", e.source) };
+    }
 }
 
 /// This computer's own ledger of the last `secs`.
@@ -825,6 +834,28 @@ mod tests {
         }
         assert_eq!(book.findings.len(), 1);
         assert_eq!(book.findings[0].count, count, "the count does not grow");
+    }
+
+    #[test]
+    fn another_computers_findings_name_it() {
+        let mut l = Local { findings: guessed("x", T0).findings, ..Local::default() };
+        for f in &mut l.findings {
+            f.evidence[0].source = ledger::SOURCE.into();
+            f.evidence.push(rapp_sec::finding::Evidence { source: ledger::PRELOGIN_SOURCE.into(), date: "2026-12-30".into(), n: 1 });
+        }
+        from_computer(&mut l, "222222222");
+        let sources: Vec<&str> = l.findings[0].evidence.iter().map(|e| e.source.as_str()).collect();
+        assert_eq!(sources, ["222222222", "222222222 登录前那份账"]);
+        // Two computers' 本机 are two: the same finding adds up.
+        let mut a = Local { findings: guessed("x", T0).findings, ..Local::default() };
+        let mut b = a.clone();
+        for f in a.findings.iter_mut().chain(b.findings.iter_mut()) {
+            f.evidence[0].source = ledger::SOURCE.into();
+        }
+        from_computer(&mut b, "222222222");
+        let n = a.findings[0].count;
+        let one = join_same(a.findings.into_iter().chain(b.findings).collect());
+        assert_eq!(one[0].count, 2 * n);
     }
 
     #[test]
