@@ -76,9 +76,9 @@ pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBuf
 /// round-table window (`chat_say_owner`, round-table spec §9 rule 6): with it a Host could put words in the owner's mouth.
 /// The microphone too (rapp-voice spec §4): a recording, and its words, are the owner's to start and take, and only the app may be
 /// the one that records; the Host and what it starts would otherwise hear the room.
-pub const OWNER_ONLY: [&str; 11] = [
+pub const OWNER_ONLY: [&str; 13] = [
     "connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore", "host_look_set", "chat_say_owner",
-    "voice_serve", "voice_start", "voice_stop",
+    "voice_serve", "voice_start", "voice_stop", "host_face_pick", "host_face_seal",
 ];
 /// The answer to one of [`OWNER_ONLY`] without the owner's token.
 pub const OWNER_REFUSED: &str = "owner only";
@@ -357,6 +357,9 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "host_tally" => crate::host::tally_serve::reply(state, &cmd).await,
                     #[cfg(feature = "full")]
                     "host_look" | "host_look_set" => crate::host::look::ipc(state, &cmd).await,
+                    // `rapp host face` (host-face spec §8.1): picking and sealing are the owner's (`OWNER_ONLY`).
+                    #[cfg(feature = "full")]
+                    "host_face" | "host_face_pick" | "host_face_seal" => crate::host::face::ipc(state, &cmd).await,
                     #[cfg(feature = "full")]
                     "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
                     #[cfg(feature = "full")]

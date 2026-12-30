@@ -454,8 +454,8 @@ async fn ls(state: &Arc<State>) -> Value {
     let started = Instant::now();
     let devs = fetch::devices(state);
     // Every piece at once, none waited for long (chat-ls-fast).
-    let (found, (s, at), context, events, face) =
-        tokio::join!(found_all(state, &devs), seats_now(state), context_now(state), events_now(state), face_now(state));
+    let (found, (s, at), context, events, face, cards) =
+        tokio::join!(found_all(state, &devs), seats_now(state), context_now(state), events_now(state), face_now(state), crate::host::face::cards_now(state, now()));
     let on_duty: Vec<String> = found.iter().filter(|f| matches!(f.0.row, Ok(Some(_)))).map(|f| f.0.dev.id.clone()).collect();
     // What the seats keep of each Host on duty here, for the devices that do not know it: its name and its device's.
     let named: Vec<(String, String, String, Option<String>)> = found
@@ -522,6 +522,9 @@ async fn ls(state: &Arc<State>) -> Value {
         asked(&mut v, a);
         hosts.push(v);
     }
+    // Each Host's identity card (host-face spec §8.1): its number, step, colour and whether the sheets are there; never the
+    // pictures, only how to get them.
+    with_faces(&mut hosts, &cards);
     let mut r = json!({"hosts": hosts, "honor": s.honor(), "lead": s.lead(), "first": s.first(), "where": at.as_str()});
     // The owner's seat (owner-face spec): what it says and the picture in it; neither when there is none.
     if let Some(c) = owner::call(state, &s.seats, s.honor(), t).await {
@@ -535,6 +538,15 @@ async fn ls(state: &Arc<State>) -> Value {
         state.log.event(rapp_net::log::Lvl::Info, "chat_ls_slow", json!({"ms": took.as_millis() as u64}));
     }
     ok(r)
+}
+
+/// Puts each Host's `face` (`rapp_patrol::face::ls_face`) in its entry; one with no card has none.
+fn with_faces(hosts: &mut [Value], cards: &Value) {
+    for v in hosts {
+        if let Some(card) = v["device"].as_str().and_then(|d| rapp_patrol::face::card_of(cards, d)) {
+            v["face"] = rapp_patrol::face::ls_face(&card);
+        }
+    }
 }
 
 fn limit_of(cmd: &Value) -> usize {
@@ -1025,6 +1037,20 @@ mod tests {
         let f = found(vec![said(30, Who::Term { device: Some(String::new()), label: "Elsewhere 阿远".into(), num: String::new() }, "好")]);
         let v = entry(&f, Some(0), &s, &json!({}), &[], &devs);
         assert_eq!((v["last"].clone(), v["from_host"]["device"].clone(), v["unseen"].clone()), (Value::Null, json!(""), json!(0)));
+    }
+
+    /// host-face spec §8.1: each Host with a card has `face`, never the pictures themselves.
+    #[test]
+    fn each_host_with_a_card_has_its_face() {
+        let card = json!({"v": 1, "id": "hf-abcdefgh", "device": "591813612", "status": "sealed", "version": 1, "color": "#7B4FB0",
+            "sheets": {"face": {"sha256": "ab"}}, "names": [{"name": "托尼 A"}]});
+        let cards = json!({"v": 1, "cards": {"hf-abcdefgh": card}});
+        let mut hosts = vec![json!({"device": "591813612"}), json!({"device": "183996212"})];
+        with_faces(&mut hosts, &cards);
+        assert_eq!(hosts[0]["face"], json!({"id": "hf-abcdefgh", "status": "sealed", "version": 1, "color": "#7B4FB0", "face_sha256": "ab", "ready": true,
+            "get": "rapp host face get 591813612"}));
+        assert!(hosts[1].get("face").is_none(), "no card, no face");
+        with_faces(&mut hosts, &Value::Null);
     }
 
     #[test]

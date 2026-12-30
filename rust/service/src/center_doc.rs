@@ -16,7 +16,7 @@ const WAIT: Duration = Duration::from_secs(10);
 const DOC_MAX: usize = 4 << 20;
 
 /// The way to the chosen center service, if there is one.
-fn dest(state: &Arc<State>) -> Option<StateDial> {
+pub(crate) fn dest(state: &Arc<State>) -> Option<StateDial> {
     state.sinks.dest(crate::sink::own_id(state).as_deref()).map(|dest| StateDial { state: state.clone(), dest })
 }
 
@@ -69,6 +69,28 @@ pub(crate) async fn get_with(c: &mut Conn, name: &str) -> Result<(u64, Value), &
         404 => Err("too_old"),
         _ => Err("status"),
     }
+}
+
+/// [`edit_with`] with a change that may refuse: then nothing is written and its error is given (inside). On a 409 it is
+/// asked again with what is there then. Gives the data written.
+pub(crate) async fn try_edit_with<E>(c: &mut Conn, name: &str, now_ms: u64, change: &(dyn Fn(Value) -> Result<Value, E> + Sync)) -> Result<Result<Value, E>, &'static str> {
+    let path = format!("/prefs/v1/{name}");
+    for _ in 0..2 {
+        let (base, data) = get_with(c, name).await?;
+        let data = match change(data) {
+            Ok(d) => d,
+            Err(e) => return Ok(Err(e)),
+        };
+        let body = json!({"at": now_ms.max(base.saturating_add(1)), "base": base, "data": data});
+        match timeout(WAIT, c.put_json(&path, &body)).await.map_err(|_| "timeout")?? {
+            200..=299 => return Ok(Ok(body["data"].clone())),
+            409 => continue,
+            404 => return Err("too_old"),
+            413 => return Err("too_big"),
+            _ => return Err("status"),
+        }
+    }
+    Err("stale")
 }
 
 /// Two 409 in a row is `stale`.
