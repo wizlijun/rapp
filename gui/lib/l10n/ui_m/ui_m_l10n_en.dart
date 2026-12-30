@@ -685,7 +685,7 @@ class UiML10nEn extends UiML10n {
   String get msAdoptNoHost => 'This device\'s Host isn\'t on duty';
 
   @override
-  String get msAdoptFull => 'Host already looks after 8 handed-over terminals. Take one back first.';
+  String get msAdoptFull => 'That device runs an older rApp: its Host looks after 8 handed-over terminals at most. Update that device, or take one back.';
 
   @override
   String get msAdoptCrew => 'Host runs this terminal, so it can\'t be taken back from inside itself';

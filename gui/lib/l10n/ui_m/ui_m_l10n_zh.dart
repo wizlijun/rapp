@@ -655,7 +655,7 @@ class UiML10nZh extends UiML10n {
   String get msAdoptNoHost => '这台的 Host 没在岗';
 
   @override
-  String get msAdoptFull => 'Host 已经管着 8 个交过来的终端，先收回一个';
+  String get msAdoptFull => '那台的 rApp 是旧版：Host 最多管 8 个交过来的终端。先升级那台，或者收回一个';
 
   @override
   String get msAdoptCrew => '这个终端归 Host 管，从它自己里收不回';

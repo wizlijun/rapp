@@ -1,5 +1,6 @@
 //! The terminals opened to stay (`rapp term open --keep`, `rapp term keep`): they are not counted among the
-//! [`MAX_CHILDREN`](super::MAX_CHILDREN) of the one that opened them, which may have up to [`MAX_KEPT`] of them instead.
+//! [`MAX_CHILDREN`](super::MAX_CHILDREN) of the one that opened them, which may have as many of them as it likes
+//! (slots-unlimited).
 //! The ids are kept in `kept.json` in the terminal directory, so a serve started again knows them still.
 //!
 //! One that was taken away (a signal, a restart of the machine or the service) is opened again by serve (kept-restart spec):
@@ -9,9 +10,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-
-/// The most terminals one caller keeps open at a time.
-pub const MAX_KEPT: usize = 4;
 
 /// The ids (`term:pty:<key>`) of the terminals opened to stay.
 pub type Kept = Arc<Mutex<BTreeSet<String>>>;

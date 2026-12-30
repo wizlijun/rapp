@@ -144,7 +144,7 @@ $ rg --pcre2 -c '[\p{Han}\p{Hiragana}\p{Katakana}]' integrations | awk -F: '{s+=
 | P12 | ASK.md 的行格式 `- [ ] …` / `- [x] … 答复：…` | `rust/patrol/src/decide.rs:15` | rApp 读；rapp-host-patrol.md:50 |
 | P13 | `rapp update status` 的「下载中」「安装中」「失败」，`rapp update` 的「已经在装了」 | `rust/cli/src/update.rs:291-295`、`:104`、`:122` | rapp-host-patrol.md:39、`:41` |
 | P14 | `rapp term ls` 的「常驻」「接管」 | `rust/cli/src/term.rs:43-44` | 技能里对终端状态的判断 |
-| P15 | 「常驻最多 4 个，没有开终端…」 | `rust/cli/src/term.rs:397` | rapp-host-who.md:77 |
+| P15 | 「常驻最多 4 个，没有开终端…」（2026-12-31 起只有旧版被控端会触发，句子改成「那台设备的 rApp 是旧版：…」；技能里那句去掉了） | `rust/cli/src/term.rs:397` | rapp-host-who.md:77 |
 | P16 | `rapp host status` 的「组件巡检：开着 / 没开 / 看不到」、「模型策略」一行 | `rust/cli/src/host.rs:890-893` | rapp-host-patrol.md:64、`:114` |
 | P17 | 数据目录的 README 标记「# rapp 数据目录」 | `rust/net/src/datadir.rs:11` | rApp 认数据目录 |
 | P18 | 粘贴菜单的系统菜单名「粘贴」「粘贴并匹配样式」… | `Sources/RappCore/MenuPaste.swift:18` | 对着远端系统菜单认，本来就列了多种语言，按远端系统的语言，不按 app |
