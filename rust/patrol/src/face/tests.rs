@@ -237,6 +237,51 @@ fn from_draft_to_sealed() {
     assert!(!f.to_string().contains("data"), "no picture in chat ls");
 }
 
+/// Round-table data spec 2026-12-31 §3.1: whose the voice is to store, and that no other step loses or forges it.
+#[test]
+fn a_voice_on_the_card() {
+    let v = |sha: &str| json!({"sha256": sha, "mime": "audio/wav", "size": 9});
+    let c = voice_into(tony(), v("a"), "591813612", false, NOW).unwrap();
+    assert_eq!(c["voice"], json!({"sha256": "a", "mime": "audio/wav", "size": 9, "at": NOW, "by": "591813612"}));
+    assert_eq!(voice_into(tony(), v("a"), "785642303", false, NOW).unwrap_err(), Fail::Code("owner only"), "another's Host");
+    // Drafted again it stays; one written into a draft by hand does not count.
+    let doc = put(&json!(null), &c);
+    let mut again = draft_of(three());
+    again["voice"] = v("forged");
+    let (_, c) = draft_into(&doc, again.clone(), "591813612", &[], NOW, b"s").unwrap();
+    assert_eq!(c["voice"]["sha256"], "a");
+    assert!(draft_into(&json!(null), again, "591813612", &[], NOW, b"s").unwrap().1.get("voice").is_none());
+    // Sealed: the owner's only; the history has a line when it is another sample, none for the same again.
+    let mut c = c;
+    c["status"] = json!("sealed");
+    assert_eq!(voice_into(c.clone(), v("b"), "591813612", false, NOW).unwrap_err(), Fail::Code("owner only"));
+    let same = voice_into(c.clone(), v("a"), "1", true, NOW).unwrap();
+    assert!(same["history"].is_null(), "{same}");
+    let c = voice_into(c, v("b"), "1", true, NOW).unwrap();
+    assert_eq!((c["voice"]["by"].clone(), c["history"][0]["change"].clone(), c["history"][0]["voice"].clone()), (json!("owner"), json!("换声音"), json!("a")));
+}
+
+#[test]
+fn sounds_are_told_by_their_first_bytes() {
+    let long = |b: &[u8]| [b, &[0u8; 16]].concat();
+    for (b, want) in [
+        (&b"RIFF\x00\x00\x00\x00WAVE"[..], Some(("audio/wav", "wav"))),
+        (b"ID3\x03", Some(("audio/mpeg", "mp3"))),
+        (b"\xff\xfb\x90\x00", Some(("audio/mpeg", "mp3"))),
+        (b"\x00\x00\x00\x20ftypM4A ", Some(("audio/mp4", "m4a"))),
+        (b"OggS", Some(("audio/ogg", "ogg"))),
+        (b"RIFF\x00\x00\x00\x00WEBP", None),
+        (b"\xff\xd8\xff\xe0", None),
+        (b"\xff\xf1\x50\x80", None),
+        (b"\x00\x00\x00\x20ftypheic", None),
+        (b"hello", None),
+    ] {
+        assert_eq!(sound_of(&long(b)), want, "{b:?}");
+    }
+    assert_eq!(sound_of(b""), None);
+    assert_eq!((sound_ext("audio/ogg"), sound_ext("image/png")), (Some("ogg"), None));
+}
+
 #[test]
 fn broken_documents_read_as_no_cards() {
     for doc in [json!(null), json!("x"), json!({"cards": []}), json!({"cards": {"hf-abcdefgh": 3}}), json!({"cards": {"hf-abcdefgh": {"id": "hf-other22", "device": "1", "status": "draft"}}})] {

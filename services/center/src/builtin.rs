@@ -34,6 +34,18 @@ pub(crate) enum Disk {
     /// A directory of its own, such as `"inputs"`, which the builtin reads in [`Builtin::open`]
     /// and writes itself (atomic or append-only writes).
     Dir(&'static str),
+    /// Both: a file as [`Disk::File`], and a directory opened before the file is loaded.
+    FileAndDir(&'static str, &'static str),
+}
+
+impl Disk {
+    /// Its names in the data directory.
+    pub(crate) fn paths(&self) -> Vec<&'static str> {
+        match *self {
+            Disk::File(p) | Disk::Dir(p) => vec![p],
+            Disk::FileAndDir(f, d) => vec![f, d],
+        }
+    }
 }
 
 pub(crate) trait Builtin: Send + Sync + 'static {

@@ -27,7 +27,7 @@
 # (macOS system service design §9): no zip or latest.json, so nothing advertises it to auto-update. No APK then.
 # RAPP_ARCH=arm64 (default) or x86_64 selects the macOS CPU architecture.
 # RAPP_ROUNDTABLE_APP=<rapp-roundtable.app> (the round table's public build, rt-mac-pack spec §3): checked first
-# (roundtable_app_check: bundle id, rapp-public.json, none of the owner's pictures), kept aside like the APK, put in
+# (roundtable_app_check: bundle id, rapp-public.json, no picture but the default theme's and the Recruit's), kept aside like the APK, put in
 # rapp.app/Contents/Helpers/ and signed inside out with the rest. Unset: rapp.app carries no round table window, and
 # 「圆桌骑士」 on such a Mac says so (unless the person has a copy of their own).
 # RAPP_RELEASE_NOTES goes into latest.json as "notes". RAPP_HOST_NOTE (optional, one line): what a Host does once its

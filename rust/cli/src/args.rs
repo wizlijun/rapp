@@ -189,7 +189,15 @@ rapp host face sheets <设备> <face> <turn> <full>   画师交定妆稿
 rapp host face review <设备> pass|fail [--note 话]   第三位 Host 把关定妆稿
 rapp host face pick <设备> <第几个> [--words 话]     东家挑一个候选（东家自己运行；Host 和它开的程序用不了，退出 5）
 rapp host face seal <设备>             东家定下来（东家自己运行；退出 5 同上）
-rapp host face get <设备> [--to 目录]  取那位的候选和定妆稿到本机
+rapp host face voice <设备> <文件>     存声音样本（WAV、MP3、M4A、OGG，最多 1 MB）；定下来以后只有东家能换
+rapp host face get <设备> [--to 目录]  取那位的候选、定妆稿和声音样本到本机
+rapp host wear ls [--on 设备] [--json]  看这台（或那台）Host 的衣橱：每一身、现穿的那身
+rapp host wear get [哪一身] [--on 设备] [--to 目录]   取一身到本机；不写是现穿的
+rapp host wear add <角色包目录> [--wear]   放进一身（PNG 会转成 WebP，一身最多 2 MB）；--wear 放好就换上
+rapp host wear use <哪一身> | back | off | rm <哪一身>   换上；换回上一身；脱下来；删掉一身
+rapp host wear hold | unhold           先别换；可以换了
+rapp host wear import [--from 目录]    把圆桌在这台存的衣橱搬进中心服务
+                                     （--on 设备 改别的 Host 的，只有东家能用，退出 5 同上；--by owner 是东家要换的，不受一天一次的限制）
 rapp host cron list [--all] [--json]   Host 的定时任务：时刻、做什么、谁加的、上次和下次
 rapp host cron add --name <名字> (--at <时刻> | --every 10m|1h|1d | --cron '<分 时 日 月 星期>' [--tz +09:00]) (--message '<话>' | --command '<命令>' | --command-argv '<JSON>') [--id <id>] [--active-hours-start 09:00 --active-hours-end 22:00] [--timeout-seconds N] [--delete-after-run | --keep-after-run]   加一条（命令任务要东家批准）
 rapp host cron edit <id> [同上的选项]|rm <id>|enable <id>|disable <id>|run <id>   改、删、开关、马上跑一次
@@ -214,6 +222,12 @@ rapp tv meeting [--if-seq N] [--owner] [--json]   切回会议；--if-seq：只�
 rapp tv add <名字> <文件 | 网址> [--as page|video|image] [--json]   登记一个台，只登记不切；同名是改它
 rapp tv rm <名字> [--json]                     删掉一个台；正在放就回会议
 rapp tv now [--fetch] [--json]                 给圆桌用：现在放的在这台设备上从哪儿放；--fetch 把别的设备的文件取过来（最多等 60 秒）
+rapp rt theme|recruit ls [--json]              圆桌的主题、缺省新人：有哪些、在用哪个
+rapp rt theme|recruit get [哪一个] [--to 目录]  取下来；不写就取在用的那个
+rapp rt theme|recruit submit <目录> --name <名字> [--base <哪一个>]   交一个候选；--base：目录里没有的部件照那一个
+rapp rt theme|recruit save <目录> --name <名字> [--base <哪一个>] [--use]   东家直接存；--use 存好就换上
+rapp rt theme|recruit keep|use|rm <哪一个> | use --default   留下候选、换上、删掉、换回自带的（只有东家能用，退出 5）
+rapp rt pull --to <目录> [--json]              给圆桌窗口用：把在用的主题、新人和每位 Host 身上那一身取到一个目录里
 rapp chat note [--json] [--] <一句话>           往大群里放一条建议（只在 Host 终端里能用；不送进谁的终端）
 rapp mcp                             给 Claude 应用用的 MCP 服务（stdio）：列 Host、对 Host 说一句、读它的终端、等它停下；话尾带「来自 Claude 应用」，不能往终端送命令、不能答确认框
 rapp mcp install [--dry-run]         把 rapp 装进 Claude 应用的配置（只加 rapp 一项，别的不动，改前留备份）；只有你自己的终端能做
@@ -358,6 +372,9 @@ pub enum Cmd {
     /// `rapp tv …` (rapp-tv spec 2026-12-30).
     #[cfg(feature = "full")]
     Tv { what: crate::tv::What, json: bool },
+    /// `rapp rt theme|recruit|pull` (round-table data spec 2026-12-31).
+    #[cfg(feature = "full")]
+    Rt { what: crate::rt::Cmd, json: bool },
     /// `rapp voice start|stop|cancel` (rapp-voice spec 2026-12-29).
     #[cfg(feature = "full")]
     Voice { what: crate::voice::What, json: bool },
@@ -531,6 +548,8 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "speak" => crate::speak::parse(rest).map(Cmd::Speak),
         #[cfg(feature = "full")]
         "tv" => crate::tv::parse(rest).map(|(what, json)| Cmd::Tv { what, json }),
+        #[cfg(feature = "full")]
+        "rt" => crate::rt::parse(rest).map(|(what, json)| Cmd::Rt { what, json }),
         "emit" => emit(rest),
         #[cfg(feature = "full")]
         "doc" => crate::doc::parse(rest).map(|(what, json)| Cmd::Doc { what, json }),

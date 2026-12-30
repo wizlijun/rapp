@@ -269,7 +269,8 @@ Future<void> mainMobile({
     AppLifecycleListener(onResume: () => unawaited(androidUpdate.resumed().catchError((Object e) => log('更新: $e'))));
   }
   final nav = PhoneNav(state, update: androidUpdate);
-  // 「圆桌骑士」: made once; it looks for an export now and whenever a device comes online (char-table Task 16).
+  // 「圆桌骑士」: made once; it looks for pictures now, each time the center service is connected and whenever a
+  // device comes online (char-table Task 16).
   if (hubClient != null && charTableCache != null) {
     charTableEntry.value = charTableEntryOf(state, nav, charTableCache(root), pad: pad);
   }

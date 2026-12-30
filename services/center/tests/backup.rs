@@ -251,6 +251,32 @@ async fn held_copies_are_in_health_and_kept() {
     assert_eq!(get(again, "/v1/health").await.1["backup"]["held"], want);
 }
 
+/// Round table data spec 2026-12-31 §4: the pictures are copied to every computer with the settings, and come back.
+#[tokio::test]
+async fn the_light_tier_has_the_pieces() {
+    let d = tempfile::tempdir().unwrap();
+    let addr = start(data_cfg(&d.path().join("a"))).await;
+    put(addr, "/prefs/v1/phrases", &json!({"at": 1, "base": 0, "data": ["你好"]}).to_string()).await;
+    let piece = json!({"at": 5, "data": {"data": "QUJD".repeat(1000)}});
+    assert_eq!(put(addr, "/prefs/v1/hfb-abcdefgh-0123456789abcdef-0", &json!({"at": 5, "base": 0, "data": piece["data"]}).to_string()).await.0, 204);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let (_, _, body) = raw(addr, "/v1/backup?tier=light").await;
+    let (first, files, _) = unpack(&body);
+    let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+    assert!(paths.contains(&"prefs-pieces/hfb-abcdefgh-0123456789abcdef-0.json"), "{paths:?}");
+    let h = get(addr, "/v1/health").await.1;
+    assert!(h["size"]["prefs"].as_u64().unwrap() > 4000, "{h}");
+
+    let snap = d.path().join("snap");
+    write_out(&snap, &files);
+    let center = d.path().join("center");
+    let out = rapp_center::restore::run(&snap, &center, 1_798_000_000).unwrap();
+    assert_ne!(out["store"], first["store"]);
+    let again = start(data_cfg(&center)).await;
+    assert_eq!(get(again, "/prefs/v1/hfb-abcdefgh-0123456789abcdef-0").await, (200, piece));
+    assert_eq!(get(again, "/prefs/v1/all").await.1["store"], out["store"]);
+}
+
 /// Writes `api/samples/backup-light.stream` again: `cargo test -p rapp-center --test backup -- --ignored`
 /// after the format changes.
 #[tokio::test]

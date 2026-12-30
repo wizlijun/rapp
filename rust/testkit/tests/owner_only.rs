@@ -104,6 +104,8 @@ async fn only_the_owner_picks_and_seals_a_face() {
     for cmd in [
         json!({"cmd":"host_face_seal","device":"591813612"}),
         json!({"cmd":"host_face_pick","device":"591813612","n":1}),
+        json!({"cmd":"host_face_voice","device":"591813612"}),
+        json!({"cmd":"rt_set_own","kind":"theme","op":"use","default":true}),
         json!({"cmd":"host_face","op":"seal","device":"591813612"}),
         json!({"cmd":"host_face","op":"pick","device":"591813612","n":1}),
     ] {

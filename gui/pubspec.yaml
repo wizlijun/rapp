@@ -51,6 +51,8 @@ flutter:
     # that holds files, as Flutter's asset folders are not recursive (gui/pages/test/char-table.test.ts checks).
     - assets/pages/char-table/
     - assets/pages/char-table/assets/
+    - assets/pages/char-table/default/
+    - assets/pages/char-table/default/tint/
     - assets/pages/char-table/p2l/
     - assets/pages/char-table/theme/
   # The terminal's font (no ligatures) and its symbol fallback, so every console draws the grid the same way.
