@@ -83,4 +83,11 @@
 
 ## 和规格的差别
 
-（做完时补）
+- **怎么认电脑**：规格只说「只有电脑能发」。这里定成：register 时报 `kind`，中继记第一次的值（带 `kind_at`），以后不改；能发 revoke 的要 `kind == computer`，入网和登记成电脑都满 72 小时，每台每天最多吊销成功 3 台。见「设计要点 1、2」。
+- **本机确认**：GUI 是确认框；CLI 是终端里问 y/N，`--yes` 跳过，不在终端又没 `--yes` 就拒。
+- **sec_revoke 不进安全事件账**，只写 service 日志一行（fp8、结果）：账里的事件会被基线学成「平常」。
+- **吊销名单**：service 存 `local/relay-revoked.json`（本机吊销成功马上并进去，不等推送），`sec_status` 带 `revoked`；hub 存 home 下 `relay-revoked.json`，变了就推一次 hosts，主机带 `revoked: true`。设备列表只加「已吊销」标记，没加按钮（规格 §7.5）。
+- **发现里的「怎么办」**：L1（不认得的）、A3、L4、L8、A2 的吊销说法改成先在电脑上点「吊销这台」或 `rapp sec revoke <指纹前 8 位>`，最后才是中继管理员。手机上的说明照旧给 `rapp-relay revoke` 命令，再加一句到电脑上做。
+- **中继的拒绝不写审计**（只有超限写 `limit`）：手机发 revoke 本身是个好信号，留给以后的规则。
+- **安卓**：通道名照现有两个通道从 Dart 传（ARB `pushChannelSec`），没放 strings.xml；没有 `sec-notified.json` 时照旧只记不弹（第一次装不把历史全弹）。
+- **Windows**：只查 IPv4 的表（IPC 只听 127.0.0.1）。
