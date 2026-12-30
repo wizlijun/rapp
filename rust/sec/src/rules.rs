@@ -1,8 +1,10 @@
-//! The phase-1 rules (spec §4.1, §4.2): L1 (an ID that is not there, again and again), L2 (locked), L4 (a new device)
-//! and A3 (many IDs that are not there, as in a scan), run on a digest and merged into one finding per device (§4.4).
+//! The digest's rules (spec §4.1, §4.2): L1 (an ID that is not there, again and again), L2 (locked), L3 (the old
+//! network key), L4 (a new device), L5 (a revoked device back), A3 (many IDs that are not there, as in a scan), A5 (a
+//! device moved between families) and A6 (someone took one of the family's IDs), run on a digest and merged into one
+//! finding per device (§4.4).
 
-use crate::digest::{ip2, Digest, Group, Lockout};
-use crate::finding::{finding_id, Effect, Evidence, Finding, From, Report, Subject, HIGH, MEDIUM};
+use crate::digest::{ip2, Digest, Enroll, Group, Lockout, Revoked};
+use crate::finding::{finding_id, Effect, Evidence, Finding, From, Report, Subject, HIGH, LOW, MEDIUM};
 use crate::time::{self, SLOT};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -11,6 +13,11 @@ pub const L1_TIMES: u64 = 5;
 pub const A3_IDS: usize = 5;
 /// §4.7: a lockout within this long after the last lock ran out is the same wave.
 pub const WAVE_GAP: u64 = 120;
+/// L3: wrong keys of one device in a UTC day.
+pub const L3_TIMES: usize = 3;
+/// L5: more than this many in a UTC day is 高.
+pub const L5_HIGH: usize = 10;
+const DAY: u64 = 86_400;
 
 /// What this machine knows besides the digest (spec §4.5).
 #[derive(Default, Debug, Clone)]
@@ -87,6 +94,18 @@ struct Case {
     enroll_ip: Option<String>,
     locks: Vec<Lockout>,
     locked_n: u64,
+    /// L3: enrolls with the old key, and whether on two UTC days running.
+    key_changed: u64,
+    key_running: bool,
+    /// L5: handshakes turned away, and the most in one UTC day.
+    revoked: u64,
+    revoked_day_max: usize,
+    /// A5.
+    moved: u64,
+    /// A6: registers that wanted one of the family's IDs, the first such ID and the fingerprint it belongs to.
+    taken: u64,
+    taken_id: Option<String>,
+    taken_of: Option<String>,
 }
 
 impl Case {
@@ -192,6 +211,74 @@ pub fn scan(d: &Digest, k: &Known, source: &str) -> Report {
         c.enroll_ip.get_or_insert_with(|| e.ip.clone());
         c.seen(t);
     }
+    // L3: a device still on the old key: 3 times in a UTC day, or on two days running.
+    let mut wrong: BTreeMap<&str, BTreeMap<u64, Vec<&Enroll>>> = BTreeMap::new();
+    for e in d.enrolls.iter().filter(|e| e.result == "key changed") {
+        let Some(t) = time::parse(&e.t) else { continue };
+        wrong.entry(&e.fp).or_default().entry(t / DAY).or_default().push(e);
+    }
+    for (fp, days) in &wrong {
+        let running = days.keys().any(|day| days.contains_key(&(day + 1)));
+        if !(running || days.values().any(|v| v.len() >= L3_TIMES)) {
+            continue;
+        }
+        let c = cases.entry(fp.to_string()).or_default();
+        c.rules.insert("L3");
+        c.key_running = running;
+        for e in days.values().flatten() {
+            c.key_changed += 1;
+            *c.ips.entry(e.ip.clone()).or_insert(0) += 1;
+            if let Some(t) = time::parse(&e.t) {
+                c.seen(t);
+            }
+        }
+    }
+    // L5: a revoked device turned away at the handshake, once a day or more.
+    let mut back: BTreeMap<&str, BTreeMap<u64, Vec<&Revoked>>> = BTreeMap::new();
+    for r in &d.revoked {
+        let Some(t) = time::parse(&r.t) else { continue };
+        back.entry(&r.fp).or_default().entry(t / DAY).or_default().push(r);
+    }
+    for (fp, days) in &back {
+        let c = cases.entry(fp.to_string()).or_default();
+        c.rules.insert("L5");
+        c.revoked_day_max = days.values().map(Vec::len).max().unwrap_or(0);
+        for r in days.values().flatten() {
+            c.revoked += 1;
+            *c.ips.entry(r.ip.clone()).or_insert(0) += 1;
+            if let Some(t) = time::parse(&r.t) {
+                c.seen(t);
+            }
+        }
+    }
+    // A5: moved into or out of the family. A6: a register that wanted an ID one of the family's devices holds.
+    let ours: HashMap<&str, &str> = d.devices.iter().filter_map(|x| Some((x.id.as_deref()?, x.fp.as_str()))).collect();
+    for g in &d.groups {
+        let Some(t) = time::parse(&g.t) else { continue };
+        let owner = match (g.ev.as_str(), g.result.as_str()) {
+            ("device_moved", _) => None,
+            ("register", "id taken") => match g.to.as_deref().and_then(|to| Some((to, *ours.get(to)?))) {
+                Some((to, owner)) if owner != g.fp => Some((to, owner)),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        let c = cases.entry(g.fp.clone()).or_default();
+        match owner {
+            None => {
+                c.rules.insert("A5");
+                c.moved += g.n;
+            }
+            Some((to, owner)) => {
+                c.rules.insert("A6");
+                c.taken += g.n;
+                c.taken_id.get_or_insert_with(|| to.to_string());
+                c.taken_of.get_or_insert_with(|| owner.to_string());
+            }
+        }
+        *c.ips.entry(g.ip.clone()).or_insert(0) += g.n;
+        c.seen(t);
+    }
     // L2: the locks, given to the device that caused them.
     let mut used = vec![false; d.lockouts.len()];
     for (fp, c) in cases.iter_mut() {
@@ -288,10 +375,14 @@ pub fn scan(d: &Digest, k: &Known, source: &str) -> Report {
     Report { findings, coverage }
 }
 
-fn level_of(rule: &str, mine: bool) -> &'static str {
+fn level_of(rule: &str, mine: bool, c: &Case) -> &'static str {
     match rule {
         "L1" if mine => MEDIUM,
         "L2" => MEDIUM,
+        "L3" if c.key_running => MEDIUM,
+        "L3" => LOW,
+        "L5" if c.revoked_day_max > L5_HIGH => HIGH,
+        "L5" | "A5" | "A6" => MEDIUM,
         _ => HIGH,
     }
 }
@@ -330,19 +421,21 @@ fn device_finding(fp: &str, c: &Case, s: Subject, hit: Option<&BTreeSet<String>>
         .rules
         .iter()
         .copied()
-        .max_by(|a, b| crate::finding::rank(level_of(a, mine)).cmp(&crate::finding::rank(level_of(b, mine))).then(b.cmp(a)))
+        .max_by(|a, b| crate::finding::rank(level_of(a, mine, c)).cmp(&crate::finding::rank(level_of(b, mine, c))).then(b.cmp(a)))
         .unwrap_or("L2");
-    let level = level_of(lead, mine);
+    let level = level_of(lead, mine, c);
     let first = c.first.unwrap_or(0);
     let last = c.last.unwrap_or(first);
     let target = c.fails.iter().max_by_key(|(to, n)| (**n, std::cmp::Reverse((*to).clone()))).map(|(to, _)| to.clone()).filter(|t| !t.is_empty());
     let fails: u64 = c.fails.values().sum();
-    let count = if fails > 0 {
-        fails
-    } else if c.enrolls > 0 {
-        c.enrolls
-    } else {
-        c.locked_n.max(c.locks.len() as u64)
+    let count = match lead {
+        "L3" => c.key_changed,
+        "L5" => c.revoked,
+        "A5" => c.moved,
+        "A6" => c.taken,
+        _ if fails > 0 => fails,
+        _ if c.enrolls > 0 => c.enrolls,
+        _ => c.locked_n.max(c.locks.len() as u64),
     };
     let ip = c.ips.iter().max_by_key(|(_, n)| **n).map(|(ip, _)| ip.clone()).or(c.enroll_ip.clone());
     let hit: Vec<Subject> = hit.map(|h| h.iter().map(|f| subject(f)).collect()).unwrap_or_default();
@@ -374,6 +467,32 @@ fn device_finding(fp: &str, c: &Case, s: Subject, hit: Option<&BTreeSet<String>>
             format!("是你的设备就看看它存着的设备列表；不是的话，{}", revoke_line(fp)),
             &["正常", "吊销这台", "稍后再说"],
         ),
+        "L3" => (
+            format!("{who} 还拿着旧的入网 key，{count} 次都没连上"),
+            None,
+            "这台还拿着旧 key，在它上面重新输入入网 key".to_string(),
+            &["正常", "30 天别报"],
+        ),
+        "L5" => (
+            format!("吊销过的 {who} 又来连了 {count} 次"),
+            None,
+            "它还开着，在那台设备上退出 rApp 或卸载".to_string(),
+            &["正常", "30 天别报"],
+        ),
+        "A5" => (
+            format!("{who} 换了一家：用另一家的入网 key 入了网"),
+            None,
+            "是你拿另一家的 key 入的网就不用管".to_string(),
+            &["正常", "吊销这台", "稍后再说"],
+        ),
+        "A6" => {
+            let id = c.taken_id.clone().unwrap_or_default();
+            let owner = match c.taken_of.as_deref().and_then(|o| subject(o).name) {
+                Some(name) => format!("{name}（编号 {id}）"),
+                None => format!("编号 {id}"),
+            };
+            (format!("{who} 想用 {owner} 的编号"), None, "这台需要重新生成编号".to_string(), &["正常", "30 天别报"])
+        }
         "L4" => (
             "有一台新设备加入了你的网，是你加的吗？".to_string(),
             None,
