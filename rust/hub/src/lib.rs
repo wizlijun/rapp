@@ -475,8 +475,11 @@ impl Hub {
 
     fn hosts_event(&self) -> Value {
         // `me` is this app's own fingerprint, so the GUI can tell which listed device is itself.
-        let me = self.at_home().1.fp.to_string();
-        json!({"event":"hosts","hosts":self.hosts.summary(),"me":me,"name":self.name(),"version":env!("CARGO_PKG_VERSION")})
+        let (home, identity) = self.at_home();
+        let me = identity.fp.to_string();
+        // A host the relay revoked is `"revoked": true` (P4 plan design 3).
+        let hosts = self.hosts.summary_marked(&crate::register::revoked_on_file(&home));
+        json!({"event":"hosts","hosts":hosts,"me":me,"name":self.name(),"version":env!("CARGO_PKG_VERSION")})
     }
 
     /// `stop`: what `Runs::read` gave for the line.

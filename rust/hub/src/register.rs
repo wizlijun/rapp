@@ -6,15 +6,18 @@
 //! registers on every new connection to the relay, and at start dials once for it when
 //! `relay-registered.json` does not name the relay and id in use. `id taken` is told to the app
 //! once (`{"event":"id_taken","id"}`), which picks a new id; this run never tries that id again.
-//! The hub serves no one: what the relay pushes to it is closed.
+//! The hub serves no one: what the relay pushes to it is closed. The relay's list of revoked fingerprints it pushes is
+//! kept in `relay-revoked.json` (P4 plan design 3), for the `hosts` event's `revoked`.
 
 use crate::Hub;
 use rapp_conn::relay::{Pushed, RelayConn};
+use rapp_wire::msg::DeviceKind;
+use rapp_wire::Fp;
 use rapp_net::log::{Log, Lvl};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,6 +26,32 @@ const ID_TAKEN: &str = "id taken";
 /// Where the last registration that went through is kept, next to `service.json`.
 const FILE: &str = "relay-registered.json";
 const REGISTER_WAIT: Duration = Duration::from_secs(10);
+/// The relay's list of revoked fingerprints, as last pushed, in the home.
+pub(crate) const REVOKED_FILE: &str = "relay-revoked.json";
+
+#[derive(Serialize, Deserialize, Default)]
+struct Revoked {
+    fps: Vec<String>,
+}
+
+/// Keeps `fps` as the relay's list (the whole file is replaced).
+pub(crate) fn save_revoked(home: &Path, fps: &[Fp]) -> anyhow::Result<()> {
+    rapp_net::config::write_json(&home.join(REVOKED_FILE), &Revoked { fps: fps.iter().map(|f| f.to_string()).collect() })
+}
+
+/// The relay's list as last kept; empty when there is none.
+pub(crate) fn revoked_on_file(home: &Path) -> Vec<String> {
+    rapp_net::config::read_json::<Revoked>(&home.join(REVOKED_FILE)).ok().flatten().unwrap_or_default().fps
+}
+
+/// What this device tells the relay it is: a phone or a pad is a phone (it may not revoke), anything else a computer.
+fn own_kind() -> DeviceKind {
+    if cfg!(any(target_os = "ios", target_os = "android")) {
+        DeviceKind::Phone
+    } else {
+        DeviceKind::Computer
+    }
+}
 
 /// The ids the relay said are taken, in this run.
 #[derive(Default)]
@@ -67,7 +96,7 @@ impl Hub {
     /// registers at all. A registration that went through is kept in `relay-registered.json`.
     pub(crate) async fn register_on(&self, conn: &RelayConn) {
         let Some((relay, id)) = self.register_target() else { return };
-        let r = tokio::time::timeout(REGISTER_WAIT, conn.register(&id, &[], None)).await;
+        let r = tokio::time::timeout(REGISTER_WAIT, conn.register(&id, &[], Some(own_kind()))).await;
         match r {
             Ok(Ok(())) => {
                 let home = self.at_home().0;
@@ -115,8 +144,9 @@ pub(crate) async fn at_start(hub: Arc<Hub>) {
 
 /// Closes what the relay pushes on `conn` for as long as it lasts: a lookup of this device goes
 /// unanswered (the relay tells the asker `offline`), a stream relayed to it ends at once. One log
-/// line each, with the other side's address only. The relay's list of center services goes to `ports`.
-pub(crate) fn refuse_pushes(log: Log, conn: RelayConn, ports: Option<Arc<crate::ports::HubPorts>>) {
+/// line each, with the other side's address only. The relay's list of center services goes to `ports`; its list of
+/// revoked fingerprints to `relay-revoked.json` in `home`.
+pub(crate) fn refuse_pushes(log: Log, conn: RelayConn, ports: Option<Arc<crate::ports::HubPorts>>, home: PathBuf) {
     tokio::spawn(async move {
         loop {
             let (kind, peer) = match conn.next_push().await {
@@ -135,7 +165,13 @@ pub(crate) fn refuse_pushes(log: Log, conn: RelayConn, ports: Option<Arc<crate::
                     }
                     continue;
                 }
-                Ok(Pushed::Revoked(_) | Pushed::GoingAway { .. }) => continue,
+                Ok(Pushed::Revoked(fps)) => {
+                    if let Err(e) = save_revoked(&home, &fps) {
+                        log.event(Lvl::Warn, "relay_revoked_save", json!({"error": format!("{e:#}")}));
+                    }
+                    continue;
+                }
+                Ok(Pushed::GoingAway { .. }) => continue,
             };
             log.event(Lvl::Info, "relay_incoming_closed", json!({"kind": kind, "peer": peer}));
         }
@@ -145,6 +181,26 @@ pub(crate) fn refuse_pushes(log: Log, conn: RelayConn, ports: Option<Arc<crate::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_relays_revoked_list_is_kept_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        assert!(revoked_on_file(home).is_empty());
+        let (a, b) = (rapp_wire::Fp([1; 32]), rapp_wire::Fp([2; 32]));
+        save_revoked(home, &[a, b]).unwrap();
+        assert_eq!(revoked_on_file(home), [a.to_string(), b.to_string()]);
+        save_revoked(home, &[]).unwrap();
+        assert!(revoked_on_file(home).is_empty());
+        let text = std::fs::read_to_string(home.join(REVOKED_FILE)).unwrap();
+        assert!(text.contains("\"fps\""), "{text}");
+    }
+
+    #[test]
+    fn a_phone_says_it_is_a_phone() {
+        let want = if cfg!(any(target_os = "ios", target_os = "android")) { DeviceKind::Phone } else { DeviceKind::Computer };
+        assert_eq!(own_kind(), want);
+    }
 
     #[test]
     fn on_file_needs_the_same_relay_and_id() {
