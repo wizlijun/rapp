@@ -388,7 +388,7 @@ async fn list<I: Ipc>(ipc: &I) -> Result<Vec<Value>, (String, String)> {
 }
 
 /// One Host of `chat_ls`: its name, its device, whether it is there and what it does.
-fn host_of(h: &Value) -> Value {
+pub(crate) fn host_of(h: &Value) -> Value {
     let status = h["status"].as_str().unwrap_or("offline");
     json!({
         "name": h["name"], "device": h["device"], "device_name": h["device_name"], "here": h["local"] == true,
@@ -410,7 +410,7 @@ fn status_word(status: &str) -> &str {
 }
 
 /// The Host `to` names among `hosts` (none: this device's): by its device's id, then its name or its device's.
-fn pick<'a>(hosts: &'a [Value], to: Option<&str>) -> Result<&'a Value, (String, String)> {
+pub(crate) fn pick<'a>(hosts: &'a [Value], to: Option<&str>) -> Result<&'a Value, (String, String)> {
     let Some(to) = to else {
         return hosts.iter().find(|h| h["here"] == true).ok_or_else(|| ("no host".into(), "这台电脑没有在岗的 Host；请东家在「Host」设置里打开它".into()));
     };
