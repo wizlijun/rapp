@@ -662,6 +662,10 @@ impl Shared {
             self.limit("revoke_per_min", Some(&peer.fp), peer.from);
             return err("limit");
         }
+        // One at a time with every enroll, key change and other device's `revoke`: the asker's record and the target are
+        // read and acted on with neither moving to another tenant, going stale or being revoked in between (two
+        // computers that revoke each other at once: the second is revoked already).
+        let _one_at_a_time = self.enroll_lock.lock().unwrap_or_else(|e| e.into_inner());
         let tenant = peer.tenant();
         let Some(me) = self.registry.get(&peer.fp) else { return err("not enrolled") };
         // Like `audit_digest`: a connection left over from before the device moved acts for no tenant.
