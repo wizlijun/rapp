@@ -1069,7 +1069,7 @@ mod tests {
         let mut l = all;
         assert_eq!(fit_list(&mut l, 25_000), 5, "a 高 only when nothing else is left");
         assert_eq!(ids(&l), [format!("{HIGH}1")]);
-        assert!(LS_MAX <= 900 * 1024);
+        const { assert!(LS_MAX <= 900 * 1024) };
     }
 
     #[tokio::test]
