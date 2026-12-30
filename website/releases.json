@@ -1,5 +1,60 @@
 [
   {
+    "tag_name": "v0.15.300",
+    "name": "rApp 0.15.300",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-30T03:51:39Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.300",
+    "body": "Round table push-to-talk now supports swipe up to cancel and swipe left to edit before sending\n- Round table push-to-talk (v0.3.5 on Mac and iPhone/iPad): swipe up and release to cancel, or swipe left and release to put the recognized text into the input box for editing before sending\n- Compatible with 0.15.35 and later\n\n圆桌按住说支持上滑取消与左滑改字再发\n- 圆桌按住说（Mac 与 iPhone/iPad 圆桌骑士同步更新至 v0.3.5）：上滑松开取消，左滑松开把字放进说话框改完再发\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Round table push-to-talk now supports swipe up to cancel and swipe left to edit before sending\n- Round table push-to-talk (v0.3.5 on Mac and iPhone/iPad): swipe up and release to cancel, or swipe left and release to put the recognized text into the input box for editing before sending\n- Compatible with 0.15.35 and later",
+      "zh": "圆桌按住说支持上滑取消与左滑改字再发\n- 圆桌按住说（Mac 与 iPhone/iPad 圆桌骑士同步更新至 v0.3.5）：上滑松开取消，左滑松开把字放进说话框改完再发\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1664,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.300/latest.json"
+      },
+      {
+        "name": "rapp-0.15.300-android-arm64.apk",
+        "size": 91432299,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.300/rapp-0.15.300-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.300-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.300/rapp-0.15.300-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.300-linux-arm64-headless.tar.gz",
+        "size": 20014762,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.300/rapp-0.15.300-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.300-macos-arm64.pkg",
+        "size": 65214902,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.300/rapp-0.15.300-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.300-macos-arm64.zip",
+        "size": 65283780,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.300/rapp-0.15.300-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.300-macos-x86_64.pkg",
+        "size": 61664845,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.300/rapp-0.15.300-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.300-macos-x86_64.zip",
+        "size": 61739153,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.300/rapp-0.15.300-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.299",
     "name": "rApp 0.15.299",
     "draft": false,
