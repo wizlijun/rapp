@@ -231,6 +231,7 @@ rapp sec quiet <发现编号>             30 天别报：照样记，只是不�
 rapp sec mine <指纹前 8 位>           是我加的设备
 rapp sec crew <终端> | --off          （Host 用）登记当班的安全巡检小弟；换人再跑一次
 rapp sec note <发现编号> <说明> [--push]   （小弟用）交回说明；--push：这条「中」要马上告诉东家
+rapp sec revoke <设备> [--yes] [--json]   吊销本家的一台设备（编号、名字或指纹前缀），它要重新添加才能再用；只在电脑上
 rapp lock                  看状态：有没有锁、是谁的电脑、错了几次、还要等多久
 rapp lock set              设密码；已有就先问旧的
 rapp lock off              关掉锁（要密码）

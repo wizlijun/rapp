@@ -11,6 +11,9 @@
 //! [--push]` (that crew's note for a finding it was given); neither wants the owner's token: the service tells who asks by
 //! the process.
 //!
+//! Phase 4: `rapp sec revoke <设备> [--yes]`: the owner revokes a device of the family through the relay (`sec_revoke`,
+//! owner only); in a terminal it asks first, elsewhere it wants `--yes`.
+//!
 //! What it prints names full IP addresses and device names: for this machine's own terminal only.
 
 use crate::ipc;
@@ -19,6 +22,7 @@ use rapp_sec::digest::{from_export, parse_lines, tenant_of, MAX_SINCE_MIN};
 use rapp_sec::{scan, time, Known, Report};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -31,7 +35,9 @@ const CALL: Duration = Duration::from_secs(10);
 /// `--days` of `ls` (the service keeps 90 days) and of `ok`.
 const LS_DAYS_MAX: u32 = 90;
 const OK_DAYS_MAX: u32 = 365;
-const USAGE_LINE: &str = "用法：rapp sec scan|on|off|status|ls|show|ok|quiet|mine|crew|note（rapp --help 里有每一条的写法）";
+const USAGE_LINE: &str = "用法：rapp sec scan|on|off|status|ls|show|ok|quiet|mine|crew|note|revoke（rapp --help 里有每一条的写法）";
+/// `sec_revoke` asks the relay.
+const REVOKE_WAIT: Duration = Duration::from_secs(30);
 const OLD_SERVICE: &str = "本机的 rApp 服务版本旧，还不会安全巡检";
 
 /// `rapp sec …`: what was asked, and whether as JSON.
@@ -58,6 +64,8 @@ pub enum What {
     /// `term`: the terminal to put on duty (its id, number or name); none with `--off`.
     Crew { term: Option<String> },
     Note { id: String, text: String, push: bool },
+    /// `target`: the device's ID, name or fingerprint (prefix); `yes`: without asking first.
+    Revoke { target: String, yes: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -141,10 +149,10 @@ pub fn parse(args: &[String]) -> Result<Sec, String> {
         let s = parse_scan(&args[1..])?;
         return Ok(Sec { json: s.json, what: What::Scan(s) });
     }
-    if !["on", "off", "status", "ls", "show", "ok", "quiet", "mine", "crew", "note"].contains(&sub) {
+    if !["on", "off", "status", "ls", "show", "ok", "quiet", "mine", "crew", "note", "revoke"].contains(&sub) {
         return Err(format!("不认识的命令：sec {sub}\n{USAGE_LINE}"));
     }
-    let (mut json, mut take, mut push, mut off) = (false, false, false, false);
+    let (mut json, mut take, mut push, mut off, mut yes) = (false, false, false, false, false);
     let (mut every_h, mut daily, mut level, mut days) = (None, None, None, None);
     let mut words: Vec<&str> = Vec::new();
     let mut it = args[1..].iter();
@@ -157,6 +165,7 @@ pub fn parse(args: &[String]) -> Result<Sec, String> {
             ("on", "--take") => take = true,
             ("note", "--push") => push = true,
             ("crew", "--off") => off = true,
+            ("revoke", "--yes") => yes = true,
             ("ls", "--level") => level = Some(parse_level(value("高、中 或 低")?)?),
             ("ls", "--days") => days = Some(parse_days(value("几天")?, LS_DAYS_MAX)?),
             ("ok", "--days") => days = Some(parse_days(value("几天")?, OK_DAYS_MAX)?),
@@ -184,6 +193,7 @@ pub fn parse(args: &[String]) -> Result<Sec, String> {
         "mine" => What::Mine { fp8: parse_fp8(&one("指纹的前 8 位")?)? },
         "crew" if off => none().map(|_| What::Crew { term: None })?,
         "crew" => What::Crew { term: Some(one("终端（rapp term ls 里的编号或名字），或者 --off")?) },
+        "revoke" => What::Revoke { target: one("设备（编号、名字或指纹前缀）")?, yes },
         _ => match words.split_first() {
             Some((id, text)) if !text.is_empty() => What::Note { id: id.to_string(), text: text.join(" "), push },
             Some(_) => return Err("rapp sec note 后面要写说明：rapp sec note <发现编号> <说明> [--push]".into()),
@@ -284,6 +294,7 @@ pub fn request(w: &What) -> Value {
         What::Crew { term: Some(t) } => json!({"cmd": "sec_crew", "term": t}),
         What::Crew { term: None } => json!({"cmd": "sec_crew", "off": true}),
         What::Note { id, text, push } => json!({"cmd": "sec_note", "id": id, "text": text, "push": push}),
+        What::Revoke { target, .. } => json!({"cmd": "sec_revoke", "target": target}),
     };
     match w {
         What::On { every_h, daily, take } => {
@@ -313,7 +324,7 @@ pub fn request(w: &What) -> Value {
 
 /// The commands that change things: the service takes them only with the owner's token.
 pub fn owner_only(w: &What) -> bool {
-    matches!(w, What::On { .. } | What::Off | What::Ok { .. } | What::Quiet { .. } | What::Mine { .. })
+    matches!(w, What::On { .. } | What::Off | What::Ok { .. } | What::Quiet { .. } | What::Mine { .. } | What::Revoke { .. })
 }
 
 /// Why the service's reply is a failure, in words, with the error code and what else goes into `--json`.
@@ -322,6 +333,11 @@ pub fn failure(v: &Value) -> Option<(&'static str, String, Value)> {
         return None;
     }
     let e = v["error"].as_str().unwrap_or("服务没有回答");
+    // `sec_revoke`'s codes come with the service's own words.
+    const REVOKE: [&str; 8] = ["old_relay", "no_relay", "not_computer", "own_device", "unknown_device", "ambiguous", "limit", "failed"];
+    if let (Some(code), Some(msg)) = (REVOKE.iter().find(|c| **c == e), v["msg"].as_str()) {
+        return Some((code, msg.to_string(), json!({})));
+    }
     Some(match e {
         "unknown cmd" | "unknown command" => ("failed", OLD_SERVICE.into(), json!({})),
         ipc::OWNER_REFUSED => ("not_owner", ipc::OWNER_ONLY_LINE.into(), json!({})),
@@ -509,7 +525,29 @@ pub fn reply_text(w: &What, v: &Value, at: &dyn Fn(&str) -> String) -> Result<St
             (true, _) => format!("说明交上了：{}。只有「中」才会因为 --push 推出去\n", id_of(id)),
             _ => format!("说明交上了：{}\n", id_of(id)),
         },
+        What::Revoke { target, .. } => match v["msg"].as_str() {
+            Some(m) => format!("{m}\n"),
+            None if v["changed"] == true => format!("已吊销 {target}。它要重新添加才能再用\n"),
+            None => format!("{target} 已经吊销过了\n"),
+        },
     })
+}
+
+/// Whether `rapp sec revoke` asks first: not with `--yes`; in a terminal it does; elsewhere it cannot, and refuses.
+pub fn confirm(yes: bool, terminal: bool) -> Result<bool, String> {
+    match (yes, terminal) {
+        (true, _) => Ok(false),
+        (false, true) => Ok(true),
+        (false, false) => Err("不在终端里，问不了要不要吊销。确定的话加 --yes".into()),
+    }
+}
+
+pub fn revoke_question(target: &str) -> String {
+    format!("吊销 {target}？吊销以后它要重新添加才能再用。[y/N] ")
+}
+
+pub fn said_yes(answer: &str) -> bool {
+    matches!(answer.trim(), "y" | "Y" | "yes")
 }
 
 /// Control characters out of what goes to the terminal: device names and reasons are written by whoever connects.
@@ -534,7 +572,26 @@ async fn ask(w: What, json: bool) {
             cmd = c;
         }
     }
-    let wait = if matches!(w, What::On { .. } | What::Crew { .. }) { ON_WAIT } else { CALL };
+    if let What::Revoke { target, yes } = &w {
+        match confirm(*yes, std::io::stdin().is_terminal()) {
+            Err(e) => out.fail("needs_confirm", &e, None),
+            Ok(false) => {}
+            Ok(true) => {
+                eprint!("{}", plain(&revoke_question(target)));
+                let _ = std::io::stderr().flush();
+                let mut answer = String::new();
+                let _ = std::io::stdin().lock().read_line(&mut answer);
+                if !said_yes(&answer) {
+                    out.fail("cancelled", "没有吊销", None);
+                }
+            }
+        }
+    }
+    let wait = match w {
+        What::On { .. } | What::Crew { .. } => ON_WAIT,
+        What::Revoke { .. } => REVOKE_WAIT,
+        _ => CALL,
+    };
     let mut v = match ipc::call(cmd, wait).await {
         Ok(v) => v,
         Err(ipc::Gone) => out.fail("not_running", crate::NOT_RUNNING, None),
@@ -685,6 +742,44 @@ mod tests {
         assert!(q(&["note"]).is_err());
         assert!(q(&["ok", "a1", "--push"]).is_err(), "--push is the note's");
         assert!(q(&[]).is_err());
+    }
+
+    #[test]
+    fn revoke_parses_asks_the_owner_and_says_what_the_service_said() {
+        assert_eq!(w(&["revoke", "Duo"]), What::Revoke { target: "Duo".into(), yes: false });
+        assert_eq!(q(&["revoke", "938893344", "--yes", "--json"]), Ok(Sec { what: What::Revoke { target: "938893344".into(), yes: true }, json: true }));
+        assert!(q(&["revoke"]).is_err(), "which device");
+        assert!(q(&["revoke", "a", "b"]).is_err());
+        assert!(q(&["ok", "a", "--yes"]).is_err(), "--yes is revoke's");
+        assert_eq!(request(&w(&["revoke", "Duo"])), json!({"cmd": "sec_revoke", "target": "Duo"}));
+        assert!(owner_only(&w(&["revoke", "Duo"])));
+        // The service's words, as they are.
+        let (code, msg, _) = failure(&json!({"ok": false, "error": "old_relay", "msg": "中继还没升级，吊销不了"})).unwrap();
+        assert_eq!((code, msg.as_str()), ("old_relay", "中继还没升级，吊销不了"));
+        for c in ["no_relay", "not_computer", "own_device", "unknown_device", "ambiguous", "limit"] {
+            assert_eq!(failure(&json!({"ok": false, "error": c, "msg": "x"})).unwrap().0, c);
+        }
+        assert_eq!(failure(&json!({"ok": false, "error": "failed", "msg": "吊销没成：relay unreachable"})).unwrap().1, "吊销没成：relay unreachable");
+        let t = reply_text(&w(&["revoke", "Duo"]), &json!({"ok": true, "changed": true, "msg": "已吊销 Duo。它要重新添加才能再用"}), &raw).unwrap();
+        assert_eq!(t, "已吊销 Duo。它要重新添加才能再用\n");
+        let t = reply_text(&w(&["revoke", "Duo"]), &json!({"ok": true, "changed": false}), &raw).unwrap();
+        assert_eq!(t, "Duo 已经吊销过了\n");
+    }
+
+    #[test]
+    fn revoke_asks_first_in_a_terminal_only() {
+        assert_eq!(confirm(true, false), Ok(false), "--yes: no question");
+        assert_eq!(confirm(true, true), Ok(false));
+        assert_eq!(confirm(false, true), Ok(true), "a terminal: asked");
+        let e = confirm(false, false).unwrap_err();
+        assert!(e.contains("--yes"), "{e}");
+        assert_eq!(revoke_question("Duo"), "吊销 Duo？吊销以后它要重新添加才能再用。[y/N] ");
+        for yes in ["y", "Y", "yes", " y\n"] {
+            assert!(said_yes(yes), "{yes:?}");
+        }
+        for no in ["", "n", "N", "no", "是", "yy"] {
+            assert!(!said_yes(no), "{no:?}");
+        }
     }
 
     #[test]

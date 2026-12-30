@@ -193,3 +193,47 @@ fn owner_commands_without_the_owner_token_go_nowhere() {
     assert_eq!(code, 2, "{out}");
     assert_eq!(serde_json::from_str::<Value>(out.trim()).unwrap()["error"], "usage");
 }
+
+#[cfg(unix)]
+#[test]
+fn revoke_asks_first_and_says_what_the_service_said() {
+    use serde_json::json;
+    let (d, _) = setup();
+    let local = d.path().join("local");
+    std::fs::write(local.join("owner.token"), "own-tok").unwrap();
+    let srv = serve(
+        &local,
+        vec![
+            json!({"ok": false, "error": "old_relay", "msg": "中继还没升级，吊销不了。请中继管理员升级中继"}),
+            json!({"ok": true, "changed": true, "fp": "ab".repeat(32), "msg": "已吊销 Duo。它要重新添加才能再用"}),
+        ],
+    );
+    // Not in a terminal and no --yes: nothing goes to the service.
+    let (code, out, _) = rapp(&local, &["sec", "revoke", "Duo", "--json"]);
+    assert_ne!(code, 0, "{out}");
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["error"], "needs_confirm", "{v}");
+    assert!(v["message"].as_str().unwrap_or_default().contains("--yes") || out.contains("--yes"), "{out}");
+    let (code, _, err) = rapp(&local, &["sec", "revoke", "Duo"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("--yes"), "{err}");
+    let (code, _, err) = rapp(&local, &["sec", "revoke", "Duo", "--yes"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("中继还没升级，吊销不了"), "{err}");
+    let (code, out, err) = rapp(&local, &["sec", "revoke", "938893344", "--yes", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!((v["changed"].clone(), v["fp"].clone()), (json!(true), json!("ab".repeat(32))), "{v}");
+    let got = srv.join().unwrap();
+    assert_eq!(got, [json!({"cmd": "sec_revoke", "target": "Duo", "owner": "own-tok"}), json!({"cmd": "sec_revoke", "target": "938893344", "owner": "own-tok"})]);
+}
+
+#[test]
+fn revoke_wants_the_owner_token() {
+    let (d, _) = setup();
+    let local = d.path().join("local");
+    std::fs::write(local.join("owner.token"), "").unwrap();
+    let (code, out, _) = rapp(&local, &["sec", "revoke", "Duo", "--yes", "--json"]);
+    assert_eq!(code, 7, "{out}");
+    assert_eq!(serde_json::from_str::<Value>(out.trim()).unwrap()["error"], "not_owner");
+}
