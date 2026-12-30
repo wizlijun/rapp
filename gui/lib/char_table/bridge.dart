@@ -5,7 +5,7 @@
 // (wired in char_table_page.dart, `charTablePageOf`):
 //   hello  {}                         {v: 1, ops}: the ops below this rApp has (no browser: no view; no recogniser: no voice)
 //   log    {device, limit ≤ 50}       `chat log` by the hub, as a Host's chat page reads it ([HubChatSource.logAnswer])
-//   say    {device | null, text, queue, trace?}
+//   say    {device | null, text, queue, trace?, spoken?}
 //                                     `chat say` to the Host's own device by the hub, which takes it as the owner's (the chat
 //                                     page's way); null: whoever takes up what is said to everyone, as the phone's group line
 //                                     finds them (`lead`). A Host that waits on the owner refuses it there (`blocked`): words
@@ -160,7 +160,10 @@ class CharTableBridge {
   final Future<Map<String, dynamic>> Function(String device, int limit) log;
 
   /// Says [text] to [device]'s Host as the owner: the answer as it came (`ok: false` too); throws [HubException].
-  final Future<Map<String, dynamic>> Function(String device, String text, {required bool queue, String? trace}) say;
+  /// [spoken] (spoken-say): the owner listens with the speaker on; that device's service asks the Host for a short spoken
+  /// answer first, with the same line as `rapp chat say --spoken`. An older device leaves it be (no `spoken` in the answer).
+  final Future<Map<String, dynamic>> Function(String device, String text, {required bool queue, String? trace, required bool spoken})
+      say;
 
   /// The device of whoever takes up what is said to everyone, online; null: nobody does.
   final Future<String?> Function() lead;
@@ -268,6 +271,7 @@ class CharTableBridge {
     final queue = args['queue'] == true;
     final t = args['trace'];
     final trace = t is String && _trace.hasMatch(t) ? t : null;
+    final spoken = args['spoken'] == true;
     final w = _words();
     final String? to;
     try {
@@ -278,7 +282,7 @@ class CharTableBridge {
     if (to == null) return charRtFailed('no lead', w.everyoneNoLead);
     final Map<String, dynamic> m;
     try {
-      m = await say(to, text, queue: queue, trace: trace);
+      m = await say(to, text, queue: queue, trace: trace, spoken: spoken);
     } catch (e) {
       return _thrown(e, to);
     }

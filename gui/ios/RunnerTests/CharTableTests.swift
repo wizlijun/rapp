@@ -412,6 +412,12 @@ final class CharTableTests: XCTestCase {
     XCTAssertEqual(args["queue"] as? Bool, true)
     XCTAssertEqual(args["owner"] as? Bool, true)
     XCTAssertEqual(args["trace"] as? String, "rt-3")
+    XCTAssertNil(args["spoken"], "not asked: not there")
+    // spoken-say: the speaker is on.
+    b.send(["op": "say", "device": "d1", "text": "几点了", "spoken": true])
+    XCTAssertEqual(try XCTUnwrap(b.asked.last?.1)["spoken"] as? Bool, true)
+    b.send(["op": "say", "device": "d1", "text": "几点了", "spoken": "yes"])
+    XCTAssertNil(try XCTUnwrap(b.asked.last?.1)["spoken"])
     for body: [String: Any] in [["op": "say", "text": "大家好"], ["op": "say", "device": NSNull(), "text": "大家好"]] {
       b.send(body)
       args = try XCTUnwrap(b.asked.last?.1)

@@ -296,7 +296,8 @@ enum CharTableShell {
 /// `hello` are there: the page hides what needs the others.
 ///   hello  {}                              → {v: 1, ops}
 ///   log    {device, limit}                 limit 1…[limitMax] (none: [limitMax]); read only
-///   say    {device | null, text, queue, trace?}  always the owner's (`owner: true` to Dart); no device: everyone
+///   say    {device | null, text, queue, trace?, spoken?}  always the owner's (`owner: true` to Dart); no device: everyone;
+///                                          `spoken` goes on only when true (spoken-say)
 ///   stop   {device}
 ///   view   {target, device?}               a path or an http(s) address, nothing else
 ///          {addr}                          or a file a Host handed over, by its `rapp://device/session/path` (rt-docs)
@@ -396,6 +397,8 @@ enum CharTableRt {
       }
       var args: [String: Any] = ["device": to, "text": text, "queue": m["queue"] as? Bool ?? false, "owner": true]
       if let t = m["trace"] as? String, t.wholeMatch(of: #/[A-Za-z0-9-]{1,32}/#) != nil { args["trace"] = t }
+      // spoken-say: the speaker is on; the Host's device asks for a short spoken answer first. Only when true; none else.
+      if m["spoken"] as? Bool == true { args["spoken"] = true }
       return .success((op, args))
     case "stop":
       guard let d = device(m["device"]) else { return .failure(Refused(why: "device")) }

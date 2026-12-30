@@ -609,7 +609,7 @@ flowchart TD
 |---|---|
 | `rapp chat ls [--json]` | 列出所有在岗的 Host：设备、名字、职责、状态（第 8 节的五种）、最近一句、没看过几句、座位；`--json` 顶层还有东家座位的 `call` 和 `owner_avatar`（5.2.1） |
 | `rapp chat log <设备> [--since …] [--json]`、`rapp chat log --all` | 一位 Host 的聊天记录，一轮一条，带来源；`--all` 是大群的那一份 |
-| `rapp chat say [--on 设备] [--queue] [--owner] <一句话>` | 说，或排到后面。不写 `--on` 就送给接话的人。底下是 `rapp host send`；它在等你时照样拒。`--owner`：东家本人在自己的圆桌窗口里说（第 9 节第 6 条） |
+| `rapp chat say [--on 设备] [--queue] [--owner] [--spoken] <一句话>` | 说，或排到后面。不写 `--on` 就送给接话的人。底下是 `rapp host send`；它在等你时照样拒。`--owner`：东家本人在自己的圆桌窗口里说（第 9 节第 6 条）。`--spoken`：开着喇叭在听（见下面「先说短句」） |
 | `rapp chat stop --on 设备` | 停 |
 | `rapp chat note <一句话>` | 往大群里放一条建议（Host 用） |
 | `rapp chat seen <设备>` | 标成看过 |
@@ -620,6 +620,16 @@ flowchart TD
 
 - 回答等你的事，用现有的回答那条路，不加新命令。
 - 座位就是圆桌那张画布里的容器，位置存在画布的源文件里；`rapp chat seat` 读写的是它（底下用 `rapp canvas` 现有的命令）。上位、接话的人记在同一处。人能改，命令能改，圆桌上拖也是改它。
+
+### 11.1 先说短句（spoken-say，峻哥 12-31）
+
+开着喇叭听时，长回答念起来慢。圆桌喇叭开着时说话带 `--spoken`（手机圆桌的 rt 桥 `say` 带 `spoken: true`），只念回答的第一段。
+
+- 服务在 `chat_say` 里（`rust/service/src/chat/mod.rs` 的 `spoken_hint`、`spoken_words`）给话的末尾另起一行，加：「（<称呼>（owner）开着喇叭在听：先用一两句口语短句回答结论，30 字以内，能直接念出来，不要路径、代码、表格；细节另起一段写，那段只看不念。）」。称呼是那位 Host 档案里的 `profile.call`（和 `chat ls` 的 `call` 同一份缓存，第一次最多等 1 秒），没有就写 owner。不写「东家」。
+- 加在话里、来源标记之前：送到别的设备时，对方再老也照样收到这一行；`chat log` 认来源照旧，只是这一句的字里带着这一行。
+- 命令行 `rapp chat say --spoken`、IPC 的 `chat_say` / `chat_say_owner` 带 `"spoken": true`、手机经 hub 的 `chat say` 带 `spoken: true`，三条路走同一处代码，Host 是 agy、Claude Code、Codex 都一样。
+- 回话带 `spoken: true`。本机服务太旧（不认这个字段，照常送话）：命令行的 `--json` 回 `spoken: false`，不带 `--json` 时在 stderr 说一句；手机那边就是回话里没有 `spoken`。
+- 不带时一字不变。
 
 ## 12 用户能改的
 

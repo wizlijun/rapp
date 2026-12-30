@@ -406,7 +406,7 @@ void main() {
   group('the bridge', () {
     CharTableBridge b(CharTableSpeak? s) => CharTableBridge(
           log: (_, _) async => {},
-          say: (_, _, {required queue, trace}) async => {},
+          say: (_, _, {required queue, trace, required spoken}) async => {},
           lead: () async => null,
           stop: (_) async => {},
           speak: s,
