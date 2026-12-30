@@ -25,8 +25,8 @@ pub const LEARNING: &str = "还在熟悉";
 const DAY: u64 = 86_400;
 /// L6 counts these; `timeout` and `tls handshake eof` are the network's noise.
 const L6_REFUSED: [&str; 4] = ["refused:not trusted", "refused:host key mismatch", "refused:password required", "refused:bad password"];
-/// A `trust` that went through.
-const PAIRED: [&str; 4] = ["logged_in", "ok", "paired", "trusted"];
+/// A `trust` that went through. The service writes `known` (a device it knew) and `logged_in`; `guest` is not paired.
+const PAIRED: [&str; 5] = ["known", "logged_in", "ok", "paired", "trusted"];
 /// A1 looks at these: a session, a port opened, files read or written.
 const VISITS: [&str; 4] = ["session_start", "forward_open", "files", "logs"];
 

@@ -102,6 +102,15 @@ fn l6_paired_within_a_day_is_dropped() {
 }
 
 #[test]
+fn l6_known_trust_is_paired() {
+    // The service writes a trust that went through as `known` (a device it knew), `logged_in` or `guest`.
+    let refused = count(T0, "deadbeef", "112.97.x.x", "trust", "refused:not trusted", 3);
+    let known = count(T0 + 3600, "deadbeef", "112.97.x.x", "trust", "known", 1);
+    let fs = run(&[on("111111111", vec![refused, known])], &Baseline::default(), T0 + 2 * 3600);
+    assert!(with(&fs, "L6").is_empty(), "{fs:#?}");
+}
+
+#[test]
 fn l8_new_range_is_low_and_ok_keeps_it_quiet_90_days() {
     let base = learned(&[Tier::List]);
     let from = |t: u64, ip2: &str| vec![on("111111111", vec![count(t, FP8, ip2, "list", "ok", 2)])];
