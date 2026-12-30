@@ -29,6 +29,16 @@ const DEVICE_MAX: usize = 128;
 const PROJECTS: &str = "projects";
 const PROJECTS_BEFORE: &str = "workspace";
 
+/// The documents that are only read by name: the pieces of the Hosts' pictures (host-face spec, `hfb-<sha>-<k>`), 240 KB
+/// each. `GET /prefs/v1/all` leaves them out and the watch pushes nothing for them, so an app syncing its settings does not
+/// pull every Host's pictures; `GET /prefs/v1/<name>` gives each as any other.
+pub const BY_NAME_ONLY: &str = "hfb-";
+
+/// Whether document `name` is only read by name ([`BY_NAME_ONLY`]).
+pub fn by_name_only(name: &str) -> bool {
+    name.starts_with(BY_NAME_ONLY)
+}
+
 /// A document name: `[a-z][a-z0-9-]{0,31}`, and not one of [`RESERVED`].
 pub fn is_doc_name(s: &str) -> bool {
     let b = s.as_bytes();
@@ -103,11 +113,12 @@ impl Prefs {
         self.docs.get(kept_as(name)).cloned().unwrap_or_else(Doc::none)
     }
 
-    /// `GET /prefs/v1/all`: the store, each document there is, and `usage` when any device has one.
+    /// `GET /prefs/v1/all`: the store, each document there is but those read by name only ([`by_name_only`]), and `usage`
+    /// when any device has one.
     pub fn all(&self) -> Value {
         let mut all = Map::new();
         all.insert("store".into(), json!(self.store));
-        for (name, d) in &self.with_before().docs {
+        for (name, d) in self.with_before().docs.iter().filter(|(n, _)| !by_name_only(n)) {
             all.insert(name.clone(), json!(d));
         }
         if !self.usage.is_empty() {
@@ -166,7 +177,7 @@ impl Builtin for PrefsBlock {
     }
 
     /// Stays 1: the apps of before only sync when it is 1. `open` says any name is taken, `projects`
-    /// that `projects` and `workspace` are one document.
+    /// that `projects` and `workspace` are one document, `by_name` the start of the names `all` leaves out.
     fn version(&self) -> u32 {
         1
     }
@@ -175,6 +186,8 @@ impl Builtin for PrefsBlock {
         let mut m = Map::new();
         m.insert("open".into(), json!(true));
         m.insert("projects".into(), json!(true));
+        // The documents `all` leaves out (read by name only): a service that says so has it.
+        m.insert("by_name".into(), json!(BY_NAME_ONLY));
         m
     }
 
@@ -247,6 +260,8 @@ impl PrefsBlock {
                 let push = |n: &str| json!({"what": format!("prefs.{n}"), "doc": doc});
                 if kept_as(name) == PROJECTS {
                     cx.publish([push(PROJECTS), push(PROJECTS_BEFORE)]);
+                } else if by_name_only(name) {
+                    // Read by name only: no app is sent it.
                 } else {
                     cx.publish([push(name)]);
                 }

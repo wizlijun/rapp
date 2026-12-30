@@ -6,6 +6,7 @@ pub(crate) mod adopt;
 pub(crate) mod check;
 pub(crate) mod component;
 pub(crate) mod cron;
+pub(crate) mod face;
 pub(crate) mod harness_models;
 pub(crate) mod health;
 mod ledger;

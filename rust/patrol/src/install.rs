@@ -6,7 +6,7 @@ use crate::tools::{self, Skills};
 use std::path::{Path, PathBuf};
 
 /// The skills, as the repository has them: front matter (`name`, `description`), then the text.
-pub const SKILLS: [&str; 7] = [
+pub const SKILLS: [&str; 8] = [
     include_str!("../../../integrations/host/rapp-host-patrol.md"),
     include_str!("../../../integrations/host/rapp-host-dispatch.md"),
     include_str!("../../../integrations/host/rapp-host-who.md"),
@@ -15,13 +15,19 @@ pub const SKILLS: [&str; 7] = [
     include_str!("../../../integrations/host/rapp-host-look.md"),
     include_str!("../../../integrations/host/rapp-host-draw.md"),
     include_str!("../../../integrations/host/rapp-host-review.md"),
+    include_str!("../../../integrations/host/rapp-host-face.md"),
 ];
 
 /// Every text of the skills rApp has shipped, by `digest`: every version of the skill files in the repository's history,
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 69] = [
+const SHIPPED: [&str; 74] = [
+    "dfe5331a0875b983",
+    "b95be32fb11e9b09",
+    "5a9e88a2c8694a98",
+    "1407ca7593e8926f",
+    "243706855b1c076c",
     "f842238ac1d89c9d",
     "58766ab5eb512982",
     "681597e70d2c37d1",
@@ -729,6 +735,22 @@ mod tests {
         }
         let maze = by("rapp-host-maze");
         assert!(maze.contains("rapp-host-look") && maze.contains("lab/look.md") && maze.contains("换装请求"), "the maze lets the night's dressing up go");
+        // Host-face spec §7: dressing up starts from the identity card; the squad's style, not the knights'.
+        for must in ["rapp host face show --json", "照身份卡里的 `style`", "还没定脸，今天不换", "这位还没定脸，要东家先点头"] {
+            assert!(look.contains(must), "look: {must}");
+        }
+        assert!(!look.contains("圆桌骑士"), "the knights are gone (12-28)");
+        for must in ["rapp host face get", "定脸单", "定脸请求：", "排在换装单前面", "标志物每一身都要带", "rapp host face candidates", "rapp host face sheets"] {
+            assert!(draw.contains(must), "draw: {must}");
+        }
+        for must in ["定妆稿", "四个记忆点", "rapp host face review", "缩到 240 像素高还认得出"] {
+            assert!(review.contains(must), "review: {must}");
+        }
+        assert!(maze.contains("定脸单") && maze.contains("例外只有两件事"), "the maze lets the face orders go too");
+        let face = by("rapp-host-face");
+        for must in ["捏脸：", "三个候选", "rapp host face draft", "定脸请求：", "只有东家能定", "rapp host face ls --json", "重抽", "我来说", "rapp host face pick", "rapp host face seal", "90 天", "不写任何真人的信息", "画成人"] {
+            assert!(face.contains(must), "face: {must}");
+        }
     }
 
     #[test]

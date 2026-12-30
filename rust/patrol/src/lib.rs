@@ -8,6 +8,7 @@ pub mod config;
 pub mod cron;
 pub mod decide;
 pub mod edit;
+pub mod face;
 pub mod install;
 pub mod jsonc;
 pub mod names;

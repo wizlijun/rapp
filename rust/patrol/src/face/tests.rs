@@ -1,0 +1,252 @@
+use super::*;
+
+/// Tony A as the spec's example card (§2.2), sealed fields left out.
+pub(crate) fn tony() -> Value {
+    json!({
+        "v": 1, "id": "hf-abcdefgh", "device": "591813612", "names": [{"name": "托尼 A", "from": "2026-12-30"}], "status": "draft", "version": 1,
+        "style": {"key": "squad-3d-v1"},
+        "body": {"sex": "male", "age": [30, 35], "origin": "east_asia", "skin": 4, "undertone": "warm", "face_shape": "square",
+            "eyes": "medium, dark brown, monolid", "height": "short", "build": "sturdy", "frame": "medium"},
+        "slow": {"hair": {"silhouette": "buzz cut", "color": "black"}, "facial_hair": null, "glasses": null,
+            "mark": {"kind": "scar", "where": "left brow", "how": "thin, pale"}, "emblems": ["a palm-sized bipedal robot sitting on the left shoulder"]},
+        "color": "#7B4FB0", "bearing": "quiet smile, direct gaze"
+    })
+}
+
+/// 小布, sealed: blue, a side part, a hairpin, tall and lean.
+pub(crate) fn xiaobu() -> Value {
+    let mut c = tony();
+    c["id"] = json!("hf-xiaobu22");
+    c["device"] = json!("183996212");
+    c["names"] = json!([{"name": "小布", "from": "2026-12-28"}]);
+    c["status"] = json!("sealed");
+    c["color"] = json!("#2F6FB5");
+    c["slow"]["hair"] = json!({"silhouette": "side part", "color": "brown"});
+    c["slow"]["mark"] = json!({"kind": "hairpin"});
+    c["slow"]["emblems"] = json!(["a clipboard"]);
+    c["body"]["height"] = json!("tall");
+    c["body"]["build"] = json!("lean");
+    c
+}
+
+const SEVEN: [&str; 7] = ["#2F6FB5", "#2F5D3A", "#7A5230", "#C0392B", "#1F9AA0", "#D9772B", "#D9A520"];
+
+#[test]
+fn the_spec_card_is_a_card() {
+    assert_eq!(check(&tony()), Ok(()));
+    let bad = |f: &dyn Fn(&mut Value), why: &str| {
+        let mut c = tony();
+        f(&mut c);
+        let e = check(&c).unwrap_err();
+        assert!(e.contains(why), "{e} / {why}");
+    };
+    bad(&|c| c["slow"]["hair"]["silhouette"] = json!(""), "slow.hair.silhouette");
+    bad(&|c| c["color"] = json!("purple"), "#RRGGBB");
+    bad(&|c| c["status"] = json!("done"), "status");
+    bad(&|c| c["names"] = json!([]), "names");
+    bad(&|c| c["body"]["skin"] = json!(11), "skin");
+    bad(&|c| c["body"]["age"] = json!([40, 30]), "age");
+    bad(&|c| c["slow"]["emblems"] = json!([]), "emblems");
+    bad(&|c| c["slow"]["emblems"] = json!(["a", "b", "c"]), "emblems");
+    bad(&|c| c["id"] = json!("591813612"), "id");
+    bad(&|c| c["color"] = json!("#8A8A8A"), "灰");
+    bad(&|c| c["color"] = json!("#000010"), "太暗");
+}
+
+#[test]
+fn hues_as_the_round_table_has_them() {
+    let (h, s, _) = hue_sat("#FF0000").unwrap();
+    assert_eq!((h.round(), s), (0.0, 1.0));
+    assert_eq!(hue_sat("#00FF00").unwrap().0.round(), 120.0);
+    assert_eq!(hue_sat("#7B4FB0").unwrap().0.round(), 267.0);
+    assert!(hue_sat("#8A8A8A").unwrap().1 < GREY, "the Recruit's grey is no colour");
+    assert_eq!(hue_sat("#12345"), None);
+    assert_eq!(hue_gap(350.0, 10.0), 20.0);
+    assert_eq!(hue_gap(10.0, 200.0), 170.0);
+}
+
+#[test]
+fn a_main_colour_keeps_away_from_the_seven() {
+    let taken: Vec<String> = SEVEN.iter().map(|c| c.to_string()).chain(["#8A8A8A".to_string()]).collect();
+    let c = pick_color(&taken).unwrap();
+    assert_eq!(check_color(&c), Ok(()), "{c}");
+    let h = hue_sat(&c).unwrap().0;
+    for t in SEVEN {
+        assert!(hue_gap(h, hue_sat(t).unwrap().0) >= AWAY, "{c} near {t}");
+    }
+    assert_eq!(pick_color(&taken), Some(c), "the same colours, the same answer");
+    assert_eq!(pick_color(&[]).map(|c| hue_sat(&c).unwrap().0.round()), Some(270.0), "nothing taken: a purple");
+    let full: Vec<String> = (0..12).map(|i| hex_of(f64::from(i * 30), 0.6, 0.5)).collect();
+    assert_eq!(pick_color(&full), None, "every 30°: no room");
+}
+
+#[test]
+fn a_draft_like_xiaobu_is_told_what_clashes() {
+    let others = vec![("小布".to_string(), xiaobu())];
+    assert!(clashes(&tony(), &others, &[]).is_empty(), "told apart");
+    let mut c = tony();
+    c["color"] = json!("#3F7FC5");
+    let why = clashes(&c, &others, &[]);
+    assert_eq!(why.len(), 1, "{why:?}");
+    assert!(why[0].starts_with("主色和小布太近"), "{why:?}");
+    let mut c = tony();
+    c["slow"]["hair"]["silhouette"] = json!("Side  Part");
+    assert_eq!(clashes(&c, &others, &[]), ["发型和小布一样（side part）"]);
+    let mut c = tony();
+    c["slow"]["mark"] = json!({"kind": "Hairpin"});
+    c["slow"]["emblems"] = json!(["a clipboard"]);
+    c["body"]["height"] = json!("tall");
+    assert!(clashes(&c, &others, &[]).is_empty(), "the build differs");
+    c["body"]["build"] = json!("lean");
+    assert_eq!(clashes(&c, &others, &[]), ["记号、标志物和身高体格都和小布一样：至少改一样"]);
+    assert_eq!(clashes(&tony(), &[], &[("老布的包".into(), "#7040A0".into())]).len(), 1, "a pack's colour is kept away from too");
+}
+
+fn three() -> Value {
+    let mut c = tony();
+    c["options"] = json!([
+        {"slow": {"hair": {"silhouette": "buzz cut", "color": "black"}, "mark": {"kind": "scar"}}},
+        {"slow": {"hair": {"silhouette": "short curls", "color": "black"}, "mark": {"kind": "round glasses"}, "emblems": ["a robot on the shoulder", "a wrench"]}},
+        {"slow": {"hair": {"silhouette": "middle part", "color": "black"}, "mark": {"kind": "grey streak"}}, "body": {"build": "slim"}}
+    ]);
+    c
+}
+
+#[test]
+fn three_candidates_differ_and_merge() {
+    let c = three();
+    assert!(option_clashes(&c).is_empty(), "{:?}", option_clashes(&c));
+    let two = merged(&c, 2).unwrap();
+    assert_eq!(two["slow"]["hair"]["silhouette"], "short curls");
+    assert_eq!(two["slow"]["emblems"].as_array().unwrap().len(), 2);
+    assert_eq!(two["body"]["height"], "short", "what the option does not say is the card's");
+    assert_eq!(merged(&c, 3).unwrap()["body"]["build"], "slim");
+    assert_eq!(merged(&c, 4), None);
+    assert_eq!(merged(&c, 0), None);
+    assert_eq!(merged(&tony(), 1), Some(tony()), "no options: itself");
+    let mut alike = three();
+    alike["options"][1]["slow"] = json!({"hair": {"silhouette": "buzz cut", "color": "black"}, "mark": {"kind": "scar"}, "emblems": ["a wrench"]});
+    assert_eq!(option_clashes(&alike), ["第 1 个和第 2 个候选太像：发型、记号、标志物三样里至少两样要不同"]);
+}
+
+#[test]
+fn the_brief_says_the_memory_points() {
+    let b = brief(&tony());
+    for must in ["buzz cut", "#7B4FB0", "scar", "robot", "squad-3d-v1", "no helmet"] {
+        assert!(b["en"].as_str().unwrap().contains(must), "{must}");
+    }
+    for must in ["buzz cut", "#7B4FB0", "不戴头盔", "原创"] {
+        assert!(b["zh"].as_str().unwrap().contains(must), "{must}");
+    }
+}
+
+#[test]
+fn ids_are_the_cards_own() {
+    let a = new_id(b"591813612 1");
+    assert!(is_id(&a), "{a}");
+    assert_ne!(a, new_id(b"591813612 2"));
+    assert_eq!(a, new_id(b"591813612 1"));
+    for no in ["591813612", "hf-ABCDEFGH", "hf-abcdefg", "hf-abcdefg1", "xx-abcdefgh"] {
+        assert!(!is_id(no), "{no}");
+    }
+}
+
+const NOW: &str = "2026-12-30T11:20:00+09:00";
+
+fn draft_of(card: Value) -> Value {
+    let mut c = card;
+    for k in ["id", "status", "version", "color", "device"] {
+        c.as_object_mut().unwrap().remove(k);
+    }
+    c
+}
+
+#[test]
+fn a_draft_gets_its_number_and_colour_and_twice_is_once() {
+    let doc = json!({"v": 1, "cards": {"hf-xiaobu22": xiaobu()}});
+    let (doc, card) = draft_into(&doc, draft_of(three()), "591813612", &[], NOW, b"seed").unwrap();
+    assert!(is_id(card["id"].as_str().unwrap()));
+    assert_eq!((card["status"].clone(), card["device"].clone(), card["version"].clone()), (json!("draft"), json!("591813612"), json!(1)));
+    let color = card["color"].as_str().unwrap();
+    assert!(hue_gap(hue_sat(color).unwrap().0, hue_sat("#2F6FB5").unwrap().0) >= AWAY, "{color}");
+    assert!(card["options"][0]["brief"]["en"].is_string());
+    assert_eq!(card["drafted"]["by"], "591813612");
+    // The same again (another seed): the same number, still two cards.
+    let (doc2, again) = draft_into(&doc, draft_of(three()), "591813612", &[], NOW, b"other").unwrap();
+    assert_eq!(again["id"], card["id"]);
+    assert_eq!(doc2["cards"].as_object().unwrap().len(), 2);
+    assert_eq!(cards(&doc2).len(), 2);
+    assert_eq!(card_of(&doc2, "591813612").unwrap()["id"], card["id"]);
+}
+
+#[test]
+fn a_draft_that_clashes_or_is_sealed_is_refused() {
+    let doc = json!({"v": 1, "cards": {"hf-xiaobu22": xiaobu()}});
+    let mut c = draft_of(tony());
+    c["color"] = json!("#2F70C0");
+    c["slow"]["hair"]["silhouette"] = json!("side part");
+    match draft_into(&doc, c, "591813612", &[], NOW, b"s") {
+        Err(Fail::Clash(why)) => {
+            assert!(why.iter().any(|w| w.starts_with("主色和小布太近")), "{why:?}");
+            assert!(why.iter().any(|w| w.starts_with("发型和小布一样")), "{why:?}");
+        }
+        r => panic!("{r:?}"),
+    }
+    assert_eq!(draft_into(&doc, draft_of(tony()), "183996212", &[], NOW, b"s").unwrap_err(), Fail::Code("sealed"));
+    let mut elsewhere = draft_of(tony());
+    elsewhere["device"] = json!("111");
+    assert!(matches!(draft_into(&doc, elsewhere, "591813612", &[], NOW, b"s"), Err(Fail::Usage(_))));
+    let mut broken = draft_of(three());
+    broken["options"][1]["slow"]["emblems"] = json!([]);
+    match draft_into(&doc, broken, "591813612", &[], NOW, b"s") {
+        Err(Fail::Usage(e)) => assert!(e.starts_with("第 2 个候选：") && e.contains("emblems"), "{e}"),
+        r => panic!("{r:?}"),
+    }
+}
+
+#[test]
+fn from_draft_to_sealed() {
+    let (_, card) = draft_into(&json!(null), draft_of(three()), "591813612", &[], NOW, b"s").unwrap();
+    assert_eq!(seal_into(card.clone(), NOW).unwrap_err(), Fail::Code("state"));
+    assert!(matches!(candidates_into(card.clone(), &["a".into()], "785642303", NOW), Err(Fail::Usage(_))), "three options, three pictures");
+    let card = candidates_into(card, &["a".into(), "b".into(), "c".into()], "785642303", NOW).unwrap();
+    assert_eq!((card["status"].clone(), card["candidates"][2]["sha256"].clone()), (json!("candidates"), json!("c")));
+    assert!(matches!(pick_into(card.clone(), 4, None, NOW), Err(Fail::Usage(_))));
+    let card = pick_into(card, 2, Some("2，头发再短一点"), NOW).unwrap();
+    assert_eq!((card["status"].clone(), card["slow"]["hair"]["silhouette"].clone()), (json!("picked"), json!("short curls")));
+    assert_eq!(card["picked"]["words"], "2，头发再短一点");
+    assert_eq!(check(&card), Ok(()), "the picked card is a whole card");
+    assert_eq!(review_into(card.clone(), true, None, "1", NOW).unwrap_err(), Fail::Code("no_sheets"));
+    let sheets = json!({"face": {"sha256": "f"}, "turn": {"sha256": "t"}, "full": {"sha256": "u"}});
+    assert!(matches!(sheets_into(card.clone(), json!({"face": {"sha256": "f"}}), "785642303", NOW), Err(Fail::Usage(_))));
+    let card = sheets_into(card, sheets, "785642303", NOW).unwrap();
+    assert_eq!(card["status"], "picked", "not checked yet");
+    assert_eq!(review_into(card.clone(), true, None, "785642303", NOW).unwrap_err(), Fail::Code("self_review"), "not the painter");
+    assert_eq!(review_into(card.clone(), true, None, "591813612", NOW).unwrap_err(), Fail::Code("self_review"), "not the Host itself");
+    let failed = review_into(card.clone(), false, Some("手多了一指"), "183996212", NOW).unwrap();
+    assert_eq!((failed["status"].clone(), failed["review"]["ok"].clone()), (json!("picked"), json!(false)));
+    let card = review_into(card, true, None, "183996212", NOW).unwrap();
+    assert_eq!(card["status"], "sheets");
+    let card = seal_into(card, NOW).unwrap();
+    assert_eq!((card["status"].clone(), card["sealed"]["by"].clone()), (json!("sealed"), json!("owner")));
+    assert_eq!(card["history"][0]["change"], "定脸");
+    assert_eq!(card["history"][0]["sheets"]["face"], "f");
+    let f = ls_face(&card);
+    assert_eq!((f["ready"].clone(), f["face_sha256"].clone()), (json!(true), json!("f")));
+    assert_eq!(f["get"], "rapp host face get 591813612");
+    assert!(!f.to_string().contains("data"), "no picture in chat ls");
+}
+
+#[test]
+fn broken_documents_read_as_no_cards() {
+    for doc in [json!(null), json!("x"), json!({"cards": []}), json!({"cards": {"hf-abcdefgh": 3}}), json!({"cards": {"hf-abcdefgh": {"id": "hf-other22", "device": "1", "status": "draft"}}})] {
+        assert!(cards(&doc).is_empty(), "{doc}");
+    }
+    let doc = json!({"cards": {"hf-abcdefgh": tony(), "bad": {"x": 1}}});
+    assert_eq!(cards(&doc).len(), 1);
+    assert_eq!(ls_row(&tony())["points"]["hair"], "buzz cut");
+    assert_eq!(ls_face(&tony())["ready"], false);
+    let mut retired = tony();
+    retired["status"] = json!("retired");
+    assert_eq!(card_of(&json!({"cards": {"hf-abcdefgh": retired}}), "591813612"), None);
+}

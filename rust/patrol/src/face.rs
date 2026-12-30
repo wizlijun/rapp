@@ -1,0 +1,541 @@
+//! The Host's identity card (host-face spec 2026-12-30 §2, §3.3, §6): what of its looks never changes, what changes slowly
+//! and only by the owner, its main colour and its style. Pure: the shape, the checks, the main colour shared out, the
+//! memory points compared with the others', the painter's brief and each step from a draft to a sealed card. The service
+//! keeps the cards in the center service (`host-face`) and a copy on disk; nothing here reads or writes either.
+//!
+//! A card is JSON (spec §2.2). Keys are English and the program reads only keys; values may be Chinese or English.
+
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+/// The steps of a card (spec §2.2): drafted, three candidates drawn, the owner picked one, the sheets drawn and checked by a
+/// third Host, sealed by the owner. `retired`: this device has another Host now; the card is kept, not used.
+pub const STATUSES: [&str; 6] = ["draft", "candidates", "picked", "sheets", "sealed", "retired"];
+/// The style every card is drawn in until the owner says otherwise (spec §2.1: the squad's 3D style).
+pub const STYLE: &str = "squad-3d-v1";
+/// Two main colours at least this far apart in hue (the round table's `placeholder.ts` `AWAY`).
+pub const AWAY: f64 = 30.0;
+/// Below this saturation a colour is grey: no colour to keep away from (`placeholder.ts`), and none to give.
+pub const GREY: f64 = 0.15;
+/// How many candidates at most (spec §3.2).
+pub const OPTIONS_MAX: usize = 3;
+/// How many emblems a card has (spec §2.1: one or two, on every outfit).
+pub const EMBLEMS: std::ops::RangeInclusive<usize> = 1..=2;
+
+/// Why a step was refused: a word for the asker (`Usage`), the clashes with the others (`Clash`), or a code.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Fail {
+    Usage(String),
+    Clash(Vec<String>),
+    Code(&'static str),
+}
+
+const ID_ABC: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+/// A card's own number, `hf-` and 8 of `[a-z2-7]`, from `seed` (the service gives the device, the time and some noise).
+/// Lower case: a document name of the center service is `[a-z][a-z0-9-]`.
+pub fn new_id(seed: &[u8]) -> String {
+    let d = Sha256::digest(seed);
+    let bits = d[..5].iter().fold(0u64, |a, b| (a << 8) | u64::from(*b));
+    let s: String = (0..8).map(|i| ID_ABC[((bits >> (35 - 5 * i)) & 31) as usize] as char).collect();
+    format!("hf-{s}")
+}
+
+/// Whether `s` is a card's number as [`new_id`] makes them.
+pub fn is_id(s: &str) -> bool {
+    s.len() == 11 && s.starts_with("hf-") && s[3..].bytes().all(|b| ID_ABC.contains(&b))
+}
+
+/// `#RRGGBB` as hue (degrees), saturation and lightness (HSL, 0..1); none for anything else.
+pub fn hue_sat(hex: &str) -> Option<(f64, f64, f64)> {
+    let h = hex.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let c = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok().map(|v| f64::from(v) / 255.0);
+    let (r, g, b) = (c(0)?, c(2)?, c(4)?);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d == 0.0 {
+        return Some((0.0, 0.0, l));
+    }
+    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+    let hue = if max == r {
+        60.0 * (((g - b) / d) % 6.0)
+    } else if max == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    Some(((hue + 360.0) % 360.0, s, l))
+}
+
+/// How far apart two hues are, the short way round.
+pub fn hue_gap(a: f64, b: f64) -> f64 {
+    let d = (a - b).abs() % 360.0;
+    d.min(360.0 - d)
+}
+
+/// The hue of a colour that counts as one (not grey, `placeholder.ts`).
+fn hue_of(hex: &str) -> Option<f64> {
+    hue_sat(hex).filter(|x| x.1 >= GREY).map(|x| x.0)
+}
+
+/// A main colour that may be given (spec §2.4): `#RRGGBB`, not grey, neither too dark nor too light to be seen on a dark
+/// and on a light ground.
+pub fn check_color(hex: &str) -> Result<(), String> {
+    let Some((_, s, l)) = hue_sat(hex) else { return Err(format!("主色要写成 #RRGGBB：{hex}")) };
+    if s < 0.25 {
+        return Err(format!("主色不能是灰色：{hex}"));
+    }
+    if !(0.25..=0.70).contains(&l) {
+        return Err(format!("主色太暗或太亮，深色底、浅色底上看不清：{hex}"));
+    }
+    Ok(())
+}
+
+/// HSL to `#RRGGBB`.
+fn hex_of(h: f64, s: f64, l: f64) -> String {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match (h / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let v = |f: f64| ((f + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    format!("#{:02X}{:02X}{:02X}", v(r), v(g), v(b))
+}
+
+/// A main colour for a new card (spec §2.4): the hue furthest from every colour `taken` (greys do not count), at least
+/// [`AWAY`] from each; none when there is no room. With nothing taken, a purple.
+pub fn pick_color(taken: &[String]) -> Option<String> {
+    let hues: Vec<f64> = taken.iter().filter_map(|c| hue_of(c)).collect();
+    let best = (0..360)
+        .map(|h| (h, hues.iter().map(|k| hue_gap(f64::from(h), *k)).fold(f64::MAX, f64::min)))
+        .filter(|(_, gap)| *gap >= AWAY)
+        // The widest room; of two as wide, the lower hue.
+        .fold(None::<(i32, f64)>, |best, (h, gap)| match best {
+            Some((_, g)) if g >= gap => best,
+            _ => Some((h, gap)),
+        });
+    let h = if hues.is_empty() { 270 } else { best?.0 };
+    Some(hex_of(f64::from(h), 0.45, 0.5))
+}
+
+/// A word as compared: lower case, spaces made one, no spaces at the ends.
+fn norm(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+fn text(v: &Value) -> String {
+    v.as_str().map(norm).unwrap_or_default()
+}
+
+/// The four memory points (spec §2.1, birth spec §4.2) as compared: hair outline and colour, the mark or emblems, height
+/// and build, the main colour.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Points {
+    pub hair: String,
+    pub hair_color: String,
+    /// The kind of mark (`none` without one) and the emblems, sorted.
+    pub mark: String,
+    pub height: String,
+    pub build: String,
+    pub color: String,
+}
+
+pub fn points(card: &Value) -> Points {
+    let slow = &card["slow"];
+    let mut emblems: Vec<String> = slow["emblems"].as_array().map(|a| a.iter().map(text).filter(|e| !e.is_empty()).collect()).unwrap_or_default();
+    emblems.sort();
+    let kind = match text(&slow["mark"]["kind"]) {
+        k if k.is_empty() => "none".to_string(),
+        k => k,
+    };
+    Points {
+        hair: text(&slow["hair"]["silhouette"]),
+        hair_color: text(&slow["hair"]["color"]),
+        mark: format!("{kind}|{}", emblems.join("|")),
+        height: text(&card["body"]["height"]),
+        build: text(&card["body"]["build"]),
+        color: card["color"].as_str().unwrap_or_default().to_uppercase(),
+    }
+}
+
+/// The name a card goes by now: its last name.
+pub fn name_of(card: &Value) -> String {
+    card["names"].as_array().and_then(|n| n.last()).and_then(|n| n["name"].as_str()).unwrap_or_default().to_string()
+}
+
+/// What a card must have (spec §2.1, §2.2). One line saying the first thing wrong.
+pub fn check(card: &Value) -> Result<(), String> {
+    if !card.is_object() {
+        return Err("身份卡要是一个 JSON 对象".into());
+    }
+    if card["v"] != 1 {
+        return Err("身份卡的 v 要是 1".into());
+    }
+    if !card["id"].as_str().is_some_and(is_id) {
+        return Err("id 不对：要是 hf- 加 8 个小写字母或数字".into());
+    }
+    if card["device"].as_str().is_none_or(str::is_empty) {
+        return Err("要写 device：这位 Host 在哪台设备上".into());
+    }
+    let names = card["names"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if names.is_empty() || names.iter().any(|n| n["name"].as_str().is_none_or(|s| s.trim().is_empty())) {
+        return Err("要写 names：[{\"name\": 名字, \"from\": 日期}]".into());
+    }
+    if !card["status"].as_str().is_some_and(|s| STATUSES.contains(&s)) {
+        return Err(format!("status 只能是 {}", STATUSES.join("、")));
+    }
+    if card["style"]["key"].as_str().is_none_or(str::is_empty) {
+        return Err("要写 style.key：画风版本".into());
+    }
+    let body = &card["body"];
+    for k in ["sex", "height", "build"] {
+        if body[k].as_str().is_none_or(|s| s.trim().is_empty()) {
+            return Err(format!("要写 body.{k}"));
+        }
+    }
+    match body["age"].as_array().map(|a| a.iter().map(Value::as_u64).collect::<Option<Vec<u64>>>()) {
+        Some(Some(a)) if a.len() == 2 && a[0] <= a[1] && a[1] <= 120 => {}
+        _ => return Err("body.age 要写成 [从, 到]，比如 [30, 35]".into()),
+    }
+    if !body["skin"].as_u64().is_some_and(|s| (1..=10).contains(&s)) {
+        return Err("body.skin 要是 1 到 10 的一档".into());
+    }
+    let slow = &card["slow"];
+    for k in ["silhouette", "color"] {
+        if slow["hair"][k].as_str().is_none_or(|s| s.trim().is_empty()) {
+            return Err(format!("要写 slow.hair.{k}"));
+        }
+    }
+    if !(slow["mark"].is_null() || slow["mark"]["kind"].as_str().is_some_and(|s| !s.trim().is_empty())) {
+        return Err("slow.mark 要么不写，要么写 {\"kind\": …}".into());
+    }
+    let emblems = slow["emblems"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if !EMBLEMS.contains(&emblems.len()) || emblems.iter().any(|e| e.as_str().is_none_or(|s| s.trim().is_empty())) {
+        return Err("slow.emblems 要写 1 到 2 件标志物".into());
+    }
+    let Some(color) = card["color"].as_str() else { return Err("要写 color：主色 #RRGGBB".into()) };
+    check_color(color)
+}
+
+/// How `card` clashes with each of `others` (name, card) and with the colours `avoid` (name, colour; a character pack's
+/// colour, say) (spec §3.3): the main colour within [`AWAY`], the same hair outline, and both the marks and the height and
+/// build the same. Empty: told apart from all.
+pub fn clashes(card: &Value, others: &[(String, Value)], avoid: &[(String, String)]) -> Vec<String> {
+    let me = points(card);
+    let mut out = Vec::new();
+    let near = |name: &str, color: &str, out: &mut Vec<String>| {
+        if let (Some(a), Some(b)) = (hue_of(&me.color), hue_of(color)) {
+            let gap = hue_gap(a, b);
+            if gap < AWAY {
+                out.push(format!("主色和{name}太近：色相只差 {gap:.0}°，要差 {AWAY:.0}° 以上"));
+            }
+        }
+    };
+    for (name, other) in others {
+        let o = points(other);
+        near(name, &o.color, &mut out);
+        if !me.hair.is_empty() && me.hair == o.hair {
+            out.push(format!("发型和{name}一样（{}）", me.hair));
+        }
+        if me.mark == o.mark && me.height == o.height && me.build == o.build {
+            out.push(format!("记号、标志物和身高体格都和{name}一样：至少改一样"));
+        }
+    }
+    for (name, color) in avoid {
+        near(name, color, &mut out);
+    }
+    out
+}
+
+/// The candidates of a draft as whole cards: each option over the card; the card itself when it has none.
+pub fn variants(card: &Value) -> Vec<Value> {
+    match card["options"].as_array() {
+        Some(o) if !o.is_empty() => (1..=o.len()).filter_map(|n| merged(card, n)).collect(),
+        _ => vec![card.clone()],
+    }
+}
+
+/// Option `n` (from 1) over the card: its `body` and `slow` keys over the card's, and its `color` when it has one. A card
+/// with no options is its own option 1.
+pub fn merged(card: &Value, n: usize) -> Option<Value> {
+    let opts = card["options"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if opts.is_empty() {
+        return (n == 1).then(|| card.clone());
+    }
+    let opt = opts.get(n.checked_sub(1)?)?;
+    let mut out = card.clone();
+    for part in ["body", "slow"] {
+        if let Some(o) = opt[part].as_object() {
+            if !out[part].is_object() {
+                out[part] = json!({});
+            }
+            for (k, v) in o {
+                out[part][k] = v.clone();
+            }
+        }
+    }
+    if opt["color"].is_string() {
+        out["color"] = opt["color"].clone();
+    }
+    Some(out)
+}
+
+/// Between the candidates of one draft (spec §3.2): of hair, mark and emblems, every two differ in at least two.
+pub fn option_clashes(card: &Value) -> Vec<String> {
+    let vs = variants(card);
+    let mut out = Vec::new();
+    for i in 0..vs.len() {
+        for j in i + 1..vs.len() {
+            let (a, b) = (&vs[i]["slow"], &vs[j]["slow"]);
+            let differ = [text(&a["hair"]["silhouette"]) != text(&b["hair"]["silhouette"]), text(&a["mark"]["kind"]) != text(&b["mark"]["kind"]), points(&vs[i]).mark.split('|').skip(1).collect::<Vec<_>>() != points(&vs[j]).mark.split('|').skip(1).collect::<Vec<_>>()];
+            if differ.iter().filter(|d| **d).count() < 2 {
+                out.push(format!("第 {} 个和第 {} 个候选太像：发型、记号、标志物三样里至少两样要不同", i + 1, j + 1));
+            }
+        }
+    }
+    out
+}
+
+fn s(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+
+/// The painter's brief out of the card (spec §2.2 `brief`): one paragraph in English for the model that draws, one in
+/// Chinese for people.
+pub fn brief(card: &Value) -> Value {
+    let (b, w) = (&card["body"], &card["slow"]);
+    let age = |i: usize| b["age"][i].as_u64().unwrap_or(0);
+    let emblems = w["emblems"].as_array().map(|a| a.iter().map(s).collect::<Vec<_>>()).unwrap_or_default();
+    let mark = |none: &str| match w["mark"]["kind"].as_str() {
+        Some(k) => [k, s(&w["mark"]["where"]), s(&w["mark"]["how"])].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(", "),
+        None => none.to_string(),
+    };
+    let extra = |k: &str| [s(&b[k])].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("");
+    let en = format!(
+        "An original, ordinary-looking {sex}, aged {a} to {z}, skin tone {skin}/10{under}; {face}{eyes}height {height}, {build} build. Hair: {hair}, {hc}. Mark: {mark}. Always carries: {em}. Main colour {color} on at least one piece of clothing. Bearing: {bearing}. Style: {style}. Never covers the hair, the mark or the emblems; no helmet, no hood; no text, watermark or real brand.",
+        sex = s(&b["sex"]), a = age(0), z = age(1), skin = b["skin"], under = if extra("undertone").is_empty() { String::new() } else { format!(", {} undertone", extra("undertone")) },
+        face = if extra("face_shape").is_empty() { String::new() } else { format!("{} face, ", extra("face_shape")) },
+        eyes = if extra("eyes").is_empty() { String::new() } else { format!("eyes {}, ", extra("eyes")) },
+        height = s(&b["height"]), build = s(&b["build"]), hair = s(&w["hair"]["silhouette"]), hc = s(&w["hair"]["color"]), mark = mark("none"),
+        em = emblems.join("; "), color = s(&card["color"]), bearing = card["bearing"].as_str().unwrap_or("calm"), style = s(&card["style"]["key"]),
+    );
+    let zh = format!(
+        "原创、看着普通的人：{sex}，{a}–{z} 岁，肤色 {skin}/10；身高 {height}，体格 {build}。发型 {hair}，发色 {hc}。记号：{mark}。每一身都带着：{em}。主色 {color}，至少一件衣物用它。神态：{bearing}。画风：{style}。发型、记号、标志物都不许挡住；不戴头盔、不戴兜帽；画面里没有文字、水印、真实品牌。",
+        sex = s(&b["sex"]), a = age(0), z = age(1), skin = b["skin"], height = s(&b["height"]), build = s(&b["build"]), hair = s(&w["hair"]["silhouette"]),
+        hc = s(&w["hair"]["color"]), mark = mark("无"), em = emblems.join("；"), color = s(&card["color"]), bearing = card["bearing"].as_str().unwrap_or("平静"), style = s(&card["style"]["key"]),
+    );
+    json!({"en": en, "zh": zh})
+}
+
+/// The cards of the document `host-face` (`{"v":1,"cards":{"<id>": card}}`) that are cards: a broken one is passed over.
+pub fn cards(doc: &Value) -> Vec<Value> {
+    doc["cards"].as_object().map(|m| m.iter().filter(|(id, c)| is_draft_shaped(id, c)).map(|(_, c)| c.clone()).collect()).unwrap_or_default()
+}
+
+/// A draft with candidates may not be a whole card on its own (the options carry what differs): its number, device and
+/// status are enough to be listed.
+fn is_draft_shaped(id: &str, c: &Value) -> bool {
+    c["id"] == id && is_id(id) && c["device"].as_str().is_some_and(|d| !d.is_empty()) && c["status"].as_str().is_some_and(|s| STATUSES.contains(&s))
+}
+
+/// The card of the Host on `device` now: not retired.
+pub fn card_of(doc: &Value, device: &str) -> Option<Value> {
+    cards(doc).into_iter().find(|c| c["device"] == device && c["status"] != "retired")
+}
+
+/// A row of `rapp host face ls`: who, where, how far, and the four memory points to compare a draft with (spec §3.3).
+pub fn ls_row(card: &Value) -> Value {
+    let p = points(card);
+    json!({"id": card["id"], "device": card["device"], "name": name_of(card), "status": card["status"], "version": card["version"], "color": card["color"],
+        "points": {"hair": card["slow"]["hair"]["silhouette"], "hair_color": card["slow"]["hair"]["color"], "mark": card["slow"]["mark"], "emblems": card["slow"]["emblems"],
+            "height": card["body"]["height"], "build": card["body"]["build"], "color": p.color}})
+}
+
+/// `face` of a Host in `chat ls` (spec §8.1): never the pictures, only how to get them.
+pub fn ls_face(card: &Value) -> Value {
+    let sha = card["sheets"]["face"]["sha256"].as_str();
+    json!({"id": card["id"], "status": card["status"], "version": card["version"], "color": card["color"], "face_sha256": sha, "ready": sha.is_some(),
+        "get": format!("rapp host face get {}", s(&card["device"]))})
+}
+
+fn status_in(card: &Value, ok: &[&str]) -> Result<(), Fail> {
+    if ok.contains(&s(&card["status"])) {
+        Ok(())
+    } else {
+        Err(Fail::Code("state"))
+    }
+}
+
+fn candidates_count(card: &Value) -> usize {
+    card["options"].as_array().map_or(0, Vec::len).max(1)
+}
+
+/// What a draft may take of the cards there (spec §2.5, §3): `card` written for the Host on `me`, into the document `doc`.
+/// The same device's card not retired keeps its number, so writing one twice leaves one; a sealed one is not drafted
+/// again (`sealed`; changing it is the owner's, later). No main colour: one is given, away from every card and `avoid`.
+/// Each candidate is checked and compared with the others. Gives the document and the card as written.
+pub fn draft_into(doc: &Value, mut card: Value, me: &str, avoid: &[(String, String)], now: &str, seed: &[u8]) -> Result<(Value, Value), Fail> {
+    if !card.is_object() {
+        return Err(Fail::Usage("身份卡要是一个 JSON 对象".into()));
+    }
+    if card["device"].as_str().is_some_and(|d| d != me) {
+        return Err(Fail::Usage("只能起草这台设备上的 Host 的身份卡".into()));
+    }
+    let before = card_of(doc, me);
+    if before.as_ref().is_some_and(|c| c["status"] == "sealed") {
+        return Err(Fail::Code("sealed"));
+    }
+    let id = before.as_ref().and_then(|c| c["id"].as_str().map(String::from)).unwrap_or_else(|| new_id(seed));
+    let opts = card["options"].as_array().map_or(0, Vec::len);
+    if opts > OPTIONS_MAX {
+        return Err(Fail::Usage(format!("候选最多 {OPTIONS_MAX} 个")));
+    }
+    for k in ["candidates", "picked", "sheets", "sheets_by", "review", "sealed", "history", "candidates_by"] {
+        if let Some(o) = card.as_object_mut() {
+            o.remove(k);
+        }
+    }
+    card["v"] = json!(1);
+    card["id"] = json!(id);
+    card["device"] = json!(me);
+    card["status"] = json!("draft");
+    card["version"] = before.as_ref().map_or(json!(1), |c| c["version"].clone());
+    if card["style"]["key"].as_str().is_none_or(str::is_empty) {
+        card["style"] = json!({"key": STYLE});
+    }
+    if card["names"].as_array().is_none_or(Vec::is_empty) {
+        if let Some(b) = &before {
+            card["names"] = b["names"].clone();
+        }
+    }
+    // Compared with: those whose looks are settled (picked or later) in full; the others still drafting, by their colour.
+    let rest: Vec<Value> = cards(doc).into_iter().filter(|c| c["id"] != card["id"] && c["status"] != "retired").collect();
+    let others: Vec<(String, Value)> = rest.iter().filter(|c| !matches!(s(&c["status"]), "draft" | "candidates")).map(|c| (name_of(c), c.clone())).collect();
+    let mut avoid: Vec<(String, String)> = avoid.to_vec();
+    avoid.extend(rest.iter().filter(|c| matches!(s(&c["status"]), "draft" | "candidates")).filter_map(|c| Some((name_of(c), c["color"].as_str()?.to_string()))));
+    let avoid = avoid.as_slice();
+    if card["color"].as_str().is_none() {
+        let mut taken: Vec<String> = others.iter().filter_map(|(_, c)| c["color"].as_str().map(String::from)).collect();
+        taken.extend(avoid.iter().map(|a| a.1.clone()));
+        card["color"] = json!(pick_color(&taken).ok_or(Fail::Code("no_color"))?);
+    }
+    let vs = variants(&card);
+    let mut clash = Vec::new();
+    for (n, v) in vs.iter().enumerate() {
+        let head = if opts > 0 { format!("第 {} 个候选：", n + 1) } else { String::new() };
+        check(v).map_err(|e| Fail::Usage(format!("{head}{e}")))?;
+        clash.extend(clashes(v, &others, avoid).into_iter().map(|c| format!("{head}{c}")));
+    }
+    clash.extend(option_clashes(&card));
+    if !clash.is_empty() {
+        return Err(Fail::Clash(clash));
+    }
+    if opts > 0 {
+        for (n, v) in vs.iter().enumerate() {
+            card["options"][n]["brief"] = brief(v);
+        }
+        card["brief"] = Value::Null;
+    } else {
+        card["brief"] = brief(&card);
+    }
+    card["drafted"] = json!({"by": me, "at": now});
+    let mut doc = if doc["cards"].is_object() { doc.clone() } else { json!({"v": 1, "cards": {}}) };
+    doc["v"] = json!(1);
+    doc["cards"][&id] = card.clone();
+    Ok((doc, card))
+}
+
+/// The candidates drawn (spec §3.2): one picture for each option, by their sums; by the device `me`.
+pub fn candidates_into(mut card: Value, shas: &[String], me: &str, now: &str) -> Result<Value, Fail> {
+    status_in(&card, &["draft", "candidates"])?;
+    let want = candidates_count(&card);
+    if shas.len() != want {
+        return Err(Fail::Usage(format!("要交 {want} 张候选，一个候选一张")));
+    }
+    card["candidates"] = json!(shas.iter().enumerate().map(|(n, s)| json!({"n": n + 1, "sha256": s})).collect::<Vec<_>>());
+    card["candidates_by"] = json!({"by": me, "at": now});
+    card["status"] = json!("candidates");
+    Ok(card)
+}
+
+/// The owner picked candidate `n` (spec §3.2), maybe with words of what to change: that option goes into the card. Again
+/// before the sheets is a new pick; the sheets drawn for another are dropped.
+pub fn pick_into(card: Value, n: usize, words: Option<&str>, now: &str) -> Result<Value, Fail> {
+    status_in(&card, &["candidates", "picked"])?;
+    let mut c = merged(&card, n).ok_or_else(|| Fail::Usage(format!("只有 {} 个候选", candidates_count(&card))))?;
+    for k in ["sheets", "sheets_by", "review"] {
+        if let Some(o) = c.as_object_mut() {
+            o.remove(k);
+        }
+    }
+    c["picked"] = json!({"n": n, "words": words, "at": now});
+    c["status"] = json!("picked");
+    c["brief"] = brief(&c);
+    Ok(c)
+}
+
+/// The sheets drawn (spec §4.1): `face`, `turn`, `full`, each `{"sha256", "w"?, "h"?}`; by the device `me`. Not yet
+/// checked: the card stays `picked` until a third Host passes them.
+pub fn sheets_into(mut card: Value, sheets: Value, me: &str, now: &str) -> Result<Value, Fail> {
+    status_in(&card, &["picked", "sheets"])?;
+    for k in ["face", "turn", "full"] {
+        if sheets[k]["sha256"].as_str().is_none() {
+            return Err(Fail::Usage(format!("要交三张定妆稿：face、turn、full，少了 {k}")));
+        }
+    }
+    card["sheets"] = sheets;
+    card["sheets_by"] = json!({"by": me, "at": now});
+    if let Some(o) = card.as_object_mut() {
+        o.remove("review");
+    }
+    card["status"] = json!("picked");
+    Ok(card)
+}
+
+/// A third Host's look at the sheets (spec §4.3): not this Host, not the one who drew them. Passed: `sheets`, ready for
+/// the owner to seal; not: it stays `picked` for the painter.
+pub fn review_into(mut card: Value, pass: bool, note: Option<&str>, me: &str, now: &str) -> Result<Value, Fail> {
+    status_in(&card, &["picked", "sheets"])?;
+    if card["sheets"].is_null() {
+        return Err(Fail::Code("no_sheets"));
+    }
+    if card["device"] == me || card["sheets_by"]["by"] == me {
+        return Err(Fail::Code("self_review"));
+    }
+    card["review"] = json!({"by": me, "at": now, "ok": pass, "note": note});
+    card["status"] = json!(if pass { "sheets" } else { "picked" });
+    Ok(card)
+}
+
+/// The owner sealed the card (spec §2.5, §6.1): from `sheets` only. What never changes is fixed from now; the history
+/// has its first line.
+pub fn seal_into(mut card: Value, now: &str) -> Result<Value, Fail> {
+    status_in(&card, &["sheets"])?;
+    card["status"] = json!("sealed");
+    card["sealed"] = json!({"at": now, "by": "owner"});
+    let line = json!({"version": card["version"], "at": now, "by": "owner", "change": "定脸", "why": "入职", "sheets": {"face": card["sheets"]["face"]["sha256"]}});
+    match card["history"].as_array_mut() {
+        Some(h) => h.push(line),
+        None => card["history"] = json!([line]),
+    }
+    Ok(card)
+}
+
+/// The card `card` put back into `doc` under its number.
+pub fn put(doc: &Value, card: &Value) -> Value {
+    let mut doc = if doc["cards"].is_object() { doc.clone() } else { json!({"v": 1, "cards": Map::new()}) };
+    if let Some(id) = card["id"].as_str() {
+        doc["cards"][id] = card.clone();
+    }
+    doc
+}
+
+#[cfg(test)]
+mod tests;

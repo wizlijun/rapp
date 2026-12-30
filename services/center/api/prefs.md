@@ -2,7 +2,7 @@
 
 The settings every app shares (spec `2026-11-27-rapp-quick-row-design.md` §10.2, opened up by
 `2026-12-02-rapp-center-sync-design.md` §6). JSON over HTTP/1.1 under the `/prefs` prefix; listed
-in `GET /v1/routes` as `{"name":"prefs","kind":"builtin","v":1,"open":true,"projects":true}`. An app that does not
+in `GET /v1/routes` as `{"name":"prefs","kind":"builtin","v":1,"open":true,"projects":true,"by_name":"hfb-"}` (`by_name`: since 2026-12-30, the documents `all` leaves out, below). An app that does not
 find it there (or gets 404 for `/v1/routes`) does not sync. Errors: `{"error": "..."}`.
 
 `v` stays 1: apps from before only sync when it is 1, and the API is the same. `"open": true` says
@@ -45,7 +45,9 @@ is in `GET /v1/health` (`size.prefs`).
 ## GET /prefs/v1/all
 
 200 `{"store":"<16 lowercase hex>","<name>":{at,data},…,"usage":{"<device>":{at,data},…}}`.
-A document that is not there is left out; `usage` is left out when no device has any. A first
+A document that is not there is left out; so is every document whose name starts with `hfb-` (the pieces of the
+Hosts' pictures, host-face spec 2026-12-30): those are read by name only, and the watch pushes nothing for them
+(a service from before 2026-12-30 still lists and pushes them; apps ignore names they do not know); `usage` is left out when no device has any. A first
 fetch on an empty service is just `{"store":"…"}`. Apps ignore names they do not know.
 
 `store` is the service's identity, made at random the first time and kept in `prefs.json`. Without
@@ -87,7 +89,7 @@ known path: 405 `{"error":"method not allowed"}`. `/prefs/v1/usage` itself is 40
 
 ## GET /v1/watch
 
-The entry's one watch (`api/http.md`) also carries, after each accepted PUT:
+The entry's one watch (`api/http.md`) also carries, after each accepted PUT (none for an `hfb-` document):
 
 ```
 data: {"what":"prefs.<name>","doc":{"at":…,"data":…}}

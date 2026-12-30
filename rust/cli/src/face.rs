@@ -1,0 +1,403 @@
+//! `rapp host face` (host-face spec 2026-12-30 §8.1, F1): the Hosts' identity cards in the center service. Anybody reads
+//! them and gets the pictures; the Host drafts its own; a painter hands in candidates and sheets; a third Host reviews them;
+//! only the owner picks and seals (the owner's token: in a Host's terminal there is none, and it ends with 5, as
+//! `rapp chat say --owner`).
+
+use crate::ipc::{self, Gone};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Pictures go up in pieces, one request each: give it time.
+const CALL: Duration = Duration::from_secs(120);
+
+#[derive(Debug, PartialEq)]
+pub enum Cmd {
+    Ls,
+    Show(Option<String>),
+    Draft { file: PathBuf, avoid: Vec<(String, String)> },
+    Candidates { on: String, files: Vec<PathBuf> },
+    Sheets { on: String, face: PathBuf, turn: PathBuf, full: PathBuf },
+    Review { on: String, pass: bool, note: Option<String> },
+    Pick { on: String, n: u64, words: Option<String> },
+    Seal { on: String },
+    Get { on: String, to: Option<PathBuf> },
+}
+
+pub const USAGE: &str = "要写 ls、show、draft、candidates、sheets、review、pick、seal 或 get";
+
+/// `args`: what follows `rapp host face`. Gives the command and `--json`.
+pub fn parse(args: &[String]) -> Result<(Cmd, bool), String> {
+    let (mut json, mut words, mut note, mut said, mut to, mut file, mut avoid) = (false, Vec::new(), None, None, None, None, Vec::new());
+    let mut it = args.iter();
+    let value = |it: &mut std::slice::Iter<String>, flag: &str| it.next().filter(|v| !v.is_empty()).cloned().ok_or_else(|| format!("{flag} 后面要写东西"));
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => json = true,
+            "--note" => note = Some(value(&mut it, "--note")?),
+            "--words" => said = Some(value(&mut it, "--words")?),
+            "--to" => to = Some(PathBuf::from(value(&mut it, "--to")?)),
+            "--file" => file = Some(PathBuf::from(value(&mut it, "--file")?)),
+            "--avoid" => {
+                let v = value(&mut it, "--avoid")?;
+                let (name, color) = v.split_once('=').filter(|(n, c)| !n.is_empty() && c.starts_with('#')).ok_or_else(|| format!("--avoid 要写成 名字=#RRGGBB：{v}"))?;
+                avoid.push((name.to_string(), color.to_string()));
+            }
+            f if f.starts_with("--") => return Err(format!("不认识的选项：{f}")),
+            w => words.push(w.to_string()),
+        }
+    }
+    let Some((verb, rest)) = words.split_first() else { return Err(USAGE.into()) };
+    let dev = |rest: &[String]| rest.first().cloned().ok_or_else(|| "要写设备（名字或编号，rapp hosts 看）".to_string());
+    let only = |rest: &[String], n: usize| match rest.get(n) {
+        Some(w) => Err(format!("多写了：{w}")),
+        None => Ok(()),
+    };
+    let cmd = match verb.as_str() {
+        "ls" => {
+            only(rest, 0)?;
+            Cmd::Ls
+        }
+        "show" => {
+            only(rest, 1)?;
+            Cmd::Show(rest.first().cloned())
+        }
+        "draft" => {
+            only(rest, 1)?;
+            let file = file.or_else(|| rest.first().map(PathBuf::from)).ok_or("要写身份卡的 JSON 文件：rapp host face draft card.json")?;
+            Cmd::Draft { file, avoid: std::mem::take(&mut avoid) }
+        }
+        "candidates" => {
+            let on = dev(rest)?;
+            let files: Vec<PathBuf> = rest[1..].iter().map(PathBuf::from).collect();
+            if files.is_empty() || files.len() > 3 {
+                return Err("要写 1 到 3 张候选图，一个候选一张".into());
+            }
+            Cmd::Candidates { on, files }
+        }
+        "sheets" => match rest {
+            [on, f, t, u] => Cmd::Sheets { on: on.clone(), face: f.into(), turn: t.into(), full: u.into() },
+            _ => return Err("要写设备和三张定妆稿：rapp host face sheets <设备> <face> <turn> <full>".into()),
+        },
+        "review" => {
+            only(rest, 2)?;
+            let pass = match rest.get(1).map(String::as_str) {
+                Some("pass") => true,
+                Some("fail") => false,
+                _ => return Err("review 后面写设备和 pass 或 fail".into()),
+            };
+            Cmd::Review { on: dev(rest)?, pass, note: note.take() }
+        }
+        "pick" => {
+            only(rest, 2)?;
+            let n = rest.get(1).and_then(|n| n.parse::<u64>().ok()).filter(|n| (1..=3).contains(n)).ok_or("pick 后面写设备和第几个（1 到 3）")?;
+            Cmd::Pick { on: dev(rest)?, n, words: said.take() }
+        }
+        "seal" => {
+            only(rest, 1)?;
+            Cmd::Seal { on: dev(rest)? }
+        }
+        "get" => {
+            only(rest, 1)?;
+            Cmd::Get { on: dev(rest)?, to: to.take() }
+        }
+        v => return Err(format!("不认识的命令：host face {v}")),
+    };
+    Ok((cmd, json))
+}
+
+/// Only the owner picks and seals: here there is no owner's token to be had.
+pub const OWNER_LINE: &str = "没做 · 只有东家能挑、能定下来：这里拿不到 rApp 的东家凭据（Host、小弟和它们开的程序都拿不到）。在你自己的终端或 rApp 里做";
+const OLD_SERVICE: &str = "没做 · 本机的 rApp 服务太旧，不认 host face；先升级";
+
+/// The exit code of a refusal `code`: 5 for what only the owner may do, 4 when the center service is not there.
+pub fn exit_of(code: &str) -> i32 {
+    match code {
+        "owner only" | "unsupported" => 5,
+        "no_center" | "center_down" => 4,
+        _ => 1,
+    }
+}
+
+fn status_word(s: &str) -> &'static str {
+    match s {
+        "draft" => "在起草",
+        "candidates" => "等东家挑",
+        "picked" => "在画定妆稿",
+        "sheets" => "等东家定下来",
+        "sealed" => "定下来了",
+        "retired" => "退休了",
+        _ => "?",
+    }
+}
+
+/// What a refusal says.
+pub fn line_of(r: &Value) -> String {
+    match r["error"].as_str().unwrap_or("") {
+        "no_center" => "没写 · 这台没有接中心服务：身份卡放在中心服务里".into(),
+        "center_down" => "中心服务连不上，什么也没写；过一会再来".into(),
+        "clash" => {
+            let why: Vec<String> = r["reasons"].as_array().map(|a| a.iter().filter_map(|w| w.as_str()).map(|w| format!("- {w}")).collect()).unwrap_or_default();
+            format!("没交 · 和在座的分不开：\n{}", why.join("\n"))
+        }
+        "usage" => format!("没交 · {}", r["message"].as_str().unwrap_or("写法不对")),
+        "sealed" => "没交 · 这张卡已经定下来了：脸和体型不再变；发型这些要改，东家来改".into(),
+        "state" => "这一步现在做不了：卡还没到这一步，或者已经过了（rapp host face show 看）".into(),
+        "self_review" => "把关要第三位：不是这位 Host，也不是画定妆稿的那位".into(),
+        "no_sheets" => "还没交定妆稿".into(),
+        "no card" => "这位 Host 还没有身份卡（它自己先 rapp host face draft）".into(),
+        "not_image" => "没交 · 只收 PNG、JPEG、WebP".into(),
+        "too_big" => "没交 · 图太大：一位的图加起来不超过 3 MB".into(),
+        "no_color" => "没交 · 分不出主色了：在座的颜色把色环占满了；自己写一个 color".into(),
+        "owner only" => OWNER_LINE.into(),
+        "unknown cmd" => OLD_SERVICE.into(),
+        "not_running" => "rApp 服务没在运行".into(),
+        e => format!("没做成：{e}"),
+    }
+}
+
+fn read_pic(p: &Path) -> Result<Value, String> {
+    let b = std::fs::read(p).map_err(|e| format!("读不了 {}：{e}", p.display()))?;
+    Ok(json!({"data": data_encoding::BASE64.encode(&b)}))
+}
+
+/// The request for `cmd`; `local`: the service's `local/`, where the owner's token is. `Err((code, line))` when it is not
+/// sent.
+pub fn request(cmd: &Cmd, local: &Path) -> Result<Value, (String, String)> {
+    let usage = |e: String| ("usage".to_string(), e);
+    let owner = |c: Value| ipc::with_owner_in(c, local).map_err(|e| if e == ipc::OWNER_ONLY_LINE { ("owner only".to_string(), OWNER_LINE.to_string()) } else { ("unsupported".to_string(), OLD_SERVICE.to_string()) });
+    Ok(match cmd {
+        Cmd::Ls => json!({"cmd": "host_face", "op": "ls"}),
+        Cmd::Show(on) => json!({"cmd": "host_face", "op": "show", "device": on}),
+        Cmd::Draft { file, avoid } => {
+            let text = std::fs::read_to_string(file).map_err(|e| usage(format!("读不了 {}：{e}", file.display())))?;
+            let card: Value = serde_json::from_str(&text).map_err(|e| usage(format!("{} 不是 JSON：{e}", file.display())))?;
+            json!({"cmd": "host_face", "op": "draft", "card": card, "avoid": avoid.iter().map(|(n, c)| json!({"name": n, "color": c})).collect::<Vec<_>>()})
+        }
+        Cmd::Candidates { on, files } => {
+            let files = files.iter().map(|f| read_pic(f)).collect::<Result<Vec<_>, _>>().map_err(usage)?;
+            json!({"cmd": "host_face", "op": "candidates", "device": on, "files": files})
+        }
+        Cmd::Sheets { on, face, turn, full } => {
+            json!({"cmd": "host_face", "op": "sheets", "device": on, "face": read_pic(face).map_err(usage)?, "turn": read_pic(turn).map_err(usage)?, "full": read_pic(full).map_err(usage)?})
+        }
+        Cmd::Review { on, pass, note } => json!({"cmd": "host_face", "op": "review", "device": on, "pass": pass, "note": note}),
+        Cmd::Pick { on, n, words } => owner(json!({"cmd": "host_face_pick", "device": on, "n": n, "words": words}))?,
+        Cmd::Seal { on } => owner(json!({"cmd": "host_face_seal", "device": on}))?,
+        Cmd::Get { on, .. } => json!({"cmd": "host_face", "op": "get", "device": on}),
+    })
+}
+
+/// The file a picture `name` of type `mime` is written to.
+pub fn file_name(name: &str, mime: &str) -> String {
+    let ext = match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        _ => "webp",
+    };
+    format!("{name}.{ext}")
+}
+
+/// The pictures of a `get` answer written into `dir`: (name, path) of each.
+pub fn write_pictures(r: &Value, dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("建不了 {}：{e}", dir.display()))?;
+    let mut out = Vec::new();
+    for (name, f) in r["files"].as_object().cloned().unwrap_or_default() {
+        let Some(bytes) = f["data"].as_str().and_then(|d| data_encoding::BASE64.decode(d.as_bytes()).ok()) else { continue };
+        let p = dir.join(file_name(&name, f["mime"].as_str().unwrap_or("")));
+        std::fs::write(&p, bytes).map_err(|e| format!("写不了 {}：{e}", p.display()))?;
+        out.push((name, p));
+    }
+    Ok(out)
+}
+
+/// What a card done says, in lines.
+pub fn card_lines(card: &Value) -> Vec<String> {
+    let name = card["names"].as_array().and_then(|n| n.last()).and_then(|n| n["name"].as_str()).unwrap_or("?");
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let mut out = vec![format!("{name} · {} · 主色 {} · {}", status_word(card["status"].as_str().unwrap_or("")), s(&card["color"]), s(&card["id"]))];
+    let opts = card["options"].as_array().map_or(0, Vec::len);
+    if card["status"] == "draft" || card["status"] == "candidates" {
+        if opts > 0 {
+            out.push(format!("{opts} 个候选"));
+        }
+    } else {
+        out.push(format!("发型 {}（{}）", s(&card["slow"]["hair"]["silhouette"]), s(&card["slow"]["hair"]["color"])));
+        out.push(format!("身高 {}，体格 {}", s(&card["body"]["height"]), s(&card["body"]["build"])));
+    }
+    out
+}
+
+fn put(json_out: bool, r: &Value, lines: &[String]) -> ! {
+    if json_out {
+        let mut v = r.clone();
+        if let Some(o) = v.as_object_mut() {
+            o.remove("ok");
+        }
+        crate::term::put(&crate::term::one_line(&v));
+    } else {
+        println!("{}", lines.join("\n"));
+    }
+    std::process::exit(0)
+}
+
+fn refused(json_out: bool, code: &str, line: &str, r: &Value) -> ! {
+    if json_out {
+        let mut v = r.clone();
+        (v["ok"], v["error"], v["message"]) = (json!(false), json!(code), json!(line));
+        println!("{v}");
+    } else {
+        eprintln!("{line}");
+    }
+    std::process::exit(exit_of(code))
+}
+
+pub async fn run(cmd: Cmd, json_out: bool) -> ! {
+    let ask = match request(&cmd, &ipc::local_dir()) {
+        Ok(a) => a,
+        Err((code, line)) => refused(json_out, &code, &line, &json!({})),
+    };
+    let r = match ipc::call(ask, CALL).await {
+        Ok(r) => r,
+        Err(Gone) => json!({"ok": false, "error": "not_running"}),
+    };
+    if r["ok"] != true {
+        let code = r["error"].as_str().unwrap_or("").to_string();
+        refused(json_out, &code, &line_of(&r), &r)
+    }
+    let center = r["center"] == false;
+    let copy = || "（读不到中心服务：这是本机的副本）".to_string();
+    match cmd {
+        Cmd::Ls => {
+            let cards = r["cards"].as_array().cloned().unwrap_or_default();
+            let mut lines: Vec<String> = cards
+                .iter()
+                .map(|c| format!("{}\t{}\t{}\t{}\t{}", c["name"].as_str().unwrap_or("?"), c["device"].as_str().unwrap_or(""), status_word(c["status"].as_str().unwrap_or("")), c["color"].as_str().unwrap_or(""), c["points"]["hair"].as_str().unwrap_or("")))
+                .collect();
+            if lines.is_empty() {
+                lines.push("还没有身份卡".into());
+            }
+            if center {
+                lines.push(copy());
+            }
+            put(json_out, &r, &lines)
+        }
+        Cmd::Show(_) => {
+            let mut lines = card_lines(&r["card"]);
+            if center {
+                lines.push(copy());
+            }
+            put(json_out, &r["card"], &lines)
+        }
+        Cmd::Get { on: _, to } => {
+            let dir = to.unwrap_or_else(|| PathBuf::from(r["id"].as_str().unwrap_or("face")));
+            let written = match write_pictures(&r, &dir) {
+                Ok(w) => w,
+                Err(e) => refused(json_out, "write", &e, &json!({})),
+            };
+            let mut lines: Vec<String> = written.iter().map(|(n, p)| format!("{n}\t{}", p.display())).collect();
+            if lines.is_empty() {
+                lines.push("这张卡还没有图".into());
+            }
+            if center {
+                lines.push(copy());
+            }
+            let files: serde_json::Map<String, Value> = written.iter().map(|(n, p)| (n.clone(), json!(p.display().to_string()))).collect();
+            put(json_out, &json!({"id": r["id"], "device": r["device"], "files": files, "center": r["center"]}), &lines)
+        }
+        other => {
+            let card = &r["card"];
+            let head = match other {
+                Cmd::Draft { .. } => "起草好了。下一步：照技能 rapp-host-face 请画师画候选",
+                Cmd::Candidates { .. } => "候选交上去了，等东家挑",
+                Cmd::Sheets { .. } => "定妆稿交上去了，等第三位把关",
+                Cmd::Review { pass: true, .. } => "把关过了，等东家点「定下来」",
+                Cmd::Review { .. } => "没过，退回画师",
+                Cmd::Pick { .. } => "挑好了",
+                _ => "定下来了：脸和体型不再变",
+            };
+            let mut lines = vec![head.to_string()];
+            lines.extend(card_lines(card));
+            put(json_out, card, &lines)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(s: &str) -> Result<(Cmd, bool), String> {
+        parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn face_parses() {
+        assert_eq!(p("ls --json").unwrap(), (Cmd::Ls, true));
+        assert_eq!(p("show").unwrap().0, Cmd::Show(None));
+        assert_eq!(p("show 托尼").unwrap().0, Cmd::Show(Some("托尼".into())));
+        assert_eq!(p("draft card.json --avoid 小布=#2F6FB5").unwrap().0, Cmd::Draft { file: "card.json".into(), avoid: vec![("小布".into(), "#2F6FB5".into())] });
+        assert_eq!(p("draft --file c.json").unwrap().0, Cmd::Draft { file: "c.json".into(), avoid: vec![] });
+        assert_eq!(p("candidates tony a.png b.png c.png").unwrap().0, Cmd::Candidates { on: "tony".into(), files: vec!["a.png".into(), "b.png".into(), "c.png".into()] });
+        assert_eq!(p("sheets tony f t u").unwrap().0, Cmd::Sheets { on: "tony".into(), face: "f".into(), turn: "t".into(), full: "u".into() });
+        assert_eq!(p("review tony fail --note 手多了一指").unwrap().0, Cmd::Review { on: "tony".into(), pass: false, note: Some("手多了一指".into()) });
+        assert_eq!(p("pick tony 2 --words 头发再短一点").unwrap().0, Cmd::Pick { on: "tony".into(), n: 2, words: Some("头发再短一点".into()) });
+        assert_eq!(p("seal tony").unwrap().0, Cmd::Seal { on: "tony".into() });
+        assert_eq!(p("get tony --to out").unwrap().0, Cmd::Get { on: "tony".into(), to: Some("out".into()) });
+        for (bad, why) in [
+            ("", USAGE),
+            ("x", "不认识的命令：host face x"),
+            ("ls a", "多写了：a"),
+            ("draft", "要写身份卡的 JSON 文件：rapp host face draft card.json"),
+            ("draft c --avoid 小布", "--avoid 要写成 名字=#RRGGBB：小布"),
+            ("candidates tony", "要写 1 到 3 张候选图，一个候选一张"),
+            ("candidates tony a b c d", "要写 1 到 3 张候选图，一个候选一张"),
+            ("sheets tony f t", "要写设备和三张定妆稿：rapp host face sheets <设备> <face> <turn> <full>"),
+            ("review tony ok", "review 后面写设备和 pass 或 fail"),
+            ("pick tony 4", "pick 后面写设备和第几个（1 到 3）"),
+            ("pick tony", "pick 后面写设备和第几个（1 到 3）"),
+            ("seal", "要写设备（名字或编号，rapp hosts 看）"),
+            ("seal --x", "不认识的选项：--x"),
+        ] {
+            assert_eq!(p(bad).unwrap_err(), why, "{bad}");
+        }
+    }
+
+    /// Spec §9 F1: `seal` in a Host's terminal ends with 5. Its sandbox has no owner's token: refused before anything is
+    /// sent; the service saying no is the same.
+    #[test]
+    fn pick_and_seal_take_the_owners_token() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("owner.token"), "").unwrap();
+        let seal = Cmd::Seal { on: "591813612".into() };
+        let (code, line) = request(&seal, t.path()).unwrap_err();
+        assert_eq!((code.as_str(), line.as_str(), exit_of(&code)), ("owner only", OWNER_LINE, 5));
+        let pick = Cmd::Pick { on: "591813612".into(), n: 2, words: None };
+        assert_eq!(exit_of(&request(&pick, t.path()).unwrap_err().0), 5);
+        assert_eq!(exit_of(&request(&seal, &t.path().join("none")).unwrap_err().0), 5, "a service from before: still nothing done");
+        std::fs::write(t.path().join("owner.token"), "fake-owner\n").unwrap();
+        assert_eq!(request(&seal, t.path()).unwrap(), json!({"cmd": "host_face_seal", "device": "591813612", "owner": "fake-owner"}));
+        assert_eq!(request(&Cmd::Ls, t.path()).unwrap(), json!({"cmd": "host_face", "op": "ls"}), "reading needs no token");
+        assert_eq!(exit_of("owner only"), 5);
+        assert_eq!(line_of(&json!({"error": "owner only"})), OWNER_LINE);
+        assert_eq!((exit_of("center_down"), exit_of("no_center"), exit_of("clash")), (4, 4, 1));
+        assert_eq!(line_of(&json!({"error": "center_down"})), "中心服务连不上，什么也没写；过一会再来");
+        assert_eq!(line_of(&json!({"error": "clash", "reasons": ["主色和小布太近：色相只差 8°，要差 30° 以上"]})), "没交 · 和在座的分不开：\n- 主色和小布太近：色相只差 8°，要差 30° 以上");
+    }
+
+    #[test]
+    fn pictures_are_read_and_written_by_their_type() {
+        let t = tempfile::tempdir().unwrap();
+        let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+        std::fs::write(t.path().join("a.png"), png).unwrap();
+        let r = request(&Cmd::Candidates { on: "x".into(), files: vec![t.path().join("a.png")] }, t.path()).unwrap();
+        assert_eq!(data_encoding::BASE64.decode(r["files"][0]["data"].as_str().unwrap().as_bytes()).unwrap(), png);
+        assert_eq!(request(&Cmd::Candidates { on: "x".into(), files: vec![t.path().join("no.png")] }, t.path()).unwrap_err().0, "usage");
+        let got = json!({"files": {"face": {"mime": "image/png", "data": data_encoding::BASE64.encode(&png)}, "turn": {"mime": "image/webp", "data": "AAAA"}}});
+        let w = write_pictures(&got, &t.path().join("out")).unwrap();
+        assert_eq!(w.len(), 2);
+        assert_eq!(std::fs::read(t.path().join("out/face.png")).unwrap(), png);
+        assert!(t.path().join("out/turn.webp").exists());
+        assert_eq!(file_name("c1", "image/jpeg"), "c1.jpg");
+    }
+}

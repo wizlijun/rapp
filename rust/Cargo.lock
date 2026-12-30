@@ -2129,6 +2129,7 @@ version = "0.15.301"
 dependencies = [
  "anyhow",
  "chrono",
+ "data-encoding",
  "libc",
  "rapp-applock",
  "rapp-canvas",

@@ -25,7 +25,7 @@ async fn routes_list_prefs_v1() {
     let addr = start(Config::default()).await;
     let routes = get(addr, "/v1/routes").await.1;
     // Still v1 (the apps of before only sync on 1); `open` says any name is taken.
-    assert!(routes["routes"].as_array().unwrap().contains(&json!({"name":"prefs","kind":"builtin","v":1,"open":true,"projects":true})), "{routes}");
+    assert!(routes["routes"].as_array().unwrap().contains(&json!({"name":"prefs","kind":"builtin","v":1,"open":true,"projects":true,"by_name":"hfb-"})), "{routes}");
 }
 
 #[tokio::test]
@@ -322,4 +322,46 @@ async fn old_usage_and_unknown_names_survive_a_load() {
             "usage":{"old":{"at":5,"data":{"a":{}}},"older":{"at":6,"data":{}}}})
     );
     assert!(!dir.join("prefs.json.bad").exists());
+}
+
+/// Host-face spec (F1, 森·太一 12-30): the pieces of the Hosts' pictures (`hfb-…`) are read by name only. `all` leaves
+/// them out and the watch pushes nothing for them; by name they come as any document. The cards and their lists of
+/// pictures (`host-face`, `host-face-<id>`) sync as before.
+#[tokio::test]
+async fn pieces_of_pictures_are_read_by_name_only() {
+    let addr = start(Config::default()).await;
+    let mut w = watch(addr).await;
+    assert_eq!(recv(&mut w).await, json!({"what":"hello"}));
+    let piece = json!({"data": "QUJD".repeat(1000)});
+    assert_eq!(put(addr, "/prefs/v1/hfb-0123456789abcdef-0", &doc(5, 0, piece.clone())).await.0, 204);
+    assert_eq!(put(addr, "/prefs/v1/host-face", &doc(6, 0, json!({"v":1,"cards":{}}))).await.0, 204);
+    // The piece pushed nothing: the next push is the cards'.
+    assert_eq!(recv(&mut w).await, json!({"what":"prefs.host-face","doc":{"at":6,"data":{"v":1,"cards":{}}}}));
+    assert_eq!(put(addr, "/prefs/v1/host-face-hf-abcdefgh", &doc(7, 0, json!({"v":1,"files":{}}))).await.0, 204);
+    assert_eq!(recv(&mut w).await["what"], "prefs.host-face-hf-abcdefgh");
+    let all = get(addr, "/prefs/v1/all").await.1;
+    assert!(all.get("hfb-0123456789abcdef-0").is_none(), "{all}");
+    assert_eq!(all["host-face"]["at"], 6);
+    assert_eq!(all["host-face-hf-abcdefgh"]["at"], 7);
+    assert_eq!(get(addr, "/prefs/v1/hfb-0123456789abcdef-0").await, (200, json!({"at":5,"data":piece})));
+    // A write over it still goes by base, as any document.
+    assert_eq!(put(addr, "/prefs/v1/hfb-0123456789abcdef-0", &doc(8, 0, json!(null))).await.0, 409);
+    assert_eq!(put(addr, "/prefs/v1/hfb-0123456789abcdef-0", &doc(8, 5, json!(null))).await.0, 204);
+    assert_eq!(get(addr, "/prefs/v1/hfb-0123456789abcdef-0").await.1, json!({"at":8,"data":null}));
+    assert!(rapp_center::prefs::by_name_only("hfb-x") && !rapp_center::prefs::by_name_only("host-face"));
+}
+
+/// Left out of `all`, still kept: saved and loaded again with the rest (a backup and a restart keep the pictures).
+#[tokio::test]
+async fn pieces_of_pictures_are_saved_with_the_rest() {
+    let d = tempfile::tempdir().unwrap();
+    run_and_save(data_cfg(&d), |addr| async move {
+        assert_eq!(put(addr, "/prefs/v1/hfb-0123456789abcdef-0", &doc(5, 0, json!({"data":"QUJD"}))).await.0, 204);
+    })
+    .await;
+    let file: Value = serde_json::from_slice(&std::fs::read(d.path().join("data/prefs.json")).unwrap()).unwrap();
+    assert_eq!(file["docs"]["hfb-0123456789abcdef-0"], json!({"at":5,"data":{"data":"QUJD"}}));
+    let addr = start(data_cfg(&d)).await;
+    assert_eq!(get(addr, "/prefs/v1/hfb-0123456789abcdef-0").await.1, json!({"at":5,"data":{"data":"QUJD"}}));
+    assert!(get(addr, "/prefs/v1/all").await.1.get("hfb-0123456789abcdef-0").is_none());
 }

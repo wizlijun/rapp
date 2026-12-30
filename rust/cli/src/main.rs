@@ -16,6 +16,7 @@ mod center;
 #[cfg(feature = "full")]
 mod chat;
 mod emit;
+mod face;
 #[cfg(feature = "full")]
 mod gather;
 // Called on Windows only; its tests run everywhere.
