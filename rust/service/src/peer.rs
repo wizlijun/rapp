@@ -334,6 +334,13 @@ pub(crate) fn guest_may(_state: &State, v: &Value) -> bool {
 /// The request `v`, already read from `s`. `mux` is not served here (it is only meaningful as the
 /// first request of a relayed stream, `channel::serve`): on a direct connection, or inside a
 /// channel, it is an unknown op.
+/// The requests whose bytes through the relay share the pacer's bucket on this side: files. Port forwards and channels
+/// do not (峻哥 2026-12-31: 转发免限速).
+#[cfg(feature = "full")]
+pub(crate) fn paced(op: &Op) -> bool {
+    matches!(op, Op::ResGet { .. } | Op::ResPreview { .. } | Op::ResPut { .. })
+}
+
 pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) -> Result<()> {
     if state.is_public() {
         return refuse_public(state, s, &peer).await;
@@ -442,6 +449,8 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         Ok(op @ Op::AppCmd { .. }) => crate::app_cmd::serve(state, s, &peer, op).await,
         #[cfg(feature = "full")]
         Ok(op @ (Op::ResList { .. } | Op::ResDir { .. } | Op::ResFind { .. } | Op::ResGet { .. } | Op::ResPreview { .. } | Op::ResPut { .. } | Op::ResOpen { .. } | Op::ResLink { .. })) => {
+            // A file through the relay, on its own stream or a channel's, gives way to the sessions here (pace-fair).
+            let s = if peer.path == "relay" && paced(&op) { state.pacer.wrap(s) } else { s };
             crate::res::serve::request(state, s, &peer, op).await
         }
         // Told again and again that an open document changed (live documents spec §5.2): not for a guest.
@@ -663,6 +672,23 @@ async fn taken_over(
     let newer = state.newer_session(worker, sid)?;
     let _ = tokio::time::timeout(TAKEOVER_WAIT, taken.notified()).await;
     state.taken_over(sid).or_else(|| (reason == "closed").then_some(newer.name))
+}
+
+#[cfg(all(test, feature = "full"))]
+mod paced_tests {
+    use super::paced;
+    use rapp_net::msg::Op;
+    use serde_json::json;
+
+    /// Through the relay, files share the pacer's bucket; port forwards do not (pace-fair).
+    #[test]
+    fn files_are_paced_forwards_are_not() {
+        let op = |v| serde_json::from_value::<Op>(v).unwrap();
+        assert!(paced(&op(json!({"op":"res_get","term":"t","path":"/p"}))));
+        assert!(!paced(&op(json!({"op":"forward","port":8101}))));
+        assert!(!paced(&op(json!({"op":"kvm_udp","port":5353}))));
+        assert!(!paced(&op(json!({"op":"res_list","term":"t","path":"/p"}))));
+    }
 }
 
 #[cfg(test)]

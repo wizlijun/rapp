@@ -1,6 +1,7 @@
 //! Forward pacing (spec §5.3). [`Control`] is the delay-based rate controller: pure logic, no
 //! clocks or I/O, time comes in as the `now` argument. [`Pacer`] counts sessions, steps the
-//! controller on the relay link's tick and paces wrapped forward pipes with one token bucket.
+//! controller on the relay link's tick and paces wrapped pipes with one token bucket, which the
+//! pipes writing at the same time share by turns (pace-fair, 2026-12-31).
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -103,6 +104,10 @@ const MIN_CHUNK: usize = 1024;
 const MIN_DEPTH: f64 = 16.0 * 1024.0;
 /// Measured send rate looks back this many ticks (about 1 s).
 const SENT_WINDOW: usize = 10;
+/// A pipe waiting behind another looks again at least this often (it is woken sooner when its turn comes).
+const RECHECK: Duration = Duration::from_millis(100);
+/// A pipe in the queue that has not asked for this long gave its write up: it loses its place.
+const STALE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PaceEvent {
@@ -121,6 +126,9 @@ struct State {
     /// When pacing began, and the last rate, for the `Off` event.
     since: Option<Instant>,
     last_rate: u64,
+    /// The pipes waiting for the bucket, in turn, with when each last asked. The front one goes when there is a
+    /// chunk; one that has just written goes to the back, so the bucket is shared by turns, not first come.
+    queue: VecDeque<(u64, tokio::time::Instant)>,
 }
 
 fn depth(rate: u64) -> f64 {
@@ -133,12 +141,14 @@ enum Take {
     Wait(Duration),
 }
 
-/// One per relay link: counts sessions, owns the single token bucket every wrapped forward
-/// pipe shares, and steps the controller.
+/// One per relay link: counts sessions, owns the single token bucket the wrapped pipes share by
+/// turns, and steps the controller. Port forwards and channels are not wrapped (pace-fair).
 pub(crate) struct Pacer {
     enabled: bool,
     sessions: AtomicU64,
     sent: AtomicU64,
+    /// The next wrapped pipe's number, its name in the queue.
+    pipes: AtomicU64,
     notify: Arc<Notify>,
     state: Mutex<State>,
 }
@@ -159,6 +169,7 @@ impl Pacer {
             enabled,
             sessions: AtomicU64::new(0),
             sent: AtomicU64::new(0),
+            pipes: AtomicU64::new(0),
             notify: Arc::new(Notify::new()),
             state: Mutex::new(State {
                 control: Control::new(),
@@ -168,6 +179,7 @@ impl Pacer {
                 history: VecDeque::new(),
                 since: None,
                 last_rate: 0,
+                queue: VecDeque::new(),
             }),
         })
     }
@@ -181,7 +193,8 @@ impl Pacer {
         if !self.enabled {
             return pipe;
         }
-        Box::new(Paced { inner: pipe, pacer: self.clone(), wait: None })
+        let id = self.pipes.fetch_add(1, Ordering::Relaxed);
+        Box::new(Paced { inner: pipe, pacer: self.clone(), id, wait: None })
     }
 
     #[cfg(test)]
@@ -201,6 +214,7 @@ impl Pacer {
         st.rate = None;
         st.history.clear();
         st.since = None;
+        st.queue.clear();
         ev
     }
 
@@ -224,6 +238,7 @@ impl Pacer {
         match (was, new) {
             (None, Some(r)) => {
                 st.tokens = depth(r);
+                st.queue.clear();
                 st.last = tokio::time::Instant::now();
                 st.since = Some(now);
                 st.last_rate = r;
@@ -236,6 +251,7 @@ impl Pacer {
                 None
             }
             (Some(_), None) => {
+                st.queue.clear();
                 let secs = st.since.take().map_or(0, |s| now.duration_since(s).as_secs());
                 Some(PaceEvent::Off { kbps: st.last_rate / 1000, secs })
             }
@@ -262,8 +278,9 @@ impl Pacer {
         }
     }
 
-    /// How many of `want` bytes may go now, or how long to wait for a worthwhile chunk.
-    fn take(&self, want: usize) -> Take {
+    /// How many of `want` bytes the pipe `id` may write now, or how long to wait. With no other pipe waiting it takes
+    /// what the bucket holds; else it waits its turn in the queue, and the front one takes its share of a chunk.
+    fn take(&self, id: u64, want: usize) -> Take {
         // No session: full speed, without touching the lock.
         if self.sessions.load(Ordering::SeqCst) == 0 {
             return Take::Go(want, false);
@@ -275,13 +292,51 @@ impl Pacer {
         let dt = now.saturating_duration_since(st.last).as_secs_f64();
         st.last = now;
         st.tokens = (st.tokens + dt * per_sec).min(depth(rate));
+        st.queue.retain(|(_, asked)| now.saturating_duration_since(*asked) < STALE);
         let need = want.min(MIN_CHUNK) as f64;
-        if st.tokens >= need {
-            let n = want.min(st.tokens as usize);
+        let place = match st.queue.iter().position(|(q, _)| *q == id) {
+            Some(p) => {
+                st.queue[p].1 = now;
+                p
+            }
+            None if st.queue.is_empty() && st.tokens >= need => {
+                let n = want.min(st.tokens as usize);
+                st.tokens -= n as f64;
+                return Take::Go(n, true);
+            }
+            None => {
+                st.queue.push_back((id, now));
+                st.queue.len() - 1
+            }
+        };
+        if place == 0 && st.tokens >= need {
+            let waiting = st.queue.len() as f64;
+            st.queue.pop_front();
+            let n = want.min((st.tokens / waiting).max(need) as usize);
             st.tokens -= n as f64;
-            Take::Go(n, true)
-        } else {
-            Take::Wait(Duration::from_secs_f64((need - st.tokens) / per_sec))
+            let next = !st.queue.is_empty();
+            drop(st);
+            if next {
+                // The next one's turn: wake it now rather than at its recheck.
+                self.notify.notify_waiters();
+            }
+            return Take::Go(n, true);
+        }
+        // The front one sleeps until its chunk is in; the ones behind it until about their turn, woken sooner when it
+        // comes, and never so briefly that they spin.
+        let ahead = place as f64 * MIN_CHUNK as f64;
+        let d = Duration::from_secs_f64(((need + ahead - st.tokens) / per_sec).max(0.0));
+        Take::Wait(if place == 0 { d } else { d.clamp(Duration::from_millis(5), RECHECK) })
+    }
+
+    /// The pipe `id` is gone: off the queue, and the next one woken when it was in front.
+    fn leave(&self, id: u64) {
+        let Ok(mut st) = self.state.lock() else { return };
+        let Some(p) = st.queue.iter().position(|(q, _)| *q == id) else { return };
+        st.queue.remove(p);
+        drop(st);
+        if p == 0 {
+            self.notify.notify_waiters();
         }
     }
 }
@@ -292,7 +347,15 @@ type Waiting = (Pin<Box<Sleep>>, Pin<Box<OwnedNotified>>);
 struct Paced {
     inner: rapp_conn::Pipe,
     pacer: Arc<Pacer>,
+    /// Its name in the pacer's queue.
+    id: u64,
     wait: Option<Waiting>,
+}
+
+impl Drop for Paced {
+    fn drop(&mut self) {
+        self.pacer.leave(self.id);
+    }
 }
 
 impl AsyncRead for Paced {
@@ -314,13 +377,13 @@ impl AsyncWrite for Paced {
                 }
                 self.wait = None;
             }
-            let mut act = self.pacer.take(buf.len());
+            let mut act = self.pacer.take(self.id, buf.len());
             if let Take::Wait(_) = act {
                 // Register for the last-guard wake-up before looking again, so a drop
                 // between the check and the wait is not lost.
                 let mut notified = Box::pin(self.pacer.notify.clone().notified_owned());
                 notified.as_mut().enable();
-                act = self.pacer.take(buf.len());
+                act = self.pacer.take(self.id, buf.len());
                 if let Take::Wait(d) = act {
                     self.wait = Some((Box::pin(sleep(d)), notified));
                     continue;
@@ -500,6 +563,96 @@ mod tests {
         w.write_all(&vec![0u8; 1_000_000]).await.unwrap();
         let e = t.elapsed();
         assert!(e >= ms(950) && e <= ms(1050), "{e:?}");
+    }
+
+
+    /// 211,550 bytes: 4.4 s of 24 kHz speech (forward-lan report §4).
+    const SPEECH: usize = 211_550;
+
+    /// How long SPEECH takes alone at the floor, the bucket's first fill aside.
+    fn speech_alone() -> Duration {
+        Duration::from_secs_f64((SPEECH as f64 - depth(FLOOR_BPS)) * 8.0 / FLOOR_BPS as f64)
+    }
+
+    /// `n` pipes write SPEECH at once at the floor: when each is done, from the start.
+    async fn at_once(p: &Arc<Pacer>, n: usize) -> Vec<Duration> {
+        p.force_rate(FLOOR_BPS);
+        let t = TInstant::now();
+        let writers: Vec<_> = (0..n)
+            .map(|_| {
+                let mut w = pipe(p);
+                tokio::spawn(async move {
+                    w.write_all(&vec![0u8; SPEECH]).await.unwrap();
+                    TInstant::now()
+                })
+            })
+            .collect();
+        let mut done = Vec::new();
+        for w in writers {
+            done.push(w.await.unwrap().duration_since(t));
+        }
+        done
+    }
+
+    /// Pipes writing at the same time share the bucket by turns: they are done at about the same time (within 20%),
+    /// and together at about the rate. Before pace-fair the one that wrote first took it all: 6.1, 12.7, 19.3, 25.9 s.
+    #[tokio::test(start_paused = true)]
+    async fn pipes_at_once_share_the_bucket_by_turns() {
+        for n in [2usize, 4] {
+            let p = Pacer::new(true);
+            let _g = p.session();
+            let done = at_once(&p, n).await;
+            let (first, last) = (*done.iter().min().unwrap(), *done.iter().max().unwrap());
+            assert!(last.as_secs_f64() <= first.as_secs_f64() * 1.2, "{n} at once: {done:?}");
+            println!("{n} at once: {done:?}");
+            let all = Duration::from_secs_f64((SPEECH as f64 * n as f64 - depth(FLOOR_BPS)) * 8.0 / FLOOR_BPS as f64);
+            assert!(last >= all - ms(100) && last <= all + ms(300), "{n} at once: {done:?}, want about {all:?}");
+        }
+    }
+
+    /// One pipe alone still has the whole bucket.
+    #[tokio::test(start_paused = true)]
+    async fn one_pipe_alone_has_the_whole_bucket() {
+        let p = Pacer::new(true);
+        let _g = p.session();
+        let done = at_once(&p, 1).await;
+        let want = speech_alone();
+        assert!(done[0] >= want - ms(50) && done[0] <= want + ms(200), "{done:?} for {want:?}");
+    }
+
+    /// A pipe that has stopped writing leaves the whole bucket to the one still writing.
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_pipe_leaves_the_whole_bucket_to_the_other() {
+        let p = Pacer::new(true);
+        let _g = p.session();
+        p.force_rate(FLOOR_BPS);
+        let mut idle = pipe(&p);
+        idle.write_all(&[0u8; 2048]).await.unwrap();
+        tokio::time::sleep(ms(200)).await;
+        p.force_rate(FLOOR_BPS);
+        let mut w = pipe(&p);
+        let t = TInstant::now();
+        w.write_all(&vec![0u8; SPEECH]).await.unwrap();
+        let (e, want) = (t.elapsed(), speech_alone());
+        assert!(e >= want - ms(50) && e <= want + ms(200), "{e:?} for {want:?}");
+        drop(idle);
+    }
+
+    /// A write given up while it waited its turn does not hold the others up for longer than `STALE`.
+    #[tokio::test(start_paused = true)]
+    async fn a_write_given_up_in_the_queue_does_not_hold_the_others() {
+        let p = Pacer::new(true);
+        let _g = p.session();
+        p.force_rate(FLOOR_BPS);
+        let mut a = pipe(&p);
+        let mut b = pipe(&p);
+        // A takes the first fill, then waits its turn behind nobody; give the write up half way.
+        let _ = tokio::time::timeout(ms(40), a.write_all(&vec![0u8; SPEECH])).await;
+        let t = TInstant::now();
+        b.write_all(&vec![0u8; 64 * 1024]).await.unwrap();
+        let alone = Duration::from_secs_f64(64.0 * 1024.0 * 8.0 / FLOOR_BPS as f64);
+        assert!(t.elapsed() <= alone + STALE + ms(100), "{:?} for {alone:?}", t.elapsed());
+        drop(a);
     }
 
     #[tokio::test(start_paused = true)]

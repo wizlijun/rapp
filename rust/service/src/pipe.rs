@@ -70,10 +70,16 @@ pub async fn ping(state: &State, name: &str) -> Result<(Value, &'static str), Pi
 }
 
 /// `request`, with the stream behind the reply: what follows it is read there, or written. Through the relay it yields to
-/// the sessions on this device, as what others fetch from here does.
+/// the sessions on this device, as what others fetch from here does; a share's UDP (`kvm_udp`) is a port forward and
+/// does not (pace-fair).
 pub async fn stream(state: &State, name: &str, op: &Op) -> Result<(Pipe, Value), PipeErr> {
     let (pipe, reply, path, _) = ask(state, name, op).await?;
-    Ok((if path == "relay" { state.pacer.wrap(pipe) } else { pipe }, reply))
+    Ok((if path == "relay" && stream_paced(op) { state.pacer.wrap(pipe) } else { pipe }, reply))
+}
+
+/// Whether what this device writes on a `stream` through the relay shares the pacer's bucket: not for a port forward.
+fn stream_paced(op: &Op) -> bool {
+    !matches!(op, Op::Forward { .. } | Op::KvmUdp { .. })
 }
 
 /// The load of the device `name` means: its `load` reply (`top` passed on). A device that does not know the
@@ -177,6 +183,13 @@ fn answer(reply: &Value) -> Result<(), PipeErr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_port_forward_from_here_is_not_paced_other_streams_are() {
+        assert!(!stream_paced(&Op::KvmUdp { port: 5353 }));
+        assert!(!stream_paced(&Op::Forward { port: 8101 }));
+        assert!(stream_paced(&Op::WatchTerms));
+    }
 
     #[test]
     fn target_spellings() {
