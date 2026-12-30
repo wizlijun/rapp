@@ -215,19 +215,28 @@ pub fn name_of(state: &State) -> impl Fn(&str) -> String {
     move |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_string())
 }
 
-/// Writes `saved` as it is now (`status.json`), and answers its status.
-pub fn write_status(state: &Arc<State>, mut saved: Saved) -> Value {
-    let dir = ledger::dir(&state.home);
-    let now = time::now();
-    let on = sched::load(&dir).on;
-    let center = crate::center_doc::has_center(state);
-    let names = name_of(state);
-    {
-        let _g = files();
-        saved.refresh(on, &me(state), center, &load_book(&dir), &load_baseline(&dir), now, notify::tz_min(), &names);
-        let _ = write_json(&dir, notify::STATUS, &saved);
+/// `f` on a thread for blocking work (the files), not on a worker of the runtime; a panic in it goes on in the caller.
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    match tokio::task::spawn_blocking(f).await {
+        Ok(v) => v,
+        Err(e) => std::panic::resume_unwind(e.into_panic()),
     }
-    saved.status()
+}
+
+/// Writes `saved` as it is now (`status.json`), and answers its status.
+pub async fn write_status(state: &Arc<State>, mut saved: Saved) -> Value {
+    let dir = ledger::dir(&state.home);
+    let center = crate::center_doc::has_center(state);
+    let (mine, names) = (me(state), name_of(state));
+    blocking(move || {
+        let now = time::now();
+        let on = sched::load(&dir).on;
+        let _g = files();
+        saved.refresh(on, &mine, center, &load_book(&dir), &load_baseline(&dir), now, notify::tz_min(), &names);
+        let _ = write_json(&dir, notify::STATUS, &saved);
+        saved.status()
+    })
+    .await
 }
 
 /// Whether this computer sums up now.
@@ -534,8 +543,7 @@ fn since_last(collected: u64, now: u64) -> u32 {
 }
 
 /// What this machine knows of the family, with when the check was turned on and the devices said 「是我加的」.
-fn known_for(state: &State, s: &Schedule, d: Option<&Digest>, allow: &Allow) -> Known {
-    let mut k = known(state);
+fn known_for(mut k: Known, s: &Schedule, d: Option<&Digest>, allow: &Allow) -> Known {
     k.since = (s.since > 0).then_some(s.since);
     for dev in d.map(|d| d.devices.as_slice()).unwrap_or_default() {
         if allow.is_mine(&fp8(&dev.fp)) {
@@ -564,17 +572,19 @@ pub async fn run(state: &Arc<State>, why: Run) -> Result<Report, String> {
         coverage.extend(l.coverage.iter().cloned());
     }
     let now = time::now();
-    let (merged, found, book, wrote) = {
+    let (k, d) = (known(state), dir.clone());
+    let (merged, found, book, wrote) = blocking(move || {
         let _g = files();
-        let mut book = load_book(&dir);
-        let mut base = load_baseline(&dir);
-        let allow = load_allow(&dir);
-        let k = known_for(state, &sched, digest.as_ref(), &allow);
+        let mut book = load_book(&d);
+        let mut base = load_baseline(&d);
+        let allow = load_allow(&d);
+        let k = known_for(k, &sched, digest.as_ref(), &allow);
         let ev = Evidence { digest, locals };
         let (merged, found) = fold(&ev, &k, &mut book, &mut base, &allow, now, tz);
-        let wrote = save_book(&dir, &book).and(write_json(&dir, BASELINE, &base));
+        let wrote = save_book(&d, &book).and(write_json(&d, BASELINE, &base));
         (merged, found, book, wrote)
-    };
+    })
+    .await;
     let mut saved = load_saved(&dir);
     if ev_digest_ok(relay_failed, &coverage) {
         saved.last.insert("digest".into(), time::format(now));
@@ -589,7 +599,7 @@ pub async fn run(state: &Arc<State>, why: Run) -> Result<Report, String> {
     saved.coverage = coverage.clone();
     saved.fails = if relay_failed || wrote.is_err() { saved.fails.saturating_add(1) } else { 0 };
     let fails = saved.fails;
-    write_status(state, saved);
+    write_status(state, saved).await;
     notify::down(state, fails).await;
     if told(&merged) {
         notify::after(state, &merged, &book).await;
@@ -611,15 +621,17 @@ pub async fn prelearn_now(state: Arc<State>) {
     let (more, _) = collect(&state, PRELEARN_MIN, PRELEARN_WAIT).await;
     locals.extend(more);
     let now = time::now();
-    {
+    let d = dir.clone();
+    blocking(move || {
         let _g = files();
-        let mut base = load_baseline(&dir);
+        let mut base = load_baseline(&d);
         prelearn(&mut base, digest.as_ref(), &locals, notify::tz_min(), now);
-        let _ = write_json(&dir, BASELINE, &base);
-    }
+        let _ = write_json(&d, BASELINE, &base);
+    })
+    .await;
     let mut saved = load_saved(&dir);
     saved.collected = now;
-    write_status(&state, saved);
+    write_status(&state, saved).await;
 }
 
 /// `sec_status`'s answer. A computer that does not sum up asks the center service who does.
@@ -631,11 +643,15 @@ pub async fn status(state: &Arc<State>) -> Value {
             saved.holder = sched::holder_of(&data);
         }
     }
-    let now = time::now();
-    let on = sched::load(&dir).on;
     let center = crate::center_doc::has_center(state);
-    saved.refresh(on, &me(state), center, &load_book(&dir), &load_baseline(&dir), now, notify::tz_min(), &name_of(state));
-    saved.status()
+    let (mine, names) = (me(state), name_of(state));
+    blocking(move || {
+        let now = time::now();
+        let on = sched::load(&dir).on;
+        saved.refresh(on, &mine, center, &load_book(&dir), &load_baseline(&dir), now, notify::tz_min(), &names);
+        saved.status()
+    })
+    .await
 }
 
 fn level_ok(l: &str) -> bool {
@@ -696,12 +712,14 @@ pub async fn ls(state: &Arc<State>, days: Option<u32>, level: Option<&str>) -> V
     }
     let dir = ledger::dir(&state.home);
     let now = time::now();
-    let (mut findings, allow) = {
+    let level = level.map(str::to_string);
+    let (mut findings, allow) = blocking(move || {
         let _g = files();
         let mut allow = load_allow(&dir);
         allow.prune(now);
-        (listed(&load_book(&dir), days, level, now), allow)
-    };
+        (listed(&load_book(&dir), days, level.as_deref(), now), allow)
+    })
+    .await;
     let room = LS_MAX.saturating_sub(serde_json::to_vec(&allow.items).map_or(0, |v| v.len()) + LS_STATUS_ROOM);
     let cut = fit_list(&mut findings, room);
     let mut st = status(state).await;
@@ -718,27 +736,29 @@ pub async fn ls(state: &Arc<State>, days: Option<u32>, level: Option<&str>) -> V
 }
 
 /// `sec_show`: `{finding}`, null when there is none of that id.
-pub fn show(state: &State, id: &str) -> Value {
-    let book = load_book(&ledger::dir(&state.home));
-    ok(json!({"finding": book.get(id)}))
+pub async fn show(state: &State, id: &str) -> Value {
+    let (dir, id) = (ledger::dir(&state.home), id.to_string());
+    blocking(move || ok(json!({"finding": load_book(&dir).get(&id)}))).await
 }
 
 /// A finding's button (`sec_ok`, `sec_quiet`, `sec_act`): `{finding}`.
 pub async fn act(state: &Arc<State>, id: &str, what: &str, days: Option<u32>) -> Value {
     let dir = ledger::dir(&state.home);
-    let r = {
+    let (d, i, w) = (dir.clone(), id.to_string(), what.to_string());
+    let r = blocking(move || {
         let _g = files();
-        let (mut book, mut allow, mut base) = (load_book(&dir), load_allow(&dir), load_baseline(&dir));
-        act_on(&mut book, &mut allow, &mut base, id, what, days, time::now()).and_then(|f| {
-            save_book(&dir, &book)?;
-            write_json(&dir, notify::ALLOW, &allow)?;
-            write_json(&dir, BASELINE, &base)?;
+        let (mut book, mut allow, mut base) = (load_book(&d), load_allow(&d), load_baseline(&d));
+        act_on(&mut book, &mut allow, &mut base, &i, &w, days, time::now()).and_then(|f| {
+            save_book(&d, &book)?;
+            write_json(&d, notify::ALLOW, &allow)?;
+            write_json(&d, BASELINE, &base)?;
             Ok(f)
         })
-    };
+    })
+    .await;
     match r {
         Ok(f) => {
-            write_status(state, load_saved(&dir));
+            write_status(state, load_saved(&dir)).await;
             // Handled: its 「有 N 件要你看」 goes.
             if matches!(what, "ok" | "mine" | "quiet") {
                 notify::clear(state, id).await;
@@ -1050,6 +1070,13 @@ mod tests {
         assert_eq!(fit_list(&mut l, 25_000), 5, "a 高 only when nothing else is left");
         assert_eq!(ids(&l), [format!("{HIGH}1")]);
         assert!(LS_MAX <= 900 * 1024);
+    }
+
+    #[tokio::test]
+    async fn file_work_runs_off_the_workers() {
+        assert_eq!(blocking(|| 2).await, 2);
+        let r = tokio::spawn(blocking(|| -> u8 { panic!("boom") })).await;
+        assert!(r.unwrap_err().is_panic(), "a panic in it goes on in the caller");
     }
 
     #[test]

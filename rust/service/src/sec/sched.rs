@@ -244,7 +244,7 @@ async fn panicked(state: &Arc<State>) {
     let mut saved = engine::load_saved(&ledger::dir(&state.home));
     saved.fails = saved.fails.saturating_add(1);
     let fails = saved.fails;
-    engine::write_status(state, saved);
+    engine::write_status(state, saved).await;
     notify::down(state, fails).await;
 }
 
@@ -281,6 +281,12 @@ async fn both(state: &Arc<State>, saved: &mut engine::Saved, now: u64) {
     saved.both_at = now;
 }
 
+/// The open findings' counts of the book in `dir`, read off the runtime's workers.
+async fn open_counts(dir: &Path) -> Counts {
+    let d = dir.to_path_buf();
+    engine::blocking(move || engine::load_book(&d).open()).await
+}
+
 /// One round: the lease, then the run, then the morning line when it is due.
 pub async fn tick(state: &Arc<State>) {
     let dir = ledger::dir(&state.home);
@@ -289,7 +295,7 @@ pub async fn tick(state: &Arc<State>) {
         return;
     }
     let now = time::now();
-    let counts = engine::load_book(&dir).open();
+    let counts = open_counts(&dir).await;
     let mut saved = engine::load_saved(&dir);
     let mine = engine::me(state).device;
     let turn = turn_of(lease(state, false, counts).await, saved.holder.as_ref(), &mine, now);
@@ -307,7 +313,7 @@ pub async fn tick(state: &Arc<State>) {
     }
     let me = turn.me();
     saved.me = me;
-    engine::write_status(state, saved);
+    engine::write_status(state, saved).await;
     if let Turn::Other(_) = turn {
         // Another sums up: what this one said of itself is not so any more.
         notify::down(state, 0).await;
@@ -327,14 +333,16 @@ pub async fn tick(state: &Arc<State>) {
             Err(_) => false,
         };
         if !gone {
-            notify::daily(state, &engine::load_book(&dir), &engine::load_allow(&dir), tz).await;
+            let d = dir.clone();
+            let (book, allow) = engine::blocking(move || (engine::load_book(&d), engine::load_allow(&d))).await;
+            notify::daily(state, &book, &allow, tz).await;
             if let Ok(c) = crate::center_doc::conn(state).await {
                 let _ = daily_mark(&mut Center(c), &today, time::now()).await;
             }
         }
         saved.daily_on = today;
         saved.last.insert("daily".into(), time::format(time::now()));
-        engine::write_status(state, saved);
+        engine::write_status(state, saved).await;
     }
 }
 
@@ -380,7 +388,7 @@ pub async fn on(state: &Arc<State>, cmd: &Value) -> Value {
     let now = time::now();
     let mut saved = engine::load_saved(&dir);
     let mine = engine::me(state).device;
-    match turn_of(lease(state, take, engine::load_book(&dir).open()).await, saved.holder.as_ref(), &mine, now) {
+    match turn_of(lease(state, take, open_counts(&dir).await).await, saved.holder.as_ref(), &mine, now) {
         Turn::Mine => saved.holder = Some(Holder { device: mine, until: now + lease_secs() }),
         Turn::Other(h) if !take => {
             let name = engine::name_of(state)(&h.device);
@@ -403,7 +411,7 @@ pub async fn on(state: &Arc<State>, cmd: &Value) -> Value {
     if let Err(e) = engine::write_json(&dir, SCHEDULE, &sched) {
         return err(&e);
     }
-    engine::write_status(state, saved);
+    engine::write_status(state, saved).await;
     if !was {
         tokio::spawn(engine::prelearn_now(state.clone()));
     }
@@ -427,7 +435,7 @@ pub async fn off(state: &Arc<State>) -> Value {
         saved.holder = None;
     }
     saved.me = false;
-    let status = engine::write_status(state, saved);
+    let status = engine::write_status(state, saved).await;
     // Off here: 「安全巡检停了」 is not this one's to say any more.
     notify::down(state, 0).await;
     rapp_net::line::ok(status)

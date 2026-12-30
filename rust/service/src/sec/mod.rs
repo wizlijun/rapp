@@ -156,7 +156,7 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
     match s("cmd") {
         "sec_status" => ok(engine::status(state).await),
         "sec_ls" => engine::ls(state, days, cmd["level"].as_str()).await,
-        "sec_show" => engine::show(state, s("id")),
+        "sec_show" => engine::show(state, s("id")).await,
         "sec_scan" => {
             let since = match since_of(cmd) {
                 Ok(n) => n,
