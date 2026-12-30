@@ -126,6 +126,8 @@ enum Prelogin {
 
 pub struct Ledger {
     dir: PathBuf,
+    /// False for the prelogin service without a ledger folder of its own: it never writes into the owner's data root.
+    write: bool,
     prelogin: Prelogin,
     inner: Mutex<Inner>,
 }
@@ -262,7 +264,20 @@ fn logs_key(e: &Event) -> Option<String> {
 
 impl Ledger {
     pub fn new(dir: PathBuf) -> Ledger {
-        Ledger { dir, prelogin: Prelogin::None, inner: Mutex::default() }.with_prelogin(default_prelogin())
+        Ledger { dir, write: true, prelogin: Prelogin::None, inner: Mutex::default() }.with_prelogin(default_prelogin())
+    }
+
+    /// The `--prelogin` service's ledger: `RAPP_SEC_EVENTS_DIR` when `rapp-svc` or `rapp-daemon` gave one; else
+    /// one that keeps nothing, as `home` is the owner's data root, which prelogin must leave untouched.
+    pub fn for_prelogin(home: &Path) -> Ledger {
+        Ledger::for_prelogin_in(std::env::var_os("RAPP_SEC_EVENTS_DIR").filter(|d| !d.is_empty()).map(PathBuf::from), home)
+    }
+
+    fn for_prelogin_in(own: Option<PathBuf>, home: &Path) -> Ledger {
+        match own {
+            Some(d) => Ledger::new(d),
+            None => Ledger { dir: home.join("sec"), write: false, prelogin: Prelogin::None, inner: Mutex::default() },
+        }
     }
 
     /// Reads the prelogin ledger in `dir` besides this one (`None`: no other); `dir` being this ledger's own makes
@@ -282,6 +297,9 @@ impl Ledger {
 
     /// Writes `e` into the file of its day. Events without a readable `t` are left out.
     pub fn add(&self, e: Event) {
+        if !self.write {
+            return;
+        }
         let Some(secs) = time::parse(&e.t) else { return };
         let mut inner = self.lock();
         if let Some(key) = logs_key(&e) {
@@ -819,5 +837,20 @@ mod tests {
         (p.name, p.fp) = (None, None);
         let e = event_of(&p, "trust");
         assert_eq!((e.name, e.fp8), (None, None));
+    }
+
+    #[test]
+    fn prelogin_without_its_own_dir_writes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = Ledger::for_prelogin_in(None, tmp.path());
+        l.add(Event::new(&time::format(T0), "trust"));
+        l.flush();
+        drop(l);
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0, "the owner's data root stays untouched");
+        let own = tmp.path().join("own");
+        let l = Ledger::for_prelogin_in(Some(own.clone()), tmp.path());
+        l.add(Event::new(&time::format(T0), "trust"));
+        l.flush();
+        assert_eq!(l.read(T0).len(), 1);
     }
 }

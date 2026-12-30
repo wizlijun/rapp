@@ -903,7 +903,7 @@ impl Service {
 
         #[cfg(feature = "full")]
         let components = components::Components::none(log.clone());
-        let sec_ledger = Arc::new(sec::ledger::Ledger::new(sec::ledger::dir(&opts.home)));
+        let sec_ledger = Arc::new(sec::ledger::Ledger::for_prelogin(&opts.home));
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
