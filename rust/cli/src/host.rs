@@ -57,6 +57,8 @@ pub enum What {
     Look(LookCmd),
     /// `rapp host face` (host-face spec §8.1): the identity cards.
     Face(crate::face::Cmd),
+    /// `rapp host onboard` (host-onboard spec §4): the owner starts a Host's onboarding; the Host reads its task sheet.
+    Onboard(crate::onboard::Cmd),
 }
 
 #[derive(Debug, PartialEq)]
@@ -74,7 +76,7 @@ pub struct Opts {
     pub json: bool,
 }
 
-pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send、queue、adopt、release、tally、look、face 或 cron";
+pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send、queue、adopt、release、tally、look、face、onboard 或 cron";
 
 pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     let Some((verb, rest)) = args.split_first() else { return Err(format!("要写 {VERBS}")) };
@@ -86,6 +88,10 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     if verb == "face" {
         let (cmd, json) = crate::face::parse(rest)?;
         return Ok((What::Face(cmd), Opts { dir: None, json }));
+    }
+    if verb == "onboard" {
+        let (cmd, json) = crate::onboard::parse(rest)?;
+        return Ok((What::Onboard(cmd), Opts { dir: None, json }));
     }
     if verb == "send" {
         let (what, json) = parse_send(rest)?;
@@ -796,6 +802,7 @@ pub async fn run(what: What, o: Opts) {
         What::Tally { on, days } => show_tally(o.json, on, days).await,
         What::Look(cmd) => look(o.json, cmd).await,
         What::Face(cmd) => crate::face::run(cmd, o.json).await,
+        What::Onboard(cmd) => crate::onboard::run(cmd, o.json).await,
         What::Adopt { term, off, hold } => crate::term::adopt(o.json, term, off, hold).await,
         What::Init => {
             if !dir.is_dir() {
@@ -1262,6 +1269,9 @@ mod tests {
         assert_eq!(p("lessons --json --dir x").unwrap(), (What::Lessons, Opts { dir: Some(PathBuf::from("x")), json: true }));
         assert!(p("lessons 3").is_err());
         assert_eq!(p("rename").unwrap().0, What::Rename { yes: false });
+        assert_eq!(p("onboard task --json").unwrap(), (What::Onboard(crate::onboard::Cmd::Task), Opts { dir: None, json: true }));
+        assert_eq!(p("onboard again a face").unwrap().0, What::Onboard(crate::onboard::Cmd::Again { on: "a".into(), which: "face".into(), words: None }));
+        assert_eq!(p("face pick a 4 --voice").unwrap().0, What::Face(crate::face::Cmd::Pick { on: "a".into(), n: 4, words: None, voice: true }));
         assert_eq!(p("rename --yes --json --dir x").unwrap(), (What::Rename { yes: true }, Opts { dir: Some(PathBuf::from("x")), json: true }));
         assert_eq!(p("profile --json --dir x").unwrap(), (What::Profile, Opts { dir: Some(PathBuf::from("x")), json: true }));
         assert_eq!(

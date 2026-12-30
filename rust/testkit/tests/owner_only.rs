@@ -106,6 +106,7 @@ async fn only_the_owner_picks_and_seals_a_face() {
         json!({"cmd":"host_face_pick","device":"591813612","n":1}),
         json!({"cmd":"host_face","op":"seal","device":"591813612"}),
         json!({"cmd":"host_face","op":"pick","device":"591813612","n":1}),
+        json!({"cmd":"host_face_pick","device":"591813612","n":4,"voice":true}),
     ] {
         assert_eq!(host.call(cmd.clone()).await, json!({"ok":false,"error":"owner only"}), "{cmd}");
     }
@@ -124,4 +125,40 @@ async fn only_the_owner_picks_and_seals_a_face() {
     assert_eq!(o.status.code(), Some(5));
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(v["error"], "owner only");
+}
+
+/// Host-onboard spec §4 R4.2, T1: starting an onboarding, asking for three more and picking a voice are the owner's. The
+/// Host, with only `ipc.token`, is refused, whatever it says; `rapp host onboard start` in its terminal (no owner's token to
+/// read) ends with 5 and sends nothing.
+#[tokio::test]
+async fn only_the_owner_starts_an_onboarding_and_picks_a_voice() {
+    let a = service().await;
+    let mut host = as_host(&a).await;
+    for cmd in [
+        json!({"cmd":"host_onboard_start","device":"591813612"}),
+        json!({"cmd":"host_onboard_start","device":"591813612","note":"先画脸","only":"face"}),
+        json!({"cmd":"host_onboard_again","device":"591813612","which":"voice","words":"再沉一点"}),
+        json!({"cmd":"host_face_pick","device":"591813612","n":4,"voice":true}),
+        // A wrong owner's token is none.
+        json!({"cmd":"host_onboard_start","device":"591813612","owner":"00".repeat(16)}),
+        json!({"cmd":"host_onboard_again","device":"591813612","which":"face","owner":"00".repeat(16)}),
+    ] {
+        assert_eq!(host.call(cmd.clone()).await, json!({"ok":false,"error":"owner only"}), "{cmd}");
+    }
+    wait_log(a.home.path(), "owner_only_refused", |v| v["cmd"] == "host_onboard_start").await;
+
+    let local = tempfile::tempdir().unwrap();
+    std::fs::write(local.path().join("owner.token"), "").unwrap();
+    std::fs::copy(a.home.path().join("ipc.token"), local.path().join("ipc.token")).unwrap();
+    let rapp = |args: &[&str]| std::process::Command::new(cli_bin()).args(args).env("RAPP_LOCAL", local.path()).output().unwrap();
+    let o = rapp(&["host", "onboard", "start", "591813612"]);
+    assert_eq!(o.status.code(), Some(5), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("只有东家能发起入职"));
+    let o = rapp(&["host", "onboard", "again", "591813612", "face", "--json"]);
+    assert_eq!(o.status.code(), Some(5));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["error"], "owner only");
+    let o = rapp(&["host", "face", "pick", "591813612", "4", "--voice"]);
+    assert_eq!(o.status.code(), Some(5));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("只有东家能挑"));
 }

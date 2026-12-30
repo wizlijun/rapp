@@ -189,7 +189,14 @@ rapp host face sheets <设备> <face> <turn> <full>   画师交定妆稿
 rapp host face review <设备> pass|fail [--note 话]   第三位 Host 把关定妆稿
 rapp host face pick <设备> <第几个> [--words 话]     东家挑一个候选（东家自己运行；Host 和它开的程序用不了，退出 5）
 rapp host face seal <设备>             东家定下来（东家自己运行；退出 5 同上）
-rapp host face get <设备> [--to 目录]  取那位的候选和定妆稿到本机
+rapp host face get <设备> [--to 目录]  取那位的候选和定妆稿到本机，有声音的连声音一起（WAV）
+rapp host face voices <设备> <wav>… --text <参考句> --desc <描述> [--meta <json 文件>]   管「念字」服务的那台交 1 到 5 段声音候选（WAV、单声道、16 位、3 到 15 秒、每段不超过 2 MB）；交了新的一轮，上一轮没挑的作废
+rapp host face voices <设备> <ref.wav> --text <参考句> --desc <描述> --backfill-locked [--note 话]   补录东家 12-30 在微信里定下的声音：只收那七位，每位一次，2027-01-15 起关
+rapp host face pick <设备> <第几段> --voice   东家挑一段声音（1 到 5；东家自己运行；退出 5 同上）
+rapp host onboard show <设备> [--json]   入职要看的：这位现有的档案和参数、长相和声音到了哪一步、任务单到了哪一步
+rapp host onboard start <设备> [--note 话 | --note-file 文件] [--only face|voice]   东家发起入职：生成任务单发给那位 Host；补充最多 500 字（东家自己运行；退出 5 同上）
+rapp host onboard again <设备> face|voice [--words 话]   东家要长相或声音再来三个，带上你的话（东家自己运行；退出 5 同上）
+rapp host onboard task [--json]       这台的 Host 读发给自己的入职任务单
 rapp host cron list [--all] [--json]   Host 的定时任务：时刻、做什么、谁加的、上次和下次
 rapp host cron add --name <名字> (--at <时刻> | --every 10m|1h|1d | --cron '<分 时 日 月 星期>' [--tz +09:00]) (--message '<话>' | --command '<命令>' | --command-argv '<JSON>') [--id <id>] [--active-hours-start 09:00 --active-hours-end 22:00] [--timeout-seconds N] [--delete-after-run | --keep-after-run]   加一条（命令任务要东家批准）
 rapp host cron edit <id> [同上的选项]|rm <id>|enable <id>|disable <id>|run <id>   改、删、开关、马上跑一次
