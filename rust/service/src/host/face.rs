@@ -60,7 +60,7 @@ impl Place {
     }
 }
 
-fn fail(code: &str) -> Value {
+pub(super) fn fail(code: &str) -> Value {
     json!({"ok": false, "error": code})
 }
 
@@ -73,7 +73,7 @@ fn fail_of(f: Fail) -> Value {
 }
 
 /// Writes `bytes` to `p` whole or not at all.
-fn put_file(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn put_file(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
@@ -82,7 +82,7 @@ fn put_file(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, p)
 }
 
-fn read_json(p: &Path) -> Option<Value> {
+pub(super) fn read_json(p: &Path) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(p).ok()?).ok()
 }
 
@@ -112,7 +112,7 @@ fn png_size(b: &[u8]) -> Option<(u32, u32)> {
     (b.len() >= 24 && &b[12..16] == b"IHDR").then(|| (u32::from_be_bytes([b[16], b[17], b[18], b[19]]), u32::from_be_bytes([b[20], b[21], b[22], b[23]])))
 }
 
-fn sha_of(b: &[u8]) -> String {
+pub(super) fn sha_of(b: &[u8]) -> String {
     Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 

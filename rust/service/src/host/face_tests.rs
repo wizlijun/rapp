@@ -1,28 +1,10 @@
 //! The cards against a real center service on 127.0.0.1 (host-face spec §9 F1's checks), and with none reached.
 
 use super::*;
+use crate::host::center_test::{center, To};
 use crate::outbox::DialErr;
 use std::net::SocketAddr;
-use tokio::net::{TcpListener, TcpStream};
-
-/// Reaches whatever address is set, or nothing.
-#[derive(Clone, Default)]
-struct To(Arc<Mutex<Option<SocketAddr>>>);
-
-impl Dial for To {
-    async fn dial(&self) -> Result<rapp_conn::Pipe, DialErr> {
-        let addr = *self.0.lock().unwrap();
-        let Some(addr) = addr else { return Err(DialErr::Down("refused")) };
-        TcpStream::connect(addr).await.map(|t| Box::new(t) as rapp_conn::Pipe).map_err(|_| DialErr::Down("refused"))
-    }
-}
-
-async fn center() -> (To, tokio::task::JoinHandle<anyhow::Result<()>>) {
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = l.local_addr().unwrap();
-    let h = tokio::spawn(rapp_center::serve_with_log(rapp_center::Config::default(), l, rapp_center::Log::new(|_| {})));
-    (To(Arc::new(Mutex::new(Some(addr)))), h)
-}
+use tokio::net::TcpStream;
 
 const TONY: &str = "591813612";
 const XIAOSAN: &str = "785642303";
