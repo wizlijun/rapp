@@ -352,7 +352,7 @@ pkgdesc='Remote apps, text terminals and port sharing (Omarchy/Arch)'
 arch=('x86_64')
 license=('GPL-3.0-only')
 url='https://github.com/wizlijun/rapp'
-depends=('glibc>=2.39' 'gcc-libs' 'gtk3' 'gtk4>=4.12' 'at-spi2-core' 'libxkbcommon' 'libayatana-appindicator' 'xdg-utils' 'systemd' 'libpulse')
+depends=('glibc>=2.39' 'gcc-libs' 'gtk3' 'gtk4>=4.12' 'at-spi2-core' 'libxkbcommon' 'libayatana-appindicator' 'xdg-utils' 'systemd' 'libpulse' 'bubblewrap' 'socat')
 optdepends=('xdotool: text insertion into an X11 host desktop'
             'webkit2gtk-4.1: 项目画布')
 provides=('rapp=$version')

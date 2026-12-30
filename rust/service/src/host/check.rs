@@ -43,7 +43,7 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
             }
             // On Linux the sandbox the settings turn on needs two programs: without them Claude Code starts with none.
             if cfg!(target_os = "linux") {
-                if let Some(stop) = linux_sandbox_tools(installed) {
+                if let Some(stop) = linux_sandbox_tools(installed, &std::fs::read_to_string("/etc/os-release").unwrap_or_default()) {
                     return stop;
                 }
             }
@@ -209,22 +209,42 @@ fn parse_jsonc(text: &str) -> Option<Value> {
     rapp_patrol::jsonc::parse(text.trim_start_matches('\u{feff}')).ok().map(|n| rapp_patrol::jsonc::value(&n))
 }
 
-/// What Claude Code's sandbox runs on Linux, and the package each comes in (Debian, Ubuntu, Raspberry Pi OS).
+/// What Claude Code's sandbox runs on Linux, and the package each comes in (the same name on Debian, Ubuntu,
+/// Raspberry Pi OS, Arch and Omarchy, Fedora).
 const LINUX_SANDBOX_TOOLS: [(&str, &str); 2] = [("bwrap", "bubblewrap"), ("socat", "socat")];
 
 /// Linux: None when both programs of [`LINUX_SANDBOX_TOOLS`] are here (`has` says whether one is installed), else why the
 /// Host is not started: Claude Code starts without the sandbox it was set to use, and does not say so.
-fn linux_sandbox_tools(has: impl Fn(&str) -> bool) -> Option<Check> {
+/// `os_release` is /etc/os-release, for the command that installs them.
+fn linux_sandbox_tools(has: impl Fn(&str) -> bool, os_release: &str) -> Option<Check> {
     let missing: Vec<&str> = LINUX_SANDBOX_TOOLS.iter().filter(|(prog, _)| !has(prog)).map(|(_, pkg)| *pkg).collect();
     if missing.is_empty() {
         return None;
     }
     let tools = missing.join(" ");
-    let cmd = format!("sudo apt-get install -y {tools}");
+    let cmd = install_command(os_release, &tools);
     let say = format!("这台 Linux 没装 {tools}，Host 用的 Claude Code 进不了沙箱，它能自己批准自己的任务。装上再上岗");
     let fix = format!("在这台上运行 {cmd}");
     let why = Why::coded(NO_SANDBOX_TOOLS_CODE, json!({"tools": tools}), say).fixed("comp_fix_install_sandbox_tools", json!({"cmd": cmd}), fix);
     Some(Check::AllowAll(why))
+}
+
+/// The command that installs `packages` on the system /etc/os-release (`os_release`) describes: pacman on Arch and the
+/// systems built on it (Omarchy, EndeavourOS, Manjaro), dnf on Fedora, apt-get elsewhere (Debian and the rest, as before).
+fn install_command(os_release: &str, packages: &str) -> String {
+    let words: Vec<String> = os_release
+        .lines()
+        .filter_map(|l| l.strip_prefix("ID=").or_else(|| l.strip_prefix("ID_LIKE=")))
+        .flat_map(|v| v.trim().trim_matches(['"', '\'']).split_whitespace().map(str::to_ascii_lowercase).collect::<Vec<_>>())
+        .collect();
+    let is = |id: &str| words.iter().any(|w| w == id);
+    if is("arch") || is("omarchy") {
+        format!("sudo pacman -S --needed {packages}")
+    } else if is("fedora") {
+        format!("sudo dnf install -y {packages}")
+    } else {
+        format!("sudo apt-get install -y {packages}")
+    }
 }
 
 /// [`linux_sandbox_tools`]'s code.
@@ -347,15 +367,32 @@ mod tests {
     /// them it starts with no sandbox at all. Then the Host is not started, and the fix says what to install.
     #[test]
     fn linux_without_bwrap_or_socat_is_not_started() {
-        assert_eq!(linux_sandbox_tools(|_| true), None);
-        let Some(Check::AllowAll(why)) = linux_sandbox_tools(|p| p == "socat") else { panic!() };
+        assert_eq!(linux_sandbox_tools(|_| true, DEBIAN), None);
+        let Some(Check::AllowAll(why)) = linux_sandbox_tools(|p| p == "socat", DEBIAN) else { panic!() };
         assert_eq!(why.say_codes[0].code, NO_SANDBOX_TOOLS_CODE);
         assert!(why.say.contains("bubblewrap") && !why.say.contains("socat"), "{why:?}");
         assert_eq!(why.fix.as_deref(), Some("在这台上运行 sudo apt-get install -y bubblewrap"));
         assert_eq!(crate::components::Coded::list(&why.fix_codes)[0]["code"], "comp_fix_install_sandbox_tools");
-        let Some(Check::AllowAll(why)) = linux_sandbox_tools(|_| false) else { panic!() };
+        let Some(Check::AllowAll(why)) = linux_sandbox_tools(|_| false, DEBIAN) else { panic!() };
         assert_eq!(crate::components::Coded::list(&why.say_codes)[0]["args"], json!({"tools": "bubblewrap socat"}));
         assert_eq!(crate::components::Coded::list(&why.fix_codes)[0]["args"], json!({"cmd": "sudo apt-get install -y bubblewrap socat"}));
+    }
+
+    const DEBIAN: &str = "PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\nID=debian\n";
+
+    /// Omarchy is Arch: the fix there says pacman, not apt-get (linux-parity #2). Arch-likes and Fedora too; a system
+    /// that says nothing gets apt-get, as before.
+    #[test]
+    fn the_fix_uses_the_systems_own_package_manager() {
+        let fix = |os: &str| match linux_sandbox_tools(|_| false, os) {
+            Some(Check::AllowAll(why)) => crate::components::Coded::list(&why.fix_codes)[0]["args"]["cmd"].as_str().unwrap().to_string(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(fix("NAME=\"Arch Linux\"\nID=arch\nBUILD_ID=rolling\n"), "sudo pacman -S --needed bubblewrap socat");
+        assert_eq!(fix("NAME=\"EndeavourOS\"\nID=\"endeavouros\"\nID_LIKE=\"arch\"\n"), "sudo pacman -S --needed bubblewrap socat");
+        assert_eq!(fix("ID=fedora\nVERSION_ID=41\n"), "sudo dnf install -y bubblewrap socat");
+        assert_eq!(fix("ID=raspbian\nID_LIKE=debian\n"), "sudo apt-get install -y bubblewrap socat");
+        assert_eq!(fix(""), "sudo apt-get install -y bubblewrap socat");
     }
 
     fn argv(a: &[&str]) -> Vec<String> {
