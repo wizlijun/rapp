@@ -173,6 +173,81 @@ pub async fn lease(state: &Arc<State>, take: bool, counts: Counts) -> Result<Res
     hold(&mut c, &engine::me(state).device, time::now(), take, counts).await
 }
 
+/// What a round makes of asking for the lease.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// This computer holds it now.
+    Mine,
+    /// Another holds it: this one does not sum up.
+    Other(Holder),
+    /// Written by another meanwhile twice: not this round.
+    Skip,
+    /// No center service: whoever is on sums up.
+    Alone,
+    /// The center service did not answer, and the lease as last read is not another's: go on.
+    Kept,
+}
+
+impl Turn {
+    /// Whether this computer sums up this round.
+    pub(crate) fn me(&self) -> bool {
+        matches!(self, Turn::Mine | Turn::Alone | Turn::Kept)
+    }
+}
+
+/// The round's turn of what asking for the lease gave: only `no_center` is whoever-is-on; when the center service
+/// blinks (or it was written meanwhile twice), the lease `cached` as last read still holds until it runs out, so two
+/// computers do not both sum up.
+pub(crate) fn turn_of(got: Result<Result<(), Holder>, &str>, cached: Option<&Holder>, me: &str, now: u64) -> Turn {
+    match got {
+        Ok(Ok(())) => Turn::Mine,
+        Ok(Err(h)) => Turn::Other(h),
+        Err("no_center") => Turn::Alone,
+        Err(e) => match cached.filter(|h| h.until > now && h.device != me) {
+            Some(h) => Turn::Other(h.clone()),
+            None if e == "stale" => Turn::Skip,
+            None => Turn::Kept,
+        },
+    }
+}
+
+/// Whether the morning line of `day` went already (the prefs document's `daily`, written by whoever sent it): a
+/// computer that took the lease over does not send it twice.
+pub(crate) async fn daily_gone<P: Prefs>(p: &mut P, day: &str) -> Result<bool, &'static str> {
+    Ok(p.get().await?.1["daily"] == day)
+}
+
+/// Writes that the morning line of `day` went (the prefs document's `daily`); what else it has is kept.
+pub(crate) async fn daily_mark<P: Prefs>(p: &mut P, day: &str, now: u64) -> Result<(), &'static str> {
+    for _ in 0..2 {
+        let (base, data) = p.get().await?;
+        let mut d = if data.is_object() { data } else { json!({}) };
+        d["daily"] = json!(day);
+        if p.put(base, now.saturating_mul(1000).max(base.saturating_add(1)), &d).await? {
+            return Ok(());
+        }
+    }
+    Err("stale")
+}
+
+/// Runs `f` as a task of its own: false when it panicked. A round that panics does not end the time table.
+async fn guarded<F: std::future::Future<Output = ()> + Send + 'static>(f: F) -> bool {
+    match tokio::spawn(f).await {
+        Ok(()) => true,
+        Err(e) => !e.is_panic(),
+    }
+}
+
+/// A round panicked: logged, and counted as a failed one (so 「安全巡检停了」 is said at the second).
+async fn panicked(state: &Arc<State>) {
+    state.log.event(rapp_net::log::Lvl::Warn, "sec_tick_panic", json!({}));
+    let mut saved = engine::load_saved(&ledger::dir(&state.home));
+    saved.fails = saved.fails.saturating_add(1);
+    let fails = saved.fails;
+    engine::write_status(state, saved);
+    notify::down(state, fails).await;
+}
+
 /// `both`: this computer and the others that check too; empty when no other does.
 pub fn both_of(me: &str, others: Vec<String>) -> Vec<String> {
     if others.is_empty() {
@@ -216,27 +291,27 @@ pub async fn tick(state: &Arc<State>) {
     let now = time::now();
     let counts = engine::load_book(&dir).open();
     let mut saved = engine::load_saved(&dir);
-    let me = match lease(state, false, counts).await {
-        Ok(Ok(())) => {
-            saved.holder = Some(Holder { device: engine::me(state).device, until: now + lease_secs() });
+    let mine = engine::me(state).device;
+    let turn = turn_of(lease(state, false, counts).await, saved.holder.as_ref(), &mine, now);
+    match &turn {
+        Turn::Mine => {
+            saved.holder = Some(Holder { device: mine, until: now + lease_secs() });
             saved.both.clear();
-            true
         }
-        Ok(Err(h)) => {
-            saved.holder = Some(h);
+        Turn::Other(h) => {
+            saved.holder = Some(h.clone());
             saved.both.clear();
-            false
         }
-        // Written by another meanwhile twice: not this round.
-        Err("stale") => false,
-        // No center service, or it does not answer: whoever is on sums up.
-        Err(_) => {
-            both(state, &mut saved, now).await;
-            true
-        }
-    };
+        Turn::Alone => both(state, &mut saved, now).await,
+        Turn::Skip | Turn::Kept => {}
+    }
+    let me = turn.me();
     saved.me = me;
     engine::write_status(state, saved);
+    if let Turn::Other(_) = turn {
+        // Another sums up: what this one said of itself is not so any more.
+        notify::down(state, 0).await;
+    }
     if !me {
         return;
     }
@@ -246,7 +321,17 @@ pub async fn tick(state: &Arc<State>) {
     let tz = notify::tz_min();
     let mut saved = engine::load_saved(&dir);
     if let Some(today) = daily_due(&sched.daily, &saved.daily_on, time::now(), tz) {
-        notify::daily(state, &engine::load_book(&dir), &engine::load_allow(&dir), tz).await;
+        // Sent already by the one that held the lease before: not again.
+        let gone = match crate::center_doc::conn(state).await {
+            Ok(c) => daily_gone(&mut Center(c), &today).await.unwrap_or(false),
+            Err(_) => false,
+        };
+        if !gone {
+            notify::daily(state, &engine::load_book(&dir), &engine::load_allow(&dir), tz).await;
+            if let Ok(c) = crate::center_doc::conn(state).await {
+                let _ = daily_mark(&mut Center(c), &today, time::now()).await;
+            }
+        }
         saved.daily_on = today;
         saved.last.insert("daily".into(), time::format(time::now()));
         engine::write_status(state, saved);
@@ -258,7 +343,10 @@ pub fn spawn(state: Arc<State>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(tick_secs().min(60))).await;
         loop {
-            tick(&state).await;
+            let s = state.clone();
+            if !guarded(async move { tick(&s).await }).await {
+                panicked(&state).await;
+            }
             tokio::time::sleep(Duration::from_secs(tick_secs())).await;
         }
     })
@@ -291,14 +379,15 @@ pub async fn on(state: &Arc<State>, cmd: &Value) -> Value {
     let was = sched.on;
     let now = time::now();
     let mut saved = engine::load_saved(&dir);
-    match lease(state, take, engine::load_book(&dir).open()).await {
-        Ok(Ok(())) => saved.holder = Some(Holder { device: engine::me(state).device, until: now + lease_secs() }),
-        Ok(Err(h)) => {
+    let mine = engine::me(state).device;
+    match turn_of(lease(state, take, engine::load_book(&dir).open()).await, saved.holder.as_ref(), &mine, now) {
+        Turn::Mine => saved.holder = Some(Holder { device: mine, until: now + lease_secs() }),
+        Turn::Other(h) if !take => {
             let name = engine::name_of(state)(&h.device);
             return json!({"ok": false, "error": "held", "summarizer": Who { device: h.device, name }});
         }
-        // No center service, or it does not answer: whoever is on sums up, until the next round says otherwise.
-        Err(_) => {}
+        // No center service, or it does not answer: this one sums up, until the next round says otherwise.
+        _ => {}
     }
     saved.me = true;
     sched.on = true;
@@ -338,7 +427,10 @@ pub async fn off(state: &Arc<State>) -> Value {
         saved.holder = None;
     }
     saved.me = false;
-    rapp_net::line::ok(engine::write_status(state, saved))
+    let status = engine::write_status(state, saved);
+    // Off here: 「安全巡检停了」 is not this one's to say any more.
+    notify::down(state, 0).await;
+    rapp_net::line::ok(status)
 }
 
 #[cfg(test)]
@@ -456,6 +548,52 @@ mod tests {
         assert_eq!(daily_due("08:30", "2026-12-30", T0, 480), None, "made today already");
         assert_eq!(daily_due("09:30", "", T0, 480), None, "not yet");
         assert_eq!(daily_due("08:30", "", T0, 0), None, "01:00 at UTC");
+    }
+
+    #[test]
+    fn only_no_center_is_whoever_is_on() {
+        let other = Holder { device: "B".into(), until: T0 + 100 };
+        let mine = Holder { device: "A".into(), until: T0 + 100 };
+        assert_eq!(turn_of(Ok(Ok(())), None, "A", T0), Turn::Mine);
+        assert_eq!(turn_of(Ok(Err(other.clone())), None, "A", T0), Turn::Other(other.clone()));
+        assert_eq!(turn_of(Err("no_center"), Some(&other), "A", T0), Turn::Alone);
+        // The center blinked: the lease as last read still holds.
+        for e in ["timeout", "dial", "status", "too_old", "stale"] {
+            assert_eq!(turn_of(Err(e), Some(&other), "A", T0), Turn::Other(other.clone()), "{e}");
+        }
+        assert_eq!(turn_of(Err("timeout"), Some(&mine), "A", T0), Turn::Kept);
+        assert_eq!(turn_of(Err("timeout"), Some(&other), "A", T0 + 100), Turn::Kept, "it ran out");
+        assert_eq!(turn_of(Err("timeout"), None, "A", T0), Turn::Kept);
+        assert_eq!(turn_of(Err("stale"), Some(&mine), "A", T0), Turn::Skip, "written by another meanwhile twice");
+        assert_eq!(turn_of(Err("stale"), None, "A", T0), Turn::Skip);
+        assert!(Turn::Mine.me() && Turn::Kept.me() && Turn::Alone.me());
+        assert!(!Turn::Other(other).me() && !Turn::Skip.me());
+    }
+
+    #[tokio::test]
+    async fn the_daily_goes_once_across_computers() {
+        let mut p = Fake::default();
+        assert_eq!(hold(&mut p, "A", T0, false, C).await, Ok(Ok(())));
+        assert_eq!(daily_gone(&mut p, "2026-12-30").await, Ok(false));
+        assert_eq!(daily_mark(&mut p, "2026-12-30", T0 + 1).await, Ok(()));
+        assert_eq!(daily_gone(&mut p, "2026-12-30").await, Ok(true), "the one that takes over sees it went");
+        assert_eq!(holder_of(&p.data).unwrap().device, "A", "the lease is kept");
+        assert_eq!(hold(&mut p, "A", T0 + 2, false, C).await, Ok(Ok(())));
+        assert_eq!(p.data["daily"], "2026-12-30", "the lease keeps the stamp");
+        assert_eq!(daily_gone(&mut p, "2026-12-31").await, Ok(false));
+        let mut p = Fake { conflicts: 1, ..Fake::default() };
+        assert_eq!(daily_mark(&mut p, "2026-12-30", T0).await, Ok(()), "a 409 reads again once");
+    }
+
+    #[tokio::test]
+    async fn a_panicking_round_is_caught_and_lets_go_of_busy() {
+        assert!(!guarded(async {
+            let _busy = engine::Busy::take().expect("not busy");
+            panic!("boom");
+        })
+        .await);
+        assert!(engine::Busy::take().is_some(), "busy let go after the panic");
+        assert!(guarded(async {}).await);
     }
 
     #[test]

@@ -58,11 +58,11 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// Held while the files are read, changed and written: a button and a run do not undo each other.
 static FILES: Mutex<()> = Mutex::new(());
 
-/// The one run going on.
-struct Busy;
+/// The one run going on: let go when dropped (a run that panics too).
+pub(crate) struct Busy;
 
 impl Busy {
-    fn take() -> Option<Busy> {
+    pub(crate) fn take() -> Option<Busy> {
         RUNNING.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| Busy)
     }
 }
