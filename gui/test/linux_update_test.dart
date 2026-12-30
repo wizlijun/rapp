@@ -22,6 +22,24 @@ void main() {
     expect(() => LinuxRelease.fromJson({...release(), 'prerelease': true}), throwsFormatException);
     expect(() => LinuxRelease.fromJson({...release(), 'tag_name': '../bad'}), throwsFormatException);
   });
+  test('a newer release with no Linux package is told, not hidden (linux-parity #6)', () async {
+    final mac = {'tag_name': 'v0.6.0', 'draft': false, 'prerelease': false, 'assets': <Object?>[]};
+    final r = await findLinuxRelease(fetchPage: (page) async => page == 1 ? [mac, release()] : <Object?>[]);
+    expect(r.version, '0.5.0');
+    expect(r.newest, '0.6.0');
+    final same = await findLinuxRelease(fetchPage: (page) async => page == 1 ? [release()] : <Object?>[]);
+    expect(same.newest, isNull);
+  });
+  testWidgets('on the newest Linux package while the release is ahead, it says the Linux package stops here', (tester) async {
+    await tester.pumpWidget(MaterialApp(theme: themeDataFor(RappTheme.matrix), home: Scaffold(body: LinuxUpdateSection(
+      version: '0.5.0', check: () async => LinuxRelease(
+          '0.5.0', 'https://github.com/wizlijun/rapp/releases/tag/v0.5.0', url, newest: '0.6.0'),
+      openPage: (page) async {}))));
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+    expect(find.text('Linux 包停在 0.5.0，最新版 0.6.0 还没出 Linux 包'), findsOneWidget);
+    expect(find.textContaining('当前已是'), findsNothing);
+  });
   testWidgets('Linux update works without a service and opens its own package', (tester) async {
     final opened = <String>[];
     await tester.pumpWidget(MaterialApp(theme: themeDataFor(RappTheme.matrix), home: Scaffold(body: LinuxUpdateSection(

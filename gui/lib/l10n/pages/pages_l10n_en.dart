@@ -1704,6 +1704,11 @@ class PagesL10nEn extends PagesL10n {
   }
 
   @override
+  String linuxUpdateBehind(String version, String newest) {
+    return 'The Linux package stops at $version. The latest release, $newest, has no Linux package yet';
+  }
+
+  @override
   String linuxUpdateNewer(String version) {
     return 'Latest Linux release $version · install the package with your system package manager';
   }

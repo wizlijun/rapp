@@ -475,6 +475,7 @@
   "linuxUpdateNoAsset": "{version} の Linux パッケージはまだありません",
   "linuxUpdateOlder": "リリース済みの Linux 版 {version} は現在のバージョンより古いため、ダウングレードは不要です",
   "linuxUpdateLatest": "Linux の最新リリース {version} です",
+  "linuxUpdateBehind": "Linux 版は {version} までです。最新の {newest} にはまだ Linux 版がありません",
   "linuxUpdateNewer": "Linux の最新リリース {version} · パッケージはシステムのパッケージマネージャーでインストールします",
   "linuxUpdatePage": "リリースページ",
   "linuxUpdatePackage": "Linux パッケージをダウンロード",

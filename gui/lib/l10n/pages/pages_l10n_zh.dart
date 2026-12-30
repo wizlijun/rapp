@@ -1642,6 +1642,11 @@ class PagesL10nZh extends PagesL10n {
   }
 
   @override
+  String linuxUpdateBehind(String version, String newest) {
+    return 'Linux 包停在 $version，最新版 $newest 还没出 Linux 包';
+  }
+
+  @override
   String linuxUpdateNewer(String version) {
     return 'Linux 最新发布 $version · 安装包使用系统软件包管理器安装';
   }

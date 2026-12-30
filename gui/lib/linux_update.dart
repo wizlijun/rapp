@@ -9,11 +9,16 @@ const linuxBuildVersion = String.fromEnvironment(
 const linuxReleasePage = 'https://github.com/wizlijun/rapp/releases';
 
 class LinuxRelease {
-  const LinuxRelease(this.version, this.page, this.package, {this.archive});
+  const LinuxRelease(this.version, this.page, this.package, {this.archive, this.newest});
   final String version;
   final String page;
   final String? package;
   final String? archive;
+
+  /// The newest release of all when it is later than this one: it has no Linux package (yet). Null otherwise.
+  final String? newest;
+
+  LinuxRelease _ahead(String? newest) => LinuxRelease(version, page, package, archive: archive, newest: newest);
 
   bool get hasLinuxAsset => package != null || archive != null;
 
@@ -117,9 +122,13 @@ Future<LinuxRelease> findLinuxRelease({
       }
     }
     if (batch.length < pageSize) {
-      final result = linux ?? newest;
-      if (result == null) throw const FormatException('没有可用的稳定发布');
-      return result;
+      if (linux == null) {
+        if (newest == null) throw const FormatException('没有可用的稳定发布');
+        return newest;
+      }
+      // Mac, phone and headless releases go on without a Linux package: say so instead of 「已是最新」.
+      final ahead = newest != null && compareLinuxVersions(newest.version, linux.version)! > 0;
+      return linux._ahead(ahead ? newest.version : null);
     }
   }
   // Never present a partial scan as the latest available package.

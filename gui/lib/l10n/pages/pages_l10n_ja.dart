@@ -1642,6 +1642,11 @@ class PagesL10nJa extends PagesL10n {
   }
 
   @override
+  String linuxUpdateBehind(String version, String newest) {
+    return 'Linux 版は $version までです。最新の $newest にはまだ Linux 版がありません';
+  }
+
+  @override
   String linuxUpdateNewer(String version) {
     return 'Linux の最新リリース $version · パッケージはシステムのパッケージマネージャーでインストールします';
   }
