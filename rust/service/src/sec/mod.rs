@@ -6,6 +6,7 @@
 //! an emit, the group chat or the who directory (spec §6.6). Phase 1 sends nothing anywhere.
 
 pub mod ledger;
+pub mod notify;
 
 use crate::state::State;
 use rapp_net::line::{err, ok};
