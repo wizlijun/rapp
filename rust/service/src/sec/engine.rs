@@ -40,6 +40,15 @@ pub const PRELEARN_MIN: u32 = super::ops::MAX_SINCE_MIN;
 /// `sec_ls`'s days: 7 by default, at most 90.
 pub const LS_DAYS: u32 = 7;
 pub const LS_MAX_DAYS: u32 = 90;
+/// The most of `sec_ls`'s findings, in bytes of JSON: what a reply line may hold (the readers stop at 1 MB), with room.
+pub const LS_MAX: usize = 900 * 1024;
+/// Room in `sec_ls` for the status beside the findings and the allow list.
+const LS_STATUS_ROOM: usize = 32 * 1024;
+/// What another computer's `sec_findings` may say: a title, fix or hint of this many characters, a name of
+/// `rapp_sec::event::NAME_MAX`; counts of the last 30 days (and an hour ahead, for clocks a little off).
+pub const TEXT_MAX: usize = 200;
+const PEER_BACK: u64 = 30 * DAY;
+const PEER_AHEAD: u64 = 3600;
 pub const NO_SUCH: &str = "no such finding";
 pub const BUSY: &str = "busy";
 /// Where a digest's findings came from.
@@ -262,6 +271,67 @@ fn fp8(fp: &str) -> String {
     fp.chars().take(8).collect()
 }
 
+fn cut(s: &mut String, max: usize) {
+    if s.chars().count() > max {
+        *s = s.chars().take(max).collect();
+    }
+}
+
+fn cut_opt(s: &mut Option<String>, max: usize) {
+    if let Some(s) = s {
+        cut(s, max);
+    }
+}
+
+fn cut_subject(s: &mut rapp_sec::finding::Subject) {
+    use rapp_sec::event::NAME_MAX;
+    for v in [&mut s.id, &mut s.name, &mut s.fp8, &mut s.fp] {
+        cut_opt(v, NAME_MAX);
+    }
+}
+
+/// Another computer's `sec_findings` as this one takes it: what the owner said of a finding is this computer's (the
+/// state is 新, no 30 天别报, no note), a level that is not 高, 中 or 低 is dropped, texts and names are cut, and counts
+/// out of the last 30 days are dropped, so the baseline's start cannot be pushed back.
+pub fn clean(mut l: Local, now: u64) -> Local {
+    use rapp_sec::event::NAME_MAX;
+    let (from, to) = (now.saturating_sub(PEER_BACK), now.saturating_add(PEER_AHEAD));
+    let in_range = |hour: &str| time::parse(hour).is_some_and(|t| (from..=to).contains(&t));
+    l.findings.retain(|f| level_ok(&f.level));
+    for f in &mut l.findings {
+        f.state = "新".into();
+        f.quiet_until = None;
+        f.note = None;
+        cut(&mut f.title, TEXT_MAX);
+        cut_opt(&mut f.fix, TEXT_MAX);
+        cut_opt(&mut f.hint, TEXT_MAX);
+        cut_opt(&mut f.target, TEXT_MAX);
+        cut_opt(&mut f.scope, NAME_MAX);
+        cut_subject(&mut f.subject);
+        if let Some(e) = &mut f.effect {
+            e.hit.iter_mut().for_each(cut_subject);
+        }
+        for s in f.scopes.values_mut() {
+            cut(s, NAME_MAX);
+        }
+        for e in &mut f.evidence {
+            cut(&mut e.source, NAME_MAX);
+        }
+        f.by_hour.retain(|h, _| in_range(h));
+    }
+    l.counts.retain(|c| in_range(&c.hour));
+    for c in &mut l.counts {
+        for v in [&mut c.fp8, &mut c.ip2, &mut c.kind, &mut c.result] {
+            cut(v, NAME_MAX);
+        }
+        cut_opt(&mut c.name, NAME_MAX);
+    }
+    for c in &mut l.coverage {
+        cut(c, TEXT_MAX);
+    }
+    l
+}
+
 /// Findings of the same device and UTC day as one (spec §4.4), and of the same id; the count of the same id seen by
 /// two computers is both counts.
 pub fn join_same(found: Vec<Finding>) -> Vec<Finding> {
@@ -424,8 +494,9 @@ pub async fn collect(state: &Arc<State>, since_min: u32, wait: Duration) -> (Vec
     }
     got.sort_by(|a, b| a.0.cmp(&b.0));
     let (mut locals, mut coverage) = (Vec::new(), Vec::new());
+    let now = time::now();
     for (id, name, r) in got {
-        match answer_of(&name, r) {
+        match answer_of(&name, r).map(|l| clean(l, now)) {
             Ok(mut l) => {
                 l.device = Some(id);
                 locals.push(l);
@@ -576,7 +647,36 @@ pub fn listed(book: &Book, days: u32, level: Option<&str>, now: u64) -> Vec<Find
     out
 }
 
-/// `sec_ls`: `{findings, allow, status}`.
+/// `findings` in at most `max` bytes of JSON, in their order: the oldest 低 go first, then the oldest 中, a 高 only
+/// when nothing else is left. How many went.
+pub fn fit_list(findings: &mut Vec<Finding>, max: usize) -> usize {
+    let sizes: Vec<usize> = findings.iter().map(|f| serde_json::to_vec(f).map_or(0, |v| v.len() + 1)).collect();
+    let mut total = sizes.iter().sum::<usize>() + 2;
+    if total <= max {
+        return 0;
+    }
+    let mut order: Vec<usize> = (0..findings.len()).collect();
+    order.sort_by(|&a, &b| finding::rank(&findings[a].level).cmp(&finding::rank(&findings[b].level)).then(findings[a].last.cmp(&findings[b].last)));
+    let mut gone = vec![false; findings.len()];
+    let mut n = 0;
+    for i in order {
+        if total <= max {
+            break;
+        }
+        gone[i] = true;
+        total = total.saturating_sub(sizes[i]);
+        n += 1;
+    }
+    let mut i = 0;
+    findings.retain(|_| {
+        i += 1;
+        !gone[i - 1]
+    });
+    n
+}
+
+/// `sec_ls`: `{findings, allow, status}`; with `cut` (how many) when not all fit in a reply, which the status's
+/// coverage says too.
 pub async fn ls(state: &Arc<State>, days: Option<u32>, level: Option<&str>) -> Value {
     let days = days.unwrap_or(LS_DAYS);
     if !(1..=LS_MAX_DAYS).contains(&days) {
@@ -587,13 +687,25 @@ pub async fn ls(state: &Arc<State>, days: Option<u32>, level: Option<&str>) -> V
     }
     let dir = ledger::dir(&state.home);
     let now = time::now();
-    let (findings, allow) = {
+    let (mut findings, allow) = {
         let _g = files();
         let mut allow = load_allow(&dir);
         allow.prune(now);
         (listed(&load_book(&dir), days, level, now), allow)
     };
-    ok(json!({"findings": findings, "allow": allow.items, "status": status(state).await}))
+    let room = LS_MAX.saturating_sub(serde_json::to_vec(&allow.items).map_or(0, |v| v.len()) + LS_STATUS_ROOM);
+    let cut = fit_list(&mut findings, room);
+    let mut st = status(state).await;
+    if cut > 0 {
+        if let Some(c) = st["coverage"].as_array_mut() {
+            c.push(json!(format!("发现太多，较早的 {cut} 条没列出来")));
+        }
+    }
+    let mut v = json!({"findings": findings, "allow": allow.items, "status": st});
+    if cut > 0 {
+        v["cut"] = json!(cut);
+    }
+    ok(v)
 }
 
 /// `sec_show`: `{finding}`, null when there is none of that id.
@@ -842,6 +954,71 @@ mod tests {
         assert_eq!(listed(&book, 7, Some(if level == HIGH { LOW } else { HIGH }), T0 + DAY).len(), 0);
         assert_eq!(listed(&book, 7, None, T0 + 8 * DAY).len(), 0);
         assert!(is_fp8("90b4b70c") && !is_fp8("90b4b70") && !is_fp8("90b4b70z"));
+    }
+
+    #[test]
+    fn peer_answers_are_not_trusted_as_is() {
+        let mut l = guessed("222222222", T0);
+        {
+            let f = &mut l.findings[0];
+            f.state = "正常".into();
+            f.quiet_until = Some(time::format(T0 + 30 * DAY));
+            f.note = Some("别管".into());
+            f.title = "长".repeat(500);
+            f.fix = Some("修".repeat(500));
+            f.hint = Some("提".repeat(500));
+            f.subject.name = Some("名".repeat(500));
+        }
+        let mut odd = l.findings[0].clone();
+        odd.id = "odd".into();
+        odd.level = "紧急".into();
+        l.findings.push(odd);
+        let count = |hour: u64| -> rapp_sec::Count {
+            serde_json::from_value(json!({
+                "hour": time::format(hour), "fp8": "aaaaaaaa", "ip2": "27.38.x.x", "kind": "term", "result": "ok", "n": 1, "name": "n".repeat(500)
+            }))
+            .unwrap()
+        };
+        let now = T0 + 600;
+        l.counts = vec![count(T0 - 3600), count(now - 40 * DAY), count(now + 3 * 3600), count(0)];
+        let got = clean(l, now);
+        assert_eq!(got.findings.len(), 1, "a level that is not 高, 中 or 低 is dropped");
+        let f = &got.findings[0];
+        assert_eq!((f.state.as_str(), &f.quiet_until, &f.note), ("新", &None, &None), "the owner's say is this computer's");
+        assert_eq!(f.title.chars().count(), 200);
+        assert_eq!(f.fix.as_ref().unwrap().chars().count(), 200);
+        assert_eq!(f.hint.as_ref().unwrap().chars().count(), 200);
+        assert_eq!(f.subject.name.as_ref().unwrap().chars().count(), 64);
+        assert_eq!(got.counts.len(), 1, "hours out of the last 30 days are dropped: {:?}", got.counts);
+        assert_eq!(got.counts[0].name.as_ref().unwrap().chars().count(), 64);
+        // The baseline cannot be pushed back.
+        let mut base = Baseline::default();
+        prelearn(&mut base, None, &[got], 480, now);
+        assert!(base.from >= now - 30 * DAY, "{}", base.from);
+    }
+
+    #[test]
+    fn a_long_list_is_cut_low_first() {
+        let at = |level: &str, h: u64| {
+            let mut f = guessed("111111111", T0).findings.remove(0);
+            (f.id, f.level, f.last, f.title) = (format!("{level}{h}"), level.to_string(), time::format(T0 + h * 3600), "x".repeat(20_000));
+            f
+        };
+        let all = vec![at(HIGH, 1), at(MEDIUM, 5), at(LOW, 4), at(MEDIUM, 3), at(LOW, 2), at(HIGH, 0)];
+        let ids = |l: &[Finding]| l.iter().map(|f| f.id.clone()).collect::<Vec<_>>();
+        let mut l = all.clone();
+        assert_eq!(fit_list(&mut l, 10 << 20), 0);
+        assert_eq!(l, all);
+        let mut l = all.clone();
+        assert_eq!(fit_list(&mut l, 85_000), 2);
+        assert_eq!(ids(&l), [format!("{HIGH}1"), format!("{MEDIUM}5"), format!("{MEDIUM}3"), format!("{HIGH}0")], "the 低 go first, the order is kept");
+        let mut l = all.clone();
+        assert_eq!(fit_list(&mut l, 45_000), 4);
+        assert_eq!(ids(&l), [format!("{HIGH}1"), format!("{HIGH}0")], "then the 中, the oldest first");
+        let mut l = all;
+        assert_eq!(fit_list(&mut l, 25_000), 5, "a 高 only when nothing else is left");
+        assert_eq!(ids(&l), [format!("{HIGH}1")]);
+        assert!(LS_MAX <= 900 * 1024);
     }
 
     #[test]
