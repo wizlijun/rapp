@@ -1,8 +1,11 @@
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rapp_conn::relay::{
-    is_bad_key, is_key_changed, refused_key, Pushed, RelayConn, BAD_KEY, CLOSE_BAD_KEY, KEY_CHANGED, FORWARD_PRIORITY,
+    is_bad_key, is_key_changed, refused_key, relay_said_no, Pushed, RelayConn, BAD_KEY, CLOSE_BAD_KEY, KEY_CHANGED,
+    FORWARD_PRIORITY,
 };
+use rapp_wire::msg::DeviceKind;
 // Only the key-change tests use it, and they need the relay's admin socket (unix only).
 #[cfg(unix)]
 use rapp_conn::relay::CLOSE_KEY_CHANGED;
@@ -12,7 +15,7 @@ use rapp_relay::config::Config;
 use rapp_relay::server::{Opts, Relay};
 use rapp_wire::{join_hash, Fp, Identity, Key};
 use tempfile::TempDir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
 const WAIT: Duration = Duration::from_secs(5);
 const A_ID: &str = "123456789";
@@ -70,7 +73,7 @@ async fn register_then_connect() {
     let (ea, eb) = (endpoint(), endpoint());
     let (ia, ib) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let a = dial(&r, &ea, &ia).await;
-    a.register(A_ID, &["10.0.0.5:22028".to_string()]).await.unwrap();
+    a.register(A_ID, &["10.0.0.5:22028".to_string()], None).await.unwrap();
     let b = dial(&r, &eb, &ib).await;
     // The relay waits for A's answer before it replies to B.
     let answer = async {
@@ -94,7 +97,7 @@ async fn relay_bytes_both_ways() {
     let (ea, eb) = (endpoint(), endpoint());
     let (ia, ib) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let a = dial(&r, &ea, &ia).await;
-    a.register(A_ID, &[]).await.unwrap();
+    a.register(A_ID, &[], None).await.unwrap();
     let b = dial(&r, &eb, &ib).await;
 
     let mut bs = tokio::time::timeout(WAIT, b.relay_to(A_ID)).await.unwrap().unwrap();
@@ -149,7 +152,7 @@ async fn wrong_root_half() {
     let key = Key { relay: r.key.relay, root: [9u8; 16] };
     let ep = endpoint();
     let a = RelayConn::dial(&ep, &r.addr, &key, &Identity::generate().unwrap()).await.unwrap();
-    let err = tokio::time::timeout(WAIT, a.register(A_ID, &[])).await.unwrap().unwrap_err();
+    let err = tokio::time::timeout(WAIT, a.register(A_ID, &[], None)).await.unwrap().unwrap_err();
     assert_eq!(err.to_string(), BAD_KEY);
     assert!(is_bad_key(&err) && !is_key_changed(&err), "{err:#}");
     assert_eq!(a.refused(), Some(BAD_KEY));
@@ -169,7 +172,7 @@ async fn unknown_and_offline() {
     let err = tokio::time::timeout(WAIT, b.connect_to("987654321")).await.unwrap().unwrap_err();
     assert_eq!(err.to_string(), "unknown id");
     let a = dial(&r, &ea, &ia).await;
-    a.register(A_ID, &[]).await.unwrap();
+    a.register(A_ID, &[], None).await.unwrap();
     a.close();
     tokio::time::timeout(WAIT, ea.wait_idle()).await.unwrap();
     // The relay notices the close asynchronously.
@@ -209,8 +212,8 @@ async fn rotate_key_closes_every_device_with_code_4() {
     let ep = endpoint();
     let a = dial(&r, &ep, &Identity::generate().unwrap()).await;
     let b = dial(&r, &ep, &Identity::generate().unwrap()).await;
-    a.register(A_ID, &[]).await.unwrap();
-    b.register("987654321", &[]).await.unwrap();
+    a.register(A_ID, &[], None).await.unwrap();
+    b.register("987654321", &[], None).await.unwrap();
     let rotated = tokio::time::timeout(WAIT, rapp_relay::admin::issue_key(r.data.path(), true)).await.unwrap();
     assert!(rotated.unwrap().is_some());
     for c in [&a, &b] {
@@ -229,7 +232,7 @@ async fn requests_after_a_key_change_say_key_changed() {
     let ep = endpoint();
     let id = Identity::generate().unwrap();
     let a = dial(&r, &ep, &id).await;
-    a.register(A_ID, &[]).await.unwrap();
+    a.register(A_ID, &[], None).await.unwrap();
     let rotated = tokio::time::timeout(WAIT, rapp_relay::admin::issue_key(r.data.path(), true)).await.unwrap();
     assert!(rotated.unwrap().is_some());
     assert!(matches!(push_skipping_revoked(&a).await, Pushed::Closed { code: CLOSE_KEY_CHANGED, .. }));
@@ -239,7 +242,7 @@ async fn requests_after_a_key_change_say_key_changed() {
     // Dialed anew with the old key: the relay says it, and the requests after say it too (the relay
     // closes a connection whose enroll failed).
     let again = dial(&r, &ep, &id).await;
-    let e = tokio::time::timeout(WAIT, again.register(A_ID, &[])).await.unwrap().unwrap_err();
+    let e = tokio::time::timeout(WAIT, again.register(A_ID, &[], None)).await.unwrap().unwrap_err();
     assert!(is_key_changed(&e), "{e:#}");
     assert!(matches!(push_skipping_revoked(&again).await, Pushed::Closed { .. }));
     let e = tokio::time::timeout(WAIT, again.connect_to("987654321")).await.unwrap().unwrap_err();
@@ -265,7 +268,7 @@ async fn an_open_relayed_stream_says_key_changed_after_a_rotate() {
     let (ea, eb) = (endpoint(), endpoint());
     let (ia, ib) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let a = dial(&r, &ea, &ia).await;
-    a.register(A_ID, &[]).await.unwrap();
+    a.register(A_ID, &[], None).await.unwrap();
     let b = dial(&r, &eb, &ib).await;
     let bs = tokio::time::timeout(WAIT, b.relay_to(A_ID)).await.unwrap().unwrap();
     let accept = async {
@@ -297,7 +300,7 @@ async fn an_open_relayed_stream_says_key_changed_after_a_rotate() {
 async fn going_away_is_pushed() {
     let r = start().await;
     let a = dial(&r, &endpoint(), &Identity::generate().unwrap()).await;
-    a.register(A_ID, &[]).await.unwrap();
+    a.register(A_ID, &[], None).await.unwrap();
     let stop = tokio::spawn(r.relay.stop());
     assert!(matches!(push_skipping_revoked(&a).await, Pushed::GoingAway { .. }));
     let _ = tokio::time::timeout(WAIT, stop).await;
@@ -307,7 +310,7 @@ async fn going_away_is_pushed() {
 async fn big_revoked_line_is_read() {
     let r = start().await;
     let a = dial(&r, &endpoint(), &Identity::generate().unwrap()).await;
-    a.register(A_ID, &[]).await.unwrap();
+    a.register(A_ID, &[], None).await.unwrap();
     let reg = r.relay.registry();
     let mut last = Fp([0; 32]);
     for i in 0..300u32 {
@@ -357,13 +360,82 @@ async fn an_unreadable_revoked_push_closes_the_connection() {
     serve.abort();
 }
 
+/// A relay from before `kind` and `revoke`: it takes `enroll` and a `register` without `kind`, answers anything
+/// else `bad request` (its `deny_unknown_fields`), and keeps every request line it got.
+async fn old_relay() -> (String, Key, Arc<Mutex<Vec<serde_json::Value>>>, tokio::task::JoinHandle<()>) {
+    let sid = Identity::generate().unwrap();
+    let sc = rapp_wire::tls::server_config(&sid, rapp_wire::tls::ALPN_RELAY, 8).unwrap();
+    let srv = quinn::Endpoint::server(sc, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = srv.local_addr().unwrap().to_string();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let got = seen.clone();
+    let serve = tokio::spawn(async move {
+        let conn = srv.accept().await.unwrap().await.unwrap();
+        while let Ok((mut send, recv)) = conn.accept_bi().await {
+            let mut line = String::new();
+            tokio::io::BufReader::new(recv).read_line(&mut line).await.unwrap();
+            let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let fields = v.as_object().map(|o| o.len()).unwrap_or(0);
+            let answer = match v["op"].as_str() {
+                Some("enroll") => "{\"ok\":true}\n",
+                Some("register") if fields == 3 => "{\"ok\":true,\"id\":\"123456789\"}\n",
+                _ => "{\"ok\":false,\"error\":\"bad request\"}\n",
+            };
+            got.lock().unwrap().push(v);
+            send.write_all(answer.as_bytes()).await.unwrap();
+            let _ = send.finish();
+        }
+    });
+    (addr, Key { relay: Some(sid.fp.prefix16()), root: [1u8; 16] }, seen, serve)
+}
+
+#[tokio::test]
+async fn an_old_relay_is_sent_register_without_kind() {
+    let (addr, key, seen, serve) = old_relay().await;
+    let a = tokio::time::timeout(WAIT, RelayConn::dial(&endpoint(), &addr, &key, &Identity::generate().unwrap()))
+        .await
+        .unwrap()
+        .unwrap();
+    a.register(A_ID, &[], Some(DeviceKind::Computer)).await.expect("registered without kind");
+    a.register(A_ID, &[], Some(DeviceKind::Computer)).await.expect("registered again");
+    let ops: Vec<(String, bool)> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|v| (v["op"].as_str().unwrap().to_string(), v.get("kind").is_some()))
+        .collect();
+    let register = |kind| ("register".to_string(), kind);
+    // Said once, refused; from then on this connection says no kind.
+    assert_eq!(ops, vec![register(true), register(false), register(false)]);
+    // And `revoke` is the relay's own `bad request`.
+    let e = a.revoke("223456789").await.unwrap_err();
+    assert_eq!(e.to_string(), "bad request");
+    assert!(relay_said_no(&e));
+    serve.abort();
+}
+
+#[tokio::test]
+async fn kind_is_recorded_and_a_new_computer_may_not_revoke() {
+    let r = start().await;
+    let ia = Identity::generate().unwrap();
+    let a = dial(&r, &endpoint(), &ia).await;
+    a.register(A_ID, &[], Some(DeviceKind::Computer)).await.unwrap();
+    assert_eq!(r.relay.registry().get(&ia.fp).unwrap().kind, Some(DeviceKind::Computer));
+    let b = dial(&r, &endpoint(), &Identity::generate().unwrap()).await;
+    b.register("223456789", &[], Some(DeviceKind::Phone)).await.unwrap();
+    // Enrolled just now: not yet.
+    let e = a.revoke("223456789").await.unwrap_err();
+    assert_eq!(e.to_string(), "not a computer");
+    assert!(relay_said_no(&e));
+}
+
 #[tokio::test]
 async fn probe_gets_an_answer_and_never_trips_a_limit() {
     let r = start().await;
     let (ea, eb) = (endpoint(), endpoint());
     let (ia, ib) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let a = dial(&r, &ea, &ia).await;
-    a.register(A_ID, &["10.0.0.5:22028".to_string()]).await.unwrap();
+    a.register(A_ID, &["10.0.0.5:22028".to_string()], None).await.unwrap();
     let b = dial(&r, &eb, &ib).await;
     b.ensure_enrolled().await.unwrap();
     for _ in 0..80 {
@@ -424,7 +496,7 @@ async fn a_pushed_stream_takes_its_priority_on_the_next_write() {
     let (ea, eb) = (endpoint(), endpoint());
     let (ia, ib) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let a = dial(&r, &ea, &ia).await;
-    a.register(A_ID, &[]).await.unwrap();
+    a.register(A_ID, &[], None).await.unwrap();
     let b = dial(&r, &eb, &ib).await;
 
     let mut bs = tokio::time::timeout(WAIT, b.relay_to_at(A_ID, FORWARD_PRIORITY)).await.unwrap().unwrap();
@@ -458,16 +530,16 @@ async fn the_center_list_goes_to_those_that_asked() {
     let (ea, eb, ec) = (endpoint(), endpoint(), endpoint());
     let (ia, ib, ic) = (Identity::generate().unwrap(), Identity::generate().unwrap(), Identity::generate().unwrap());
     let b = dial(&r, &eb, &ib).await;
-    b.register("223456789", &[]).await.unwrap();
+    b.register("223456789", &[], None).await.unwrap();
     b.center(None).await.unwrap();
     // On asking, B is sent the list as it is: empty.
     let (s0, list) = centers(&b).await;
     assert!(list.is_empty());
     let c = dial(&r, &ec, &ic).await;
-    c.register("323456789", &[]).await.unwrap();
+    c.register("323456789", &[], None).await.unwrap();
     let a = dial(&r, &ea, &ia).await;
     a.center(Some(8102)).await.unwrap();
-    a.register(A_ID, &[]).await.unwrap();
+    a.register(A_ID, &[], None).await.unwrap();
     let (s1, list) = centers(&b).await;
     assert!(s1 > s0);
     assert_eq!(list, [(A_ID.to_string(), 8102)]);

@@ -67,7 +67,7 @@ impl Hub {
     /// registers at all. A registration that went through is kept in `relay-registered.json`.
     pub(crate) async fn register_on(&self, conn: &RelayConn) {
         let Some((relay, id)) = self.register_target() else { return };
-        let r = tokio::time::timeout(REGISTER_WAIT, conn.register(&id, &[])).await;
+        let r = tokio::time::timeout(REGISTER_WAIT, conn.register(&id, &[], None)).await;
         match r {
             Ok(Ok(())) => {
                 let home = self.at_home().0;

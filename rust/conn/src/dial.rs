@@ -392,6 +392,12 @@ impl Outbound {
         conn.audit_digest(since_min, cursor).await
     }
 
+    /// Has the relay revoke `target` of this device's tenant (`RelayConn::revoke`), on the connection held.
+    pub async fn revoke(&self, addr: &str, key: &Key, target: &str) -> Result<Value> {
+        let conn = self.relay_conn(addr, key).await?;
+        conn.revoke(target).await
+    }
+
     /// The name the next hellos carry. A connection or channel already held keeps the one it said.
     pub fn set_name(&self, name: &str) {
         *self.name.lock().unwrap_or_else(|e| e.into_inner()) = name.to_string();

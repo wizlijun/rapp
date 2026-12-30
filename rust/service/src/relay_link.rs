@@ -226,7 +226,7 @@ async fn session(
         Ok(c) => slot.insert(c),
         Err(e) => return refused(&e),
     };
-    if let Err(e) = conn.register(id, lan).await {
+    if let Err(e) = conn.register(id, lan, None).await {
         if e.chain().any(|c| c.to_string() == ID_TAKEN) {
             return End::IdTaken;
         }

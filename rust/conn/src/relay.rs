@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use rapp_wire::line::read_json;
-use rapp_wire::msg::{Push, Req};
+use rapp_wire::msg::{DeviceKind, Push, Req};
 use rapp_wire::tls::{self, BiStream, Expect};
 use rapp_wire::{Fp, Identity, Key};
 use serde_json::Value;
@@ -190,6 +190,9 @@ pub struct RelayConn {
     enrolled: Arc<AtomicBool>,
     /// The relay answered `key changed` or `bad key` to an `enroll` (and then closes the connection).
     enroll_refused: Arc<OnceLock<&'static str>>,
+    /// The relay answered `bad request` to a `register` with `kind` (it is from before kinds): this connection
+    /// sends none from then on.
+    no_kind: Arc<AtomicBool>,
     pushes: Arc<Mutex<mpsc::UnboundedReceiver<Pushed>>>,
 }
 
@@ -223,13 +226,34 @@ impl RelayConn {
             join,
             enrolled: Arc::new(AtomicBool::new(false)),
             enroll_refused: Arc::new(OnceLock::new()),
+            no_kind: Arc::new(AtomicBool::new(false)),
             pushes: Arc::new(Mutex::new(pushes)),
         })
     }
 
-    pub async fn register(&self, id: &str, lan: &[String]) -> Result<()> {
-        self.request_enrolling(&Req::Register { id: id.into(), lan: lan.to_vec(), kind: None }).await?;
+    /// Claims `id` for this device, saying it is `kind` (the relay keeps the first kind it hears). A relay from
+    /// before kinds answers `bad request`: then it is sent again without, and so from then on on this connection.
+    pub async fn register(&self, id: &str, lan: &[String], kind: Option<DeviceKind>) -> Result<()> {
+        let kind = kind.filter(|_| !self.no_kind.load(Ordering::Acquire));
+        let req = |kind| Req::Register { id: id.into(), lan: lan.to_vec(), kind };
+        match self.request_enrolling(&req(kind)).await {
+            Err(e) if kind.is_some() && relay_said_no(&e) && e.to_string() == "bad request" => {
+                self.no_kind.store(true, Ordering::Release);
+                self.request_enrolling(&req(None)).await?;
+            }
+            r => {
+                r?;
+            }
+        }
         Ok(())
+    }
+
+    /// Asks the relay to revoke `target` (an ID, or a fingerprint or a prefix of one) of this device's own tenant
+    /// (`Req::Revoke`): the reply, `{"changed": bool, "fp": …}`. The relay's refusals come as `RelaySaid`:
+    /// `not a computer`, `own device`, `unknown device`, `ambiguous`, `limit`; a relay from before this says
+    /// `bad request`.
+    pub async fn revoke(&self, target: &str) -> Result<Value> {
+        self.request_enrolling(&Req::Revoke { target: target.into() }).await
     }
 
     /// Tells the relay this device serves the center service on `port` (None: none), and asks for its list of them

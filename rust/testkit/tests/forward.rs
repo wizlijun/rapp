@@ -1611,7 +1611,7 @@ where
     let id = "876543219".to_string();
     let me = Arc::new(rapp_wire::Identity::generate().unwrap());
     let (ep, conn) = relay_conn(rig, &me, &rig.key).await;
-    conn.register(&id, &[]).await.unwrap();
+    conn.register(&id, &[], None).await.unwrap();
     let streams = Arc::new(AtomicUsize::new(0));
     let (pushes, n, key) = (conn.clone(), streams.clone(), Arc::new(rapp_wire::Key { relay: rig.key.relay, root: rig.key.root }));
     let fake = FakeA { id: id.clone(), me, key };
