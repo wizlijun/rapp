@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:rapp/char_table/char_table_pane.dart';
 import 'package:rapp/char_table/power.dart';
+import 'package:rapp/char_table/speak.dart' show CharSpeakSound;
 import 'package:rapp/char_table/sync.dart';
 
 class FakeCharTablePane implements CharTablePane {
@@ -33,6 +34,9 @@ class FakeCharTablePane implements CharTablePane {
 
   @override
   Future<void> audio() async => calls.add(('audio', null));
+
+  @override
+  CharSpeakSound? sound;
 
   @override
   Future<void> tvAllow(String? origin) async => calls.add(('tv', origin));

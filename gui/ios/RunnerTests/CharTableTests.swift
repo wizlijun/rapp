@@ -591,6 +591,68 @@ final class CharTableTests: XCTestCase {
     XCTAssertEqual(CharTableRt.channel(String(repeating: "字", count: 20)), String(repeating: "字", count: 20))
   }
 
+  /// phone-speak-stutter: the app plays a line itself (`play: native`) where Dart says so, and only then.
+  func testHelloSaysTheAppPlaysOnlyWhenDartSaysSoWithSpeak() throws {
+    let b = Bridge()
+    b.answer = ["v": 1, "ops": ["log", "say", "stop", "speak"], "speakPlay": ["native"]]
+    b.send(["op": "hello"])
+    XCTAssertEqual(b.lastReply?["speakPlay"] as? [String], ["native"])
+    b.answer = ["v": 1, "ops": ["log", "say", "stop"], "speakPlay": ["native"]]
+    b.send(["op": "hello"])
+    XCTAssertNil(b.lastReply?["speakPlay"], "no speak, no playing")
+    b.answer = ["v": 1, "ops": ["log", "say", "stop", "speak"], "speakPlay": ["loud", 7]]
+    b.send(["op": "hello"])
+    XCTAssertNil(b.lastReply?["speakPlay"], "only native")
+  }
+
+  func testSpeakStartTakesPlayNativeAndNothingElse() throws {
+    let b = Bridge()
+    let start: [String: Any] = ["op": "speak", "action": "start", "device": "297283213", "text": "好", "token": "t"]
+    b.send(start.merging(["play": "native"]) { $1 })
+    XCTAssertEqual(
+      b.asked.last?.1 as? [String: String], ["action": "start", "device": "297283213", "text": "好", "token": "t", "play": "native"])
+    // anything else: the page plays it, as before
+    b.send(start.merging(["play": "speaker"]) { $1 })
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["action": "start", "device": "297283213", "text": "好", "token": "t"])
+    b.send(start.merging(["play": 1]) { $1 })
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["action": "start", "device": "297283213", "text": "好", "token": "t"])
+  }
+
+  func testTheAppsPlayerTurnsPcmIntoFloatsAndReadsItsLevel() throws {
+    let f = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24000, channels: 1, interleaved: false))
+    // 0, the loudest up, the loudest down, -1, and an odd last byte that is no sample
+    let pcm = Data([0x00, 0x00, 0xFF, 0x7F, 0x00, 0x80, 0xFF, 0xFF, 0x12])
+    let buf = try XCTUnwrap(CharTableSound.buffer(pcm, f))
+    XCTAssertEqual(buf.frameLength, 4)
+    let d = try XCTUnwrap(buf.floatChannelData?[0])
+    XCTAssertEqual(d[0], 0)
+    XCTAssertEqual(d[1], 1)
+    XCTAssertEqual(d[2], -1)
+    XCTAssertEqual(d[3], -1 / 32768, accuracy: 1e-9)
+    XCTAssertNil(CharTableSound.buffer(Data([0x01]), f), "no whole sample")
+    XCTAssertEqual(CharTableSound.level(buf), 1, "loud: the ring is full")
+    let quiet = try XCTUnwrap(CharTableSound.buffer(Data(count: 480), f))
+    XCTAssertEqual(CharTableSound.level(quiet), 0)
+  }
+
+  /// The player's bookkeeping: an end with nothing left answers at once, a stop answers a waiting end, another line's
+  /// token changes nothing. (That it sounds with the ring switch on is checked on the phone: the report's steps.)
+  func testTheAppsPlayerEndsAndStops() throws {
+    let s = CharTableSound()
+    var ends = [[String: Any]]()
+    s.end("a") { ends.append($0) }
+    XCTAssertEqual(ends.count, 1, "nothing playing: at once")
+    s.begin("a", rate: 24000)
+    XCTAssertEqual(s.token, "a")
+    s.feed("b", Data(count: 4800))
+    XCTAssertEqual(s.queued, 0, "not the line playing")
+    s.stop("b")
+    XCTAssertEqual(s.token, "a", "another line's stop changes nothing")
+    s.stop("a")
+    XCTAssertNil(s.token)
+    XCTAssertEqual(s.queued, 0)
+  }
+
   func testSpeakArgumentsAreCheckedHere() throws {
     let b = Bridge()
     b.send(["op": "speak", "action": "start", "device": "297283213", "text": " 活干完了。 ", "token": "rt-7"])

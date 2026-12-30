@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import '../l10n/language.dart';
 import 'bridge.dart' show CharRtRefused;
 import 'power.dart';
+import 'speak.dart' show CharSpeakSound;
 
 /// What the shell says about the page.
 sealed class CharTableEvent {
@@ -113,6 +114,9 @@ abstract class CharTablePane {
   /// The sound of the page plays now (iOS: the audio session for playback, whatever the ring switch says).
   Future<void> audio();
 
+  /// Where a Host's line plays when the page asks the app to play it (`play: native`); null: nowhere here.
+  CharSpeakSound? get sound;
+
   /// The TV plays from [origin] (`scheme://host[:port]`): the page may load it, and nothing else outside the app; null:
   /// nothing. Done once the web view lets it through.
   Future<void> tvAllow(String? origin);
@@ -210,6 +214,9 @@ class ChannelCharTablePane implements CharTablePane {
   Future<void> audio() => _call('audio');
 
   @override
+  late final CharSpeakSound sound = _ChannelSound(id);
+
+  @override
   Future<void> tvAllow(String? origin) => _call('tv', {'allow': origin});
 
   Future<void> _call(String method, [Map<String, Object?> more = const {}]) async {
@@ -270,4 +277,29 @@ class ChannelCharTablePane implements CharTablePane {
     await _events.close();
     await _call('close');
   }
+}
+
+/// [CharSpeakSound] by the native side (`sound {id, token, action, rate?, pcm?}`, CharTable.swift's [CharTableSound]): the PCM
+/// as bytes, no base64.
+class _ChannelSound implements CharSpeakSound {
+  _ChannelSound(this.id);
+  final String id;
+
+  Future<Object?> _sound(String action, String token, [Map<String, Object?> more = const {}]) =>
+      charTableChannel.invokeMethod<Object?>('sound', {'id': id, 'token': token, 'action': action, ...more});
+
+  @override
+  Future<void> begin(String token, int rate) => _sound('begin', token, {'rate': rate});
+
+  @override
+  Future<void> feed(String token, Uint8List pcm) => _sound('feed', token, {'pcm': pcm});
+
+  @override
+  Future<Map<String, Object?>> end(String token) async {
+    final r = await _sound('end', token);
+    return r is Map ? {for (final e in r.entries) '${e.key}': e.value} : const {};
+  }
+
+  @override
+  Future<void> stop(String token) => _sound('stop', token);
 }

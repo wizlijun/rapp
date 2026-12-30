@@ -23,6 +23,7 @@
 //          {action: meeting, ifSeq?}  `rapp tv meeting [--if-seq N] --owner --json`   code of `rapp tv`; only with a center
 //   speak  {action: start, device, text, token}  `rapp speak <device> --json -- <text>`, by this phone's own gateway
 //          {action: stop, token?}     (speak.dart, [CharTableSpeak]); the sound is pushed as rt.speak({token, …})
+//          {…, play: native}          where `hello` lists `speakPlay: [native]` (iOS): the app plays it, the page gets no PCM
 // Replies are `rapp chat … --json`'s: the service's answer as it came; one that did not go through is
 // `{ok: false, error, message}` with the answer's other fields, [message] in the app's words.
 import 'dart:async';
@@ -202,7 +203,8 @@ class CharTableBridge {
   Future<Object?> call(String op, Map<Object?, Object?> args) async {
     switch (op) {
       case 'hello':
-        return {'v': 1, 'ops': ops};
+        // `play: native` is there where the app can play a line itself (iOS: [CharTableSpeak.sound]).
+        return {'v': 1, 'ops': ops, if ((speak?.usable ?? false) && speak?.sound != null) 'speakPlay': ['native']};
       case 'log':
         final device = _device(args['device']);
         final n = args['limit'];
@@ -253,7 +255,7 @@ class CharTableBridge {
         switch (args['action']) {
           case 'start':
             final device = _device(args['device']);
-            return sp.start(device, charRtSpoken(args['text']), charRtToken(args['token']));
+            return sp.start(device, charRtSpoken(args['text']), charRtToken(args['token']), native: args['play'] == 'native');
           case 'stop':
             final t = args['token'];
             return sp.stop(t == null ? null : charRtToken(t));

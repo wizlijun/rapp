@@ -126,7 +126,7 @@ void main() {
   });
   tearDown(() => g.server.close(force: true));
 
-  test('asks the gateway in the settings as rapp speak does, and pushes the sound in pieces of 20–100 ms', () async {
+  test('asks the gateway in the settings as rapp speak does, and pushes the sound in pieces of 20–300 ms', () async {
     final body = pcm(4800 * 3 + 1001);
     g.handle = (r) async {
       r.response.bufferOutput = false;
@@ -154,7 +154,7 @@ void main() {
     expect(pieces, isNotEmpty);
     for (final n in pieces) {
       expect(n.isEven, isTrue, reason: '$n');
-      expect(n, lessThanOrEqualTo(4800), reason: 'at most 100 ms');
+      expect(n, lessThanOrEqualTo(14400), reason: 'at most 300 ms');
     }
     for (final n in pieces.take(pieces.length - 1)) {
       expect(n, greaterThanOrEqualTo(960), reason: 'at least 20 ms, but the last');
@@ -163,27 +163,207 @@ void main() {
     expect(pushed.where((p) => p['end'] == true).length, 1);
   });
 
-  test('the first sound is pushed before the second piece is sent: nothing is kept back', () async {
-    final second = Completer<void>();
+  // phone-speak-stutter: the page plays a piece that comes late 80 ms after it came, so each late one was a gap of its own.
+  group('kept back to smooth it out', () {
+    /// A gateway that sends each of [steps] (PCM bytes, or a Completer to wait on) in turn, at 24 kHz.
+    void sends(List<Object> steps) {
+      g.handle = (r) async {
+        r.response.bufferOutput = false;
+        r.response.add(wavHead());
+        await r.response.flush();
+        var k = 0;
+        for (final s in steps) {
+          if (s is Completer<void>) {
+            await s.future;
+          } else {
+            r.response.add(pcm(s as int, k++));
+            await r.response.flush();
+          }
+        }
+        await r.response.close();
+      };
+    }
+
+    List<int> pieces() => [for (final p in pushed) if (p['pcm'] is String) base64Decode(p['pcm'] as String).length];
+
+    Future<void> until(bool Function() ok) async {
+      for (var i = 0; i < 200 && !ok(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(ok(), isTrue);
+    }
+
+    // Long enough for a piece sent to have come, and been pushed if it was to be.
+    Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 150));
+
+    test('the first 300 ms is kept back, then goes at once', () async {
+      final more = Completer<void>();
+      sends([4800, more, 9600]); // 100 ms, then 200 ms
+      final s = speaker(g.url);
+      final done = s.start('297283213', '你好', 'a');
+      await settle();
+      expect(pieces(), isEmpty, reason: '100 ms of 300 is in');
+      more.complete();
+      await until(() => pieces().isNotEmpty);
+      expect(pieces().fold<int>(0, (a, b) => a + b), 14400, reason: 'all 300 ms at once');
+      expect(await done, {'ok': true});
+      expect(sound('a').length, 14400);
+    });
+
+    test('a line shorter than that goes at its end, all of it', () async {
+      sends([2400, 2400]); // 100 ms
+      final s = speaker(g.url);
+      expect(await s.start('297283213', '好', 'a'), {'ok': true});
+      expect(sound('a').length, 4800);
+      expect(pushed.last, {'token': 'a', 'end': true});
+    });
+
+    test('once it plays, pieces of at least 100 ms while the page has plenty; from 20 ms when it has little', () async {
+      var now = DateTime(2026, 12, 31, 12);
+      final steps = <Object>[14400]; // 300 ms: goes
+      final gates = List.generate(4, (_) => Completer<void>());
+      steps.addAll([gates[0], 1920, gates[1], 1920, gates[2], 1920, gates[3], 1920]); // 40 ms each
+      sends(steps);
+      final s = CharTableSpeak(() => LlmEndpoint(url: g.url, key: _key), words: () => _zh, clock: () => now);
+      s.push = pushed.add;
+      final done = s.start('297283213', '你好', 'a');
+      await until(() => pieces().length == 1);
+      gates[0].complete();
+      gates[1].complete();
+      await settle();
+      expect(pieces(), [14400], reason: '80 ms waits while 300 ms is ahead');
+      gates[2].complete();
+      await until(() => pieces().length == 2);
+      expect(pieces()[1], 5760, reason: '120 ms, once 100 ms is in');
+      // 400 ms on: 20 ms is left on the page, so what is in goes
+      now = now.add(const Duration(milliseconds: 400));
+      gates[3].complete();
+      expect(await done, {'ok': true});
+      expect(pieces(), [14400, 5760, 1920]);
+    });
+
+    test('after the page ran dry, the next 300 ms is kept back again: one wait, not a stutter', () async {
+      var now = DateTime(2026, 12, 31, 12);
+      final late = Completer<void>(), rest = Completer<void>();
+      sends([14400, late, 4800, rest, 9600]);
+      final s = CharTableSpeak(() => LlmEndpoint(url: g.url, key: _key), words: () => _zh, clock: () => now);
+      s.push = pushed.add;
+      final stats = <Map<String, Object?>>[];
+      s.onStats = stats.add;
+      final done = s.start('297283213', '你好', 'a');
+      await until(() => pieces().length == 1);
+      // 300 ms went; a second on, the page has long played it
+      now = now.add(const Duration(seconds: 1));
+      late.complete();
+      await settle();
+      expect(pieces(), [14400], reason: '100 ms after it ran dry waits');
+      rest.complete();
+      await until(() => pieces().length > 1);
+      expect(pieces().skip(1).fold<int>(0, (a, b) => a + b), 14400, reason: 'then 300 ms at once');
+      expect(await done, {'ok': true});
+      expect(stats.single['dry'], 1);
+    });
+  });
+
+  group('the app plays it (play: native)', () {
+    test('the PCM goes to the sound, not the page; the answer and the end come once it has played', () async {
+      g.handle = (r) async {
+        r.response.bufferOutput = false;
+        r.response.add(wavHead());
+        r.response.add(pcm(14400 + 4801));
+        await r.response.close();
+      };
+      final snd = _Sound();
+      final s = speaker(g.url)..sound = snd;
+      final stats = <Map<String, Object?>>[];
+      s.onStats = stats.add;
+      var answered = false;
+      final done = s.start('297283213', '你好', 'a', native: true)..then((_) => answered = true);
+      await snd.ending.future.timeout(const Duration(seconds: 5));
+      expect(snd.calls.first, ('begin', 'a', 24000));
+      expect(snd.fed('a'), 14400 + 4800, reason: 'all of it but the odd byte');
+      expect(pushed.where((p) => p['pcm'] != null), isEmpty, reason: 'no PCM to the page');
+      expect(pushed, [
+        {'token': 'a', 'sampleRate': 24000}
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(answered, isFalse, reason: 'it still plays');
+      snd.played.complete({'dry': 2});
+      expect(await done, {'ok': true});
+      expect(pushed.last, {'token': 'a', 'end': true});
+      expect(stats.single['play'], 'native');
+      expect(stats.single['dry_there'], 2);
+    });
+
+    test('a stop while it plays out drops the rest at once', () async {
+      g.handle = (r) async {
+        r.response.bufferOutput = false;
+        r.response.add(wavHead());
+        r.response.add(pcm(14400));
+        await r.response.close();
+      };
+      final snd = _Sound();
+      final s = speaker(g.url)..sound = snd;
+      final done = s.start('297283213', '你好', 'a', native: true);
+      await snd.ending.future.timeout(const Duration(seconds: 5));
+      expect(s.speaking, isTrue);
+      s.stop('a');
+      expect((await done)['error'], 'stopped');
+      expect(snd.calls.last, ('stop', 'a', null));
+      expect(pushed.last, {'token': 'a', 'end': true});
+      expect(s.speaking, isFalse);
+    });
+
+    test('without native, or without a sound, the page plays it as before', () async {
+      g.handle = (r) async {
+        r.response.bufferOutput = false;
+        r.response.add(wavHead());
+        r.response.add(pcm(4800));
+        await r.response.close();
+      };
+      final snd = _Sound();
+      final s = speaker(g.url)..sound = snd;
+      expect(await s.start('297283213', '好', 'a'), {'ok': true});
+      expect(snd.calls, isEmpty);
+      expect(sound('a').length, 4800);
+      final s2 = speaker(g.url);
+      expect(await s2.start('297283213', '好', 'b', native: true), {'ok': true});
+      expect(sound('b').length, 4800);
+    });
+  });
+
+  test("a line's record: timings and sizes, never the words or the key", () async {
     g.handle = (r) async {
       r.response.bufferOutput = false;
-      r.response.add(wavHead(rate: 16000));
-      r.response.add(pcm(640));
+      r.response.add(wavHead());
+      r.response.add(pcm(24000));
       await r.response.flush();
-      await second.future;
-      r.response.add(pcm(640, 1));
+      r.response.add(pcm(24000, 1));
       await r.response.close();
     };
     final s = speaker(g.url);
-    s.push = (v) {
-      pushed.add(v);
-      if (v['pcm'] != null && !second.isCompleted) second.complete();
+    final stats = <Map<String, Object?>>[];
+    s.onStats = stats.add;
+    expect(await s.start('297283213', '活干完了，测试都过了。', 'rt-1'), {'ok': true});
+    final r = stats.single;
+    expect(r['token'], 'rt-1');
+    expect(r['result'], 'ok');
+    expect(r['play'], 'page');
+    expect(r['rate'], 24000);
+    expect(r['audio_ms'], 1000);
+    for (final k in ['ms_head', 'ms_first', 'came_ms', 'pieces_in', 'pieces_out', 'dry']) {
+      expect(r[k], isA<int>(), reason: k);
+    }
+    final all = jsonEncode(r);
+    expect(all.contains('活干完了'), isFalse);
+    expect(all.contains(_key), isFalse);
+    // a refusal has one too
+    g.handle = (r) async {
+      r.response.statusCode = 401;
+      await r.response.close();
     };
-    final done = s.start('297283213', '你好', 'a');
-    await second.future.timeout(const Duration(seconds: 5));
-    expect(await done, {'ok': true});
-    expect(pushed.first['sampleRate'], 16000);
-    expect(sound('a').length, 1280);
+    await s.start('297283213', '好', 'rt-2');
+    expect(stats.last['result'], 'gateway_auth');
   });
 
   test("refusals come back with rapp speak's codes and words, the key cut out, and the end pushed", () async {
@@ -449,5 +629,52 @@ void main() {
       expect(await ok.call('speak', {'action': 'stop'}), {'ok': true});
       expect(charRtSpoken('字' * 2000).length, 2000);
     });
+
+    test('hello says the app plays a line only where there is a sound; play: native goes to it', () async {
+      expect((await b(speaker(g.url)).call('hello', {}) as Map).containsKey('speakPlay'), isFalse);
+      expect((await b(speaker('')..sound = _Sound()).call('hello', {}) as Map).containsKey('speakPlay'), isFalse);
+      final snd = _Sound()..played.complete({});
+      final s = speaker(g.url)..sound = snd;
+      expect((await b(s).call('hello', {}) as Map)['speakPlay'], ['native']);
+      g.handle = (r) async {
+        r.response.bufferOutput = false;
+        r.response.add(wavHead());
+        r.response.add(pcm(960));
+        await r.response.close();
+      };
+      expect(await b(s).call('speak', {'action': 'start', 'device': '297283213', 'text': '好', 'token': 'n', 'play': 'native'}), {'ok': true});
+      expect(snd.fed('n'), 960);
+      expect(await b(s).call('speak', {'action': 'start', 'device': '297283213', 'text': '好', 'token': 'p', 'play': 'loud'}), {'ok': true});
+      expect(snd.fed('p'), 0, reason: 'anything else: the page');
+    });
   });
+}
+
+/// The app's player, as the tests see it: what it was told; `end` answers once [played] completes.
+class _Sound implements CharSpeakSound {
+  final calls = <(String, String, int?)>[];
+  final bytes = <String, int>{};
+  final ending = Completer<void>();
+  final played = Completer<Map<String, Object?>>();
+
+  int fed(String token) => bytes[token] ?? 0;
+
+  @override
+  Future<void> begin(String token, int rate) async => calls.add(('begin', token, rate));
+
+  @override
+  Future<void> feed(String token, Uint8List pcm) async {
+    calls.add(('feed', token, pcm.length));
+    bytes[token] = fed(token) + pcm.length;
+  }
+
+  @override
+  Future<Map<String, Object?>> end(String token) {
+    calls.add(('end', token, null));
+    if (!ending.isCompleted) ending.complete();
+    return played.future;
+  }
+
+  @override
+  Future<void> stop(String token) async => calls.add(('stop', token, null));
 }

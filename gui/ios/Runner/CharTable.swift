@@ -303,8 +303,10 @@ enum CharTableShell {
 ///          {addr}                          or a file a Host handed over, by its `rapp://device/session/path` (rt-docs)
 ///   voice  {action: start | stop | cancel}
 ///   tv     {action: now} | {action: show, name} | {action: meeting, ifSeq?}   name 1…20 characters; ifSeq a whole number ≥ 0
-///   speak  {action: start, device, text, token} | {action: stop, token?}       text 1…[speakMax] once trimmed; token letters,
-///                                                                              digits and `-`
+///   speak  {action: start, device, text, token, play?} | {action: stop, token?}  text 1…[speakMax] once trimmed; token
+///                                                                              letters, digits and `-`; play: native, where
+///                                                                              `hello` says `speakPlay: [native]`
+///                                                                              ([CharTableSound]; anything else: the page plays)
 enum CharTableRt {
   static let name = "rt"
   static let ops = ["log", "say", "stop", "view", "voice", "tv", "speak"]
@@ -444,7 +446,10 @@ enum CharTableRt {
         let text = (m["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty, text.count <= speakMax else { return .failure(Refused(why: "text")) }
         guard let t = token(m["token"]) else { return .failure(Refused(why: "token")) }
-        return .success((op, ["action": "start", "device": d, "text": text, "token": t]))
+        // The app plays it (CharTableSound); any other value, or none: the page does, as before.
+        var start: [String: Any] = ["action": "start", "device": d, "text": text, "token": t]
+        if (m["play"] as? String) == "native" { start["play"] = "native" }
+        return .success((op, start))
       case "stop":
         if none(m["token"]) { return .success((op, ["action": "stop"])) }
         guard let t = token(m["token"]) else { return .failure(Refused(why: "token")) }
@@ -459,7 +464,11 @@ enum CharTableRt {
   /// `hello`'s reply: the ops of [ops] that Dart's [answer] lists; none when Dart gave none.
   static func hello(_ answer: Any?) -> [String: Any] {
     let theirs = ((answer as? [String: Any])?["ops"] as? [Any])?.compactMap { $0 as? String } ?? []
-    return ["v": 1, "ops": ops.filter(theirs.contains)]
+    var reply: [String: Any] = ["v": 1, "ops": ops.filter(theirs.contains)]
+    // The app plays a line itself (CharTableSound) when Dart says so: only `native`, only with `speak`.
+    let plays = ((answer as? [String: Any])?["speakPlay"] as? [Any])?.compactMap { $0 as? String } ?? []
+    if theirs.contains("speak"), plays.contains("native") { reply["speakPlay"] = ["native"] }
+    return reply
   }
 
   /// The reply of Dart's [result]: a map as it is; Dart's error rejects with its words.
@@ -800,6 +809,39 @@ final class CharTablePlugin: NSObject, FlutterPlatformViewFactory {
     return CanvasView(table.web, taps)
   }
 
+  /// A Host's voice when the page asks the app to play it (`play: native`), and the view whose line it is.
+  private lazy var sound = CharTableSound()
+  private var soundOf = ""
+
+  /// `sound {id, token, action: begin | feed | end | stop, rate?, pcm?}` from Dart (speak.dart's CharSpeakSound): `end`
+  /// answers once all of the line has played, `{dry}`; the level goes to the page of [id] as `rt.speak({token, level})`.
+  private func soundCall(_ id: String, _ args: [String: Any], _ result: @escaping FlutterResult) {
+    guard let token = CharTableRt.token(args["token"]) else { return result(nil) }
+    switch args["action"] as? String {
+    case "begin":
+      let rate = (args["rate"] as? NSNumber)?.doubleValue ?? 24000
+      guard (8000...192_000).contains(rate) else { return result(nil) }
+      soundOf = id
+      sound.level = { [weak self] token, level in
+        guard let table = self?.webs[id]?.table else { return }
+        let v = String(format: "%.2f", level)
+        table.call("speak", ["speak": #"{"token":"\#(token)","level":\#(v)}"#])
+      }
+      sound.begin(token, rate: rate)
+      result(nil)
+    case "feed":
+      if let pcm = args["pcm"] as? FlutterStandardTypedData { sound.feed(token, pcm.data) }
+      result(nil)
+    case "end":
+      sound.end(token) { result($0) }
+    case "stop":
+      sound.stop(token)
+      result(nil)
+    default:
+      result(nil)
+    }
+  }
+
   /// The page's `rt` calls, to Dart as `rt {id, op, args}`; its answer is the page's reply.
   private func asker(_ id: String) -> CharTableRt.Ask {
     { [weak self] op, args, reply in
@@ -834,10 +876,13 @@ final class CharTablePlugin: NSObject, FlutterPlatformViewFactory {
     case "audio":
       CharTableWeb.audio()
       result(nil)
+    case "sound":
+      soundCall(id, args, result)
     case "tv":
       guard let table = webs[id]?.table else { return result(nil) }
       table.allowTv(args["allow"] as? String) { result(nil) }
     case "close":
+      if soundOf == id { sound.stop(nil) }
       if let web = webs.removeValue(forKey: id)?.table.web {
         web.configuration.userContentController.removeAllScriptMessageHandlers()
         web.stopLoading()
@@ -847,5 +892,140 @@ final class CharTablePlugin: NSObject, FlutterPlatformViewFactory {
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+}
+
+/// A Host's voice played by the app itself (phone-speak-stutter), when the page asks for it (`play: native`): in the app's
+/// own audio session, which Dart sets to `.playback` before each line ([CharTableWeb.audio]; not while hold to talk
+/// records) and which the ring switch does not silence. The page's Web Audio is ambient sound to iOS whatever the app
+/// sets (WebKit plays it in a session of its own), so the switch silenced it. Pieces play back to back as they come;
+/// one that comes after the last ran out plays at once (Dart keeps enough back that this is rare). One line at a time.
+final class CharTableSound {
+  private let engine = AVAudioEngine()
+  private let node = AVAudioPlayerNode()
+  private var format: AVAudioFormat?
+  private(set) var token: String?
+  /// Pieces scheduled and not played yet.
+  private(set) var queued = 0
+  /// Bumped by [stop]: what was scheduled before it is no longer counted.
+  private var round = 0
+  /// Times it ran out before the next piece came, this line.
+  private(set) var dry = 0
+  private var draining: (([String: Any]) -> Void)?
+  private var tapped = false
+  private var told = 0.0
+  /// The level of what plays, 0…1, about 15 times a second, on the main thread: for the page's ring.
+  var level: ((String, Double) -> Void)?
+
+  init() {
+    engine.attach(node)
+    // A route change (headphones in or out) stops the engine: it goes on with the line.
+    NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+    ) { [weak self] _ in
+      guard let self, self.token != nil else { return }
+      _ = self.run()
+    }
+  }
+
+  func begin(_ token: String, rate: Double) {
+    stop(nil)
+    self.token = token
+    dry = 0
+    guard let f = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false) else { return }
+    if format?.sampleRate != rate {
+      engine.disconnectNodeOutput(node)
+      engine.connect(node, to: engine.mainMixerNode, format: f)
+      format = f
+    }
+    if !tapped {
+      tapped = true
+      engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buf, _ in
+        let v = Self.level(buf)
+        DispatchQueue.main.async { self?.heard(v) }
+      }
+    }
+  }
+
+  private func heard(_ v: Double) {
+    guard let token, queued > 0 else { return }
+    let now = CFAbsoluteTimeGetCurrent()
+    guard now - told >= 1.0 / 15 else { return }
+    told = now
+    level?(token, v)
+  }
+
+  /// The engine runs and the node plays: false when the engine cannot start (no output now).
+  private func run() -> Bool {
+    if !engine.isRunning {
+      engine.prepare()
+      do { try engine.start() } catch { return false }
+    }
+    if !node.isPlaying { node.play() }
+    return true
+  }
+
+  func feed(_ token: String, _ pcm: Data) {
+    guard token == self.token, let format, let buf = Self.buffer(pcm, format) else { return }
+    if queued == 0, played { dry += 1 }
+    guard run() else { return }
+    played = true
+    queued += 1
+    let r = round
+    node.scheduleBuffer(buf, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+      DispatchQueue.main.async {
+        guard let self, self.round == r else { return }
+        self.queued -= 1
+        if self.queued == 0, let d = self.draining {
+          self.draining = nil
+          d(["dry": self.dry])
+        }
+      }
+    }
+  }
+  private var played = false
+
+  /// [done] once all of [token] has played (at once when nothing is left, or it is not the line playing).
+  func end(_ token: String, done: @escaping ([String: Any]) -> Void) {
+    guard token == self.token, queued > 0 else { return done(["dry": dry]) }
+    draining?(["dry": dry])
+    draining = done
+  }
+
+  /// Drops what is left of [token] (nil: of any line).
+  func stop(_ token: String?) {
+    if let token, token != self.token { return }
+    round += 1
+    node.stop()
+    queued = 0
+    played = false
+    let d = draining
+    draining = nil
+    d?(["dry": dry, "stopped": true])
+    self.token = nil
+  }
+
+  /// 16-bit little-endian mono as floats, -1…1; nil for no whole sample.
+  static func buffer(_ pcm: Data, _ format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    let n = pcm.count / 2
+    guard n > 0, let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n)),
+      let out = buf.floatChannelData?[0]
+    else { return nil }
+    buf.frameLength = AVAudioFrameCount(n)
+    pcm.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+      for i in 0..<n {
+        let v = Int16(bitPattern: UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8)
+        out[i] = Float(v) / (v < 0 ? 32768 : 32767)
+      }
+    }
+    return buf
+  }
+
+  /// How loud [buf] is, 0…1 (as the page's ring reads its analyser: the root mean square, times 3).
+  static func level(_ buf: AVAudioPCMBuffer) -> Double {
+    guard let d = buf.floatChannelData?[0], buf.frameLength > 0 else { return 0 }
+    var sum: Float = 0
+    for i in 0..<Int(buf.frameLength) { sum += d[i] * d[i] }
+    return min(1, Double(sqrt(sum / Float(buf.frameLength))) * 3)
   }
 }

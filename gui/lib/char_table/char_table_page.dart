@@ -117,6 +117,8 @@ class _CharTablePageState extends State<CharTablePage> {
       _c.pane.rt = rt.call;
       rt.voice?.push = (v) => unawaited(_c.pane.voice(v));
       rt.speak?.push = (v) => unawaited(_c.pane.speak(v));
+      // Where the page may ask the app to play a line (iOS: out of the ring switch's reach).
+      rt.speak?.sound = _c.pane.sound;
       // Not while hold to talk records: its audio session is the microphone's until it ends.
       rt.speak?.ready = () async {
         if (!(rt.voice?.live ?? false)) await _c.pane.audio();
@@ -456,7 +458,8 @@ CharTableBridge charTableBridgeOf(BuildContext context, MainState s, HubChatSour
             },
             own: () => s.names?.selfId,
           ),
-    speak: CharTableSpeak(() => s.llm),
+    // Each line's timings beside the held ones in rt-say.log (phone-speak-stutter): no words, no key.
+    speak: CharTableSpeak(() => s.llm)..onStats = s.rtSayLog.speak,
     deviceName: s.deviceName,
   );
 }
