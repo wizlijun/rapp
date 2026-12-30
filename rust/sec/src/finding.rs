@@ -164,6 +164,11 @@ pub fn merge(a: Finding, b: Finding) -> Finding {
     m
 }
 
+/// The morning report's line (spec §6.3): 「安全巡检：昨天 0 件高、2 件中、5 件低」.
+pub fn daily_line(c: &crate::book::Counts) -> String {
+    format!("安全巡检：昨天 {} 件高、{} 件中、{} 件低", c.high, c.medium, c.low)
+}
+
 impl Report {
     /// For the local terminal: every finding in full (whole IPs), then what was not looked at. `at` shows a stored
     /// UTC time (the CLI shows local time).

@@ -8,6 +8,7 @@
 
 pub mod allow;
 pub mod baseline;
+pub mod book;
 pub mod digest;
 pub mod event;
 pub mod family;
@@ -22,6 +23,7 @@ pub use digest::{Device, Digest, Enroll, Group, Lockout, Revoked, Tally};
 pub use event::{tier_of, Event, Tier};
 pub use allow::Allow;
 pub use baseline::Baseline;
+pub use book::{Book, Counts, Merged};
 pub use family::{family, Quiet};
 pub use finding::{Finding, Report};
 pub use local::{Count, Local};
