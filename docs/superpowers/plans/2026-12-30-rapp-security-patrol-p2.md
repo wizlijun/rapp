@@ -445,3 +445,19 @@ flowchart TD
 - 早报那一行：Host 日报在同一进程里直接调 \`sec::notify::daily_for_host\`，不经 IPC \`sec status --json\`。
 - 手机看列表和点按钮：规格只写了 \`sec_findings\`、\`sec_scan\`，这期多加 \`sec_ls\`、\`sec_act\` 两个设备间请求，门和 \`sec_findings\` 一样。
 - 「30 天别报」不进名单，记在发现上（\`quiet_until\`）：照样记、详情看得到，只是不提醒。
+
+- 账的目录：`state.home` 本来就是 `<RAPP_HOME>/local`，所以是 `<home>/sec`（就是规格的 local/sec）。登录前的服务：有 `RAPP_SEC_EVENTS_DIR` 才记（Windows `%ProgramData%\rapp\sec`，macOS `/Library/Application Support/rapp/sec`，都只给机主读），没有就一条不记，不碰机主的数据目录。
+- 中继：换家时旧连接用关闭码 0、原因 `moved` 关掉（不是 `revoked`，这台没被吊销）；`audit_digest` 发现连接的家和登记里的不一样回 `moved`。
+- 一台电脑一天一条发现（同一台的 L7、A4 合成一条）；A4 的修法连带列出这个端口原有的名单，不然 `--allow` 会把名单换掉。
+- 「正常」按规则各记范围（`Finding.scopes`）；「是我加的」只盖 L4，不盖 A2（否则验收第 9 条不成立）。
+- A1：学够以后也只看安静时段里这台没出现过的那一格；只算成功的请求，失败的请求不学、也不报 A2/A1/A7。
+- L7：同一台 2 小时内的错密码算一串，跨零点也算；整串之后都登录成功才降成低。
+- 发现簿按小时记次数（`Finding.by_hour`），同一小时取大、合计；分段由规则按时间算。同一台、同一天、有共同规则的就是同一条（编号不同也算），取编号小的。
+- 账只记 `session_start`（`session_end` 只在 service.log 补 fp8）；被中继吊销记 `relay_revoked`，key 换了和 key 错都记 `relay_bad_key`（带原因）。
+- 账满了（单天 2 MB）：被拒的 trust 每台每小时前 20 条照记，以后合成一行；成功登录、会话、转发、密码锁定这些另有 512 KB 留着；没记的条数进 coverage。
+- emit 的键是每条发现一个随机代号 `sec-<代号>`（存在 sent.json），不是发现编号：编号是没加盐的哈希，中心服务能倒推出 IP 段或 fp8。点了「正常 / 是我加的 / 30 天别报」就 emit `clear` 收回。
+- 租约：中心服务一时不答，按上次读到的租约；只有确实没有中心服务才「谁开谁汇总」。prefs 文档 `sec` 另记 `daily`（当天早报谁发过），换人不重发。
+- 别的电脑回的 `sec_findings` 不照单全收：状态归新、去掉 quiet_until 和 note、程度只认高中低、字截短、30 天外的计数丢掉；回复约 900 KB 封顶，先丢低的。`sec_ls` 同样封顶，回 `cut`。
+- Schedule 多一个 `since`（开通的时刻），开通前就在册的设备算认得的。「是我加的」顺带把这条标成「已处理」。
+- GUI：多一个 `gui/lib/pages/sec_source.dart`（本机 / 手机两种数据源）；加设备的新字放在 `ui_a`；「重新添加」带上编号（表单没有名字栏）。
+- 安卓锁屏：没做。安卓的提醒是 hub 看会话列表、Dart 弹本地通知，要让 hub 去问汇总那台、加一种提醒、加 Dart 和文案、点开进安全巡检页，留到第 3 期。iOS 推送点开没有 `r`，就是打开 app。
