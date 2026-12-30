@@ -413,7 +413,9 @@ object Files {
             }
             "openFile" -> run(call, result) { path ->
                 val file = File(path)
-                val view = Intent(Intent.ACTION_VIEW).setDataAndType(uriFor(ctx, path), mime(file))
+                // A video plays in rApp, as iOS's preview plays it (android-parity); anything else in another app.
+                val view = if (playsInApp(mime(file)) && file.isFile) Intent(ctx, VideoActivity::class.java).putExtra(VideoActivity.PATH, file.path)
+                else Intent(Intent.ACTION_VIEW).setDataAndType(uriFor(ctx, path), mime(file))
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 main.post {
                     if (view.resolveActivity(ctx.packageManager) == null) {
@@ -588,7 +590,7 @@ object Files {
         }
     }
 
-    private fun mime(f: File): String {
+    internal fun mime(f: File): String {
         val ext = f.extension.lowercase()
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
