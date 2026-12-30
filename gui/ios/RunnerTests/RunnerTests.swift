@@ -1471,16 +1471,23 @@ class PosPluginTests: XCTestCase {
 
   func testATappedPushIsKeptUntilDartHearsIt() {
     let center = PushCenter()
-    center.tapped("R1")
-    XCTAssertEqual(center.pending, "R1", "no one to hand it to yet")
+    center.tapped(["r": "R1"])
+    XCTAssertEqual(center.pending, ["r": "R1"], "no one to hand it to yet")
     center.deliver = { _, heard in heard(false) }
-    center.tapped("R2")
-    XCTAssertEqual(center.take(), "R2")
+    center.tapped(["r": "R2"])
+    XCTAssertEqual(center.take(), ["r": "R2"])
     XCTAssertNil(center.take(), "once")
     center.deliver = { _, heard in heard(true) }
-    center.tapped("R3")
+    center.tapped(["r": "R3"])
     XCTAssertNil(center.pending)
     let info = Bundle.main.infoDictionary ?? [:]
     XCTAssertFalse((info["UIBackgroundModes"] as? [String] ?? []).contains("remote-notification"))
+  }
+
+  func testASecurityCheckPushSaysSoAndHasNoR() {
+    // The gateway's security check push (website/push-api.mjs): thread-id `sec`, no `r`.
+    XCTAssertEqual(PushCenter.tap(userInfo: ["aps": ["thread-id": "sec"]], thread: "sec"), ["r": "", "k": "sec"])
+    XCTAssertEqual(PushCenter.tap(userInfo: ["r": "R1"], thread: "needs"), ["r": "R1"])
+    XCTAssertEqual(PushCenter.tap(userInfo: [:], thread: ""), ["r": ""], "none: 需要你")
   }
 }
