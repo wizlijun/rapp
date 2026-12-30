@@ -798,7 +798,15 @@ class MainState extends ChangeNotifier {
   /// Hold-to-talk speech recognition (iOS); null where there is no voice button.
   /// Null too while 「内置语音输入」 is off ([builtinVoice]): then nothing of it shows and its key is A's.
   VoiceInput? get voice => builtinVoice ? _voice : null;
-  final VoiceInput? _voice;
+  VoiceInput? _voice;
+
+  /// A voice that came after the app was up (Android: native answered `available` late, android-parity): hold to talk shows
+  /// from now on. One already there stays.
+  void adoptVoice(VoiceInput v) {
+    if (_voice != null) return;
+    _voice = v;
+    notifyListeners();
+  }
 
   /// A voice input method is installed here: rApp's own voice starts off.
   final bool voiceIme;
@@ -5989,7 +5997,8 @@ class MainState extends ChangeNotifier {
     if (locked) {
       appLatch.releaseAll();
       _blur();
-      if (_voice != null && _voice.phase != VoicePhase.idle) unawaited(_voice.cancel());
+      final v = _voice;
+      if (v != null && v.phase != VoicePhase.idle) unawaited(v.cancel());
     }
     _appLocked = locked;
     port?.setLocked(locked);
