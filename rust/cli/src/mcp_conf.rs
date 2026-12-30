@@ -573,13 +573,10 @@ fn one(target: &Path, want: Option<&Want>, dry: bool, home: Option<&Path>, said:
         Some(w) => plan_install(&doc, w),
         None => plan_uninstall(&doc),
     };
-    match (&change, want) {
-        (Change::Add | Change::Fix { .. }, Some(w)) => {
-            for (k, v) in &w.env {
-                said.out(format!("Claude 起 rapp 时不带这个终端里的设置，所以把 {k}={} 也写进去。", tilde_str(v, home)));
-            }
+    if let (Change::Add | Change::Fix { .. }, Some(w)) = (&change, want) {
+        for (k, v) in &w.env {
+            said.out(format!("Claude 起 rapp 时不带这个终端里的设置，所以把 {k}={} 也写进去。", tilde_str(v, home)));
         }
-        _ => {}
     }
     let cmd = want.map(|w| tilde_str(&w.command, home)).unwrap_or_default();
     match &change {

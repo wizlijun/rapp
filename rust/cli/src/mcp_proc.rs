@@ -13,6 +13,7 @@ pub enum Claude {
 }
 
 /// The main process's program on macOS.
+#[cfg(any(target_os = "macos", test))]
 pub fn is_claude_path(p: &str) -> bool {
     p.ends_with("/Claude.app/Contents/MacOS/Claude")
 }
