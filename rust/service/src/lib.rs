@@ -733,6 +733,7 @@ impl Service {
             #[cfg(feature = "full")]
             // Never in unit tests: they set their own, so none reads the owner's real export.
             rt_home: Mutex::new(if cfg!(test) { None } else { chat::rt_export::own_home() }),
+            #[cfg(feature = "full")]
             voice: Default::default(),
             #[cfg(feature = "full")]
             chat_board: Default::default(),
@@ -1003,6 +1004,7 @@ impl Service {
             metric_now: Default::default(),
             #[cfg(feature = "full")]
             rt_home: Mutex::new(None),
+            #[cfg(feature = "full")]
             voice: Default::default(),
             #[cfg(feature = "full")]
             chat_board: Default::default(),
