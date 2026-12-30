@@ -1,5 +1,60 @@
 [
   {
+    "tag_name": "v0.15.303",
+    "name": "rApp 0.15.303",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-30T18:42:54Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.303",
+    "body": "iPhone/iPad round table TV & Host speech, and Round table knights v0.3.19\n- iPhone/iPad round table now supports TV channel switching (photos, videos, web pages, and shared streams) and Host speech output via your configured gateway\n- iPhone/iPad round table now picks the newest available background/theme export and keeps the cached background when online computers have none\n- Round table knights updated to v0.3.19 on Mac and iPhone/iPad: fixes Mac speaker button visibility (rapp speak --json), live TV stream reconnect, Host speech & phone TV/speech controls, new block-style knight icon, fixes floating characters and nameplate alignment, and installs theme images cleanly without reading local theme.json\n- Compatible with 0.15.35 and later\n\n手机圆桌支持电视切台与 Host 出声，圆桌骑士同步更新至 v0.3.19\n- iPhone/iPad 圆桌骑士支持电视切台（照片、视频、网页与分享的直播流）及经大模型网关的 Host 语音播报\n- iPhone/iPad 圆桌底图从最新的有底图导出同步，在线电脑均无底图时保留手机已缓存的底图\n- Mac 与 iPhone/iPad 圆桌骑士同步更新至 v0.3.19：修复 Mac 上喇叭按钮不出现的问题（改问 rapp speak --json）、电视直播流断线重连、Host 说话出声与手机端出声/切台部件、换用新大色块骑士图标、修复「人物悬空」与名牌底板错位、装主题连三张纸一起收且只收图不读本机 theme.json\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "iPhone/iPad round table TV & Host speech, and Round table knights v0.3.19\n- iPhone/iPad round table now supports TV channel switching (photos, videos, web pages, and shared streams) and Host speech output via your configured gateway\n- iPhone/iPad round table now picks the newest available background/theme export and keeps the cached background when online computers have none\n- Round table knights updated to v0.3.19 on Mac and iPhone/iPad: fixes Mac speaker button visibility (rapp speak --json), live TV stream reconnect, Host speech & phone TV/speech controls, new block-style knight icon, fixes floating characters and nameplate alignment, and installs theme images cleanly without reading local theme.json\n- Compatible with 0.15.35 and later",
+      "zh": "手机圆桌支持电视切台与 Host 出声，圆桌骑士同步更新至 v0.3.19\n- iPhone/iPad 圆桌骑士支持电视切台（照片、视频、网页与分享的直播流）及经大模型网关的 Host 语音播报\n- iPhone/iPad 圆桌底图从最新的有底图导出同步，在线电脑均无底图时保留手机已缓存的底图\n- Mac 与 iPhone/iPad 圆桌骑士同步更新至 v0.3.19：修复 Mac 上喇叭按钮不出现的问题（改问 rapp speak --json）、电视直播流断线重连、Host 说话出声与手机端出声/切台部件、换用新大色块骑士图标、修复「人物悬空」与名牌底板错位、装主题连三张纸一起收且只收图不读本机 theme.json\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2600,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.303/latest.json"
+      },
+      {
+        "name": "rapp-0.15.303-android-arm64.apk",
+        "size": 91664115,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.303/rapp-0.15.303-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.303-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.303/rapp-0.15.303-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.303-linux-arm64-headless.tar.gz",
+        "size": 21511194,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.303/rapp-0.15.303-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.303-macos-arm64.pkg",
+        "size": 68350285,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.303/rapp-0.15.303-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.303-macos-arm64.zip",
+        "size": 68414540,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.303/rapp-0.15.303-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.303-macos-x86_64.pkg",
+        "size": 65061533,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.303/rapp-0.15.303-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.303-macos-x86_64.zip",
+        "size": 65129082,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.303/rapp-0.15.303-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.302",
     "name": "rApp 0.15.302",
     "draft": false,
