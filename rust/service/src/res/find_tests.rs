@@ -120,10 +120,11 @@ async fn what_a_host_said_on_another_device_opens_here() {
 #[tokio::test]
 async fn what_cannot_be_opened_says_why() {
     let (a, b, _t, cwd) = two(|cwd| {
-        let mut l = vec![json!({"t": "in", "at": 1u64, "text": format!("我放在 {}/mine.md 了", cwd.display())})];
-        l.extend(answered(&format!("{0}/gone.md 删了；out/ 是文件夹；~/.ssh/none 和 ~/rt-doc-open-无此文件.md；C:\\w\\a.md", cwd.display())));
+        // Joined as this system writes a path: on Windows `C:\…\gone.md`.
+        let mut l = vec![json!({"t": "in", "at": 1u64, "text": format!("我放在 {} 了", cwd.join("mine.md").display())})];
+        l.extend(answered(&format!("{} 删了；out/ 是文件夹；~/.ssh/none 和 ~/rt-doc-open-无此文件.md；C:\\w\\a.md", cwd.join("gone.md").display())));
         // Another Host's line to this one: what it names is not this Host's to show.
-        l.push(json!({"t": "in", "at": 3u64, "text": format!("看 {}/planted.md（来自 小三 #785642303/term:pty:1）", cwd.display())}));
+        l.push(json!({"t": "in", "at": 3u64, "text": format!("看 {}（来自 小三 #785642303/term:pty:1）", cwd.join("planted.md").display())}));
         l
     })
     .await;
@@ -160,6 +161,34 @@ async fn what_cannot_be_opened_says_why() {
     }
 }
 
+/// On Windows `C:\w\a.md` and `c:/w/a.md` are one file, and a Host writes either (rt-doc-open-win): what it wrote with `/`
+/// and a drive in lower case opens when the owner taps it as it is there, with `\` (and the `\\?\` following links puts
+/// before it); a file of that folder it did not write does not.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_windows_path_with_either_separator() {
+    let slashed = |p: &Path| {
+        let s = rapp_net::res_addr::plain_drive(&p.to_string_lossy()).replace('\\', "/");
+        let mut c = s.chars();
+        c.next().map(|d| format!("{}{}", d.to_ascii_lowercase(), c.as_str())).unwrap_or(s)
+    };
+    let (a, _b, _t, cwd) = two(|cwd| answered(&format!("写好了：{}。", slashed(&cwd.join("a.md"))))).await;
+    put(&cwd.join("a.md"), "a");
+    put(&cwd.join("b.md"), "b");
+    let mut shown = window(&a);
+    let real = cwd.join("a.md").to_string_lossy().into_owned();
+    assert!(real.contains('\\') && !real.contains('/'), "{real}");
+    for target in [real.as_str(), rapp_net::res_addr::plain_drive(&real)] {
+        let r = view(&a, OTHER, target).await;
+        assert_eq!((&r["ok"], &r["kind"]), (&json!(true), &json!("file")), "{target}: {r}");
+        assert_eq!(std::fs::read_to_string(r["path"].as_str().unwrap()).unwrap(), "a", "{target}");
+        assert_eq!(shown.recv().await.unwrap()["path"], r["path"]);
+    }
+    let r = view(&a, OTHER, &cwd.join("b.md").to_string_lossy()).await;
+    assert_eq!((&r["ok"], &r["code"]), (&json!(false), &json!("denied")), "{r}");
+    assert!(r["error"].as_str().unwrap().contains("说过的话里找不到"), "{r}");
+}
+
 /// A web address and an address of a file handed over go as they did, `--from` or not.
 #[tokio::test]
 async fn web_and_rapp_addresses_are_as_before() {
@@ -180,7 +209,7 @@ async fn web_and_rapp_addresses_are_as_before() {
 /// The Host's device cannot be reached: said so, by its name.
 #[tokio::test]
 async fn the_hosts_device_offline() {
-    let (a, b, _t, cwd) = two(|cwd| answered(&format!("在 {}/a.md", cwd.display()))).await;
+    let (a, b, _t, cwd) = two(|cwd| answered(&format!("在 {}", cwd.join("a.md").display()))).await;
     put(&cwd.join("a.md"), "a");
     let _shown = window(&a);
     let target = cwd.join("a.md").to_string_lossy().into_owned();

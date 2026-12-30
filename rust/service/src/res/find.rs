@@ -11,8 +11,9 @@ use super::screen::{pick, resolve, starts, HISTORY_LINES, LOOK_WAIT};
 use crate::chat::{fetch, turns};
 use crate::state::State;
 use rapp_net::line::{err, ok};
+use rapp_net::res_addr::plain_drive;
 use serde_json::{json, Value};
-use std::path::{is_separator, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::time::{timeout_at, Instant};
 
@@ -38,8 +39,8 @@ pub async fn find(state: &Arc<State>, term: &str, written: &str) -> Value {
     let until = Instant::now() + LOOK_WAIT;
     let req = json!({"op": "paths", "term": term, "lines": HISTORY_LINES, "name": name_of(&asked)});
     let r = timeout_at(until, crate::term::local(state, &req, LOOK_WAIT)).await.unwrap_or_default();
-    let same = |w: &&str| w.trim_end_matches(is_separator) == asked.trim_end_matches(is_separator);
-    let on_screen = r["ok"] == true && r["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|w| same(&w));
+    let same = |w: &str| one_path(w, &asked, cfg!(windows));
+    let on_screen = r["ok"] == true && r["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).any(same);
     // Newer workers say every directory a relative path may be written from; an older one only the program's.
     let dirs: Vec<PathBuf> = match r["cwds"].as_array() {
         Some(d) => d.iter().filter_map(Value::as_str).map(PathBuf::from).collect(),
@@ -122,7 +123,7 @@ fn cleaned(written: &str) -> Option<String> {
         true => crate::view::file_url_path(w).ok()?,
         false => w.to_string(),
     };
-    Some(rapp_net::res_addr::plain_drive(&w).to_string())
+    Some(plain_drive(&w).to_string())
 }
 
 /// The last name of `written`, which the terminal looks for in its history: after a `/` or a `\\`, as a path of any system
@@ -130,6 +131,30 @@ fn cleaned(written: &str) -> Option<String> {
 fn name_of(written: &str) -> &str {
     let sep = |c: char| c == '/' || c == '\\';
     written.trim_end_matches(sep).rsplit(sep).next().unwrap_or(written)
+}
+
+/// Whether `a` and `b` are written as one path: without the `\\?\` before a drive and a separator at the end; on Windows
+/// (`windows`) `/` and `\` are one there, and so are a drive letter's two cases. Elsewhere `\` is a character of a name.
+fn one_path(a: &str, b: &str, windows: bool) -> bool {
+    let end = |c: char| c == '/' || (windows && c == '\\');
+    let (a, b) = (plain_drive(a).trim_end_matches(end), plain_drive(b).trim_end_matches(end));
+    if !windows {
+        return a == b;
+    }
+    let drive = drive_at(a);
+    a.len() == b.len() && a.bytes().zip(b.bytes()).enumerate().all(|(i, (x, y))| x == y || (slash(x) && slash(y)) || (drive == Some(i) && x.eq_ignore_ascii_case(&y)))
+}
+
+/// `/` or `\`.
+fn slash(b: u8) -> bool {
+    b == b'/' || b == b'\\'
+}
+
+/// Where the drive letter of `w` is, when it starts with one (`C:\…`, `C:/…`), also after a `\\?\`.
+fn drive_at(w: &str) -> Option<usize> {
+    let b = w.as_bytes();
+    let at = if b.len() >= 4 && b[..4].iter().zip(br"\\?\").all(|(x, y)| x == y || (slash(*x) && slash(*y))) { 4 } else { 0 };
+    matches!(b.get(at..at + 3), Some([d, b':', s]) if d.is_ascii_alphabetic() && slash(*s)).then_some(at)
 }
 
 /// Whether one of `forms` is said in session `term`'s timeline, as `rapp chat log` reads it: its end, and for this device's
@@ -144,7 +169,7 @@ async fn said_in(state: &Arc<State>, term: &str, forms: &[&str]) -> bool {
     }
     for k in keys {
         let Ok(t) = fetch::tail(state, &me, &k, fetch::TAIL).await else { continue };
-        if turns::rows(k.trim_start_matches("term:pty:"), &t.lines).iter().any(|r| forms.iter().any(|f| says(r, f))) {
+        if turns::rows(k.trim_start_matches("term:pty:"), &t.lines).iter().any(|r| forms.iter().any(|f| says(r, f, cfg!(windows)))) {
             return true;
         }
     }
@@ -152,10 +177,26 @@ async fn said_in(state: &Arc<State>, term: &str, forms: &[&str]) -> bool {
 }
 
 /// Whether the row says `asked`: the program's answer, or the owner's own line. Not a line another terminal sent (another
-/// Host's, a crew member's): what it names is not the session's to show.
-fn says(row: &turns::Row, asked: &str) -> bool {
+/// Host's, a crew member's): what it names is not the session's to show. `windows`: as [`mentions_on`].
+fn says(row: &turns::Row, asked: &str, windows: bool) -> bool {
     let turns::Row::Turn(t) = row else { return false };
-    t.answer.as_ref().is_some_and(|a| mentions(&a.text, asked)) || (t.who.is_me() && t.text.as_deref().is_some_and(|s| mentions(s, asked)))
+    let m = |text: &str| mentions_on(text, asked, windows);
+    t.answer.as_ref().is_some_and(|a| m(&a.text)) || (t.who.is_me() && t.text.as_deref().is_some_and(m))
+}
+
+/// [`mentions`] as a path of this system is written: on Windows (`windows`) `C:\w\a.md`, `C:/w/a.md`, `c:\w/a.md` are one
+/// file, so `/` and `\` are one in both, and so are the two cases of the drive letter `w` starts with. Elsewhere `\` is a
+/// character of a name and `w` is looked for as it is.
+fn mentions_on(text: &str, w: &str, windows: bool) -> bool {
+    if !windows {
+        return mentions(text, w);
+    }
+    // One byte for another: where `w` is in the one, it is in the other.
+    let (text, w) = (text.replace('\\', "/"), w.replace('\\', "/"));
+    let Some(at) = drive_at(&w) else { return mentions(&text, &w) };
+    let d = w.as_bytes()[at] as char;
+    let other = format!("{}{}{}", &w[..at], if d.is_ascii_uppercase() { d.to_ascii_lowercase() } else { d.to_ascii_uppercase() }, &w[at + 1..]);
+    mentions(&text, &w) || mentions(&text, &other)
 }
 
 /// Whether `w` is in `text` as a path of its own: not a piece of a longer one (`a.md` of `/x/a.md` or of `a.md.bak`). A
@@ -195,6 +236,44 @@ mod tests {
         ] {
             assert_eq!(mentions(text, w), yes, "{text:?} {w:?}");
         }
+    }
+
+    /// On Windows a path is said with either separator and either case of its drive (rt-doc-open-win); elsewhere as it is.
+    #[test]
+    fn a_path_said_as_windows_writes_it() {
+        for (text, w, win, other) in [
+            ("写在 C:/w/a.md 了", r"C:\w\a.md", true, false),
+            (r"写在 C:\w\a.md 了", "C:/w/a.md", true, false),
+            (r"写在 c:\w/a.md。", r"C:\w\a.md", true, false),
+            (r"写在 C:\w\a.md", r"c:\w\a.md", true, false),
+            (r"见 \\?\C:\w\a.md", r"\\?\c:/w/a.md", true, false),
+            (r"写在 C:\w\a.md", r"C:\w\a.md", true, true),
+            // The rule of a piece holds: not a part of a longer one, nor what follows `\\?\`.
+            ("写在 C:/w/a.md", r"w\a.md", false, false),
+            (r"见 \\?\C:\w\a.md", "C:/w/a.md", false, false),
+            ("写在 C:/w/a.md.bak", r"C:\w\a.md", false, false),
+            // Another file, another drive, another case of a name: not it.
+            ("写在 C:/w/b.md", r"C:\w\a.md", false, false),
+            ("写在 D:/w/a.md", r"C:\w\a.md", false, false),
+            ("写在 C:/W/a.md", r"C:\w\a.md", false, false),
+            // A relative one too.
+            ("见 docs/a.md", r"docs\a.md", true, false),
+            // A `\` of a Mac or Linux is a character of a name.
+            ("见 /x/a\\b.md", "/x/a/b.md", true, false),
+        ] {
+            assert_eq!((mentions_on(text, w, true), mentions_on(text, w, false)), (win, other), "{text:?} {w:?}");
+        }
+        for (a, b, win, other) in [
+            (r"C:\w\a.md", "c:/w/a.md", true, false),
+            (r"\\?\C:\w\out\", "C:/w/out", true, false),
+            ("./a.md", "./a.md", true, true),
+            (r"C:\w\a.md", "C:/w/b.md", false, false),
+            (r"C:\W\a.md", "C:/w/a.md", false, false),
+            ("/x/a\\b.md", "/x/a/b.md", true, false),
+        ] {
+            assert_eq!((one_path(a, b, true), one_path(a, b, false)), (win, other), "{a:?} {b:?}");
+        }
+        assert_eq!((drive_at(r"C:\w"), drive_at(r"\\?\d:/w"), drive_at("C:"), drive_at("/x"), drive_at("1:/x")), (Some(0), Some(4), None, None, None));
     }
 
     #[test]
