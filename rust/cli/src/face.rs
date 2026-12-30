@@ -210,6 +210,7 @@ pub fn line_of(r: &Value) -> String {
             None => format!("没交 · {}", r["message"].as_str().unwrap_or("不是能收的 WAV")),
         },
         "backfill_device" => "没补 · 这个设备号不在补录的七位里".into(),
+        "backfill_maker" => "没补 · 补录只收高桥那台（537063009）交的".into(),
         "backfill_done" => "没补 · 这位的声音已经定了，补录每位只能一次".into(),
         "backfill_closed" => "没补 · 补录 2027-01-15 起关了".into(),
         "not_image" => "没交 · 只收 PNG、JPEG、WebP".into(),
@@ -681,6 +682,7 @@ mod tests {
         assert_eq!(line(json!({"error": "not_voice_maker"})), "没交 · 这台在名录里没有登记「念字」服务（tts），只收管念字的那台交的声音");
         assert_eq!(line(json!({"error": "not_wav", "n": 2, "message": "只收单声道"})), "没交 · 第 2 段：只收单声道");
         assert_eq!(line(json!({"error": "backfill_device"})), "没补 · 这个设备号不在补录的七位里");
+        assert_eq!(line(json!({"error": "backfill_maker"})), "没补 · 补录只收高桥那台（537063009）交的");
         assert_eq!(line(json!({"error": "backfill_done"})), "没补 · 这位的声音已经定了，补录每位只能一次");
         assert_eq!(line(json!({"error": "backfill_closed"})), "没补 · 补录 2027-01-15 起关了");
         let pick = Cmd::Pick { on: "x".into(), n: 1, words: None, voice: true };

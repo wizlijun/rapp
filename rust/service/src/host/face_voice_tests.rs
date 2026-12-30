@@ -404,6 +404,10 @@ async fn backfill_only_once_and_only_the_seven() {
     // Not from the voice service's device.
     let r = run(Some(&d), &place(t.path(), TONY), &fill(XIAOSAN, std::slice::from_ref(&locked)), NOON).await;
     assert_eq!(r["error"], "not_voice_maker", "{r}");
+    // Another device with the voice service in the directory: still not 高桥's.
+    tts_on(&d, XIAOBU).await;
+    let r = run(Some(&d), &place(t.path(), XIAOBU), &fill(XIAOSAN, std::slice::from_ref(&locked)), NOON).await;
+    assert_eq!(r["error"], "backfill_maker", "{r}");
     // An eighth device.
     let r = run(Some(&d), &tts, &fill(TONY, std::slice::from_ref(&locked)), NOON).await;
     assert_eq!(r["error"], "backfill_device", "{r}");
@@ -557,7 +561,7 @@ fn a_round_at_most_five_mb() {
 #[test]
 fn refused_backfills_are_logged() {
     let fill = json!({"op": "voices", "backfill": true});
-    for e in ["backfill_device", "backfill_done", "backfill_closed", "not_voice_maker"] {
+    for e in ["backfill_device", "backfill_done", "backfill_closed", "backfill_maker", "not_voice_maker"] {
         let r = json!({"ok": false, "error": e});
         assert_eq!(backfill_refused(XIAOSAN, TONY, &fill, &r), Some(json!({"device": XIAOSAN, "by": TONY, "error": e})), "{e}");
     }

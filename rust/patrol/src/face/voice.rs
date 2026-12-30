@@ -28,6 +28,8 @@ pub const BACKFILL: [(&str, &str, &str); 7] = [
     ("462920235", "2026-12-30T21:50:00+09:00", "wx-1798634827-036936"),
     ("785642303", "2026-12-30T21:50:00+09:00", "wx-1798634827-036936"),
 ];
+/// The only device a backfill is taken from (12-31): 高桥's, where the seven locked voices are.
+pub const BACKFILL_MAKER: &str = "537063009";
 /// The backfill is shut from this hour on.
 pub const BACKFILL_UNTIL: &str = "2027-01-15T00:00:00+09:00";
 
@@ -223,11 +225,15 @@ pub fn pick_voice_into(card: Value, n: usize, now: &str) -> Result<Value, Fail> 
 
 /// The voice the owner locked in rapp-tts before the cards had any, given once by the voice service's device `me` for one
 /// of the seven (12-31), on its card: the card's sample, picked by the owner at the hour and in the message of
-/// [`BACKFILL`], and a round with no candidates. Refused for any other device (`backfill_device`), from [`BACKFILL_UNTIL`]
+/// [`BACKFILL`], and a round with no candidates. Refused when given by any device but [`BACKFILL_MAKER`]
+/// (`backfill_maker`), for any device not of the seven (`backfill_device`), from [`BACKFILL_UNTIL`]
 /// on (`backfill_closed`), and once the voice was ever settled: a pick, one in the history, a version on, a sample the
 /// owner put there (`backfill_done`).
 #[allow(clippy::too_many_arguments)]
 pub fn backfill_into(card: Value, sha: &str, w: &Wav, text: &str, desc: &str, device: &str, me: &str, now: DateTime<FixedOffset>, note: Option<&str>) -> Result<Value, Fail> {
+    if me != BACKFILL_MAKER {
+        return Err(Fail::Code("backfill_maker"));
+    }
     let Some((_, at, wx)) = BACKFILL.iter().find(|b| b.0 == device) else { return Err(Fail::Code("backfill_device")) };
     let until = DateTime::parse_from_rfc3339(BACKFILL_UNTIL).map_err(|_| Fail::Code("backfill_closed"))?;
     if now >= until {
@@ -420,6 +426,11 @@ mod tests {
         assert_eq!(fill(card(), "785642303", at("2027-03-01T00:00:00+09:00")).unwrap_err(), Fail::Code("backfill_closed"));
         assert!(fill(card(), "785642303", at("2027-01-14T23:59:59+09:00")).is_ok(), "the last second before");
         assert!(matches!(backfill_into(card(), "ref", &w, "", "x", "785642303", "537063009", now, None), Err(Fail::Usage(_))), "no text");
+        // Only 高桥's device gives one: another, even with the voice service, does not.
+        assert_eq!(BACKFILL_MAKER, "537063009");
+        for me in ["183996212", "785642303", "591813612", ""] {
+            assert_eq!(backfill_into(card(), "ref", &w, TEXT, "x", "785642303", me, now, None).unwrap_err(), Fail::Code("backfill_maker"), "{me}");
+        }
 
         let c = fill(card(), "785642303", now).unwrap();
         assert_eq!(c["voice"], json!({"sha256": "ref", "mime": "audio/wav", "size": 441_656, "at": "2026-12-30T21:50:00+09:00", "by": "owner"}), "the card's sample, the owner's, at their hour");

@@ -192,7 +192,7 @@ rapp host face seal <设备>             东家定下来（东家自己运行；
 rapp host face voice <设备> <文件>     存声音样本（WAV、MP3、M4A、OGG，最多 1 MB）；定下来以后只有东家能换
 rapp host face get <设备> [--to 目录]  取那位的候选、定妆稿和声音（声音候选、挑定的那一段）到本机
 rapp host face voices <设备> <wav>… --text <参考句> --desc <描述> [--meta <json 文件>]   管「念字」服务的那台交 1 到 5 段声音候选（WAV、单声道、16 位、3 到 15 秒、每段不超过 1 MB）；交了新的一轮，上一轮没挑的作废
-rapp host face voices <设备> <ref.wav> --text <参考句> --desc <描述> --backfill-locked [--note 话]   补录东家 12-30 在微信里定下的声音：要先有卡；只收那七位，每位一次，2027-01-15 起关
+rapp host face voices <设备> <ref.wav> --text <参考句> --desc <描述> --backfill-locked [--note 话]   补录东家 12-30 在微信里定下的声音：要先有卡；只收高桥那台（537063009）交的、那七位，每位一次，2027-01-15 起关
 rapp host face pick <设备> <第几段> --voice   东家挑一段声音（1 到 5；东家自己运行；退出 5 同上）
 rapp host wear ls [--on 设备] [--json]  看这台（或那台）Host 的衣橱：每一身、现穿的那身
 rapp host wear get [哪一身] [--on 设备] [--to 目录]   取一身到本机；不写是现穿的

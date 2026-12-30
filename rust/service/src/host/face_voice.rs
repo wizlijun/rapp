@@ -11,7 +11,8 @@
 //!
 //! A card first (`no card`), the backfill too. Only the device that has the voice service in the directory
 //! (`svc:<device>:tts`) gives recordings (spec R3.4, `not_voice_maker`). The seven voices the owner locked in rapp-tts
-//! before the cards had any are given once each the same way, as picked by the owner then (`backfill`). Picking is the
+//! before the cards had any are given once each the same way, as picked by the owner then, and only by 高桥's device
+//! (`voice::BACKFILL_MAKER`; `backfill_maker` for another, even with the voice service): `backfill`. Picking is the
 //! owner's (`host_face_pick` with `voice: true`).
 
 use super::face::{chunk_doc, clear_pieces, fail, fail_of, files_doc, is_named, keep_pic, list_voice, now_text, sha_of, size_of, step_on, with_voice, writer, Place, CHUNK, DOC, FILES_MAX, VOICE};
@@ -229,7 +230,7 @@ pub(crate) fn backfill_event(device: &str, by: &str, r: &Value) -> Value {
 
 /// The audit line of a backfill refused (`host_voice_backfill_refused`): whose voice, the device that gave it, why.
 pub(crate) fn backfill_refused(device: &str, by: &str, cmd: &Value, r: &Value) -> Option<Value> {
-    let refused = ["backfill_device", "backfill_done", "backfill_closed", "not_voice_maker"];
+    let refused = ["backfill_device", "backfill_done", "backfill_closed", "backfill_maker", "not_voice_maker"];
     let e = r["error"].as_str().filter(|e| refused.contains(e))?;
     (cmd["op"] == "voices" && cmd["backfill"] == true && r["ok"] != true).then(|| json!({"device": device, "by": by, "error": e}))
 }
