@@ -299,7 +299,14 @@ fn roundtable_pids(ps: &str) -> Vec<u32> {
 }
 
 /// This account's round table windows now (macOS); none when ps cannot be read.
+/// (A debug build reads `ps`'s output from the file `RAPP_TEST_PS` names, when set, on every platform; no file: no
+/// window. So tests never see the windows really open on the machine running them: rt-update-test.)
 fn roundtable_running() -> Vec<u32> {
+    if cfg!(debug_assertions) {
+        if let Some(path) = std::env::var_os("RAPP_TEST_PS") {
+            return roundtable_pids(&std::fs::read_to_string(path).unwrap_or_default());
+        }
+    }
     if !cfg!(target_os = "macos") {
         return Vec::new();
     }

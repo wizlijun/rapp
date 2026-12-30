@@ -158,10 +158,23 @@ impl Run {
     }
 }
 
+/// The process table `rapp update` reads for the round table's windows (rt-update-test): a file in the test's
+/// dir, so no test sees the windows really open on the machine running it. No file: no window open.
+fn fake_ps(local: &Path) -> std::path::PathBuf {
+    local.join("fake-ps.txt")
+}
+
+/// An old round table window open in the fake process table, as `ps -x -o pid=,comm=` prints it.
+fn open_old_window(local: &Path) {
+    let line = "  4242 /Applications/rapp.app/Contents/Helpers/rapp-roundtable.app/Contents/MacOS/rapp-roundtable\n";
+    std::fs::write(fake_ps(local), line).unwrap();
+}
+
 async fn rapp(local: &Path, args: &str) -> Run {
     let o = tokio::process::Command::new(env!("CARGO_BIN_EXE_rapp-cli"))
         .args(args.split_whitespace())
         .env("RAPP_LOCAL", local)
+        .env("RAPP_TEST_PS", fake_ps(local))
         .stdin(Stdio::null())
         .output()
         .await
@@ -213,11 +226,15 @@ async fn update_installs_and_reports() {
     assert!(r.stderr.contains("安装中"), "{}", r.stderr);
 }
 
+fn rt(v: &str) -> Value {
+    json!({"path": "/Applications/rapp.app/Contents/Helpers/rapp-roundtable.app", "version": v})
+}
+
 /// rt-update: the install says which round table window rApp carries now, and names a copy put in by hand.
+/// No window open (whatever really runs on the machine testing it).
 #[tokio::test]
 async fn update_says_the_round_table_version() {
     let dir = tempfile::tempdir().unwrap();
-    let rt = |v: &str| json!({"path": "/Applications/rapp.app/Contents/Helpers/rapp-roundtable.app", "version": v});
     let mine = json!([{"path": "/Users/x/Applications/rapp-roundtable.app", "version": "0.2.0"}]);
     let f = Fake::new(dir.path(), with(ready(), json!({"roundtable": rt("0.3.5"), "roundtable_others": []}))).await;
     f.then(
@@ -237,6 +254,41 @@ async fn update_says_the_round_table_version() {
     assert_eq!(
         r.json()["roundtable"],
         json!({"version": "0.3.6", "from": "0.3.5", "old_window_open": false, "others": []})
+    );
+}
+
+/// rt-update-test: a round table window open before the install runs on as the old one, and the install says so.
+#[tokio::test]
+async fn update_says_an_old_round_table_window_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    open_old_window(dir.path());
+    let mine = json!([{"path": "/Users/x/Applications/rapp-roundtable.app", "version": "0.2.0"}]);
+    let f = Fake::new(dir.path(), with(ready(), json!({"roundtable": rt("0.3.5"), "roundtable_others": []}))).await;
+    f.then(
+        "update_apply",
+        vec![(100, json!({"current": "0.15.36", "state": "idle", "roundtable": rt("0.3.6"), "roundtable_others": mine}))],
+    );
+    let r = rapp(dir.path(), "update").await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let lines: Vec<&str> = r.stdout.trim().lines().collect();
+    assert_eq!(
+        lines[..3],
+        [
+            "已升级到 0.15.36（原来 0.15.35）",
+            "圆桌骑士：0.3.6（原来 0.3.5）",
+            "圆桌骑士的窗口开着的还是原来那个：关掉它，再在 rApp 里点「圆桌骑士」或按 ⌃⌘K，就是新版",
+        ],
+        "{lines:?}"
+    );
+    assert!(lines[3].starts_with("另外装的圆桌骑士：/Users/x/Applications/rapp-roundtable.app（0.2.0）"), "{lines:?}");
+
+    let f2 = Fake::new(dir.path(), with(ready(), json!({"roundtable": rt("0.3.5")}))).await;
+    f2.then("update_apply", vec![(100, json!({"current": "0.15.36", "state": "idle", "roundtable": rt("0.3.6")}))]);
+    let r = rapp(dir.path(), "update --json").await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(
+        r.json()["roundtable"],
+        json!({"version": "0.3.6", "from": "0.3.5", "old_window_open": true, "others": []})
     );
 }
 
