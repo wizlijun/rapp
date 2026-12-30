@@ -65,6 +65,8 @@ const FAR_HOLD: u64 = 10;
 const ROW: &[&str] = &[
     "id", "name", "st", "fg", "cwd", "by", "ps", "resume", "host_agent", "keep", "adopted", "restarted", "restart_ran", "card", "notes", "ai", "need", "risk",
     "external_round",
+    // What the Host handed the owner and the owner has not opened (rt-docs): only with `docs`, on the Host's row.
+    "docs",
 ];
 
 /// The answer of the device `id` to the IPC command `cmd`, made anew. Once `left` completes nothing more is asked of it, and
@@ -500,6 +502,7 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
     }
     super::to_the_host(state, verb, &mut r);
     risk_named(state, verb, &mut r).await;
+    super::with_docs(state, verb, &args, &mut r).await;
     finish(&mut s, &r).await?;
     taken(&mut s, TAKE_WAIT).await;
     Ok(())
@@ -847,6 +850,8 @@ pub(crate) mod tests {
         let me = json!({"term": ME, "name": "boss"});
         for (cmd, word, caller, args) in [
             (json!({"cmd": "term_ls", "caller": ME}), "ls", Value::Null, json!({})),
+            // What the Host handed the owner (rt-docs): the other device adds it.
+            (json!({"cmd": "term_ls", "docs": true}), "ls", Value::Null, json!({"docs": true})),
             (json!({"cmd": "term_find", "term": "w"}), "find", Value::Null, json!({"term": "w"})),
             (
                 json!({"cmd": "term_open_cmd", "caller": ME, "name": "w", "cwd": "x", "cwd_here": "/here/x", "argv": ["ls"]}),

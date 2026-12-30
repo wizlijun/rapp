@@ -164,7 +164,7 @@ mod tests {
     use std::time::Instant;
 
     fn folder(path: PathBuf, how: How) -> Grant {
-        Grant { path, how, by: T.into(), at: 1, seen: None, ok: false, dir: true }
+        Grant { path, how, by: T.into(), at: 1, seen: None, ok: false, dir: true, opened: false }
     }
 
     #[test]

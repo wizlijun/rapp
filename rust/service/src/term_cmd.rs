@@ -111,7 +111,9 @@ struct Verb {
 
 /// Those that another device may be asked for, and may ask this one for.
 static VERBS: [Verb; 12] = [
-    Verb { ipc: "term_ls", word: "ls", op: "told", fields: &[], acts: false, told: &["busy", "terms"] },
+    // `docs`: the Host's row has what it handed the owner that the owner has not opened (rt-docs, `res::docs`); this
+    // service adds it, serve never sees it. An older device leaves it out.
+    Verb { ipc: "term_ls", word: "ls", op: "told", fields: &["docs"], acts: false, told: &["busy", "terms"] },
     Verb { ipc: "term_find", word: "find", op: "find", fields: &["term"], acts: false, told: &["term", "name", "st"] },
     Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv", "hold", "no_pin", "note", "keep"], acts: true, told: &["term", "name"] },
     Verb {
@@ -280,6 +282,7 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left
     if let Some(verb) = verb {
         to_the_host(state, verb, &mut v);
         risk_named(state, verb, &mut v).await;
+        with_docs(state, verb, cmd, &mut v).await;
     }
     let caller = done_for(state, caller, &mut v);
     if let (Some(op), Some(id)) = (traced, &id) {
@@ -288,6 +291,18 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, peer_pid: Option<u32>, left
     v["device"] = json!(id);
     v
 }
+
+/// The answer `v` to a `term_ls` asked with `docs` (`asked`): the Host's row with them (rt-docs, `res::docs::attach`).
+#[cfg(feature = "full")]
+async fn with_docs(state: &Arc<State>, verb: &Verb, asked: &Value, v: &mut Value) {
+    if verb.word == "ls" && asked["docs"] == true && v["ok"] == true {
+        crate::res::docs::attach(state, v).await;
+    }
+}
+
+/// The JetKVM build has no Host, so nothing it handed over.
+#[cfg(not(feature = "full"))]
+async fn with_docs(_state: &Arc<State>, _verb: &Verb, _asked: &Value, _v: &mut Value) {}
 
 /// The JetKVM build has no Host (rapp-edge design §3.1): nothing to say.
 #[cfg(not(feature = "full"))]
@@ -471,6 +486,10 @@ pub(crate) async fn caller_of(state: &Arc<State>, rapp_term: Option<&str>, peer_
 /// What serve is asked for `verb` with `args` (its [`Verb::args`]) on this device, `here`; `far` goes with a `caller` on another.
 fn request(verb: &Verb, args: Value, here: &str, caller: Option<&Caller>, far: Option<&Far>) -> Result<Value, &'static str> {
     let mut req = args;
+    // Not serve's: the service answers it (`with_docs`).
+    if let Some(o) = req.as_object_mut() {
+        o.remove("docs");
+    }
     req["op"] = json!(verb.op);
     if verb.acts {
         (req["here"], req["caller"]) = (json!(here), json!(caller));

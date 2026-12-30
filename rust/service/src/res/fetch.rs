@@ -85,7 +85,7 @@ pub async fn get(state: &Arc<State>, cmd: &Value, far: watch::Sender<(u64, u64)>
 }
 
 /// Device, session (as it is stored, `key::stored_id`) and path of the `addr` in `cmd`; None when that is none of a device.
-pub(super) fn addressed(cmd: &Value) -> Option<(String, String, String)> {
+pub(crate) fn addressed(cmd: &Value) -> Option<(String, String, String)> {
     let (device, term, path) = cmd["addr"].as_str().and_then(rapp_net::res_addr::parse)?;
     rapp_net::crypto::is_valid_id(&device).then(|| (device, rapp_term::key::stored_id(&term), path))
 }

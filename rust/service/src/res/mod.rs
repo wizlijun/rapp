@@ -2,6 +2,7 @@
 
 pub mod check;
 pub mod dir;
+pub mod docs;
 pub mod fetch;
 pub mod grants;
 pub mod link;
@@ -13,6 +14,8 @@ mod preview_win;
 mod screen;
 #[cfg(test)]
 mod history_tests;
+#[cfg(test)]
+mod docs_tests;
 pub mod send;
 pub mod serve;
 pub mod there;

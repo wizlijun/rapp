@@ -278,7 +278,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     },
                     // `rapp view` (rapp-view spec): the window's answer only from the window, which says the owner's token.
                     #[cfg(feature = "full")]
-                    "view" => crate::view::ipc(state, &cmd).await,
+                    "view" => attended(lines.get_mut(), |asker| crate::view::ipc(state, &cmd, asker)).await,
                     #[cfg(feature = "full")]
                     "view_done" if owner => crate::view::done(state, &cmd),
                     #[cfg(feature = "full")]

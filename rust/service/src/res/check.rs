@@ -219,7 +219,7 @@ mod tests {
         Env { _t: t, root, home, data }
     }
 
-    fn grant(p: PathBuf, how: How, ok: bool) -> Grant { Grant { path: p, how, by: "t".into(), at: 1, seen: None, ok, dir: false } }
+    fn grant(p: PathBuf, how: How, ok: bool) -> Grant { Grant { path: p, how, by: "t".into(), at: 1, seen: None, ok, dir: false, opened: false } }
     #[cfg(unix)]
     fn folder(p: PathBuf, how: How, ok: bool) -> Grant { Grant { dir: true, ..grant(p, how, ok) } }
 

@@ -192,7 +192,7 @@ pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
                         one["dir"] = json!(true);
                     }
                     added.push(one);
-                    state.res.add(&term, Grant { path: canon, how: How::Said, by: term.clone(), at, seen: None, ok: false, dir });
+                    state.res.add(&term, Grant { path: canon, how: How::Said, by: term.clone(), at, seen: None, ok: false, dir, opened: false });
                     (path, size, "ok")
                 }
                 Err(why) => {
@@ -309,6 +309,22 @@ async fn list_on(disk: Disk, state: &Arc<State>, term: &str, dirs: bool) -> Valu
     r
 }
 
+/// The owner opened `path` (links followed), a file of this device, in rApp's window by its path (`rapp view`, rt-docs):
+/// every session that handed it over has it as opened. Off the async threads; a list that cannot be written is a warning.
+pub async fn opened_here(state: &Arc<State>, path: PathBuf) {
+    let state = state.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        let mut any = false;
+        for term in state.res.terms_with(&path) {
+            any |= state.res.mark_opened(&term, &path);
+        }
+        if any {
+            save(&state);
+        }
+    })
+    .await;
+}
+
 /// A handed-over file, open for reading; size and time (ms) are those of the open file.
 pub struct Open {
     pub file: File,
@@ -353,10 +369,14 @@ async fn open_listed(state: &Arc<State>, term: &str, path: PathBuf, ui: bool, fr
             super::log::tapped(&state, &data, &device, (from.0, from.1.as_deref()), &term, &path, How::Screen);
             save(&state);
         }
+        // The owner has seen it (rt-docs): only a person's tap, never a program that reads it (`rapp res get`).
+        if ui && state.res.mark_opened(&term, &path) {
+            save(&state);
+        }
         if ui {
             // Every time: the document may refer to more than when it was handed over or opened before.
             for (path, _) in refs_of(&path, &file).iter().filter_map(|r| fit(r, &home, &data).ok()) {
-                state.res.add(&term, Grant { path, how: How::Screen, by: term.clone(), at: now_ms(), seen: None, ok: false, dir: false });
+                state.res.add(&term, Grant { path, how: How::Screen, by: term.clone(), at: now_ms(), seen: None, ok: false, dir: false, opened: false });
             }
         }
         Ok(Open { file, path, size: m.len(), mtime: super::store::mtime_ms(&m) })
@@ -421,7 +441,7 @@ pub(super) mod tests {
     fn listed(d: &Dev, dir: &Path, name: &str, how: How) -> PathBuf {
         let path = dir.join(name);
         fs::write(&path, "x").unwrap();
-        d.svc.state.res.add(T, Grant { path: path.clone(), how, by: T.into(), at: 1, seen: None, ok: false, dir: false });
+        d.svc.state.res.add(T, Grant { path: path.clone(), how, by: T.into(), at: 1, seen: None, ok: false, dir: false, opened: false });
         path
     }
 
@@ -485,7 +505,7 @@ pub(super) mod tests {
         fs::write(cwd.join("a.md"), "x").unwrap();
         let (d, _) = service(Some(json!({"ok": true, "term": T, "cwd": cwd, "paths": ["docs/", "out/images", "./a.md"]}))).await;
         // Found on the screen earlier, not there any more, and nobody opened it.
-        d.svc.state.res.add(T, Grant { path: cwd.join("old"), how: How::Screen, by: T.into(), at: 1, seen: None, ok: false, dir: true });
+        d.svc.state.res.add(T, Grant { path: cwd.join("old"), how: How::Screen, by: T.into(), at: 1, seen: None, ok: false, dir: true, opened: false });
         let folder = |seen: &[&str]| {
             let mut v = json!({"size": null, "exists": true, "dir": true});
             if !seen.is_empty() {

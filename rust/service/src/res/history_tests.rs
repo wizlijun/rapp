@@ -124,7 +124,7 @@ async fn a_path_in_the_history_opens_after_500_more() {
     scrolled_off(&shown, "./a.md");
     for i in 0..MAX_GRANTS {
         let p = cwd.join(format!("{i}.md"));
-        d.svc.state.res.add(T, Grant { path: p, how: How::Screen, by: T.into(), at: 2, seen: None, ok: false, dir: false });
+        d.svc.state.res.add(T, Grant { path: p, how: How::Screen, by: T.into(), at: 2, seen: None, ok: false, dir: false, opened: false });
     }
     assert_eq!(d.svc.state.res.list(T).len(), MAX_GRANTS);
     assert!(!listed(&d, &a), "pushed off the list");

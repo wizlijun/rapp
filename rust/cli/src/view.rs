@@ -72,6 +72,8 @@ pub fn exit_of(code: &str) -> i32 {
         "denied" => 7,
         "no_window" => 8,
         "timeout" => 9,
+        // A `rapp://` address of another device that could not be asked (rt-docs).
+        "offline" => 10,
         _ => 1,
     }
 }
@@ -110,7 +112,7 @@ pub fn finish(json: bool, r: &Value, started: bool) -> i32 {
     if r["ok"] == true {
         if json {
             let mut o = json!({"ok": true, "kind": r["kind"], "shown": r["shown"]});
-            for k in ["path", "url"] {
+            for k in ["path", "url", "addr"] {
                 if r[k].is_string() {
                     o[k] = r[k].clone();
                 }
@@ -267,7 +269,7 @@ mod tests {
         let (cwd, abs) = if cfg!(windows) { (Path::new(r"C:\w\d"), r"C:\x\a.md") } else { (Path::new("/w/d"), "/x/a.md") };
         assert_eq!(resolve("a.md", cwd), cwd.join("a.md").to_string_lossy());
         assert_eq!(resolve("../b/a.md", cwd), cwd.join("../b/a.md").to_string_lossy());
-        for same in [abs, "~/a.md", "~", "https://a/b", "file:///x", "javascript:alert(1)", "rapp-copy:x"] {
+        for same in [abs, "~/a.md", "~", "https://a/b", "file:///x", "javascript:alert(1)", "rapp-copy:x", "rapp://123456789/term:pty:1798438389T00/w/a.md"] {
             assert_eq!(resolve(same, cwd), same, "{same}");
         }
     }
@@ -283,6 +285,7 @@ mod tests {
             ("denied", 7),
             ("no_window", 8),
             ("timeout", 9),
+            ("offline", 10),
             ("failed", 1),
             ("anything else", 1),
         ] {
