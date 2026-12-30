@@ -267,7 +267,7 @@ pub fn quote_words_for(argv: &[String], shell_path: &str) -> Option<String> {
             if !w.is_empty() && w.char_indices().all(|(i, c)| plain(i, c)) {
                 out.push(w.clone());
             } else {
-                let q = format!("'{}'", w.replace('\'', "''"));
+                let q = crate::pty::win_words::ps_quote(w);
                 if idx == 0 {
                     out.push(format!("& {q}"));
                 } else {
@@ -1900,6 +1900,9 @@ mod tests {
         }
         let line = quote_words_for(&argv, "cmd.exe").unwrap();
         assert_eq!(cmd_argv(&line), &argv[1..], "{line}");
+        // PowerShell takes `’` for a single quote too.
+        let typo = words(&["claude", "it\u{2019}s"]);
+        assert_eq!(ps_argv(&quote_words_for(&typo, "powershell.exe").unwrap(), false, false), ("claude".into(), typo[1..].to_vec()));
     }
 
     /// A record as another device sees it: never where it ran or what, nor how to take it up again.

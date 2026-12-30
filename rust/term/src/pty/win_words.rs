@@ -11,7 +11,9 @@
 //! its own, so that it writes the word as it is. Windows PowerShell 5.1 counts every `"` when it looks for a blank
 //! outside them (PowerShell 7 leaves out one after a backslash): a blank after an odd number of `"` in a word
 //! (`x="1 2"`) cannot get through it at all. Such a command goes after `--%`, where 5.1 writes the rest of the
-//! line as it is, but for `%NAME%`.
+//! line as it is: the words, written as the program reads them, are put in `$env:RAPP_ARGS` first and the line ends in
+//! `--% %RAPP_ARGS%`, which 5.1 expands once, after it looked for a `|`. A script (npm's `claude.ps1`) would get `--%`
+//! as a word: the program is the `.exe` or `.cmd` that `Get-Command -CommandType Application` finds.
 
 use super::launch_win::quote_arg;
 
@@ -118,9 +120,13 @@ pub struct PsCall {
     pub tail: bool,
 }
 
+/// The variable that holds the words after `--%` (the module's notes).
+pub const ARGS_VAR: &str = "RAPP_ARGS";
+
 /// `argv` (the program first) as one PowerShell statement that runs it in `shell`, either PowerShell when it is none,
-/// with each word as it is. None for an empty `argv`, and for a word that Windows PowerShell 5.1 cannot hand on even
-/// after `--%` (a `%`, which it expands there, or a `|` outside `"`, which ends it).
+/// with each word as it is. None for an empty `argv`, and for a line break in a word that needs `--%` (it would end
+/// the line). A `.cmd` program has cmd read its words once more: `&` and the like that are not between `"` for cmd
+/// (it turns them on and off at every `"`, `\"` too) still do something there.
 pub fn ps_call(argv: &[String], shell: Option<WinShell>) -> Option<PsCall> {
     let (prog, args) = argv.split_first()?;
     let call = |words: Vec<String>| format!("& {} {}", ps_quote(prog), words.join(" "));
@@ -129,8 +135,16 @@ pub fn ps_call(argv: &[String], shell: Option<WinShell>) -> Option<PsCall> {
         return Some(PsCall { text: call(words).trim_end().to_string(), tail: false });
     }
     if shell == Some(WinShell::WindowsPowerShell) && !args.iter().all(|a| fits_51(a)) {
+        if args.iter().any(|a| a.contains(['\r', '\n'])) {
+            return None;
+        }
         let rest = args.iter().map(|a| quote_arg(a)).collect::<Vec<_>>().join(" ");
-        return verbatim_ok(&rest).then(|| PsCall { text: format!("& {} --% {rest}", ps_quote(prog)), tail: true });
+        let text = format!(
+            "$env:{ARGS_VAR} = {}; & (Get-Command -Name {} -CommandType Application -TotalCount 1) --% %{ARGS_VAR}%",
+            ps_quote(&rest),
+            ps_quote(prog)
+        );
+        return Some(PsCall { text, tail: true });
     }
     let words: Vec<String> = args.iter().map(|a| ps_quote(&native(a))).collect();
     let text = match shell {
@@ -141,33 +155,19 @@ pub fn ps_call(argv: &[String], shell: Option<WinShell>) -> Option<PsCall> {
     Some(PsCall { text, tail: false })
 }
 
-/// Whether PowerShell writes `rest`, after `--%`, on the command line as it is: no `%` (`%NAME%` is expanded), and no
-/// `|` outside `"` (it ends the `--%`; PowerShell takes the typographic double quotes for `"` there too).
-fn verbatim_ok(rest: &str) -> bool {
-    let mut inside = false;
-    for c in rest.chars() {
-        match c {
-            '%' => return false,
-            '"' | '\u{201c}' | '\u{201d}' | '\u{201e}' => inside = !inside,
-            '|' if !inside => return false,
-            _ => {}
-        }
-    }
-    true
-}
-
 /// cmd's own characters outside its quotes: each goes behind a `^`.
 const CMD_SPECIAL: &str = "&|<>^()%";
 
 /// `text`, a command line, for cmd: its own characters outside its quotes (cmd turns them on and off at every `"`)
-/// behind a `^`. None when a `%` falls between them: cmd expands `%NAME%` there, and nothing escapes it.
-fn cmd_escape(text: &str) -> Option<String> {
+/// behind a `^`. None when a `%` falls between them and `strict`: cmd expands `%NAME%` there, and nothing escapes it.
+fn cmd_escape(text: &str, strict: bool) -> Option<String> {
     let mut out = String::with_capacity(text.len() + 8);
     let mut inside = false;
     for c in text.chars() {
         match c {
             '"' => inside = !inside,
-            '%' if inside => return None,
+            '%' if inside && strict => return None,
+            '%' if inside => {}
             c if !inside && CMD_SPECIAL.contains(c) => out.push('^'),
             _ => {}
         }
@@ -183,7 +183,7 @@ pub fn cmd_line(argv: &[String]) -> Option<String> {
     if argv.is_empty() {
         return None;
     }
-    cmd_escape(&argv.iter().map(|w| quote_arg(w)).collect::<Vec<_>>().join(" "))
+    cmd_escape(&argv.iter().map(|w| quote_arg(w)).collect::<Vec<_>>().join(" "), true)
 }
 
 /// The line that goes to the directory `dir`, and there runs `argv` if it got there, for the shell called `shell`
@@ -197,16 +197,17 @@ pub fn cd_and_run(dir: &str, argv: &[String], shell: Option<&str>) -> String {
     }
     let shell = shell.and_then(WinShell::of);
     if shell == Some(WinShell::Cmd) {
-        let line = cmd_escape(&quote_arg(dir)).zip(cmd_line(argv));
-        if let Some((dir, run)) = line {
-            return format!("cd /d {dir} && {run}");
-        }
+        // cmd has no hook: the Host is not typed into it. A `%` between quotes goes as it is, expanded if it names a
+        // variable.
+        let lossy = |t: &str| cmd_escape(t, false).unwrap_or_default();
+        let run = argv.iter().map(|w| quote_arg(w)).collect::<Vec<_>>().join(" ");
+        return format!("cd /d {} && {}", lossy(&quote_arg(dir)), lossy(&run));
     }
     let dir = ps_quote(dir);
-    match ps_call(argv, shell.filter(|s| *s != WinShell::Cmd)) {
+    match ps_call(argv, shell) {
         Some(PsCall { text, tail: true }) => format!("Set-Location -LiteralPath {dir} -ErrorAction Stop; {text}"),
         Some(PsCall { text, tail: false }) => format!("Set-Location -LiteralPath {dir}; if ($?) {{ {text} }}"),
-        // 5.1 cannot hand it on: as PowerShell 7 would have it.
+        // A line break in a word: the settings refuse that already. As PowerShell 7 would have it.
         None => match ps_call(argv, Some(WinShell::Pwsh)) {
             Some(c) => format!("Set-Location -LiteralPath {dir}; if ($?) {{ {} }}", c.text),
             None => format!("Set-Location -LiteralPath {dir}"),
@@ -377,6 +378,17 @@ pub(crate) mod sim {
             }
             k += 1;
         }
+        // `$env:RAPP_ARGS = '…'; & (Get-Command -Name '<prog>' …) --% %RAPP_ARGS%`.
+        let var = format!("$env:{}", super::ARGS_VAR);
+        if let Some(k) = toks.iter().position(|t| *t == (false, var.clone())) {
+            assert_eq!(toks[k + 1], (false, "=".into()), "{line}");
+            let after = toks.iter().position(|t| *t == (false, "--%".into())).map(|at| toks[at + 1].1.as_str());
+            assert_eq!(after, Some(format!("%{}%", super::ARGS_VAR).as_str()), "{line}");
+            verbatim = Some(toks[k + 2].1.clone());
+            let name = toks.iter().position(|t| *t == (false, "(Get-Command".into())).expect("Get-Command");
+            assert_eq!(toks[name + 1], (false, "-Name".into()), "{line}");
+            return Call { prog: toks[name + 2].1.clone(), words, verbatim, legacy: false };
+        }
         Call { prog, words, verbatim, legacy: line.contains("& { $PSNativeCommandArgumentPassing = 'Legacy'; & ") }
     }
 
@@ -385,7 +397,7 @@ pub(crate) mod sim {
     pub fn ps_argv(line: &str, pwsh: bool, cmd_file: bool) -> (String, Vec<String>) {
         let call = ps_parse(line);
         if let Some(v) = call.verbatim {
-            assert!(!v.contains('%'), "expanded: {v}");
+            // What 5.1 writes after `--%` (the variable expanded once).
             return (call.prog, split(&v));
         }
         let passing = match (pwsh, call.legacy || cmd_file) {
@@ -438,11 +450,12 @@ mod tests {
     const AGY: &str = r#"{"agentMode":"accept-edits","enableTerminalSandbox":false,"toolPermission":"request-review","permissions":{"allow":["command(rapp)"]}}"#;
 
     /// Words that are hard to hand on, each alone after a program.
-    const HARD: [&str; 24] = [
+    const HARD: [&str; 25] = [
         AGY,
         r#"{"a": "b c"}"#,
         r#"instructions="be brief""#,
         r#"x="1 2" y"#,
+        r#"p="a | 50%""#,
         "a b",
         r"C:\a b\",
         r"C:\a b\\",
@@ -494,12 +507,7 @@ mod tests {
         for w in HARD {
             let argv = v(&["agy", "--settings", w]);
             for (shell, pwsh) in [(Some(WinShell::WindowsPowerShell), false), (Some(WinShell::Pwsh), true), (None, false), (None, true)] {
-                let Some(call) = ps_call(&argv, shell) else {
-                    // Only 5.1 gives up, and only on a word that needs `--%` and has a `%` or a bare `|`.
-                    assert_eq!(shell, Some(WinShell::WindowsPowerShell), "{w:?}");
-                    assert!(!fits_51(w) && (w.contains('%') || w.contains('|')), "{w:?}");
-                    continue;
-                };
+                let call = ps_call(&argv, shell).unwrap();
                 // The shell not known: either PowerShell gets it, but for what only `--%` takes through 5.1.
                 if shell.is_none() && !pwsh && !fits_51(w) {
                     continue;
@@ -535,7 +543,17 @@ mod tests {
         );
         // A blank after an odd number of `"`: 5.1 only through `--%`.
         let c = ps_call(&v(&["codex", "-c", r#"instructions="be brief""#]), Some(WinShell::WindowsPowerShell)).unwrap();
-        assert_eq!(c, PsCall { text: r#"& 'codex' --% -c "instructions=\"be brief\"""#.into(), tail: true });
+        assert_eq!(
+            c,
+            PsCall {
+                text: r#"$env:RAPP_ARGS = '-c "instructions=\"be brief\""'; & (Get-Command -Name 'codex' -CommandType Application -TotalCount 1) --% %RAPP_ARGS%"#.into(),
+                tail: true
+            }
+        );
+        // A `%` and a `|` stay as they are: the variable is expanded once, after the `|` was looked for.
+        let c = ps_call(&v(&["codex", "-c", r#"x="50% | b""#]), Some(WinShell::WindowsPowerShell)).unwrap();
+        assert_eq!(ps_argv(&c.text, false, false), ("codex".into(), v(&["-c", r#"x="50% | b""#])));
+        assert_eq!(ps_call(&v(&["codex", "x=\"a\nb c\""]), Some(WinShell::WindowsPowerShell)), None, "a line break would end the line");
     }
 
     #[test]
@@ -571,8 +589,10 @@ mod tests {
         assert_eq!(cd_and_run("C:/h", &v(&["agy", "a b"]), Some("bash")), "cd 'C:/h' && 'agy' 'a b'");
         assert_eq!(
             cd_and_run(r"C:\h", &v(&["codex", "-c", r#"instructions="be brief""#]), Some("powershell")),
-            r#"Set-Location -LiteralPath 'C:\h' -ErrorAction Stop; & 'codex' --% -c "instructions=\"be brief\"""#
+            r#"Set-Location -LiteralPath 'C:\h' -ErrorAction Stop; $env:RAPP_ARGS = '-c "instructions=\"be brief\""'; & (Get-Command -Name 'codex' -CommandType Application -TotalCount 1) --% %RAPP_ARGS%"#
         );
+        // cmd: a `%` between quotes stays cmd's, never a PowerShell line.
+        assert_eq!(cd_and_run(r"C:\a b\100%", &v(&["agy"]), Some("cmd")), r#"cd /d "C:\a b\100%" && agy"#);
     }
 
     #[test]

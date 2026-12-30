@@ -156,10 +156,16 @@ impl HostCfg {
         if session_name(&c.name).as_ref() != Some(&c.name) {
             return Err("name must not be empty or have a colon, a dot or control characters".into());
         }
-        if c.line().len() > LINE_MAX {
+        if c.longest_line() > LINE_MAX {
             return Err("dir and start are too long".into());
         }
         Ok(c)
+    }
+
+    /// The length of [`line`](Self::line) in the shell that makes it longest (on Windows each writes it its own way).
+    fn longest_line(&self) -> usize {
+        let shells: &[&str] = if cfg!(windows) { &["powershell", "pwsh", "cmd"] } else { &[] };
+        shells.iter().map(|s| self.line_of(&self.start, Some(s)).len()).fold(self.line().len(), usize::max)
     }
 
     /// The command line that starts the Host, in its directory wherever the shell is by now.

@@ -85,17 +85,17 @@ fn csi_shape(seq: &[u8]) -> String {
     let (last, body) = body.split_last().map_or((b'?', body), |(l, b)| (*l, b));
     let private: String = body.iter().take_while(|c| (b'<'..=b'?').contains(*c)).map(|c| *c as char).collect();
     let body = &body[private.len()..];
-    let params = body.iter().take_while(|c| c.is_ascii_digit() || **c == b';').count();
+    let params = body.iter().take_while(|c| c.is_ascii_digit() || **c == b';' || **c == b':').count();
     let between: String = body[params..].iter().map(|c| if c.is_ascii_graphic() { *c as char } else { '.' }).collect();
     let mut shape = String::new();
     if params > 0 {
-        let marks: Vec<&str> = body[..params]
+        let marks: Vec<String> = body[..params]
             .split(|c| *c == b';')
             .enumerate()
             .map(|(i, p)| match p {
-                b"" => "",
-                b"1" if i == 0 && last == b'R' => "1",
-                _ => "n",
+                b"1" if i == 0 && last == b'R' => "1".to_string(),
+                // Sub-parameters (`38:2:255:0:0`): each its own mark.
+                p => p.split(|c| *c == b':').map(|s| if s.is_empty() { "" } else { "n" }).collect::<Vec<_>>().join(":"),
             })
             .collect();
         shape = marks.join(";");
@@ -146,6 +146,7 @@ mod tests {
         assert_eq!(kinds(b), ["report", "cursor_1_1", "w32_up", "w32_mod", "w32_key", "text", "enter", "ctrl", "csi A", "esc", "report", "cut"]);
         // Never the numbers: only their shape.
         assert_eq!(kinds(b"\x1b[1;43R\x1b[24;2R\x1b[;5H\x1b[?25h\x1b[0;0;0;1;0_"), ["csi 1;nR", "report", "csi ;nH", "csi ?nh", "csi n;n;n;n;n_"]);
+        assert_eq!(kinds(b"\x1b[38:2:255:0:0m"), ["csi n:n:n:n:nm"]);
         assert_eq!(kinds(b"\x1b"), ["cut"]);
         assert!(kinds(b"").is_empty());
     }
