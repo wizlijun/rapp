@@ -14,6 +14,8 @@ pub mod seats;
 pub mod status;
 pub mod turns;
 pub mod tv;
+pub mod tv_ipc;
+pub mod tv_now;
 
 use crate::state::State;
 use fetch::Dev;
@@ -332,6 +334,8 @@ pub struct Board {
     context: Arc<Fresh<Option<Value>>>,
     events: Arc<Fresh<Option<Arc<Vec<Value>>>>>,
     face: Arc<Fresh<Option<(u64, Value)>>>,
+    /// The TV's document (rapp-tv spec §7.1); what a change here wrote is put in at once.
+    tv: Arc<Fresh<Option<Value>>>,
     /// When what was kept of each device's Host (`fetch::keep`) was got: it is written once.
     kept: Mutex<std::collections::HashMap<String, Instant>>,
 }
@@ -444,6 +448,26 @@ async fn face_now(state: &Arc<State>) -> Option<Value> {
     owner::face_with(state, center)
 }
 
+/// The TV's document as last read (none without a center service, or before it was ever read).
+async fn tv_now_doc(state: &Arc<State>) -> Option<Value> {
+    if !crate::center_doc::has_center(state) {
+        return None;
+    }
+    let cell = state.chat_board.tv.clone();
+    let had = cell.last().and_then(|g| g.1);
+    let ask = {
+        let state = state.clone();
+        move || async move {
+            match crate::center_doc::get_doc(&state, tv::DOC).await {
+                Ok((_, v)) => Some(tv::doc_of(v)),
+                Err("no_center") => None,
+                Err(_) => had,
+            }
+        }
+    };
+    cell.get(|_| AGAIN, LIVE, (WAIT_NEW, WAIT_FIRST), ask).await.and_then(|g| g.1)
+}
+
 /// The seats with the Hosts on duty seated and the names of each kept; whether that changed anything.
 fn with_duty(s: Seats, on_duty: &[String], named: &[(String, String, String, Option<String>)]) -> (Seats, bool) {
     let (s, a) = s.with_hosts(on_duty);
@@ -455,8 +479,8 @@ async fn ls(state: &Arc<State>) -> Value {
     let started = Instant::now();
     let devs = fetch::devices(state);
     // Every piece at once, none waited for long (chat-ls-fast).
-    let (found, (s, at), context, events, face) =
-        tokio::join!(found_all(state, &devs), seats_now(state), context_now(state), events_now(state), face_now(state));
+    let (found, (s, at), context, events, face, tv_doc) =
+        tokio::join!(found_all(state, &devs), seats_now(state), context_now(state), events_now(state), face_now(state), tv_now_doc(state));
     let on_duty: Vec<String> = found.iter().filter(|f| matches!(f.0.row, Ok(Some(_)))).map(|f| f.0.dev.id.clone()).collect();
     // What the seats keep of each Host on duty here, for the devices that do not know it: its name and its device's.
     let named: Vec<(String, String, String, Option<String>)> = found
@@ -530,6 +554,11 @@ async fn ls(state: &Arc<State>) -> Value {
     }
     if let Some(f) = face {
         r["owner_avatar"] = f;
+    }
+    // The TV (rapp-tv spec §7.1): none without a center service, and the round table is as before.
+    if let Some(doc) = tv_doc {
+        let names = |d: &str| s.names.get(d).map(|n| n.0.clone()).filter(|n| !n.is_empty()).or_else(|| devs.iter().find(|x| x.id == d).map(|x| x.name.clone()));
+        r["tv"] = tv::view(&doc, rapp_net::audit::now_ms(), &names);
     }
     let took = started.elapsed();
     if took >= SLOW_LOG {

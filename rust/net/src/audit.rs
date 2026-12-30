@@ -34,6 +34,9 @@ pub mod via {
     /// The owner said a line to a Host in their own round-table window (`rapp chat say --owner`), sent or refused as
     /// `HOST_SEND`'s (round-table spec §9 rule 6).
     pub const ROUNDTABLE: &str = "roundtable";
+    /// The round table's TV switched, a channel registered or taken away (`rapp tv`, rapp-tv spec §6): `decision` is the
+    /// command (`show`, `meeting`, `add`, `rm`), `text` the title or name, never an address.
+    pub const TV: &str = "tv";
 }
 
 /// Where a person answered, when that is not the app or the phone.

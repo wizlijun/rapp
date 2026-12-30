@@ -47,6 +47,11 @@ impl Drop for Windows<'_> {
 pub(crate) struct Asker(tokio::sync::watch::Receiver<bool>);
 
 impl Asker {
+    /// For work nobody waits on: never gone.
+    pub fn never() -> Asker {
+        Asker(tokio::sync::watch::channel(false).1)
+    }
+
     /// Once it has closed its connection; never, while it is there.
     pub async fn gone(&self) {
         if self.0.clone().wait_for(|gone| *gone).await.is_err() {
@@ -597,6 +602,12 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                         let (far, at) = tokio::sync::watch::channel((0, 0));
                         let work = attended(lines.get_mut(), |asker| res_put(state, &cmd, far, asker));
                         telling(work, at, &mut w, "sent", cmd["progress"] == true).await
+                    }
+                    // `rapp tv` (rapp-tv spec): who switched is the terminal the process runs in, never what it says.
+                    #[cfg(feature = "full")]
+                    c if c.starts_with("tv_") => {
+                        let term = if matches!(c, "tv_ls" | "tv_now") { None } else { origin.term(state).await };
+                        crate::chat::tv_ipc::ipc(state, &cmd, crate::chat::tv_ipc::Caller { term, owner }).await
                     }
                     "pipe" => match pipe(state, &cmd).await {
                         Ok((p, path)) => {
