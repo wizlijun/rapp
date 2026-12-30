@@ -56,6 +56,9 @@ mod tests {
         // spoken-say: the phone's round table with its speaker on; the device's service makes the line.
         let v = json!({"cmd": "chat", "id": "d", "act": "say", "device": "d", "text": "几点了", "spoken": true});
         assert_eq!(op_of(&v).unwrap(), Op::Chat { act: "say".into(), args: json!({"device": "d", "text": "几点了", "spoken": true}) });
+        // say-all: the phone says it to each Host's own device with `all`; that device's service adds the line for everyone.
+        let v = json!({"cmd": "chat", "id": "d", "act": "say", "device": "d", "text": "大家好", "all": true});
+        assert_eq!(op_of(&v).unwrap(), Op::Chat { act: "say".into(), args: json!({"device": "d", "text": "大家好", "all": true}) });
         assert_eq!(op_of(&json!({"cmd": "chat", "id": "d", "act": "ls"})).unwrap(), Op::Chat { act: "ls".into(), args: Value::Null });
         assert!(op_of(&json!({"id": "d"})).is_err());
         let v = json!({"cmd": "chat", "id": "d", "act": "metric_ls"});

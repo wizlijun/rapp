@@ -27,13 +27,14 @@ pub fn when(sent: &Value) -> &'static str {
 const SLACK: u64 = 5;
 
 /// When the Host read the line `text` sent at `sent_at`, from the rows of its chat (`chat_log`'s `rows`): the first turn since
-/// whose words, without their source, are `text`, and that no other terminal sent.
+/// whose words, without their source and the lines rApp put after them (say-all, spoken-say), are `text`, and that no
+/// other terminal sent.
 pub fn read_at(rows: &[Value], text: &str, sent_at: u64) -> Option<u64> {
     let text = text.trim();
     rows.iter()
         .filter(|r| r["kind"] == "turn" && r["who"]["kind"] != "term")
         .filter(|r| r["at"].as_u64().is_some_and(|at| at + SLACK >= sent_at))
-        .find(|r| r["text"].as_str().is_some_and(|t| t.trim() == text))
+        .find(|r| r["text"].as_str().is_some_and(|t| super::bare_words(t).0.trim() == text))
         .and_then(|r| r["at"].as_u64())
 }
 
@@ -72,6 +73,14 @@ mod tests {
         // Another Host's line of the same words is not ours.
         assert_eq!(read_at(&[turn(200, "term", "看一下日志")], "看一下日志", 150), None);
         assert_eq!(read_at(&rows, "别的", 0), None);
+    }
+
+    /// say-all, spoken-say: the lines rApp put after the words are not looked at; the words are.
+    #[test]
+    fn a_line_with_the_lines_after_it_is_found_by_its_words() {
+        let (all, spoken) = (crate::chat::all_hint(Some("峻哥"), true), crate::chat::spoken_hint(None));
+        let rows = vec![turn(100, "me", &format!("看一下日志\n{all}\n{spoken}"))];
+        assert_eq!(read_at(&rows, "看一下日志", 99), Some(100));
     }
 
     #[test]

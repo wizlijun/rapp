@@ -5,11 +5,13 @@
 // (wired in char_table_page.dart, `charTablePageOf`):
 //   hello  {}                         {v: 1, ops}: the ops below this rApp has (no browser: no view; no recogniser: no voice)
 //   log    {device, limit ≤ 50}       `chat log` by the hub, as a Host's chat page reads it ([HubChatSource.logAnswer])
-//   say    {device | null, text, queue, trace?, spoken?}
+//   say    {device | null, text, queue, trace?, spoken?, all?}
 //                                     `chat say` to the Host's own device by the hub, which takes it as the owner's (the chat
 //                                     page's way); null: whoever takes up what is said to everyone, as the phone's group line
 //                                     finds them (`lead`). A Host that waits on the owner refuses it there (`blocked`): words
-//                                     never go into what it asks
+//                                     never go into what it asks. `all: true` with null (say-all): to every seated Host
+//                                     (`seated`), each to its own device with `all`, as `rapp chat say --all --json` answers:
+//                                     {ok, result, all: true, to: [each one's answer]}
 //   stop   {device}                   `chat stop` to the Host's own device, as the chat page's 停
 //   view   {target, device?}          a web address in the built-in browser; a path of the Host's terminal on [device], got
 //                                     and shown as the phone's file list does
@@ -146,6 +148,7 @@ class CharTableBridge {
     required this.log,
     required this.say,
     required this.lead,
+    required this.seated,
     required this.stop,
     this.view,
     this.voice,
@@ -162,8 +165,13 @@ class CharTableBridge {
   /// Says [text] to [device]'s Host as the owner: the answer as it came (`ok: false` too); throws [HubException].
   /// [spoken] (spoken-say): the owner listens with the speaker on; that device's service asks the Host for a short spoken
   /// answer first, with the same line as `rapp chat say --spoken`. An older device leaves it be (no `spoken` in the answer).
-  final Future<Map<String, dynamic>> Function(String device, String text, {required bool queue, String? trace, required bool spoken})
-      say;
+  /// [all] (say-all): it is one of a line said to everyone; that device's service tells the Host so, with the same line as
+  /// `rapp chat say --all`. An older device leaves it be (no `all` in the answer).
+  final Future<Map<String, dynamic>> Function(String device, String text,
+      {required bool queue, String? trace, required bool spoken, required bool all}) say;
+
+  /// The devices of every seated Host, nearest first, online or not (say-all).
+  final Future<List<String>> Function() seated;
 
   /// The device of whoever takes up what is said to everyone, online; null: nobody does.
   final Future<String?> Function() lead;
@@ -272,6 +280,8 @@ class CharTableBridge {
     final t = args['trace'];
     final trace = t is String && _trace.hasMatch(t) ? t : null;
     final spoken = args['spoken'] == true;
+    final all = args['all'] == true;
+    if (all && device == null) return _sayAll(text, queue: queue, trace: trace, spoken: spoken);
     final w = _words();
     final String? to;
     try {
@@ -280,9 +290,34 @@ class CharTableBridge {
       return _thrown(e, device ?? '');
     }
     if (to == null) return charRtFailed('no lead', w.everyoneNoLead);
+    return _sayOne(to, text, queue: queue, trace: trace, spoken: spoken, all: all);
+  }
+
+  /// say-all (峻哥（owner）12-31: what is said to everyone reaches everyone, as in a group chat): to every seated Host at once,
+  /// each to its own device as a line to one goes, with `all`; one that did not go stops none of the others. Ok when any
+  /// went; each one's answer in `to`, in the order they sit, its device in it.
+  Future<CharRtAnswer> _sayAll(String text, {required bool queue, String? trace, required bool spoken}) async {
+    final w = _words();
+    final List<String> seats;
+    try {
+      seats = await seated();
+    } catch (e) {
+      return _thrown(e, '');
+    }
+    if (seats.isEmpty) return charRtFailed('no seats', w.everyoneNoLead, {'all': true});
+    final to = await Future.wait(seats.map((d) async =>
+        <String, Object?>{'device': d, ...await _sayOne(d, text, queue: queue, trace: trace, spoken: spoken, all: true)}));
+    if (to.any((m) => m['ok'] == true)) return {'ok': true, 'result': 'sent', 'all': true, 'to': to};
+    return charRtFailed('not sent', '${to.first['message']}', {'result': 'failed', 'all': true, 'to': to});
+  }
+
+  /// [text] to [to]'s Host: the answer as it came, or why it did not go.
+  Future<CharRtAnswer> _sayOne(String to, String text,
+      {required bool queue, String? trace, required bool spoken, required bool all}) async {
+    final w = _words();
     final Map<String, dynamic> m;
     try {
-      m = await say(to, text, queue: queue, trace: trace, spoken: spoken);
+      m = await say(to, text, queue: queue, trace: trace, spoken: spoken, all: all);
     } catch (e) {
       return _thrown(e, to);
     }

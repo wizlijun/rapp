@@ -37,6 +37,10 @@ class _Asked {
   String? leadIs = 'd2';
   /// [spoken] of each say, in order.
   final spoken = <bool>[];
+  /// [all] of each say, in order; the seated Hosts' devices; what saying to one of them throws.
+  final all = <bool>[];
+  List<String> seatedAre = ['d1', 'd2'];
+  final throwsFor = <String, Object>{};
 }
 
 CharTableBridge _bridge(_Asked a,
@@ -51,15 +55,21 @@ CharTableBridge _bridge(_Asked a,
         if (a.logThrows case final e?) throw e;
         return a.logReply;
       },
-      say: (device, text, {required queue, trace, required spoken}) async {
+      say: (device, text, {required queue, trace, required spoken, required all}) async {
         a.calls.add(('say', (device, text, queue, trace)));
         a.spoken.add(spoken);
+        a.all.add(all);
         if (a.sayThrows case final e?) throw e;
+        if (a.throwsFor[device] case final e?) throw e;
         return a.sayReply;
       },
       lead: () async {
         a.calls.add(('lead', null));
         return a.leadIs;
+      },
+      seated: () async {
+        a.calls.add(('seated', null));
+        return a.seatedAre;
       },
       stop: (device) async {
         a.calls.add(('stop', device));
@@ -161,6 +171,39 @@ void main() {
       await b.call('say', {'device': 'd1', 'text': '几点了', 'spoken': 'yes'});
       expect(a.calls, [('say', ('d1', '几点了', false, 'rt-1')), ('say', ('d1', '几点了', false, null)), ('say', ('d1', '几点了', false, null))]);
       expect(a.spoken, [true, false, false]);
+    });
+
+    test('say-all: all: true with no device goes to every seated Host, each with all; one that did not go stops none', () async {
+      a.seatedAre = ['d1', 'd2', 'd3'];
+      a.throwsFor['d2'] = HubException('offline');
+      final r = await _bridge(a).call('say', {'device': null, 'text': '大家好', 'all': true, 'spoken': true, 'trace': 'rt-9'}) as Map;
+      expect(a.calls, [('seated', null), ('say', ('d1', '大家好', false, 'rt-9')), ('say', ('d2', '大家好', false, 'rt-9')), ('say', ('d3', '大家好', false, 'rt-9'))]);
+      expect(a.all, [true, true, true]);
+      expect(a.spoken, [true, true, true]);
+      expect((r['ok'], r['result'], r['all']), (true, 'sent', true));
+      final to = (r['to'] as List).cast<Map>();
+      expect(to.map((t) => t['device']), ['d1', 'd2', 'd3']);
+      expect((to[0]['ok'], to[2]['ok']), (true, true));
+      expect(to[1], {'device': 'd2', 'ok': false, 'error': 'offline', 'message': _zh.chatWhyOffline('Mac d2')});
+    });
+
+    test('say-all: nobody seated, or none went: not sent, and why', () async {
+      a.seatedAre = [];
+      expect(await _bridge(a).call('say', {'text': '大家好', 'all': true}), {'all': true, 'ok': false, 'error': 'no seats', 'message': _zh.everyoneNoLead});
+      a.seatedAre = ['d1'];
+      a.throwsFor['d1'] = HubException('offline');
+      final r = await _bridge(a).call('say', {'text': '大家好', 'all': true}) as Map;
+      expect((r['ok'], r['error'], r['result'], r['all'], r['message']), (false, 'not sent', 'failed', true, _zh.chatWhyOffline('Mac d1')));
+      expect((r['to'] as List).length, 1);
+    });
+
+    test('say-all: to one device with all: that one only, told it is to everyone; without all, as before', () async {
+      final b = _bridge(a);
+      await b.call('say', {'device': 'd1', 'text': '大家好', 'all': true});
+      await b.call('say', {'device': null, 'text': '大家好'});
+      await b.call('say', {'device': 'd1', 'text': '大家好', 'all': 'yes'});
+      expect(a.calls, [('say', ('d1', '大家好', false, null)), ('lead', null), ('say', ('d2', '大家好', false, null)), ('say', ('d1', '大家好', false, null))]);
+      expect(a.all, [true, false, false]);
     });
 
     test('refused: no words, a device that is no id, a number that is not one is dropped', () async {

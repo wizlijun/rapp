@@ -33,8 +33,8 @@ pub enum What {
     /// `on`: none is whoever takes up what is said to everyone. `owner`: the owner says it in their own window (the round
     /// table), with the owner's token (round-table spec §9 rule 6). `trace`: the line's number for the logs (`rapp voice`
     /// gives one, rt-voice-lost's kind), never its words. `spoken` (spoken-say): the owner listens with the speaker on; the
-    /// Host is asked for a short spoken answer first.
-    Say { on: Option<String>, queue: bool, owner: bool, text: String, trace: Option<String>, spoken: bool },
+    /// Host is asked for a short spoken answer first. `all` (say-all): to every seat, each Host told it was to everyone.
+    Say { on: Option<String>, queue: bool, owner: bool, text: String, trace: Option<String>, spoken: bool, all: bool },
     Stop { on: String },
     /// A line held for the end of the turn (`say --queue` for Claude Code), taken back unsent: its number.
     Unsay { on: String, id: u64 },
@@ -56,9 +56,13 @@ fn is_trace(t: &str) -> bool {
     !t.is_empty() && t.len() <= 32 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// `rapp chat say [--on 设备] [--queue] [--owner] [--spoken] [--trace 编号] [--json] [--] <一句话>`: after `--` all is words, and the words are one.
+/// `--all` with `--on`.
+pub const ALL_AND_ON: &str = "--all 是对在座的每一位说，不能和 --on 一起写";
+
+/// `rapp chat say [--on 设备 | --all] [--queue] [--owner] [--spoken] [--trace 编号] [--json] [--] <一句话>`: after `--` all is words, and the words are one.
 fn parse_say(args: &[String]) -> Result<(What, bool), String> {
     let (mut on, mut queue, mut owner, mut json, mut words, mut trace, mut spoken) = (None, false, false, false, vec![], None, false);
+    let mut all = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -70,15 +74,19 @@ fn parse_say(args: &[String]) -> Result<(What, bool), String> {
             "--queue" => queue = true,
             "--owner" => owner = true,
             "--spoken" => spoken = true,
+            "--all" => all = true,
             "--trace" => trace = Some(it.next().filter(|v| is_trace(v)).cloned().ok_or("--trace 后面要写编号（字母、数字和 -，最多 32 个）")?),
             "--json" => json = true,
             o if o.starts_with("--") => return Err(format!("不认识的选项：{o}")),
             w => words.push(w.to_string()),
         }
     }
+    if all && on.is_some() {
+        return Err(ALL_AND_ON.into());
+    }
     match &words[..] {
         [] => Err("要写一句话".into()),
-        [t] => Ok((What::Say { on, queue, owner, text: t.clone(), trace, spoken }, json)),
+        [t] => Ok((What::Say { on, queue, owner, text: t.clone(), trace, spoken, all }, json)),
         _ => Err("只能写一句话；有空格就加引号".into()),
     }
 }
@@ -289,10 +297,17 @@ pub fn log_lines(r: &Value) -> Vec<String> {
     out
 }
 
-/// Who said a turn's line in the group chat, and to whom: `你 → 小布`, `小布 对 小红B`.
+/// Who said a turn's line in the group chat, and to whom: `你 → 小布`, `小布 对 小红B`; to everyone (say-all): `你 → 大家`,
+/// `小布 → 大家`.
 fn said_to(row: &Value) -> String {
     let to = text(&row["name"]);
     let w = &row["who"];
+    if row["to_all"] == true {
+        return match row["from_host"]["name"].as_str() {
+            Some(n) => format!("{} → 大家", plain(n)),
+            None => format!("{} → 大家", who_word(w)),
+        };
+    }
     match w["kind"].as_str() {
         Some("term") if row["from_host"].is_object() => format!("{} 对 {to}", text(&row["from_host"]["name"])),
         Some("own") => format!("{to}（它自己接着做）"),
@@ -331,13 +346,16 @@ pub fn all_lines(r: &Value) -> Vec<String> {
             out.push(format!("{} 建议 · {}：{}", clock(&row["at"]), text(&row["name"]), plain(&row["text"].as_str().unwrap_or("").replace('\n', " "))));
             continue;
         }
-        let said = row["text"].as_str().map(|t| plain(&t.replace('\n', " "))).unwrap_or_default();
-        out.push(format!("{} {}：{}", clock(&row["at"]), said_to(row), said).trim_end().to_string());
+        // say-all: the words once; the others' turns of them only for their answers.
+        if row["again"] != true {
+            let said = row["text"].as_str().map(|t| plain(&t.replace('\n', " "))).unwrap_or_default();
+            out.push(format!("{} {}：{}", clock(&row["at"]), said_to(row), said).trim_end().to_string());
+        }
         if let Some(a) = row["answer"].as_object() {
             let body: Vec<String> = a.get("text").and_then(Value::as_str).unwrap_or("").lines().map(plain).collect();
             let shown = body.iter().take(3).cloned().collect::<Vec<_>>().join("\n      ");
             let more = if body.len() > 3 || a.get("cut") == Some(&json!(true)) { " …" } else { "" };
-            let owner = matches!(row["who"]["kind"].as_str(), Some("me" | "keys"));
+            let owner = matches!(row["who"]["kind"].as_str(), Some("me" | "keys")) && row["to_all"] != true;
             out.push(format!("{} {}{}：{}{}", clock(&a["at"].clone()), text(&row["name"]), if owner { "（负责）" } else { "" }, shown, more));
         }
     }
@@ -433,6 +451,7 @@ pub fn not_sent(r: &Value) -> (String, String, i32) {
         "working" if r["no_queue"] == true => format!("没送到 · 它在忙，它用的工具没有「排到后面」的办法。等它空了再送：rapp host send --on {device} --wait 600 …"),
         "working" => format!("没送到 · 它在忙，现在收不下。等它空了再送：rapp host send --on {device} --wait 600 …"),
         "no lead" => "没写 --on，也还没有接话的人：先 rapp chat seat lead <设备>".to_string(),
+        "no seats" => NO_SEATS.to_string(),
         OWNER_REFUSED => OWNER_SAY_LINE.to_string(),
         c if c.contains("unknown cmd") => OWNER_OLD_SERVICE.to_string(),
         _ => {
@@ -442,13 +461,16 @@ pub fn not_sent(r: &Value) -> (String, String, i32) {
         }
     };
     let exit = match code {
-        "no lead" => 2,
+        "no lead" | "no seats" => 2,
         OWNER_REFUSED => 5,
         c if c.contains("unknown cmd") => 5,
         c => crate::host::send_exit(c),
     };
     (code.to_string(), line, exit)
 }
+
+/// `--all` with nobody seated.
+pub const NO_SEATS: &str = "没送 · 还没有人入座：有 Host 在岗的设备会自己排上，也可以 rapp chat seat set <设备>…";
 
 /// The service's code for a command only the owner may give ([`crate::ipc::OWNER_REFUSED`]).
 const OWNER_REFUSED: &str = crate::ipc::OWNER_REFUSED;
@@ -460,9 +482,9 @@ const OWNER_OLD_SERVICE: &str = "没送 · 本机的 rApp 服务太旧，不认 
 
 /// The request for `rapp chat say`: with `--owner` the owner's token and no caller (neither `RAPP_TERM` nor the process
 /// counts then), or why it cannot be had; without, the terminal `RAPP_TERM` names.
-/// `local`: the service's `local/`, where `owner.token` is. `spoken`: as [`What::Say`]; the service adds the line.
+/// `local`: the service's `local/`, where `owner.token` is. `spoken`, `all`: as [`What::Say`]; the service adds the lines.
 #[allow(clippy::too_many_arguments)]
-fn say_cmd(on: Option<String>, queue: bool, owner: bool, text: String, trace: Option<String>, spoken: bool, rapp_term: Option<String>, local: &std::path::Path) -> Result<Value, &'static str> {
+fn say_cmd(on: Option<String>, queue: bool, owner: bool, text: String, trace: Option<String>, spoken: bool, all: bool, rapp_term: Option<String>, local: &std::path::Path) -> Result<Value, &'static str> {
     let mut cmd = match owner {
         true => json!({"cmd": "chat_say_owner", "device": on, "text": text}),
         false => json!({"cmd": "chat_say", "device": on, "caller": rapp_term, "text": text}),
@@ -475,6 +497,9 @@ fn say_cmd(on: Option<String>, queue: bool, owner: bool, text: String, trace: Op
     }
     if spoken {
         cmd["spoken"] = json!(true);
+    }
+    if all {
+        cmd["all"] = json!(true);
     }
     match owner {
         true => ipc::with_owner_in(cmd, local).map_err(|e| if e == crate::ipc::OWNER_ONLY_LINE { OWNER_SAY_LINE } else { OWNER_OLD_SERVICE }),
@@ -493,13 +518,48 @@ fn spoken_of(r: &mut Value, asked: bool) -> bool {
     took
 }
 
+/// With `--all`: whether the service took it (`all` in its answer). One from before it said the words to whoever takes up
+/// what is said to everyone, as without: `all: false` then, and a person is told.
+fn all_of(r: &mut Value, asked: bool) -> bool {
+    if !asked {
+        return true;
+    }
+    let took = r["all"] == true;
+    r["all"] = json!(took);
+    took
+}
+
+/// What a person reads after the line when the service did not take `--all`.
+pub const ALL_OLD_SERVICE: &str = "（本机的 rApp 服务太旧，不认 --all：这句只送给了接话的人；升级后在座的都收到）";
+
+/// The lines of `rapp chat say --all` for `r` (its answer): how many it reached, then one for each it was for, in the order
+/// they sit: as a line to that one says it went, or why not, by its device.
+pub fn say_all_lines(r: &Value) -> Vec<String> {
+    let to = r["to"].as_array().cloned().unwrap_or_default();
+    let went = to.iter().filter(|e| matches!(e["result"].as_str(), Some("sent" | "held"))).count();
+    let mut out = vec![match went {
+        0 => format!("对大家说了 · 一位也没送到，共 {} 位", to.len()),
+        n => format!("对大家说了 · 送到 {n} 位，共 {} 位", to.len()),
+    }];
+    for e in &to {
+        out.push(match e["result"].as_str() {
+            Some("sent" | "held") => sent_line(e),
+            _ => {
+                let who = e["device_name"].as_str().or(e["name"].as_str()).or(e["device"].as_str()).map(plain).unwrap_or_default();
+                format!("{who} · {}", not_sent(e).1)
+            }
+        });
+    }
+    out
+}
+
 /// What a person reads after the line when the service did not take `--spoken`.
 pub const SPOKEN_OLD_SERVICE: &str = "（本机的 rApp 服务太旧，不认 --spoken：话照常送了，没带「先说短句」的要求；升级后就有）";
 
 #[allow(clippy::too_many_arguments)]
-async fn say(on: Option<String>, queue: bool, owner: bool, text_: String, trace: Option<String>, spoken: bool, json_out: bool) -> ! {
+async fn say(on: Option<String>, queue: bool, owner: bool, text_: String, trace: Option<String>, spoken: bool, all: bool, json_out: bool) -> ! {
     let caller = std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty());
-    let cmd = match say_cmd(on, queue, owner, text_, trace, spoken, caller, &ipc::local_dir()) {
+    let cmd = match say_cmd(on, queue, owner, text_, trace, spoken, all, caller, &ipc::local_dir()) {
         Ok(c) => c,
         Err(line) => {
             let code = if line == OWNER_SAY_LINE { OWNER_REFUSED } else { "unsupported" };
@@ -516,6 +576,30 @@ async fn say(on: Option<String>, queue: bool, owner: bool, text_: String, trace:
         Err(Gone) => Out { json: json_out }.fail("not_running", NOT_RUNNING, None),
     };
     let took = spoken_of(&mut r, spoken);
+    let took_all = all_of(&mut r, all);
+    if !took_all && !json_out {
+        eprintln!("{ALL_OLD_SERVICE}");
+    }
+    // say-all: a line for each.
+    if r["to"].is_array() {
+        if !took && !json_out {
+            eprintln!("{SPOKEN_OLD_SERVICE}");
+        }
+        let lines = say_all_lines(&r).join("\n");
+        if r["ok"] == true {
+            Out { json: json_out }.ok(r.clone(), &lines);
+        }
+        let first = r["to"].as_array().and_then(|t| t.first()).cloned().unwrap_or(Value::Null);
+        let exit = not_sent(&first).2;
+        if json_out {
+            let mut v = r.clone();
+            (v["ok"], v["message"]) = (json!(false), json!(lines));
+            println!("{v}");
+        } else {
+            eprintln!("{lines}");
+        }
+        std::process::exit(exit)
+    }
     if r["ok"] == true {
         if !took && !json_out {
             eprintln!("{SPOKEN_OLD_SERVICE}");
@@ -583,7 +667,7 @@ async fn stop(on: String, json_out: bool) -> ! {
 pub async fn run(what: What, json_out: bool) -> ! {
     let out = Out { json: json_out };
     match what {
-        What::Say { on, queue, owner, text, trace, spoken } => say(on, queue, owner, text, trace, spoken, json_out).await,
+        What::Say { on, queue, owner, text, trace, spoken, all } => say(on, queue, owner, text, trace, spoken, all, json_out).await,
         What::Stop { on } => stop(on, json_out).await,
         What::Note { text } => note(text, json_out).await,
         What::Unsay { on, id } => unsay(on, id, json_out).await,
@@ -684,7 +768,7 @@ mod tests {
 
     #[test]
     fn chat_say_parses() {
-        let say = |on: Option<&str>, queue: bool, t: &str| What::Say { on: on.map(String::from), queue, owner: false, text: t.into(), trace: None, spoken: false };
+        let say = |on: Option<&str>, queue: bool, t: &str| What::Say { on: on.map(String::from), queue, owner: false, text: t.into(), trace: None, spoken: false, all: false };
         assert_eq!(p("say x").unwrap(), (say(None, false, "x"), false));
         assert_eq!(p("say --on mini --queue x").unwrap().0, say(Some("mini"), true, "x"));
         assert_eq!(p("say --json -- --x").unwrap(), (say(None, false, "--x"), true));
@@ -694,13 +778,13 @@ mod tests {
         assert_eq!(p("say a b").unwrap_err(), "只能写一句话；有空格就加引号");
         assert_eq!(p("say --on").unwrap_err(), "--on 后面要写设备");
         assert_eq!(p("say --wait 3 x").unwrap_err(), "不认识的选项：--wait");
-        let owner = What::Say { on: Some("mini".into()), queue: false, owner: true, text: "发吧".into(), trace: None, spoken: false };
+        let owner = What::Say { on: Some("mini".into()), queue: false, owner: true, text: "发吧".into(), trace: None, spoken: false, all: false };
         assert_eq!(p("say --owner --on mini --json 发吧").unwrap(), (owner, true));
         // `rapp voice`'s number goes with the line, for the logs (rapp-voice spec §6).
-        let traced = What::Say { on: None, queue: false, owner: false, text: "x".into(), trace: Some("v00aa11bb".into()), spoken: false };
+        let traced = What::Say { on: None, queue: false, owner: false, text: "x".into(), trace: Some("v00aa11bb".into()), spoken: false, all: false };
         assert_eq!(p("say --trace v00aa11bb x").unwrap(), (traced, false));
         // spoken-say: the round table with its speaker on.
-        let spoken = What::Say { on: None, queue: false, owner: true, text: "几点了".into(), trace: Some("v1".into()), spoken: true };
+        let spoken = What::Say { on: None, queue: false, owner: true, text: "几点了".into(), trace: Some("v1".into()), spoken: true, all: false };
         assert_eq!(p("say --owner --spoken --trace v1 --json 几点了").unwrap(), (spoken, true));
         for bad in ["say --trace x", "say --trace", "say --trace v_1 x", "say --trace v.1 x"] {
             assert!(p(bad).is_err(), "{bad}");
@@ -715,15 +799,15 @@ mod tests {
         let host = Some("term:pty:1798438389T00".to_string());
         // No token to read (a Host's sandbox): refused here, nothing goes.
         std::fs::write(t.path().join("owner.token"), "").unwrap();
-        assert_eq!(say_cmd(None, false, true, "x".into(), None, false, host.clone(), t.path()), Err(OWNER_SAY_LINE));
+        assert_eq!(say_cmd(None, false, true, "x".into(), None, false, false, host.clone(), t.path()), Err(OWNER_SAY_LINE));
         std::fs::write(t.path().join("owner.token"), "fake-owner-token\n").unwrap();
-        let c = say_cmd(Some("mac2".into()), true, true, "发吧".into(), None, false, host.clone(), t.path()).unwrap();
+        let c = say_cmd(Some("mac2".into()), true, true, "发吧".into(), None, false, false, host.clone(), t.path()).unwrap();
         assert_eq!(c, json!({"cmd": "chat_say_owner", "device": "mac2", "text": "发吧", "queue": true, "owner": "fake-owner-token"}));
         // Without --owner: as before, the terminal RAPP_TERM names, and no token.
-        let c = say_cmd(None, false, false, "x".into(), None, false, host.clone(), t.path()).unwrap();
+        let c = say_cmd(None, false, false, "x".into(), None, false, false, host.clone(), t.path()).unwrap();
         assert_eq!(c, json!({"cmd": "chat_say", "device": null, "caller": host, "text": "x"}));
         // --spoken asks the service for the line; the words go as they are.
-        let c = say_cmd(None, false, true, "几点了".into(), None, true, host.clone(), t.path()).unwrap();
+        let c = say_cmd(None, false, true, "几点了".into(), None, true, false, host.clone(), t.path()).unwrap();
         assert_eq!(c, json!({"cmd": "chat_say_owner", "device": null, "text": "几点了", "spoken": true, "owner": "fake-owner-token"}));
         // The service said no, or does not know it.
         let (code, line, exit) = not_sent(&json!({"error": "owner only"}));
@@ -801,6 +885,63 @@ mod tests {
         assert_eq!(l[2], "—— 新对话 ——");
         assert!(l[3].ends_with("来自 小布：看日志"), "{l:?}");
         assert_eq!(l[4], "      （中间停下来问过 1 次）");
+    }
+
+    /// say-all: --all is to every seat, never with --on; the request asks the service for it.
+    #[test]
+    fn say_all_parses_and_asks_for_everyone() {
+        let all = What::Say { on: None, queue: false, owner: true, text: "大家好".into(), trace: None, spoken: true, all: true };
+        assert_eq!(p("say --owner --all --spoken --json 大家好").unwrap(), (all, true));
+        assert_eq!(p("say --all --on mini x").unwrap_err(), ALL_AND_ON);
+        assert_eq!(p("say --on mini --all x").unwrap_err(), ALL_AND_ON);
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("owner.token"), "fake-owner-token\n").unwrap();
+        let c = say_cmd(None, false, true, "大家好".into(), None, false, true, None, t.path()).unwrap();
+        assert_eq!(c, json!({"cmd": "chat_say_owner", "device": null, "text": "大家好", "all": true, "owner": "fake-owner-token"}));
+        let c = say_cmd(None, true, false, "大家好".into(), None, false, true, Some("term:pty:1".into()), t.path()).unwrap();
+        assert_eq!(c, json!({"cmd": "chat_say", "device": null, "caller": "term:pty:1", "text": "大家好", "queue": true, "all": true}));
+    }
+
+    /// say-all: a line for each one it was for, in the order they sit, after how many it reached; an older service that
+    /// took no --all said it to whoever takes it up, and that is told (`all: false`).
+    #[test]
+    fn say_all_has_a_line_for_each() {
+        let r = json!({"ok": true, "result": "sent", "all": true, "to": [
+            {"ok": true, "result": "sent", "when": "now", "device": "m4", "device_name": "Brece M4", "name": "小布"},
+            {"ok": false, "result": "failed", "error": "offline", "device": "mini", "device_name": "Mac mini"},
+            {"ok": true, "result": "held", "when": "held", "held_id": 3, "device": "mac2", "device_name": "Mac2", "name": "森·太一"},
+        ]});
+        assert_eq!(
+            say_all_lines(&r),
+            ["对大家说了 · 送到 2 位，共 3 位", "送进去了（小布）", "Mac mini · 没送到 · 那台设备连不上", "排着，这一轮完了送（森·太一）。要撤：rapp chat unsay --on mac2 3"]
+        );
+        let none = json!({"ok": false, "error": "not sent", "result": "failed", "all": true, "to": [{"ok": false, "error": "offline", "device": "mini", "device_name": "Mac mini"}]});
+        assert_eq!(say_all_lines(&none), ["对大家说了 · 一位也没送到，共 1 位", "Mac mini · 没送到 · 那台设备连不上"]);
+        assert_eq!(not_sent(&json!({"error": "no seats"})).1, NO_SEATS);
+        let mut old = json!({"ok": true, "result": "sent", "name": "小布"});
+        assert!(!all_of(&mut old, true));
+        assert_eq!(old["all"], false);
+        let mut new = r.clone();
+        assert!(all_of(&mut new, true));
+        let mut plain = json!({"ok": true});
+        assert!(all_of(&mut plain, false));
+        assert_eq!(plain, json!({"ok": true}));
+    }
+
+    /// say-all: in the group chat a line to everyone is `你 → 大家` once, then each one's answer.
+    #[test]
+    fn all_lines_have_a_line_to_everyone_once() {
+        let r = json!({"all": true, "notes": "ok", "hosts": [{"device": "m4", "name": "小布"}, {"device": "mini", "name": "小红B"}], "rows": [
+            {"kind": "turn", "at": 0, "device": "m4", "name": "小布", "who": {"kind": "me"}, "to_all": true, "text": "大家好", "answer": {"at": 0, "text": "好的"}},
+            {"kind": "turn", "at": 0, "device": "mini", "name": "小红B", "who": {"kind": "me"}, "to_all": true, "again": true, "text": "大家好", "answer": {"at": 0, "text": "收到"}},
+            {"kind": "turn", "at": 0, "device": "mini", "name": "小红B", "who": {"kind": "term", "label": "m4 小布"}, "from_host": {"device": "m4", "name": "小布"}, "to_all": true, "text": "开会了"},
+        ]});
+        let l = all_lines(&r);
+        assert_eq!(l.len(), 5, "{l:?}");
+        assert!(l[1].ends_with("你 → 大家：大家好"), "{l:?}");
+        assert!(l[2].ends_with("小布：好的"), "{l:?}");
+        assert!(l[3].ends_with("小红B：收到"), "{l:?}");
+        assert!(l[4].ends_with("小布 → 大家：开会了"), "{l:?}");
     }
 
     #[test]
