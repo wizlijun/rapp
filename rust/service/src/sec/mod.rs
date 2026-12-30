@@ -12,6 +12,7 @@ pub mod engine;
 pub mod ledger;
 pub mod notify;
 pub mod ops;
+pub mod revoke;
 #[cfg(feature = "full")]
 pub mod sched;
 

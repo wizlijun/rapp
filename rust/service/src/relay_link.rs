@@ -226,7 +226,7 @@ async fn session(
         Ok(c) => slot.insert(c),
         Err(e) => return refused(&e),
     };
-    if let Err(e) = conn.register(id, lan, None).await {
+    if let Err(e) = conn.register(id, lan, Some(rapp_wire::msg::DeviceKind::Computer)).await {
         if e.chain().any(|c| c.to_string() == ID_TAKEN) {
             return End::IdTaken;
         }
@@ -294,6 +294,10 @@ async fn session(
             }
             Ok(Pushed::Revoked(fps)) => {
                 state.log.event(Lvl::Info, "relay_revoked", json!({"count": fps.len()}));
+                // For `sec_status`'s `revoked` (P4 plan design 3).
+                if let Err(e) = crate::sec::revoke::save_revoked(&state.home, &fps) {
+                    state.log.event(Lvl::Warn, "relay_revoked_save", json!({"error": format!("{e:#}")}));
+                }
             }
             Ok(Pushed::Centers { seq, centers }) => {
                 if seq > seen_seq {

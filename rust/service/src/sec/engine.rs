@@ -238,6 +238,8 @@ pub async fn write_status(state: &Arc<State>, mut saved: Saved) -> Value {
     })
     .await;
     super::crew::status_into(state, &mut v);
+    // The relay's list of revoked fingerprints, as last pushed (P4 plan design 3), for the device list's 「已吊销」.
+    v["revoked"] = json!(super::revoke::load_revoked(&state.home));
     v
 }
 
@@ -656,6 +658,8 @@ pub async fn status(state: &Arc<State>) -> Value {
     })
     .await;
     super::crew::status_into(state, &mut v);
+    // The relay's list of revoked fingerprints, as last pushed (P4 plan design 3), for the device list's 「已吊销」.
+    v["revoked"] = json!(super::revoke::load_revoked(&state.home));
     v
 }
 

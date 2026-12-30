@@ -76,9 +76,9 @@ pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBuf
 /// round-table window (`chat_say_owner`, round-table spec §9 rule 6): with it a Host could put words in the owner's mouth.
 /// The microphone too (rapp-voice spec §4): a recording, and its words, are the owner's to start and take, and only the app may be
 /// the one that records; the Host and what it starts would otherwise hear the room.
-pub const OWNER_ONLY: [&str; 17] = [
+pub const OWNER_ONLY: [&str; 18] = [
     "connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore", "host_look_set", "chat_say_owner",
-    "voice_serve", "voice_start", "voice_stop", "sec_on", "sec_off", "sec_ok", "sec_quiet", "sec_mine", "sec_act",
+    "voice_serve", "voice_start", "voice_stop", "sec_on", "sec_off", "sec_ok", "sec_quiet", "sec_mine", "sec_act", "sec_revoke",
 ];
 /// The answer to one of [`OWNER_ONLY`] without the owner's token.
 pub const OWNER_REFUSED: &str = "owner only";
@@ -321,6 +321,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                             _ => crate::sec::crew::note_ipc(state, &cmd, by).await,
                         }
                     }
+                    // Revoking a device of the family through the relay (P4 plan design 3): this computer's own, never `device`.
+                    "sec_revoke" => crate::sec::revoke::ipc(state, &cmd).await,
                     #[cfg(feature = "full")]
                     "sec_ls" | "sec_scan" | "sec_act" if cmd["device"].is_string() => sec_at(state, &cmd).await,
                     #[cfg(feature = "full")]
@@ -1536,7 +1538,7 @@ mod tests {
 
     #[test]
     fn owner_only_lists_the_sec_commands() {
-        for c in ["sec_on", "sec_off", "sec_ok", "sec_quiet", "sec_mine", "sec_act"] {
+        for c in ["sec_on", "sec_off", "sec_ok", "sec_quiet", "sec_mine", "sec_act", "sec_revoke"] {
             assert!(OWNER_ONLY.contains(&c), "{c}");
         }
         for c in ["sec_status", "sec_ls", "sec_show", "sec_scan"] {
