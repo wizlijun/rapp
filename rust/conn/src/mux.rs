@@ -139,6 +139,8 @@ struct State {
     opened: u64,
     /// Client: since when no stream is open.
     idle_since: Option<Instant>,
+    /// Client: `retire` was called; it closes as soon as no stream is open.
+    retired: bool,
     incoming: VecDeque<u32>,
     incoming_waker: Option<Waker>,
     incoming_gone: bool,
@@ -156,6 +158,7 @@ impl State {
             next_id: if client { 1 } else { 0 },
             opened: 0,
             idle_since: client.then(Instant::now),
+            retired: false,
             incoming: VecDeque::new(),
             incoming_waker: None,
             incoming_gone: false,
@@ -450,6 +453,19 @@ impl Mux {
         self.sh().lock().closed.is_some()
     }
 
+    /// 访问方：不再等 `CHANNEL_IDLE`，子流都结束时就关（原因 "retired"）。还开着的子流照常跑完；之后再开的也照常，
+    /// 它们结束时一样关。
+    pub fn retire(&self) {
+        {
+            let mut st = self.sh().lock();
+            if !st.client || st.closed.is_some() {
+                return;
+            }
+            st.retired = true;
+        }
+        self.sh().wake_writer.notify_one();
+    }
+
     /// 原因 "closed"。
     pub fn close(&self) {
         self.sh().close("closed");
@@ -714,6 +730,15 @@ where
     }
 }
 
+/// How long a client with no stream open stays: `CHANNEL_IDLE`, or not at all once retired.
+fn idle_for(retired: bool) -> Duration {
+    if retired {
+        Duration::ZERO
+    } else {
+        CHANNEL_IDLE
+    }
+}
+
 async fn write_task(sh: Arc<Shared>, mut w: Writer) {
     let mut next_ping = Instant::now() + PING_EVERY;
     let mut out = Vec::with_capacity(BATCH + MAX_FRAME + HEAD);
@@ -727,13 +752,13 @@ async fn write_task(sh: Arc<Shared>, mut w: Writer) {
             st.ctrl.push_back(Ctrl::Ping(seq));
             next_ping = Instant::now() + PING_EVERY;
         }
-        let idle_since = {
+        let (idle_since, wait) = {
             let mut st = sh.lock();
             if st.closed.is_some() {
                 break;
             }
             st.collect(&mut out, &mut wakers);
-            st.idle_since
+            (st.idle_since, idle_for(st.retired))
         };
         for k in wakers.drain(..) {
             k.wake();
@@ -763,18 +788,18 @@ async fn write_task(sh: Arc<Shared>, mut w: Writer) {
             dirty = false;
             continue;
         }
-        let idle_at = idle_since.map(|t| t + CHANNEL_IDLE);
+        let idle_at = idle_since.map(|t| t + wait);
         let deadline = idle_at.map_or(next_ping, |t| t.min(next_ping));
         tokio::select! {
             _ = sh.wake_writer.notified() => {}
             _ = tokio::time::sleep_until(deadline) => {
                 let idle = {
                     let st = sh.lock();
-                    st.streams.is_empty()
-                        && st.idle_since.is_some_and(|t| Instant::now() >= t + CHANNEL_IDLE)
+                    let idle = st.streams.is_empty() && st.idle_since.is_some_and(|t| Instant::now() >= t + idle_for(st.retired));
+                    idle.then_some(if st.retired { "retired" } else { "idle" })
                 };
-                if idle {
-                    sh.close("idle");
+                if let Some(why) = idle {
+                    sh.close(why);
                     break;
                 }
             }
@@ -1157,6 +1182,38 @@ mod tests {
         sleep(CHANNEL_IDLE + Duration::from_secs(1)).await;
         assert!(!c2.is_closed(), "{:?}", c2.reason());
         assert!(!s2.is_closed(), "{:?}", s2.reason());
+    }
+
+    /// A retired channel carries the stream open on it to its end, then closes at once, not after `CHANNEL_IDLE`.
+    #[tokio::test(start_paused = true)]
+    async fn a_retired_client_closes_when_its_last_stream_ends() {
+        let (c, _s, mut inc) = pair();
+        let mut a = c.open().unwrap();
+        let mut b = inc.next().await.unwrap();
+        c.retire();
+        sleep(Duration::from_secs(1)).await;
+        assert!(!c.is_closed(), "a stream is still open: {:?}", c.reason());
+        a.write_all(b"still here").await.unwrap();
+        let mut got = [0u8; 10];
+        b.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"still here");
+        a.shutdown().await.unwrap();
+        b.shutdown().await.unwrap();
+        let mut sink = Vec::new();
+        b.read_to_end(&mut sink).await.unwrap();
+        a.read_to_end(&mut sink).await.unwrap();
+        drop(a);
+        drop(b);
+        let start = Instant::now();
+        timeout(Duration::from_secs(15), c.closed()).await.expect("it did not close when its last stream ended");
+        assert!(start.elapsed() < CHANNEL_IDLE);
+        assert_eq!(c.reason().as_deref(), Some("retired"));
+
+        // One with no stream open closes at once.
+        let (c2, _s2, _inc2) = pair();
+        c2.retire();
+        timeout(Duration::from_secs(15), c2.closed()).await.expect("it did not close");
+        assert_eq!(c2.reason().as_deref(), Some("retired"));
     }
 
     #[tokio::test]

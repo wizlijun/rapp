@@ -1958,3 +1958,162 @@ async fn pacing_off_logs_nothing() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(pace_lines(&a).is_empty(), "{:?}", pace_lines(&a));
 }
+
+// ---- back on the LAN while a channel is busy (fix/forward-lan) ----
+
+/// A UDP relay in front of `to` that passes packets while it is open and drops them while it is shut: a LAN that
+/// goes away and comes back at the same address. One visitor at a time.
+struct Gate {
+    addr: std::net::SocketAddr,
+    open: Arc<std::sync::atomic::AtomicBool>,
+    task: JoinHandle<()>,
+}
+
+impl Gate {
+    async fn shut_before(to: std::net::SocketAddr) -> Gate {
+        let outside = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let inside = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        inside.connect(to).await.unwrap();
+        let addr = outside.local_addr().unwrap();
+        let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let is_open = open.clone();
+        let task = tokio::spawn(async move {
+            let (mut a, mut b) = (vec![0u8; 65536], vec![0u8; 65536]);
+            let mut visitor = None;
+            loop {
+                tokio::select! {
+                    r = outside.recv_from(&mut a) => {
+                        let Ok((n, from)) = r else { return };
+                        if is_open.load(std::sync::atomic::Ordering::SeqCst) {
+                            visitor = Some(from);
+                            let _ = inside.send(&a[..n]).await;
+                        }
+                    }
+                    r = inside.recv(&mut b) => {
+                        let Ok(n) = r else { continue };
+                        if let Some(v) = visitor.filter(|_| is_open.load(std::sync::atomic::Ordering::SeqCst)) {
+                            let _ = outside.send_to(&b[..n], v).await;
+                        }
+                    }
+                }
+            }
+        });
+        Gate { addr, open, task }
+    }
+
+    fn set(&self, open: bool) {
+        self.open.store(open, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Writes "hi" on a forward to the echo and reads it back.
+async fn hi(pipe: &mut Pipe) {
+    pipe.write_all(b"hi").await.unwrap();
+    pipe.flush().await.unwrap();
+    let mut got = [0u8; 2];
+    tokio::time::timeout(WAIT, pipe.read_exact(&mut got)).await.expect("the echo comes in time").unwrap();
+    assert_eq!(&got, b"hi");
+}
+
+/// Pings from `out` until one goes by `path`, within `within`; the paths on the way.
+async fn until_path(out: &Outbound, via: &Via<'_>, to: &Target<'_>, path: &str, within: Duration) -> Vec<&'static str> {
+    let deadline = tokio::time::Instant::now() + within;
+    let mut went = Vec::new();
+    loop {
+        let sent = out.request(via, to, &Op::Ping).await.unwrap();
+        went.push(sent.path);
+        if sent.path == path {
+            return went;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "never by {path}: {went:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// A forward kept open holds the channel (it never idles out), and the LAN, away when it was opened, answers again:
+/// the requests after go on the LAN, the forward on the channel runs on. The LAN goes away again: back on the channel.
+#[tokio::test]
+async fn a_busy_channel_gives_way_to_the_lan_when_it_answers_again() {
+    let rig = RelayRig::start().await;
+    let (port, _echo) = echo().await;
+    let a = a_on_relay(&rig, Some(vec![])).await;
+    assert_eq!(ipc_once(&a.svc, a.home.path(), json!({"cmd":"share","ports":[port]})).await["ok"], true);
+    let b = tempfile::tempdir().unwrap();
+    login(&a, b.path()).await;
+    let out = outbound(b.path()).with_lan_every(Duration::from_millis(300));
+    let gate = Gate::shut_before(a_addr(&a.svc)).await;
+    let lan = [gate.addr.to_string()];
+    let to = Target { id: &a.id, lan: &lan, known: None };
+    let via = Via { relay: Some(&rig.addr), key: &rig.key };
+    let old = out.request(&via, &to, &Op::Forward { port }).await.unwrap();
+    assert_eq!((&old.reply["ok"], old.path), (&json!(true), "relay"), "{}", old.reply);
+    let mut old = old.pipe;
+    hi(&mut old).await;
+
+    gate.set(true);
+    let went = until_path(&out, &via, &to, "lan", WAIT).await;
+    assert_eq!(went[0], "relay", "{went:?}");
+    let new = out.request(&via, &to, &Op::Forward { port }).await.unwrap();
+    assert_eq!((&new.reply["ok"], new.path), (&json!(true), "lan"), "{}", new.reply);
+    let mut new = new.pipe;
+    hi(&mut new).await;
+    hi(&mut old).await;
+
+    // A request on the LAN link that does not answer waits `REPLY_WAIT`, then goes on the channel.
+    gate.set(false);
+    until_path(&out, &via, &to, "relay", rapp_conn::dial::REPLY_WAIT + WAIT * 2).await;
+    hi(&mut old).await;
+    out.close();
+}
+
+/// B reaches A on its channel and A's LAN answers again, but the next try is `LAN_EVERY` away; a hello from A that
+/// comes in on B's LAN has B try at once. Through two services, as on the computers.
+#[tokio::test]
+async fn a_hello_from_the_device_on_the_lan_has_the_lan_tried_at_once() {
+    let rig = RelayRig::start().await;
+    let (port, _echo) = echo().await;
+    let a = a_on_relay(&rig, Some(vec![])).await;
+    assert_eq!(ipc_once(&a.svc, a.home.path(), json!({"cmd":"share","ports":[port]})).await["ok"], true);
+    let b = a_on_relay(&rig, Some(vec![])).await;
+    login(&a, b.home.path()).await;
+    login(&b, a.home.path()).await;
+    let gate = Gate::shut_before(a_addr(&a.svc)).await;
+    common::devices::lists(b.home.path(), &a.id, &[gate.addr.to_string()]);
+    let to_a = format!("{}.rapp", a.id);
+    let token = token_of(b.home.path());
+    let b_pipe = || pipe(b.svc.ipc_port, &token, &to_a, port);
+    let (r, mut old) = b_pipe().await;
+    assert_eq!(r, json!({"ok":true,"path":"relay"}));
+    say_hi(&mut old).await;
+    gate.set(true);
+    let (r, _second) = b_pipe().await;
+    assert_eq!(r, json!({"ok":true,"path":"relay"}), "the LAN was tried again before LAN_EVERY");
+
+    // A asks B something on B's LAN.
+    let out = outbound(a.home.path()).with_id(a.id.clone());
+    let lan = [a_addr(&b.svc).to_string()];
+    let sent = out.request(&Via { relay: None, key: &rig.key }, &Target { id: &b.id, lan: &lan, known: None }, &Op::Ping).await.unwrap();
+    assert_eq!(sent.path, "lan");
+
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let mut went = Vec::new();
+    loop {
+        let (r, mut tcp) = b_pipe().await;
+        went.push(r["path"].clone());
+        if r["path"] == "lan" {
+            say_hi(&mut tcp).await;
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "never on the LAN: {went:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(went.len() < 10, "{went:?}");
+    say_hi(&mut old).await;
+    out.close();
+}
