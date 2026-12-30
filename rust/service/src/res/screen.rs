@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
 
 /// How long all of `look` has, the worker and the disk: without it the list only says less.
-const LOOK_WAIT: Duration = Duration::from_secs(3);
+pub(super) const LOOK_WAIT: Duration = Duration::from_secs(3);
 /// Most files and folders of one screen.
 const MAX_FILES: usize = 50;
 
@@ -159,7 +159,7 @@ const MAX_UP: usize = 8;
 /// Where a relative path on a screen is looked for, in order (SF-261213-30): `dirs` (the foreground program's directory, the
 /// one its shell reported, the one the terminal opened in), then the levels above each of them ([`above`]), then the Host's
 /// directory; each once, none on a server. Blocks: each level is asked whether it holds `.git`, nothing more.
-fn starts(dirs: &[PathBuf], home: &Path, host: Option<&Path>) -> Vec<PathBuf> {
+pub(super) fn starts(dirs: &[PathBuf], home: &Path, host: Option<&Path>) -> Vec<PathBuf> {
     let windows = cfg!(windows);
     let near = |p: &Path| p.is_absolute() && !on_a_share(rapp_net::res_addr::plain_drive(&p.to_string_lossy()), windows) && !by_a_server(p);
     let dirs: Vec<&PathBuf> = dirs.iter().filter(|d| near(d)).collect();
@@ -197,7 +197,7 @@ fn above(dir: &Path, home: &Path) -> Vec<PathBuf> {
 
 /// The absolute path `written` means: as [`resolve`] has it when that needs no directory; a relative one in the first of
 /// `starts` that has something there (a file or a folder, links followed). None when it is in none. Blocks.
-fn pick(written: &str, starts: &[PathBuf], home: &Path) -> Option<PathBuf> {
+pub(super) fn pick(written: &str, starts: &[PathBuf], home: &Path) -> Option<PathBuf> {
     resolve(written, None, home).or_else(|| starts.iter().filter_map(|s| resolve(written, Some(s), home)).find(|p| std::fs::metadata(p).is_ok()))
 }
 

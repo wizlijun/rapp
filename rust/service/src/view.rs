@@ -166,7 +166,7 @@ fn unpercent(s: &str) -> Option<String> {
 
 /// The path of a `file:` address: `file:///p` or `file://localhost/p`, without its query or fragment. On Windows
 /// `file:///C:/x` is `C:/x`.
-fn file_url_path(s: &str) -> Result<String, Refusal> {
+pub(crate) fn file_url_path(s: &str) -> Result<String, Refusal> {
     const BAD: Refusal = Refusal::Usage("file:// 网址写得不对：要写 file:///绝对路径");
     let rest = s.get(5..).and_then(|r| r.strip_prefix("//")).ok_or(BAD)?;
     let rest = rest.split(['?', '#']).next().unwrap_or("");
@@ -274,7 +274,8 @@ pub fn not_got(error: &str) -> Value {
     }
 }
 
-/// IPC `view` `{"target", "wait_gui_ms"?}` (§3): checks the target, waits up to `wait_gui_ms` (at most
+/// IPC `view` `{"target", "wait_gui_ms"?, "from"?}` (§3); with `from` (a device, the owner's token only) the target is what
+/// that device's Host said ([`said_by`], rt-doc-open): checks the target, waits up to `wait_gui_ms` (at most
 /// [`MAX_WINDOW_WAIT`]) for a window when there is none, hands it over and gives the window's answer:
 /// `{"ok":true,"kind":"file","path"|"kind":"url","url","shown","locked"?}`, or `{"ok":false,"code","error","why"?}`.
 /// A `rapp://` address (rt-docs) is a file a session handed over, of this device or another one: got as the file list gets
@@ -286,6 +287,10 @@ pub async fn ipc(state: &Arc<State>, cmd: &Value, asker: crate::ipc::Asker) -> V
     let wait = Duration::from_millis(cmd["wait_gui_ms"].as_u64().unwrap_or(0)).min(MAX_WINDOW_WAIT);
     if asked.starts_with(ADDR) {
         return by_address(state, &asked, wait, asker).await;
+    }
+    // What a Host said, on its own device (rt-doc-open): a web address is one anywhere.
+    if let (Some(from), false) = (cmd["from"].as_str(), matches!(scheme_of(&asked).as_deref(), Some("http" | "https"))) {
+        return said_by(state, from, &asked, wait, asker).await;
     }
     let Ok(home) = crate::res::local::user_home() else { return failed("failed", "找不到这个用户的家目录") };
     let (data, local) = (data_root(state), state.home.clone());
@@ -347,6 +352,61 @@ async fn by_address(state: &Arc<State>, addr: &str, wait: Duration, asker: crate
     let mut r = shown(state, json!({"kind": "file", "path": path, "addr": addr})).await;
     if r["ok"] == true {
         r["addr"] = json!(addr);
+    }
+    r
+}
+
+/// The words of a failure about the file `device` (its name) has: `not_found`, `denied`, `offline`, `unsupported` (`why`:
+/// `old`, `folder`) or `failed`. `error` is that device's refusal of `res_find`, or why it could not be asked.
+pub fn not_found_there(error: &str, device: &str) -> Value {
+    match error {
+        "not handed over" => failed("denied", &format!("在 {device} 的 Host 说过的话里找不到这个文件，不给打开")),
+        "gone" => failed("not_found", &format!("{device} 上没有这个文件，可能已经删了或挪走了")),
+        "no session" => failed("not_found", &format!("{device} 的 Host 终端已经关了，打不开它说过的文件")),
+        "denied" => Refusal::Denied.reply(),
+        "unknown op" | "old version" => {
+            json!({"ok": false, "code": "unsupported", "why": "old", "error": format!("{device} 上的 rApp 太旧，先升级它才能打开这个文件")})
+        }
+        e if e == "offline" || e == "unsure" || e == "no key" || e == "unknown name" || rapp_conn::res::fetch::ANSWERS.contains(&e) => {
+            failed("offline", &format!("{device} 现在连不上，取不到这个文件"))
+        }
+        _ => failed("failed", &format!("没能从 {device} 取到这个文件")),
+    }
+}
+
+/// `view` with `from` without the owner's token: in a Host's or a crew's sandbox, or what they started.
+pub const OWNER_VIEW: &str = "只有东家本人在圆桌窗口里点，才能打开 Host 说的文件";
+
+/// `rapp view --from <device> <what its Host said>` (rt-doc-open): a path as the Host on `from` wrote it, there. That device
+/// looks for it in its Host's session (`res::find`: said there, then found from its directories or home) and puts it on the
+/// list; then it is got and shown as a file the Host handed over ([`by_address`]): a person's tap, the owner opening it. Only
+/// the owner asks this (`ipc` checks the token).
+async fn said_by(state: &Arc<State>, from: &str, written: &str, wait: Duration, asker: crate::ipc::Asker) -> Value {
+    let Some(dev) = crate::chat::fetch::device(state, from) else { return Refusal::Usage("不认识这台设备").reply() };
+    let name = if dev.name.is_empty() { dev.id.clone() } else { dev.name.clone() };
+    let term = match crate::chat::fetch::host_of(state, &dev).await {
+        Ok(Some(row)) => match row["id"].as_str() {
+            Some(t) => t.to_string(),
+            None => return not_found_there("no session", &name),
+        },
+        Ok(None) => return not_found_there("no session", &name),
+        Err(e) => return not_found_there(&e, &name),
+    };
+    if !state.views.window_within(wait).await {
+        return failed("no_window", "rApp 窗口没开");
+    }
+    let found = crate::res::find::on(state, &dev.id, &term, written).await;
+    let Some(addr) = found["addr"].as_str().filter(|_| found["ok"] == true) else {
+        let r = not_found_there(found["error"].as_str().unwrap_or("failed"), &name);
+        state.log.event(Lvl::Info, "view_refused", json!({"code": r["code"], "from": true}));
+        return r;
+    };
+    if found["dir"] == true {
+        return Refusal::Unsupported("folder").reply();
+    }
+    let mut r = by_address(state, addr, Duration::ZERO, asker).await;
+    if r["ok"] != true && r["code"] == "offline" {
+        r = not_found_there("offline", &name);
     }
     r
 }

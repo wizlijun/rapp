@@ -57,6 +57,15 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> an
             log_request(state, peer, json!({"op": "res_dir"}), &r);
             r
         }
+        // A person tapped what the session said (rt-doc-open): found, it is on the list, and `res_get` gets it then.
+        Op::ResFind { term, path } => {
+            let r = match crate::term::allowed(state) {
+                Err(e) => err(&e),
+                Ok(_) => in_time(ANSWER_WAIT, async { Ok(super::find::find(state, &term, &path).await) }).await.unwrap_or_else(|r| r),
+            };
+            log_request(state, peer, json!({"op": "res_find"}), &r);
+            r
+        }
         Op::ResOpen { term, path } => {
             let r = open_there(state, &term, &path, ("out", peer.id.clone())).await;
             log_request(state, peer, json!({"op": "res_open"}), &r);

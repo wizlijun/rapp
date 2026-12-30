@@ -1,5 +1,7 @@
-//! `rapp view <target> [--no-start] [--json]` (rapp-view spec): has rApp's window on this computer show a file in its reader
-//! or viewer, or a web address, and comes to the front for it. Only this computer: there is no `--on`. The exit codes and
+//! `rapp view <target> [--no-start] [--json] [--from <device>]` (rapp-view spec): has rApp's window on this computer show a
+//! file in its reader or viewer, or a web address, and comes to the front for it. Shown only on this computer: there is no
+//! `--on`. `--from` (rt-doc-open): the target is a path as the Host of that device wrote it, a file there, which comes here
+//! first; only the owner's round-table window says it (it takes the owner's token). The exit codes and
 //! the JSON are fixed (§5): other programs (the round table) write their words by them.
 
 use serde_json::{json, Value};
@@ -13,6 +15,8 @@ pub struct Ask {
     /// Open rApp when its window is not there (not with `--no-start`).
     pub start: bool,
     pub json: bool,
+    /// The device whose Host said the target (`--from`).
+    pub from: Option<String>,
 }
 
 /// How long the service has for a view when a window is there: its own wait for the answer, and more.
@@ -24,12 +28,15 @@ const WINDOW_WAIT: Duration = Duration::from_secs(30);
 #[cfg(target_os = "macos")]
 const BUNDLE_ID: &str = "com.rapphub.rapp";
 
-/// `rapp view <target> [--no-start] [--json]`: flags in any order, each once; after `--` all is the target.
+/// `rapp view <target> [--no-start] [--json] [--from <device>]`: flags in any order, each once; after `--` all is the target.
 pub fn parse(rest: &[String]) -> Result<Ask, String> {
-    let (mut target, mut start, mut json, mut flags) = (None::<String>, true, false, true);
-    for a in rest {
+    let (mut target, mut start, mut json, mut flags, mut from) = (None::<String>, true, false, true, None::<String>);
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
         match a.as_str() {
             "--" if flags => flags = false,
+            "--from" if flags && from.is_some() => return Err("写了两次：--from".into()),
+            "--from" if flags => from = Some(it.next().filter(|d| !d.is_empty() && !d.starts_with('-')).ok_or("--from 后面要写设备")?.clone()),
             "--json" if flags && !json => json = true,
             "--no-start" if flags && start => start = false,
             "--json" | "--no-start" if flags => return Err(format!("写了两次：{a}")),
@@ -40,7 +47,7 @@ pub fn parse(rest: &[String]) -> Result<Ask, String> {
         }
     }
     let target = target.filter(|t| !t.is_empty()).ok_or("要写文件路径或网址")?;
-    Ok(Ask { target, start, json })
+    Ok(Ask { target, start, json, from })
 }
 
 /// Whether `s` begins with a scheme (`https:`, `javascript:`), not a drive (`C:\`).
@@ -208,9 +215,25 @@ fn in_window(r: &Value) -> bool {
     r["ok"] == true && matches!(r["shown"].as_str(), Some("reader" | "viewer" | "browser"))
 }
 
+/// The request: with `from` the target as it was written (it is a path of that device, from its Host's directories) and the
+/// owner's token, or why that cannot be had; else a relative path from `cwd`.
+pub fn request(a: &Ask, cwd: &Path, local: &Path) -> Result<Value, String> {
+    match &a.from {
+        Some(from) => crate::ipc::with_owner_in(json!({"cmd": "view", "target": a.target, "from": from}), local)
+            .map_err(|e| if e == crate::ipc::OWNER_ONLY_LINE { OWNER_VIEW_LINE.to_string() } else { e }),
+        None => Ok(json!({"cmd": "view", "target": resolve(&a.target, cwd)})),
+    }
+}
+
+/// `--from` without the owner's token (the service's words for it are the same).
+pub const OWNER_VIEW_LINE: &str = "只有东家本人在圆桌窗口里点，才能打开 Host 说的文件";
+
 pub async fn run(a: Ask) -> i32 {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let cmd = json!({"cmd": "view", "target": resolve(&a.target, &cwd)});
+    let cmd = match request(&a, &cwd, &crate::ipc::local_dir()) {
+        Ok(c) => c,
+        Err(line) => return fail(a.json, "denied", &line, json!({})),
+    };
     allow_front();
     let mut r = match ask(cmd.clone(), CALL_WAIT).await {
         Ok(r) => r,
@@ -245,7 +268,7 @@ mod tests {
     }
 
     fn ask(t: &str, start: bool, json: bool) -> Ask {
-        Ask { target: t.into(), start, json }
+        Ask { target: t.into(), start, json, from: None }
     }
 
     #[test]
@@ -262,6 +285,30 @@ mod tests {
         assert_eq!(p("a --x"), Err("不认识的选项：--x".into()));
         assert_eq!(p("a --on mac"), Err("rapp view 只在这台电脑上打开，没有 --on".into()));
         assert_eq!(p("-"), Ok(ask("-", true, false)));
+        // What a Host said on another device (rt-doc-open).
+        let from = |t: &str, d: &str| Ask { from: Some(d.into()), ..ask(t, true, true) };
+        assert_eq!(p("--from 123456789 --json docs/周报.md"), Ok(from("docs/周报.md", "123456789")));
+        assert_eq!(p("--json docs/a.md --from mac2"), Ok(from("docs/a.md", "mac2")));
+        assert_eq!(p("--from mac2 --json -- -odd.md"), Ok(from("-odd.md", "mac2")));
+        assert_eq!(p("a.md --from"), Err("--from 后面要写设备".into()));
+        assert_eq!(p("a.md --from --json"), Err("--from 后面要写设备".into()));
+        assert_eq!(p("a.md --from x --from y"), Err("写了两次：--from".into()));
+    }
+
+    /// With `--from` the path is that device's, as its Host wrote it: not from where this runs; and the owner's token goes
+    /// with it, or nothing is asked.
+    #[test]
+    fn from_another_device_takes_the_owners_token() {
+        let t = tempfile::tempdir().unwrap();
+        let cwd = if cfg!(windows) { Path::new(r"C:\w") } else { Path::new("/w") };
+        let a = Ask { from: Some("123456789".into()), ..ask("docs/a.md", true, true) };
+        assert_eq!(request(&a, cwd, t.path()), Err("先升级本机的 rApp 服务".into()));
+        std::fs::write(t.path().join("owner.token"), "").unwrap();
+        assert_eq!(request(&a, cwd, t.path()), Err(OWNER_VIEW_LINE.into()));
+        std::fs::write(t.path().join("owner.token"), "tok\n").unwrap();
+        assert_eq!(request(&a, cwd, t.path()), Ok(json!({"cmd": "view", "target": "docs/a.md", "from": "123456789", "owner": "tok"})));
+        let here = ask("docs/a.md", true, true);
+        assert_eq!(request(&here, cwd, t.path()), Ok(json!({"cmd": "view", "target": cwd.join("docs/a.md").to_string_lossy()})));
     }
 
     #[test]
@@ -321,6 +368,6 @@ mod tests {
 
     #[test]
     fn usage_names_it() {
-        assert!(crate::args::USAGE.contains("\nrapp view <文件或网址> [--no-start] [--json]"));
+        assert!(crate::args::USAGE.contains("\nrapp view <文件或网址> [--no-start] [--json] [--from <设备>]"));
     }
 }
