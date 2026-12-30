@@ -110,7 +110,7 @@ async fn open<D: Dial>(d: &D) -> Result<Conn, &'static str> {
 }
 
 /// `GET /who/v1/all`; `too_old` when the service has no `who`.
-async fn get_all(c: &mut Conn) -> Result<Value, &'static str> {
+pub(crate) async fn get_all(c: &mut Conn) -> Result<Value, &'static str> {
     let (status, body) = timeout(WAIT, c.get("/who/v1/all", ALL_BYTES)).await.map_err(|_| "timeout")??;
     match status {
         200 => serde_json::from_slice(&body).map_err(|_| "reply"),
