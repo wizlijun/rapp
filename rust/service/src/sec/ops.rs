@@ -59,7 +59,12 @@ pub async fn request(state: &Arc<State>, peer: &Peer, op: Op) -> Value {
                 Err(e) => err(&e.to_string()),
             }
         }
-        Op::SecScan | Op::SecLs { .. } | Op::SecAct { .. } => err("not yet"),
+        #[cfg(feature = "full")]
+        Op::SecScan => super::engine::scan_for_peer(state).await,
+        #[cfg(feature = "full")]
+        Op::SecLs { days } => super::engine::ls(state, days, None).await,
+        #[cfg(feature = "full")]
+        Op::SecAct { id, act, days } => super::engine::act(state, &id, &act, days).await,
         _ => err("unknown op"),
     }
 }

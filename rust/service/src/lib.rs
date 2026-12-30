@@ -801,6 +801,8 @@ impl Service {
             own_name::spawn(state.clone()),
             companion::spawn(state.clone()),
             auth::spawn(state.clone()),
+            // The security check's time table and lease (security patrol spec §5.1, §5.4).
+            sec::sched::spawn(state.clone()),
         ]);
         // `rapp-host screen`, while this service follows the screen.
         tasks.extend(screen::spawn(state.clone()));
