@@ -127,7 +127,7 @@ const SHIPPED: [&str; 78] = [
     // rapp-tv: the dispatch skill tells of the round table's TV.
     "d25236ec21e70872",
     // The face skill with the onboard task and the voice requests (host-onboard spec §6), the sheets sealed on a pass (§8).
-    "0cd8de57d653a503",
+    "c14459af8cfa7b3a",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
