@@ -23,6 +23,8 @@ pub struct Spec {
     /// The owner's config dir (`rapp_net::config::platform_config_dir` for the owner), where the app lock's
     /// public-computer marker lives: the child (root, `HOME=/var/root`) cannot find it by itself.
     pub marker_dir: Option<PathBuf>,
+    /// Where its security event ledger goes (`paths::SEC_DIR`): never the owner's data root, which root only reads.
+    pub sec_dir: PathBuf,
 }
 
 /// `--prelogin [--occupied] --resident system`.
@@ -42,6 +44,7 @@ pub fn env(spec: &Spec) -> Vec<(&'static str, PathBuf)> {
         ("RAPP_LOG_DIR", spec.log_dir.clone()),
         ("HOME", PathBuf::from("/var/root")),
         ("PATH", PathBuf::from("/usr/bin:/bin:/usr/sbin:/sbin")),
+        ("RAPP_SEC_EVENTS_DIR", spec.sec_dir.clone()),
     ];
     env.extend(spec.marker_dir.clone().map(|d| ("RAPP_MARKER_DIR", d)));
     env
@@ -216,10 +219,20 @@ mod tests {
 
     #[test]
     fn env_names_the_owners_marker_dir_when_known() {
-        let mut spec = Spec { exe: "x".into(), occupied: false, data_root: "/r".into(), log_dir: "/l".into(), marker_dir: None };
+        let mut spec = Spec { exe: "x".into(), occupied: false, data_root: "/r".into(), log_dir: "/l".into(), marker_dir: None, sec_dir: "/s".into() };
         assert!(env(&spec).iter().all(|(k, _)| *k != "RAPP_MARKER_DIR"));
         spec.marker_dir = Some("/Users/b/Library/Application Support/rapp".into());
         assert!(env(&spec).contains(&("RAPP_MARKER_DIR", PathBuf::from("/Users/b/Library/Application Support/rapp"))));
+    }
+
+    #[test]
+    fn env_points_the_ledger_away_from_the_owners_data_root() {
+        let spec = Spec { exe: "x".into(), occupied: false, data_root: "/Users/b/rapp".into(), log_dir: "/l".into(), marker_dir: None, sec_dir: "/Library/Application Support/rapp/sec".into() };
+        let env = env(&spec);
+        assert!(env.contains(&("RAPP_SEC_EVENTS_DIR", PathBuf::from("/Library/Application Support/rapp/sec"))), "{env:?}");
+        // Nothing the child is given puts its ledger under the owner's data root.
+        let sec = env.iter().find(|(k, _)| *k == "RAPP_SEC_EVENTS_DIR").unwrap();
+        assert!(!sec.1.starts_with(&spec.data_root));
     }
 
     #[test]
@@ -268,6 +281,7 @@ mod tests {
             data_root: d.path().into(),
             log_dir: d.path().join("logs"),
             marker_dir: None,
+            sec_dir: d.path().join("sec"),
         };
         let c = Child::start(&spec, Arc::new(Notify::new())).unwrap();
         let pid = c.pid();
@@ -297,6 +311,7 @@ mod tests {
             data_root: d.path().into(),
             log_dir: d.path().join("logs"),
             marker_dir: None,
+            sec_dir: d.path().join("sec"),
         };
         let exited = Arc::new(Notify::new());
         let c = Child::start(&spec, exited.clone()).unwrap();

@@ -196,6 +196,7 @@ pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
         let h = h.as_os_str().to_owned();
         rapp_net::config::platform_config_dir_from(&|k| (k == "HOME").then(|| h.clone()), "macos")
     });
+    let owner_name = inp.owner.as_ref().map(|o| o.name.clone());
     match (w, inp.data_root) {
         (Want::Prelogin { occupied }, Some(data_root)) => {
             let spec = Spec {
@@ -204,6 +205,7 @@ pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
                 data_root,
                 log_dir: sh.opts.log_dir.clone(),
                 marker_dir,
+                sec_dir: crate::paths::sec_dir_in(&sh.opts.support_dir),
             };
             if sup.child.as_ref().is_some_and(|c| *c.spec() != spec) {
                 let why = format!("restarting with new settings (occupied={occupied})");
@@ -211,6 +213,11 @@ pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
                 sup.next_start = None;
             }
             if sup.child.is_none() && sup.next_start.is_none_or(|t| now >= t) {
+                // Its security event ledger, the owner reading it (security patrol spec §7.2.7). Best effort: the
+                // ledger never stops the desktop service before login.
+                if let Err(e) = crate::sec_dir::prepare(&spec.sec_dir, owner_name.as_deref()) {
+                    sh.log.line(&format!("sec dir {}: {e}", spec.sec_dir.display()));
+                }
                 match Child::start(&spec, sh.wake.clone()) {
                     Ok(c) => {
                         sh.log.line(&format!(

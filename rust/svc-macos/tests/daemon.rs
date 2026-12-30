@@ -22,8 +22,17 @@ fn starts_prelogin_at_login_window() {
         .filter(|k| !matches!(*k, "PWD" | "SHLVL" | "_" | "OLDPWD"))
         .collect();
     keys.sort();
-    assert_eq!(keys, ["HOME", "PATH", "RAPP_HOME", "RAPP_LOG_DIR", "RAPP_MARKER_DIR"]);
+    assert_eq!(keys, ["HOME", "PATH", "RAPP_HOME", "RAPP_LOG_DIR", "RAPP_MARKER_DIR", "RAPP_SEC_EVENTS_DIR"]);
     assert!(env.contains("HOME=/var/root\n"));
+    // Its security event ledger is in the support dir, made before the child starts; never under the owner's
+    // data root, which root only reads.
+    let sec = h.dir.path().join("support/sec");
+    assert!(env.contains(&format!("RAPP_SEC_EVENTS_DIR={}\n", sec.display())));
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&sec).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    assert!(!h.home.join("rapp/local/sec").exists());
     // The owner's config dir, where the public-computer marker is: root's own `HOME` would point elsewhere.
     assert!(env.contains(&format!(
         "RAPP_MARKER_DIR={}\n",

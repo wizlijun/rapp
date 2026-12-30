@@ -30,7 +30,7 @@ const LOGS_KEEP: usize = 1024;
 
 /// The evidence source of what this machine's own ledger shows.
 pub const SOURCE: &str = "本机";
-/// The evidence source of what Windows' prelogin ledger shows (spec §7.2.7).
+/// The evidence source of what the prelogin ledger (Windows, macOS) shows (spec §7.2.7).
 pub const PRELOGIN_SOURCE: &str = "登录前那份账";
 /// In the coverage when the prelogin ledger is there but cannot be read.
 pub const PRELOGIN_UNREADABLE: &str = "登录前那份账读不到";
@@ -45,11 +45,20 @@ pub fn prelogin_dir() -> PathBuf {
     base.unwrap_or_else(|| PathBuf::from(r"C:\ProgramData")).join("rapp").join("sec")
 }
 
-/// The prelogin ledger a new `Ledger` reads besides its own: Windows' (never in unit tests, which inject theirs).
+/// Where the service before anyone logs in keeps its ledger on macOS (`/Library/Application Support/rapp/sec`, root's;
+/// the owner reads it through an ACL; `rapp-daemon` points it there with `RAPP_SEC_EVENTS_DIR`, so root never writes
+/// into the owner's data root).
+#[cfg(target_os = "macos")]
+pub fn prelogin_dir() -> PathBuf {
+    PathBuf::from(rapp_svc_macos::paths::SEC_DIR)
+}
+
+/// The prelogin ledger a new `Ledger` reads besides its own: Windows' or macOS' (never in unit tests, which inject
+/// theirs).
 fn default_prelogin() -> Option<PathBuf> {
-    #[cfg(all(windows, not(test)))]
+    #[cfg(all(any(windows, target_os = "macos"), not(test)))]
     return Some(prelogin_dir());
-    #[cfg(not(all(windows, not(test))))]
+    #[cfg(not(all(any(windows, target_os = "macos"), not(test))))]
     None
 }
 
@@ -579,6 +588,31 @@ mod tests {
         let loc = l.local(T0);
         assert_eq!(loc.coverage, [PRELOGIN_UNREADABLE]);
         assert_eq!(l.read(T0).len(), 2);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn prelogin_dir_is_the_daemons_not_the_owners() {
+        assert_eq!(prelogin_dir(), Path::new("/Library/Application Support/rapp/sec"));
+        // The one `rapp-daemon` hands its prelogin child.
+        assert_eq!(prelogin_dir(), rapp_svc_macos::paths::sec_dir_in(Path::new(rapp_svc_macos::paths::SUPPORT_DIR)));
+    }
+
+    /// What the macOS prelogin child writes (root, `0600` files, `RAPP_SEC_EVENTS_DIR` = its own dir) the owner's
+    /// service reads as the prelogin ledger; the owner's own directory stays as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_prelogin_dir_beside_the_data_root_is_read_as_prelogin() {
+        let t = tempfile::tempdir().unwrap();
+        let (home, pre_dir) = (t.path().join("rapp").join("local"), t.path().join("support").join("sec"));
+        let child = Ledger::new(pre_dir.clone()).with_prelogin(Some(pre_dir.clone()));
+        child.add(at(T0 + 10, "share"));
+        drop(child);
+        assert!(!home.exists());
+        let mine = Ledger::new(home.join("sec")).with_prelogin(Some(pre_dir));
+        mine.add(at(T0 + 20, "share"));
+        let got: Vec<Option<String>> = mine.read(T0).into_iter().map(|e| e.src).collect();
+        assert_eq!(got, [Some(PRELOGIN.to_string()), None]);
     }
 
     #[cfg(windows)]
