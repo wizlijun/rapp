@@ -25,13 +25,19 @@ abstract class SecSource {
 }
 
 /// This computer, through its service. When another device sums up, the findings and the allow list are read from
-/// there (`sec_ls` with `device`); the status stays this one's.
+/// there (`sec_ls` with `device`), and 现在查一次 and the buttons go there; the status stays this one's. When this one
+/// sums up (or nobody does), nothing names a device.
 class LocalSecSource implements SecSource {
   LocalSecSource(this.monitor);
   final ServiceMonitor monitor;
 
-  /// Who summed up when last read.
-  String? _summarizer;
+  /// The other device that summed up when last read; null when this one does, or nobody.
+  String? _elsewhere;
+
+  static String? _elsewhereOf(SecStatus s) {
+    final d = s.summarizer?.device;
+    return s.elsewhere && d != null && d.isNotEmpty ? d : null;
+  }
 
   @override
   bool get canSwitch => true;
@@ -39,9 +45,8 @@ class LocalSecSource implements SecSource {
   @override
   Future<SecList> list({int days = 7}) async {
     final here = await monitor.secLs(days: days);
-    final s = here.status.summarizer?.device;
-    _summarizer = s;
-    if (!here.status.elsewhere || s == null || s.isEmpty) return here;
+    final s = _elsewhere = _elsewhereOf(here.status);
+    if (s == null) return here;
     try {
       final there = await monitor.secLs(days: days, device: s);
       return SecList(findings: there.findings, allow: there.allow, status: here.status);
@@ -52,7 +57,16 @@ class LocalSecSource implements SecSource {
   }
 
   @override
-  Future<SecScan> scan() => monitor.secScan();
+  Future<SecScan> scan() async {
+    if (_elsewhere case final s?) return monitor.secScan(device: s);
+    final r = await monitor.secScan();
+    final st = r.status;
+    if (r.error != null || st == null || st.me) return r;
+    // Not summed up here (the relay-only answer): not a run of this one. Run where it sums up, if anywhere.
+    final s = _elsewhere = _elsewhereOf(st);
+    if (s != null) return monitor.secScan(device: s);
+    return SecScan(elsewhere: st.summarizer ?? const SecWho('', ''), error: 'not_summarizer');
+  }
 
   @override
   Future<SecSwitch> setOn(bool on, {bool take = false}) async =>
@@ -60,7 +74,7 @@ class LocalSecSource implements SecSource {
 
   @override
   Future<SecFinding?> act(String id, String act, {int? days}) =>
-      monitor.secAct(device: _summarizer ?? '', id: id, act: act, days: days);
+      monitor.secAct(device: _elsewhere, id: id, act: act, days: days);
 }
 
 /// A phone's (or a computer without a service of its own): asks the devices [devices] names, in order, until one

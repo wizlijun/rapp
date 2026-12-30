@@ -971,9 +971,9 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   }
 
   /// `sec_act` (owner only): a finding's button ([act]: `ok`, `quiet`, `mine`, `seen`; [days] for `ok`), sent on to
-  /// [device], the one that sums up. The finding as it is then, when the reply has it.
-  Future<SecFinding?> secAct({required String device, required String id, required String act, int? days}) async =>
-      SecFinding.fromJson((await _remoteRequest({'cmd': 'sec_act', 'device': device, 'id': id, 'act': act, 'days': ?days}))['finding']);
+  /// [device], the one that sums up (none: this one). The finding as it is then, when the reply has it.
+  Future<SecFinding?> secAct({String? device, required String id, required String act, int? days}) async =>
+      SecFinding.fromJson((await _remoteRequest({'cmd': 'sec_act', 'device': ?device, 'id': id, 'act': act, 'days': ?days}))['finding']);
 
   /// This machine's last [days] daily rows, newest first.
   Future<AiDaily> aiUsageDaily(int days) async => AiDaily.fromJson(await _remoteRequest({'cmd': 'ai_usage_daily', 'days': days}));

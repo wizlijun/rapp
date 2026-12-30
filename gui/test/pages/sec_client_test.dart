@@ -36,7 +36,15 @@ void main() {
   group('the service', () {
     late _SecService svc;
     late ServiceMonitor m;
+    // Who sums up, as this computer's service says: `me`, `elsewhere` (Brece M4, 123456789) or `nobody`.
+    var here = 'me';
+    Map<String, dynamic> statusOf() => switch (here) {
+          'me' => secLsFixture()['status'] as Map<String, dynamic>,
+          'elsewhere' => secLsFixture(me: false)['status'] as Map<String, dynamic>,
+          _ => {...(secLsFixture(me: false)['status'] as Map<String, dynamic>)}..remove('summarizer'),
+        };
     setUp(() async {
+      here = 'me';
       svc = _SecService();
       await svc.start();
       m = ServiceMonitor(readToken: () async => 'tok', port: svc.server.port, retry: const Duration(milliseconds: 50));
@@ -44,7 +52,11 @@ void main() {
             'status' => {'ok': true, 'id': '123456789', 'name': 'Brece M4'},
             'subscribe' => {'ok': true},
             'sec_status' => {'ok': true, ...(secLsFixture()['status'] as Map<String, dynamic>)},
+            'sec_ls' when c['device'] == null => {...secLsFixture(), 'status': statusOf()},
             'sec_ls' => secLsFixture(),
+            // Not summed up here: phase 1's report of the relay only.
+            'sec_scan' when c['device'] == null && here != 'me' =>
+              {'ok': true, 'report': {'findings': [], 'coverage': []}, 'relay_only': true, 'status': statusOf()},
             'sec_show' => {'ok': true, 'finding': (secLsFixture()['findings'] as List).first},
             'sec_scan' when c['device'] == 'away' => {'ok': false, 'error': 'not_summarizer', 'summarizer': {'device': '1', 'name': 'PodcastMan'}},
             'sec_scan' => {'ok': true, 'report': {'findings': [], 'coverage': []}, 'status': secLsFixture()['status']},
@@ -83,6 +95,42 @@ void main() {
       final f = await m.secAct(device: '123456789', id: '6f04830ce915', act: 'ok');
       expect(f!.state, '正常');
       expect(last('sec_act'), {'cmd': 'sec_act', 'device': '123456789', 'id': '6f04830ce915', 'act': 'ok'});
+      await m.secAct(id: '6f04830ce915', act: 'ok');
+      expect(last('sec_act'), {'cmd': 'sec_act', 'id': '6f04830ce915', 'act': 'ok'}, reason: 'no device: this one');
+    });
+
+    test('summing up here, nothing names a device', () async {
+      final src = LocalSecSource(m);
+      await src.list();
+      expect(svc.received.where((r) => r['cmd'] == 'sec_ls').map((r) => r['device']), [null]);
+      expect((await src.scan()).status!.me, isTrue);
+      expect(last('sec_scan').containsKey('device'), isFalse);
+      await src.act('6f04830ce915', 'ok');
+      expect(last('sec_act').containsKey('device'), isFalse, reason: 'a blank device is no name');
+    });
+
+    test('another sums up: the list, the run and the buttons go there', () async {
+      here = 'elsewhere';
+      final src = LocalSecSource(m);
+      expect((await src.list()).findings.length, 3);
+      expect(last('sec_ls')['device'], '123456789');
+      expect((await src.scan()).status!.me, isTrue, reason: 'run there');
+      expect(last('sec_scan')['device'], '123456789');
+      await src.act('6f04830ce915', 'quiet');
+      expect(last('sec_act')['device'], '123456789');
+    });
+
+    test('a relay-only reply is not a run here', () async {
+      here = 'elsewhere';
+      final src = LocalSecSource(m);
+      final r = await src.scan();
+      expect(svc.received.where((c) => c['cmd'] == 'sec_scan').map((c) => c['device']), [null, '123456789']);
+      expect(r.status!.me, isTrue, reason: 'asked again where it sums up');
+      here = 'nobody';
+      final none = await LocalSecSource(m).scan();
+      expect(none.elsewhere, isNotNull);
+      expect(none.error, 'not_summarizer');
+      expect(none.findings, isEmpty);
     });
   });
 
