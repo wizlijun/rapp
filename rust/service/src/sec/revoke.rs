@@ -32,6 +32,17 @@ pub fn save_revoked(home: &Path, fps: &[Fp]) -> anyhow::Result<()> {
     rapp_net::config::write_json(&home.join(REVOKED_FILE), &f)
 }
 
+/// Adds `fp` (a whole fingerprint) to the list kept, for a device just revoked here: the relay's own list comes on
+/// another connection, maybe after its answer, and replaces the file then.
+pub fn note_revoked(home: &Path, fp: &str) {
+    let Ok(fp) = fp.parse::<Fp>() else { return };
+    let mut fps: Vec<Fp> = load_revoked(home).iter().filter_map(|f| f.parse().ok()).collect();
+    if !fps.contains(&fp) {
+        fps.push(fp);
+        let _ = save_revoked(home, &fps);
+    }
+}
+
 /// The relay's list as last kept; empty when there is none.
 pub fn load_revoked(home: &Path) -> Vec<String> {
     rapp_net::config::read_json::<OnFile>(&home.join(REVOKED_FILE)).ok().flatten().unwrap_or_default().fps
@@ -153,6 +164,9 @@ pub async fn ipc(state: &State, cmd: &Value) -> Value {
             }
         }
     };
+    if v["ok"] == true {
+        note_revoked(&state.home, v["fp"].as_str().unwrap_or_default());
+    }
     // The fingerprint's first 8 digits and the outcome only.
     let fp8: Option<String> = v["fp"].as_str().map(|f| f.chars().take(8).collect());
     let result = if v["ok"] == true { if v["changed"] == true { "revoked" } else { "already" } } else { v["error"].as_str().unwrap_or("failed") };
@@ -254,5 +268,22 @@ mod tests {
         assert_eq!(load_revoked(d.path()), [b.to_string()]);
         std::fs::write(d.path().join(REVOKED_FILE), b"junk").unwrap();
         assert!(load_revoked(d.path()).is_empty());
+    }
+
+    /// A device revoked here is on the list at once, before the relay's push comes (it comes on another connection, maybe
+    /// after the answer): the device list reads it right after.
+    #[test]
+    fn a_device_revoked_here_is_on_the_list_at_once() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (Fp([1; 32]), Fp([2; 32]));
+        note_revoked(d.path(), &b.to_string());
+        assert_eq!(load_revoked(d.path()), [b.to_string()]);
+        save_revoked(d.path(), &[a]).unwrap();
+        note_revoked(d.path(), &b.to_string().to_uppercase());
+        note_revoked(d.path(), &b.to_string());
+        assert_eq!(load_revoked(d.path()), [a.to_string(), b.to_string()]);
+        note_revoked(d.path(), "not a fingerprint");
+        note_revoked(d.path(), "");
+        assert_eq!(load_revoked(d.path()), [a.to_string(), b.to_string()]);
     }
 }
