@@ -11,6 +11,7 @@ use crate::sec::{Hold, Watch as SecWatch};
 use rapp_push::{in_quiet, Here, Phone, Quiet, Tracker};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -153,15 +154,16 @@ impl Alerts {
     }
 
     /// What the asking found at `now`; the `sec_due {n}` to show when the count grew. Only the count: no device, IP or
-    /// finding. Not said in front (seen there) nor in the quiet hours (said after, if still more).
-    pub(crate) fn sec_read(&self, found: Option<(String, u32)>, now: u64) -> Option<Value> {
+    /// finding. Not said in front (seen there) nor in the quiet hours (said after, if still more). The count said is kept
+    /// in `file` (`sec::NOTIFIED_FILE` in the home), for a hub that starts.
+    pub(crate) fn sec_read(&self, found: Option<(String, u32)>, now: u64, file: Option<&Path>) -> Option<Value> {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let hold = match (s.fg, s.quiet) {
             (true, _) => Hold::Front,
             (false, Some(q)) if in_quiet(&q, s.tz, now) => Hold::Quiet,
             _ => Hold::Say,
         };
-        let n = s.sec.read(found, hold)?;
+        let n = s.sec.read(found, hold, file, now)?;
         s.on.then(|| json!({"event":"sec_due","n":n}))
     }
 }
@@ -183,7 +185,8 @@ pub(crate) fn alerts(hub: &Arc<Hub>, v: &Value) -> Result<Value> {
                     let hub = hub.clone();
                     tokio::spawn(async move {
                         let found = crate::sec::high_now(&hub, first, online).await;
-                        if let Some(e) = hub.alerts.sec_read(found, now()) {
+                        let file = hub.at_home().0.join(crate::sec::NOTIFIED_FILE);
+                        if let Some(e) = hub.alerts.sec_read(found, now(), Some(&file)) {
                             hub.emit(e, &None).await;
                         }
                     });
@@ -263,18 +266,18 @@ mod tests {
         a.feed("d1", &blocked("t-1", 1), 0);
         assert_eq!(a.sec_begin(0), Some((None, vec!["d1".to_string(), "d2".to_string()])));
         assert!(a.sec_begin(1).is_none(), "asking");
-        assert_eq!(a.sec_read(Some(("d2".into(), 1)), 1), None, "the first count is only kept");
+        assert_eq!(a.sec_read(Some(("d2".into(), 1)), 1, None), None, "the first count is only kept");
         let next = crate::sec::EVERY;
         assert!(a.sec_begin(next - 1).is_none(), "at most every 15 minutes");
         assert_eq!(a.sec_begin(next), Some((Some("d2".to_string()), vec!["d1".to_string(), "d2".to_string()])), "the one that sums up first");
-        let e = a.sec_read(Some(("d2".into(), 3)), next).unwrap();
+        let e = a.sec_read(Some(("d2".into(), 3)), next, None).unwrap();
         assert_eq!(e, json!({"event": "sec_due", "n": 3}), "only the count");
         // Off clears it: on again, the first count is only kept.
         a.set(&json!({"on": false})).unwrap();
         a.set(&json!({"on": true, "fg": false})).unwrap();
         a.feed("d1", &blocked("t-1", 1), 0);
         assert!(a.sec_begin(0).is_some());
-        assert_eq!(a.sec_read(Some(("d2".into(), 5)), 0), None);
+        assert_eq!(a.sec_read(Some(("d2".into(), 5)), 0, None), None);
     }
 
     #[test]
@@ -285,7 +288,7 @@ mod tests {
         let mut at = 0;
         let mut ask = |a: &Alerts, n: u32| {
             assert!(a.sec_begin(at).is_some());
-            let e = a.sec_read(Some(("d1".into(), n)), at);
+            let e = a.sec_read(Some(("d1".into(), n)), at, None);
             at += crate::sec::EVERY;
             e
         };
@@ -297,5 +300,22 @@ mod tests {
         assert_eq!(ask(&a, 4), None, "in front: seen there");
         a.set(&json!({"on": true, "fg": false})).unwrap();
         assert_eq!(ask(&a, 4), None, "not again");
+    }
+
+    #[test]
+    fn the_sec_count_said_is_kept_for_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(crate::sec::NOTIFIED_FILE);
+        let start = || {
+            let a = Alerts::default();
+            a.set(&json!({"on": true, "fg": false})).unwrap();
+            a.feed("d1", &blocked("t-1", 1), 0);
+            assert!(a.sec_begin(0).is_some());
+            a
+        };
+        assert_eq!(start().sec_read(Some(("d1".into(), 2)), 0, Some(&file)), None, "no file yet: only kept");
+        assert_eq!(start().sec_read(Some(("d1".into(), 2)), 0, Some(&file)), None, "the same after a restart");
+        let e = start().sec_read(Some(("d1".into(), 3)), 0, Some(&file));
+        assert_eq!(e, Some(json!({"event": "sec_due", "n": 3})), "grew while down: said once up");
     }
 }

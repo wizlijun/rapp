@@ -5,14 +5,17 @@
 //!
 //! Android's lock screen (plan 「安卓」): while 后台提醒 is on, the hub asks the computer that sums up how many 高 are
 //! open ([`high_now`], at most every [`EVERY`]); more than it last said is a `sec_due {n}` (`push::Alerts`), with only
-//! the count in it.
+//! the count in it. The count said is kept in [`NOTIFIED_FILE`], so one that grew while the hub was down is said once
+//! it is up again.
 
 use crate::link::Refused;
 use crate::Hub;
 use anyhow::{Context, Result};
 use rapp_net::msg::Op;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// How often the phone asks the computer that sums up (plan 「安卓」).
@@ -148,13 +151,33 @@ pub(crate) enum Hold {
     Front,
 }
 
+/// Where the 高 count last said (or seen in front) is kept, in the hub's home: `{"n", "at"}`. A hub that starts says
+/// what grew since; one with no such file (the first run of this version) only keeps the first count it reads.
+pub(crate) const NOTIFIED_FILE: &str = "sec-notified.json";
+
+#[derive(Serialize, Deserialize)]
+struct Notified {
+    n: u32,
+    #[serde(default)]
+    at: u64,
+}
+
+/// The count kept in `file`: None when there is none, 0 when it cannot be read.
+fn kept_in(file: &Path) -> Option<u32> {
+    match rapp_net::config::read_json::<Notified>(file) {
+        Ok(f) => f.map(|f| f.n),
+        Err(_) => Some(0),
+    }
+}
+
 /// The phone's look at the 高 count: when it last asked, whether it is asking, the count it last said (or first read),
-/// and the computer that summed up then.
+/// the file that count is kept in, and the computer that summed up then.
 #[derive(Default)]
 pub(crate) struct Watch {
     asked: Option<u64>,
     asking: bool,
     told: Option<u32>,
+    file: Option<PathBuf>,
     pub(crate) summarizer: Option<String>,
 }
 
@@ -168,26 +191,46 @@ impl Watch {
         true
     }
 
-    /// What the asking found (`high_now`); the count to say, when it grew past the last one said. The first count read
-    /// is only kept: it may have been said before this hub started. One that went down is kept too, so the next new one
-    /// is said again.
-    pub(crate) fn read(&mut self, found: Option<(String, u32)>, hold: Hold) -> Option<u32> {
+    /// What the asking found (`high_now`) at `now`; the count to say, when it grew past the last one said. That one is
+    /// kept in `file` (none: only in memory), so a hub that starts compares with it; with no file yet, the first count
+    /// read is only kept. One that went down is kept too, so the next new one is said again.
+    pub(crate) fn read(&mut self, found: Option<(String, u32)>, hold: Hold, file: Option<&Path>, now: u64) -> Option<u32> {
         self.asking = false;
         let (device, high) = found?;
         self.summarizer = Some(device);
-        let Some(told) = self.told else {
-            self.told = Some(high);
-            return None;
+        if self.file.as_deref() != file {
+            // Another home: its own count.
+            (self.told, self.file) = (None, file.map(Path::to_path_buf));
+        }
+        let told = match self.told.or_else(|| file.and_then(kept_in)) {
+            Some(t) => t,
+            None => {
+                self.keep(high, now);
+                return None;
+            }
         };
+        self.told = Some(told);
         if high <= told || hold == Hold::Front {
-            self.told = Some(high);
+            self.keep(high, now);
             return None;
         }
         if hold == Hold::Quiet {
             return None;
         }
-        self.told = Some(high);
+        self.keep(high, now);
         Some(high)
+    }
+
+    /// `high` as the count said, in the file too when it changed.
+    fn keep(&mut self, high: u32, now: u64) {
+        if self.told == Some(high) {
+            return;
+        }
+        self.told = Some(high);
+        if let Some(f) = &self.file {
+            // Not kept: a restart may say it again, nothing worse.
+            let _ = rapp_net::config::write_json(f, &Notified { n: high, at: now });
+        }
     }
 }
 
@@ -247,7 +290,7 @@ mod tests {
         let mut w = Watch::default();
         assert!(w.begin(1000));
         assert!(!w.begin(1001), "still asking");
-        w.read(None, Hold::Say);
+        w.read(None, Hold::Say, None, 0);
         assert!(!w.begin(1000 + EVERY - 1));
         assert!(w.begin(1000 + EVERY));
     }
@@ -258,7 +301,7 @@ mod tests {
         let at = |w: &mut Watch, n: u32, hold: Hold| {
             w.asked = None;
             assert!(w.begin(0));
-            w.read(Some(("1".into(), n)), hold)
+            w.read(Some(("1".into(), n)), hold, None, 0)
         };
         assert_eq!(at(&mut w, 1, Hold::Say), None, "the first count is only kept");
         assert_eq!(w.summarizer.as_deref(), Some("1"));
@@ -271,8 +314,97 @@ mod tests {
         assert_eq!(at(&mut w, 3, Hold::Say), Some(3), "said once they are over");
         assert_eq!(at(&mut w, 4, Hold::Front), None, "in front: seen there");
         assert_eq!(at(&mut w, 4, Hold::Say), None);
-        assert_eq!(w.read(None, Hold::Say), None, "could not tell: nothing");
+        assert_eq!(w.read(None, Hold::Say, None, 0), None, "could not tell: nothing");
         assert_eq!(at(&mut w, 5, Hold::Say), Some(5));
+    }
+
+    /// [`Watch::read`] of `n` from device 1 with the count kept in `file`, as a fresh ask.
+    fn read_kept(w: &mut Watch, n: u32, hold: Hold, file: &std::path::Path, now: u64) -> Option<u32> {
+        w.asked = None;
+        assert!(w.begin(now));
+        w.read(Some(("1".into(), n)), hold, Some(file), now)
+    }
+
+    fn kept(file: &std::path::Path) -> Value {
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn without_the_file_the_first_count_is_only_kept_and_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(NOTIFIED_FILE);
+        let mut w = Watch::default();
+        assert_eq!(read_kept(&mut w, 7, Hold::Say, &file, 100), None, "first time on this version: the old ones are not said");
+        assert_eq!(kept(&file), json!({"n": 7, "at": 100}));
+        assert_eq!(read_kept(&mut w, 8, Hold::Say, &file, 200), Some(8));
+        assert_eq!(kept(&file)["n"], 8);
+    }
+
+    #[test]
+    fn a_hub_that_starts_says_what_grew_since_the_kept_count_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(NOTIFIED_FILE);
+        std::fs::write(&file, r#"{"n": 2, "at": 1}"#).unwrap();
+        let mut w = Watch::default();
+        assert_eq!(read_kept(&mut w, 3, Hold::Say, &file, 100), Some(3), "grew while the hub was down");
+        assert_eq!(kept(&file), json!({"n": 3, "at": 100}));
+        assert_eq!(read_kept(&mut w, 3, Hold::Say, &file, 200), None, "said once");
+        // Started again: the kept 3 is not said again.
+        let mut w = Watch::default();
+        assert_eq!(read_kept(&mut w, 3, Hold::Say, &file, 300), None);
+        // The quiet hours: kept for after, the file not moved.
+        let mut w = Watch::default();
+        assert_eq!(read_kept(&mut w, 4, Hold::Quiet, &file, 400), None);
+        assert_eq!(kept(&file)["n"], 3);
+        assert_eq!(read_kept(&mut w, 4, Hold::Say, &file, 500), Some(4), "said once they are over");
+    }
+
+    #[test]
+    fn fewer_is_kept_smaller() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(NOTIFIED_FILE);
+        std::fs::write(&file, r#"{"n": 5, "at": 1}"#).unwrap();
+        let mut w = Watch::default();
+        assert_eq!(read_kept(&mut w, 2, Hold::Say, &file, 100), None);
+        assert_eq!(kept(&file), json!({"n": 2, "at": 100}));
+        let mut w = Watch::default();
+        assert_eq!(read_kept(&mut w, 3, Hold::Say, &file, 200), Some(3), "a new one after a restart");
+    }
+
+    #[test]
+    fn in_front_it_is_not_said_but_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(NOTIFIED_FILE);
+        std::fs::write(&file, r#"{"n": 1, "at": 1}"#).unwrap();
+        let mut w = Watch::default();
+        assert_eq!(read_kept(&mut w, 4, Hold::Front, &file, 100), None, "seen there");
+        assert_eq!(kept(&file), json!({"n": 4, "at": 100}));
+        assert_eq!(read_kept(&mut w, 4, Hold::Say, &file, 200), None, "not when it goes behind");
+        let mut w = Watch::default();
+        assert_eq!(read_kept(&mut w, 4, Hold::Say, &file, 300), None, "nor after a restart");
+    }
+
+    #[test]
+    fn a_broken_file_is_taken_as_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(NOTIFIED_FILE);
+        std::fs::write(&file, "not json").unwrap();
+        let mut w = Watch::default();
+        assert_eq!(read_kept(&mut w, 2, Hold::Say, &file, 100), Some(2));
+        assert_eq!(kept(&file)["n"], 2);
+        std::fs::write(&file, "not json").unwrap();
+        let mut w = Watch::default();
+        assert_eq!(read_kept(&mut w, 0, Hold::Say, &file, 100), None);
+    }
+
+    #[test]
+    fn another_home_has_its_own_count() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (fa, fb) = (a.path().join(NOTIFIED_FILE), b.path().join(NOTIFIED_FILE));
+        std::fs::write(&fb, r#"{"n": 1, "at": 1}"#).unwrap();
+        let mut w = Watch::default();
+        assert_eq!(read_kept(&mut w, 5, Hold::Say, &fa, 100), None);
+        assert_eq!(read_kept(&mut w, 5, Hold::Say, &fb, 200), Some(5), "the count kept there");
     }
 
     #[tokio::test]
