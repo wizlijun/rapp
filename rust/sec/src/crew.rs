@@ -268,7 +268,7 @@ impl Codes {
     /// long run of digits put as a code and any long run of hex digits cut to 8.
     fn mask(&mut self, s: &str) -> String {
         let mut swap = self.swap.clone();
-        swap.sort_by(|a, b| b.0.chars().count().cmp(&a.0.chars().count()));
+        swap.sort_by_key(|a| std::cmp::Reverse(a.0.chars().count()));
         let mut out = s.to_string();
         for (from, to) in &swap {
             out = out.replace(from.as_str(), to);

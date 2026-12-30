@@ -311,6 +311,20 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "who_scan" => crate::who::scan_ipc(state, &cmd).await,
                     // The security check (spec 2026-12-28, plan 2026-12-30): asked of the computer that sums up when `device`
                     // names another.
+                    // The security crew (plan 2026-12-30 phase 3): who asks is told by the process, as `chat_note`; by the terminal it
+                    // says (`RAPP_TERM`) only when the system does not say which process it is.
+                    #[cfg(feature = "full")]
+                    "sec_crew" | "sec_note" => {
+                        let by = match origin.pid().await {
+                            Some(_) => Ok(origin.term(state).await.map(|(term, _)| term)),
+                            None => crate::term_cmd::caller_of(state, cmd["caller"].as_str(), None).await.map(|c| c.map(|(term, _, _)| term)),
+                        };
+                        match (by, cmd["cmd"].as_str()) {
+                            (Err(()), _) => err("busy"),
+                            (Ok(by), Some("sec_crew")) => crate::sec::crew::crew_ipc(state, &cmd, by).await,
+                            (Ok(by), _) => crate::sec::crew::note_ipc(state, &cmd, by).await,
+                        }
+                    }
                     #[cfg(feature = "full")]
                     "sec_ls" | "sec_scan" | "sec_act" if cmd["device"].is_string() => sec_at(state, &cmd).await,
                     #[cfg(feature = "full")]

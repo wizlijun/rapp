@@ -11,7 +11,8 @@
 
 use crate::sec::ledger;
 use crate::state::State;
-use rapp_sec::finding::HIGH;
+use rapp_sec::crew::Crew;
+use rapp_sec::finding::{Finding, HIGH, MEDIUM};
 use rand::Rng;
 use rapp_sec::{time, Allow, Book, Merged};
 use serde::{Deserialize, Serialize};
@@ -168,24 +169,68 @@ fn local_day(secs: u64, tz_min: i32) -> i64 {
     (secs as i64 + i64::from(tz_min) * 60).div_euclid(DAY as i64)
 }
 
-/// The morning line: yesterday's counts, and, when some 「正常」 run out within a week, a word to look at them
-/// (spec §4.3).
-pub fn daily_text(book: &Book, allow: &Allow, now: u64, tz_min: i32) -> String {
+/// The morning line: yesterday's counts; when some 「正常」 run out within a week, a word to look at them (spec §4.3);
+/// and what went wrong with the crew (spec §5.3): yesterday's wakes ran out, it did not answer twice in a row.
+pub fn daily_text(book: &Book, allow: &Allow, crew: &Crew, now: u64, tz_min: i32) -> String {
     let (start, end) = yesterday(now, tz_min);
     let mut line = rapp_sec::book::daily_line(&book.counts_on(start, end));
     let n = allow.expiring(now).len();
     if n > 0 {
         line.push_str(&format!("。有 {n} 条你说过正常的快到期了，去安全巡检页看看"));
     }
+    for bit in crew.daily_bits(&time::day(start.saturating_add_signed(i64::from(tz_min) * 60))) {
+        line.push('。');
+        line.push_str(bit);
+    }
     line
 }
 
 /// The `sec-daily` emit, unless the Host's daily report carries the line (`host`) or it went today already.
-pub(crate) fn plan_daily(sent: &Sent, book: &Book, allow: &Allow, now: u64, tz_min: i32, host: bool) -> Option<Value> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_daily(sent: &Sent, book: &Book, allow: &Allow, crew: &Crew, now: u64, tz_min: i32, host: bool) -> Option<Value> {
     if host || sent.get(KEY_DAILY).is_some_and(|at| local_day(*at, tz_min) == local_day(now, tz_min)) {
         return None;
     }
-    Some(body("info", KEY_DAILY, &daily_text(book, allow, now, tz_min)))
+    Some(body("info", KEY_DAILY, &daily_text(book, allow, crew, now, tz_min)))
+}
+
+/// 「安全巡检：有 N 件要你看（中）」.
+pub fn mid_text(n: u32) -> String {
+    format!("安全巡检：有 {n} 件要你看（中）")
+}
+
+fn open(f: &Finding) -> bool {
+    !matches!(f.state.as_str(), "正常" | "已处理")
+}
+
+/// The emit and the count to push for a 中 the crew says to tell now (spec §5.3): as a 高 is told, the count only, at most
+/// once in `AGAIN_SECS`; none for anything else (a 高 was told when it came). Marks it told.
+pub(crate) fn plan_mid(sent: &mut Sent, f: &Finding, book: &Book, now: u64) -> Option<(Value, u32)> {
+    if f.level != MEDIUM || !open(f) || f.quiet_until.as_deref().and_then(time::parse).is_some_and(|t| t > now) {
+        return None;
+    }
+    if sent.get(&f.id).is_some_and(|at| now < at.saturating_add(AGAIN_SECS)) {
+        return None;
+    }
+    sent.insert(f.id.clone(), now);
+    let told = book.findings.iter().filter(|x| x.level == MEDIUM && open(x) && sent.contains_key(&x.id)).count();
+    let told = u32::try_from(told).unwrap_or(u32::MAX).max(1);
+    let said = body("ask", &format!("sec-{}", sent.alias_of(&f.id)), &mid_text(told));
+    Some((said, book.open().high.saturating_add(told)))
+}
+
+/// A 中 the crew says to tell now: its emit and a push, unless it was told within a day.
+pub async fn push_mid(state: &Arc<State>, f: &Finding, book: &Book) {
+    let dir = ledger::dir(&state.home);
+    let now = time::now();
+    let mut sent = load_sent(&dir);
+    let Some((said, n)) = plan_mid(&mut sent, f, book, now) else { return };
+    save_sent(&dir, &mut sent, now);
+    emit(state, said);
+    #[cfg(feature = "full")]
+    crate::push::send_sec(state, n).await;
+    #[cfg(not(feature = "full"))]
+    let _ = n;
 }
 
 #[cfg(feature = "full")]
@@ -257,7 +302,8 @@ pub async fn daily(state: &Arc<State>, book: &Book, allow: &Allow, tz_min: i32) 
     let dir = ledger::dir(&state.home);
     let now = time::now();
     let mut sent = load_sent(&dir);
-    let Some(said) = plan_daily(&sent, book, allow, now, tz_min, host_daily(state)) else { return };
+    let crew = crew_of(&dir);
+    let Some(said) = plan_daily(&sent, book, allow, &crew, now, tz_min, host_daily(state)) else { return };
     if emit(state, said) {
         sent.insert(KEY_DAILY.into(), now);
         save_sent(&dir, &mut sent, now);
@@ -278,7 +324,12 @@ pub(crate) fn host_line(dir: &Path, now: u64, tz_min: i32) -> Option<String> {
     }
     let book = Book::parse(&std::fs::read_to_string(dir.join(FINDINGS)).unwrap_or_default());
     let allow: Allow = std::fs::read(dir.join(ALLOW)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    Some(daily_text(&book, &allow, now, tz_min))
+    Some(daily_text(&book, &allow, &crew_of(dir), now, tz_min))
+}
+
+/// The crew's record in `dir` (`crew.json`).
+fn crew_of(dir: &Path) -> Crew {
+    std::fs::read(dir.join("crew.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 /// The line the Host's daily report carries: while this device is on and sums up, yesterday's counts.
@@ -427,6 +478,49 @@ mod tests {
     }
 
     #[test]
+    fn a_mid_the_crew_says_to_tell_goes_as_a_high_does() {
+        let mut book = Book::default();
+        let mid = f("L7", MEDIUM, D1 + H);
+        let high = f("L4", HIGH, D1 + H);
+        let low = f("L8", LOW, D1 + H);
+        book.merge(vec![mid.clone(), high.clone(), low.clone()], D1 + H);
+        let mid = book.get(&mid.id).cloned().unwrap();
+        let mut sent = Sent::new();
+        let (said, n) = plan_mid(&mut sent, &mid, &book, D1 + 2 * H).unwrap();
+        assert_eq!(said["text"], "安全巡检：有 1 件要你看（中）");
+        assert_eq!((said["level"].as_str(), said["src"].as_str()), (Some("ask"), Some("sec")));
+        assert!(!said["key"].as_str().unwrap().contains(&mid.id));
+        assert_eq!(n, 2, "the lock screen counts the 高 too");
+        for no in ["MacBook-Air", "512345678", "90b4b70c", "112.97"] {
+            assert!(!said.to_string().contains(no), "{said} has {no}");
+        }
+        assert_eq!(plan_mid(&mut sent, &mid, &book, D1 + 3 * H), None, "once a day");
+        assert!(plan_mid(&mut sent, &mid, &book, D1 + 27 * H).is_some());
+        // A 高 was told when it came; a 低 is not told.
+        let high = book.get(&high.id).cloned().unwrap();
+        assert_eq!(plan_mid(&mut Sent::new(), &high, &book, D1 + 2 * H), None);
+        assert_eq!(plan_mid(&mut Sent::new(), &low, &book, D1 + 2 * H), None);
+        // Handled: not told.
+        book.set_state(&mid.id, "正常");
+        let handled = book.get(&mid.id).cloned().unwrap();
+        assert_eq!(plan_mid(&mut Sent::new(), &handled, &book, D1 + 2 * H), None);
+    }
+
+    #[test]
+    fn the_morning_line_says_what_went_wrong_with_the_crew() {
+        let now = D1 + 9 * H;
+        let mut crew = Crew::default();
+        crew.on_duty("term:pty:0000000000000007", "安全巡检", D1);
+        crew.spent_on = "2026-12-29".into();
+        crew.missed = 2;
+        let text = daily_text(&Book::default(), &Allow::default(), &crew, now, 0);
+        assert_eq!(text, "安全巡检：昨天 0 件高、0 件中、0 件低。昨天小弟的额度用完了。安全巡检小弟没回");
+        crew.spent_on = "2026-12-30".into();
+        crew.missed = 1;
+        assert_eq!(daily_text(&Book::default(), &Allow::default(), &crew, now, 0), "安全巡检：昨天 0 件高、0 件中、0 件低");
+    }
+
+    #[test]
     fn down_after_two_fails_and_cleared() {
         let mut sent = Sent::new();
         assert_eq!(plan_down(&sent, 0), None);
@@ -457,14 +551,14 @@ mod tests {
         // 12-29T17:00Z is 12-30 01:00 there: today, not yesterday.
         book.merge(vec![f("L6", LOW, D1 - 7 * H + 60)], now);
         let sent = Sent::new();
-        let said = plan_daily(&sent, &book, &Allow::default(), now, tz, false).unwrap();
+        let said = plan_daily(&sent, &book, &Allow::default(), &Crew::default(), now, tz, false).unwrap();
         assert_eq!(said, json!({"t": "emit", "src": "sec", "level": "info", "key": "sec-daily", "text": "安全巡检：昨天 1 件高、1 件中、0 件低"}));
-        assert_eq!(plan_daily(&sent, &book, &Allow::default(), now, tz, true), None, "the Host's daily carries it");
+        assert_eq!(plan_daily(&sent, &book, &Allow::default(), &Crew::default(), now, tz, true), None, "the Host's daily carries it");
         // Once a day there.
         let mut sent = Sent::new();
         sent.insert(KEY_DAILY.into(), now);
-        assert_eq!(plan_daily(&sent, &book, &Allow::default(), now + 10 * H, tz, false), None);
-        assert!(plan_daily(&sent, &book, &Allow::default(), now + 24 * H, tz, false).is_some());
+        assert_eq!(plan_daily(&sent, &book, &Allow::default(), &Crew::default(), now + 10 * H, tz, false), None);
+        assert!(plan_daily(&sent, &book, &Allow::default(), &Crew::default(), now + 24 * H, tz, false).is_some());
     }
 
     #[test]
@@ -472,9 +566,9 @@ mod tests {
         let now = D1 + 9 * H;
         let item = |until: u64| Item { rule: "L8".into(), fp8: "90b4b70c".into(), scope: Some("112.97.x.x".into()), why: "ok".into(), at: 1, until: Some(until) };
         let allow = Allow { items: vec![item(now + 3 * DAY), item(now + 6 * DAY), item(now + 30 * DAY)] };
-        let text = daily_text(&Book::default(), &allow, now, 0);
+        let text = daily_text(&Book::default(), &allow, &Crew::default(), now, 0);
         assert_eq!(text, "安全巡检：昨天 0 件高、0 件中、0 件低。有 2 条你说过正常的快到期了，去安全巡检页看看");
-        assert_eq!(daily_text(&Book::default(), &Allow::default(), now, 0), "安全巡检：昨天 0 件高、0 件中、0 件低");
+        assert_eq!(daily_text(&Book::default(), &Allow::default(), &Crew::default(), now, 0), "安全巡检：昨天 0 件高、0 件中、0 件低");
     }
 
     #[test]

@@ -6,6 +6,8 @@
 //! an emit, the group chat or the who directory (spec §6.6). Phase 1 sends nothing anywhere.
 
 #[cfg(feature = "full")]
+pub mod crew;
+#[cfg(feature = "full")]
 pub mod engine;
 pub mod ledger;
 pub mod notify;

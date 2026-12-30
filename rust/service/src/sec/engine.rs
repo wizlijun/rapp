@@ -82,7 +82,7 @@ impl Drop for Busy {
     }
 }
 
-fn files() -> MutexGuard<'static, ()> {
+pub(crate) fn files() -> MutexGuard<'static, ()> {
     FILES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -185,7 +185,7 @@ pub fn load_book(dir: &Path) -> Book {
     Book::parse(&std::fs::read_to_string(dir.join(notify::FINDINGS)).unwrap_or_default())
 }
 
-fn save_book(dir: &Path, book: &Book) -> Result<(), String> {
+pub(crate) fn save_book(dir: &Path, book: &Book) -> Result<(), String> {
     rapp_net::config::write_private(&dir.join(notify::FINDINGS), book.text().as_bytes()).map_err(|e| format!("{e:#}"))
 }
 
@@ -228,7 +228,7 @@ pub async fn write_status(state: &Arc<State>, mut saved: Saved) -> Value {
     let dir = ledger::dir(&state.home);
     let center = crate::center_doc::has_center(state);
     let (mine, names) = (me(state), name_of(state));
-    blocking(move || {
+    let mut v = blocking(move || {
         let now = time::now();
         let on = sched::load(&dir).on;
         let _g = files();
@@ -236,7 +236,9 @@ pub async fn write_status(state: &Arc<State>, mut saved: Saved) -> Value {
         let _ = write_json(&dir, notify::STATUS, &saved);
         saved.status()
     })
-    .await
+    .await;
+    super::crew::status_into(state, &mut v);
+    v
 }
 
 /// Whether this computer sums up now.
@@ -603,6 +605,7 @@ pub async fn run(state: &Arc<State>, why: Run) -> Result<Report, String> {
     notify::down(state, fails).await;
     if told(&merged) {
         notify::after(state, &merged, &book).await;
+        super::crew::after(state, &merged, &book).await;
     }
     Ok(Report { findings: found, coverage })
 }
@@ -645,13 +648,15 @@ pub async fn status(state: &Arc<State>) -> Value {
     }
     let center = crate::center_doc::has_center(state);
     let (mine, names) = (me(state), name_of(state));
-    blocking(move || {
+    let mut v = blocking(move || {
         let now = time::now();
         let on = sched::load(&dir).on;
         saved.refresh(on, &mine, center, &load_book(&dir), &load_baseline(&dir), now, notify::tz_min(), &names);
         saved.status()
     })
-    .await
+    .await;
+    super::crew::status_into(state, &mut v);
+    v
 }
 
 fn level_ok(l: &str) -> bool {
