@@ -16,7 +16,7 @@ fn fails(fp: &str, t: u64, to: &str, n: u64) -> Group {
 }
 
 fn device(fp: &str, id: &str) -> Device {
-    Device { fp: fp.into(), id: Some(id.into()), enrolled_at: Some("2026-11-01T00:00:00Z".into()), revoked: false }
+    Device { fp: fp.into(), id: Some(id.into()), enrolled_at: Some("2026-11-01T00:00:00Z".into()), revoked: false, kind: None }
 }
 
 fn digest(groups: Vec<Group>) -> Digest {
@@ -86,7 +86,7 @@ fn l1_counts_a_lockout_below_five() {
 fn l1_stranger_is_high() {
     let x = sample::fp('d');
     let mut d = digest(vec![fails(&x, T0, GONE_ID, 6)]);
-    d.devices.push(Device { fp: x.clone(), id: None, enrolled_at: Some(time::format(T0)), revoked: false });
+    d.devices.push(Device { fp: x.clone(), id: None, enrolled_at: Some(time::format(T0)), revoked: false, kind: None });
     d.enrolls.push(Enroll { t: time::format(T0), fp: x.clone(), ip: IP.into(), result: "ok".into() });
     let r = scan(&d, &known(), "x");
     assert_eq!(r.findings.len(), 1, "L1 and L4 of one device are one finding");
@@ -117,7 +117,7 @@ fn l2_other_cause_is_not_ours() {
 fn l4_new_device_is_high() {
     let x = sample::fp('e');
     let mut d = digest(vec![]);
-    d.devices.push(Device { fp: x.clone(), id: Some("333333333".into()), enrolled_at: Some(time::format(T0 + 60)), revoked: false });
+    d.devices.push(Device { fp: x.clone(), id: Some("333333333".into()), enrolled_at: Some(time::format(T0 + 60)), revoked: false, kind: None });
     d.enrolls.push(Enroll { t: time::format(T0 + 60), fp: x.clone(), ip: "112.97.1.2".into(), result: "ok".into() });
     let r = scan(&d, &known(), "x");
     assert_eq!(r.findings.len(), 1);

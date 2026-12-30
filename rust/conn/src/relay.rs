@@ -228,7 +228,7 @@ impl RelayConn {
     }
 
     pub async fn register(&self, id: &str, lan: &[String]) -> Result<()> {
-        self.request_enrolling(&Req::Register { id: id.into(), lan: lan.to_vec() }).await?;
+        self.request_enrolling(&Req::Register { id: id.into(), lan: lan.to_vec(), kind: None }).await?;
         Ok(())
     }
 

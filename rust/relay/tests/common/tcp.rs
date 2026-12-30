@@ -115,7 +115,7 @@ impl TcpDevice {
     }
 
     pub async fn register(&self, id: &str, lan: &[&str]) -> Value {
-        self.req(&Req::Register { id: id.into(), lan: lan.iter().map(|s| s.to_string()).collect() }).await
+        self.req(&Req::Register { id: id.into(), lan: lan.iter().map(|s| s.to_string()).collect(), kind: None }).await
     }
 
     pub async fn connect_to(&self, id: &str) -> Value {

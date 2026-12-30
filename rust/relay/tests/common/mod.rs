@@ -12,7 +12,7 @@ use rapp_net::log::Log;
 use rapp_relay::config::Config;
 use rapp_relay::server::{Opts, Relay};
 use rapp_wire::line::read_json;
-use rapp_wire::msg::{Push, Req};
+use rapp_wire::msg::{DeviceKind, Push, Req};
 use rapp_wire::tls::{self, BiStream, Expect};
 use rapp_wire::{join_hash, Fp, Identity, Key};
 use serde_json::{json, Value};
@@ -63,6 +63,15 @@ impl TestRelay {
     pub async fn restart(self) -> TestRelay {
         let TestRelay { relay, data, key, config } = self;
         relay.stop().await;
+        let relay = Relay::start(opts(&data, &config)).await.expect("relay restarts");
+        TestRelay { relay, data, key, config }
+    }
+
+    /// Stops the relay, runs `f` on its data dir (to edit what it wrote), and starts it again like `restart`.
+    pub async fn restart_with(self, f: impl FnOnce(&std::path::Path)) -> TestRelay {
+        let TestRelay { relay, data, key, config } = self;
+        relay.stop().await;
+        f(data.path());
         let relay = Relay::start(opts(&data, &config)).await.expect("relay restarts");
         TestRelay { relay, data, key, config }
     }
@@ -153,7 +162,16 @@ impl FakeDevice {
     }
 
     pub async fn register(&self, id: &str, lan: &[&str]) -> Value {
-        self.req(&Req::Register { id: id.into(), lan: lan.iter().map(|s| s.to_string()).collect() }).await
+        self.req(&Req::Register { id: id.into(), lan: lan.iter().map(|s| s.to_string()).collect(), kind: None }).await
+    }
+
+    /// `register` saying what the device is.
+    pub async fn register_as(&self, id: &str, kind: DeviceKind) -> Value {
+        self.req(&Req::Register { id: id.into(), lan: Vec::new(), kind: Some(kind) }).await
+    }
+
+    pub async fn revoke(&self, target: &str) -> Value {
+        self.req(&Req::Revoke { target: target.into() }).await
     }
 
     pub async fn connect_to(&self, id: &str) -> Value {

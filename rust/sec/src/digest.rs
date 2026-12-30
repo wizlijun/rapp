@@ -44,6 +44,9 @@ pub struct Device {
     pub enrolled_at: Option<String>,
     #[serde(default)]
     pub revoked: bool,
+    /// `computer` or `phone`, as the device first said in `register`; None: it never said (or an older relay).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -357,7 +360,7 @@ pub fn from_export(lines: &[Value], tenant: Option<&str>) -> Result<(Digest, Str
         .iter()
         .map(|fp| {
             let (t, enrolled) = first_seen[fp];
-            Device { fp: fp.clone(), id: ids.get(fp).cloned(), enrolled_at: enrolled.then(|| time::format(t)), revoked: false }
+            Device { fp: fp.clone(), id: ids.get(fp).cloned(), enrolled_at: enrolled.then(|| time::format(t)), revoked: false, kind: None }
         })
         .collect();
     Ok((d, tenant))
@@ -555,6 +558,6 @@ mod tests {
         assert_eq!(d.lockouts.len(), 2, "{:?}", d.lockouts);
         assert!(d.lockouts.iter().any(|l| l.kind == "ip" && l.ip.as_deref() == Some("27.38.1.2")));
         assert!(d.lockouts.iter().any(|l| l.kind == "fp" && l.fp.as_deref() == Some("f1")));
-        assert_eq!(d.devices, vec![Device { fp: "f1".into(), id: Some("938893344".into()), enrolled_at: None, revoked: false }]);
+        assert_eq!(d.devices, vec![Device { fp: "f1".into(), id: Some("938893344".into()), enrolled_at: None, revoked: false, kind: None }]);
     }
 }

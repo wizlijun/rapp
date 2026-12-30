@@ -26,7 +26,7 @@ fn digest(since: u64, lines: &[Value]) -> Digest {
         t.add(l);
     }
     let mut d = t.digest(since, None, PAGE);
-    d.devices = vec![Device { fp: sample::duo_fp(), id: Some(DUO_ID.into()), enrolled_at: Some("2026-11-01T00:00:00Z".into()), revoked: false }];
+    d.devices = vec![Device { fp: sample::duo_fp(), id: Some(DUO_ID.into()), enrolled_at: Some("2026-11-01T00:00:00Z".into()), revoked: false, kind: None }];
     d
 }
 

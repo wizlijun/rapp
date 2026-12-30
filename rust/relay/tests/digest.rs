@@ -87,7 +87,7 @@ async fn neighbours_are_not_locked() {
 async fn digest_shows_enrolls_devices_and_lockouts() {
     let r = start_relay(|_| {}).await;
     let phone = FakeDevice::enrolled(&r).await;
-    assert_eq!(phone.register("938893344", &[]).await["ok"], true);
+    assert_eq!(phone.register_as("938893344", rapp_wire::msg::DeviceKind::Phone).await["ok"], true);
     for _ in 0..5 {
         phone.connect_to(GONE_ID).await;
     }
@@ -100,6 +100,7 @@ async fn digest_shows_enrolls_devices_and_lockouts() {
     assert_eq!(d["devices"][0]["fp"], fp.as_str());
     assert_eq!(d["devices"][0]["id"], "938893344");
     assert!(d["devices"][0]["enrolled_at"].is_string());
+    assert_eq!(d["devices"][0]["kind"], "phone", "{v}");
     assert_eq!(d["lockouts"][0]["kind"], "fp");
     assert_eq!(d["lockouts"][0]["secs"], 1);
     assert_eq!(fails_of(&v, &fp), 5);
