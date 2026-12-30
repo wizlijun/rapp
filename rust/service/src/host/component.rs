@@ -2087,8 +2087,11 @@ impl Host {
         self.name_due = true;
         self.next_round = Some(now.epoch + every);
         let told = told(&self.state, term::ASK_WAIT).await;
+        let state = self.state.clone();
         let Some((p, mut r)) = off_thread(move || {
             let mut p = p;
+            // The security check's line of yesterday, while this device sums it up (security patrol spec §6.3).
+            p.set_daily_extra(crate::sec::notify::daily_for_host(&state));
             // Those that did not answer are as they were: not gone.
             let told = told.map(|(mut rows, busy, notes)| {
                 if busy {

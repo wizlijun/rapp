@@ -17,6 +17,8 @@ pub const AWAY: u64 = 120;
 pub const RETRY: [u64; 3] = [60, 300, 900];
 /// The longest \`r\`, as the gateway takes it.
 pub const R_MAX: usize = 256;
+/// The kind `k` of the security check's push (security patrol spec §6.2): the gateway says 「安全巡检：有 n 件要你看」.
+pub const KIND_SEC: &str = "sec";
 
 /// Where the card is: what the phone opens a tapped push to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,6 +279,19 @@ pub struct Reg {
     pub at: u64,
 }
 
+impl Reg {
+    /// Whether the phone's quiet hours hold at `now`.
+    pub fn quiet_now(&self, now: u64) -> bool {
+        self.quiet.is_some_and(|q| in_quiet(&q, self.tz, now))
+    }
+
+    /// The collapse id of the security check's push: its own, so it neither takes the place of a push about sessions
+    /// that wait nor is taken by one.
+    pub fn sec_c(&self) -> String {
+        format!("{}-sec", self.c)
+    }
+}
+
 /// \`push.json\`: every phone registered here.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Regs {
@@ -381,6 +396,18 @@ mod tests {
         assert_eq!(key_of(&k).map(|b| b.len()), Some(32));
         assert_eq!(key_of("short"), None);
         assert_eq!(key_of(&data_encoding::BASE64URL_NOPAD.encode(&[1; 31])), None);
+    }
+
+    #[test]
+    fn a_sec_push_has_its_own_collapse_id_and_keeps_quiet_hours() {
+        let reg = Reg { fp: "f".into(), ticket: "t".into(), key: new_key(), quiet: Some(Quiet { from: 23 * 60, to: 8 * 60 }), tz: 480, muted: vec![], c: new_c(), at: 1 };
+        assert_eq!(reg.sec_c(), format!("{}-sec", reg.c));
+        assert!(reg.sec_c().len() <= 64);
+        // UTC+8: 16:00 UTC is midnight there; 04:00 UTC is noon.
+        assert!(reg.quiet_now(16 * 3600));
+        assert!(!reg.quiet_now(4 * 3600));
+        assert!(!Reg { quiet: None, ..reg }.quiet_now(16 * 3600));
+        assert_eq!(KIND_SEC, "sec");
     }
 
     #[test]

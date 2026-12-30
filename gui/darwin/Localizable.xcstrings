@@ -504,6 +504,54 @@
           }
         }
       }
+    },
+    "PUSH_SEC_ONE": {
+      "comment": "Body of a security check push when one finding needs the person (security patrol spec §6.2): loc-key set by the push gateway for k=sec",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Security check: 1 thing needs you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "セキュリティ点検：見てほしいものが 1 件あります"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安全巡检：有 1 件要你看"
+          }
+        }
+      }
+    },
+    "PUSH_SEC": {
+      "comment": "Body of a security check push (security patrol spec §6.2): %@ is how many findings need the person (a string from the gateway, 1–99)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Security check: %@ things need you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "セキュリティ点検：見てほしいものが %@ 件あります"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安全巡检：有 %@ 件要你看"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

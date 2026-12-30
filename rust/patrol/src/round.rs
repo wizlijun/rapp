@@ -120,6 +120,8 @@ pub struct Patrol {
     info: RoundInfo,
     /// What the terminal list says besides its rows ([`terms::Notes`]).
     notes: terms::Notes,
+    /// A line the daily report carries after its own (the security check's, security patrol spec §6.3).
+    daily_extra: Option<String>,
 }
 
 impl Patrol {
@@ -137,6 +139,7 @@ impl Patrol {
             sent: store.load(sent::FILE).unwrap_or_default(),
             info: store.load(ROUND).unwrap_or_default(),
             notes: terms::Notes::default(),
+            daily_extra: None,
             store,
             _lock: lock,
             now,
@@ -147,6 +150,11 @@ impl Patrol {
     /// What the terminal list said besides its rows, for this round ([`terms::notes_from_ls`]).
     pub fn set_notes(&mut self, notes: terms::Notes) {
         self.notes = notes;
+    }
+
+    /// A line for this round's daily report to carry on a line of its own (the security check's counts of yesterday).
+    pub fn set_daily_extra(&mut self, line: Option<String>) {
+        self.daily_extra = line.filter(|l| !l.trim().is_empty());
     }
 
     /// Whether there was a round before (or `rapp host init`).
@@ -358,10 +366,13 @@ impl Patrol {
     }
 
     fn daily(&self) -> Option<String> {
-        let log = std::fs::read_to_string(self.log_path()?).ok()?;
-        let day = last_patrol_day(&log, &self.now.day())?;
+        let extra = self.daily_extra.as_deref();
+        let log = self.log_path().and_then(|p| std::fs::read_to_string(p).ok());
+        let Some((log, day)) = log.and_then(|log| last_patrol_day(&log, &self.now.day()).map(|d| (log, d))) else {
+            return extra.map(String::from);
+        };
         let events: Vec<Event> = self.store.load(EVENTS).unwrap_or_default();
-        daily_text(&log, &events, &day)
+        daily_text(&log, &events, &day, extra)
     }
 
     /// The terminals of the last round that are not in `rows`, put back: for a list some terminals did not answer to.
@@ -536,11 +547,12 @@ pub fn last_patrol_day(log: &str, today: &str) -> Option<String> {
         .max()
 }
 
-/// The daily line of `day`: rounds, and which terminals were at a question or an error.
-pub fn daily_text(log: &str, events: &[Event], day: &str) -> Option<String> {
+/// The daily line of `day`: rounds, and which terminals were at a question or an error; then `extra` on a line of its
+/// own (the security check's), or `extra` alone when there was no round that day.
+pub fn daily_text(log: &str, events: &[Event], day: &str, extra: Option<&str>) -> Option<String> {
     let lines: Vec<&str> = log.lines().filter(|l| l.starts_with(day) && l[day.len()..].starts_with(' ') && is_round(l)).collect();
     if lines.is_empty() {
-        return None;
+        return extra.map(String::from);
     }
     let mut bad: Vec<(String, String)> = Vec::new();
     let ev: Vec<&Event> = events.iter().filter(|e| e.date == day).collect();
@@ -568,7 +580,11 @@ pub fn daily_text(log: &str, events: &[Event], day: &str) -> Option<String> {
     if b.is_empty() && e.is_empty() {
         parts.push("没有终端 blocked 或 error".into());
     }
-    Some(parts.join("，"))
+    let text = parts.join("，");
+    Some(match extra {
+        Some(x) => format!("{text}\n{x}"),
+        None => text,
+    })
 }
 
 /// "<name> 从 <x> 变成 blocked|error" in a log line of before this.
@@ -1051,6 +1067,24 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
     }
 
     #[test]
+    fn daily_text_carries_the_sec_line() {
+        let sec = "安全巡检：昨天 0 件高、2 件中、5 件低";
+        let log = "2026-12-09 10:00 JST | 1 | a | b\n";
+        assert_eq!(daily_text(log, &[], "2026-12-09", Some(sec)).unwrap(), format!("12-09（上一个有巡检的日子）巡检了 1 轮，没有终端 blocked 或 error\n{sec}"));
+        // No round that day: the line alone.
+        assert_eq!(daily_text(log, &[], "2026-12-08", Some(sec)).as_deref(), Some(sec));
+        assert_eq!(daily_text(log, &[], "2026-12-08", None), None);
+        // In a round: the daily carries it, and goes with it alone when there was no patrol before.
+        let h = Host::new();
+        init(h.dir(), &[], "host", today()).unwrap();
+        let mut p = Patrol::begin(h.dir(), at(10, 0, 5), "cli").unwrap();
+        p.set_daily_extra(Some(sec.into()));
+        let r = p.round(Ok(vec![]));
+        let daily: Vec<&str> = r.emits.iter().filter(|e| e.key == "daily").map(|e| e.text.as_str()).collect();
+        assert_eq!(daily, [format!("12-10 00:05 {sec}")]);
+    }
+
+    #[test]
     fn same_error_wakes_once() {
         let h = Host::new();
         init(h.dir(), &[], "host", today()).unwrap();
@@ -1364,7 +1398,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         let events: Vec<Event> = Store::of(h.dir()).load(EVENTS).unwrap();
         assert!(events.iter().all(|e| e.what.starts_with("crew-")), "{events:?}");
         let log = h.read("实验/巡检日志.md");
-        let t = daily_text(&log, &events, "2026-12-10").unwrap();
+        let t = daily_text(&log, &events, "2026-12-10", None).unwrap();
         assert!(!t.contains("na") && !t.contains("nc") && !t.contains("blocked 过"), "{t}");
     }
 
@@ -1444,7 +1478,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         let l = |d: &str| format!("{d} 10:00 JST | 1 | a | b\n");
         let log = format!("{}{}zz\n{}2026-12-09 我处理了等你定第 7 条\n", l("2026-12-08"), l("2026-12-10"), l("2026-12-09"));
         assert_eq!(last_patrol_day(&log, "2026-12-10").as_deref(), Some("2026-12-09"));
-        assert_eq!(daily_text(&log, &[], "2026-12-09").unwrap(), "12-09（上一个有巡检的日子）巡检了 1 轮，没有终端 blocked 或 error");
+        assert_eq!(daily_text(&log, &[], "2026-12-09", None).unwrap(), "12-09（上一个有巡检的日子）巡检了 1 轮，没有终端 blocked 或 error");
         assert_eq!(went_bad("21 个终端，zsh-2-2 从 done 变成 blocked；a.b 从 x 变成 error；c 从 blocked 变成 working"), [("zsh-2-2".to_string(), "blocked".to_string()), ("a.b".into(), "error".into())]);
     }
 

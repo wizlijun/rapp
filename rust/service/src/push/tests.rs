@@ -73,6 +73,44 @@ fn the_gateway_gets_the_ticket_the_count_the_sealed_card_and_the_collapse_id_onl
 }
 
 #[test]
+fn sec_body_has_only_count_and_kind() {
+    let key = rapp_push::new_key();
+    let reg = reg_of(&on("tk", &key), "f", None, 1).unwrap().unwrap();
+    let b = sec_body(&reg, 2);
+    let mut keys: Vec<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort();
+    assert_eq!(keys, ["c", "k", "n", "ticket"]);
+    assert_eq!((&b["ticket"], &b["n"], &b["k"]), (&json!("tk"), &json!(2), &json!("sec")));
+    assert_eq!(b["c"], json!(format!("{}-sec", reg.c)));
+    // At most what the gateway takes.
+    assert_eq!(sec_body(&reg, 500)["n"], json!(99));
+}
+
+#[tokio::test]
+async fn a_sec_push_goes_to_each_phone_out_of_its_quiet_hours_and_a_gone_one_is_forgotten() {
+    let d = crate::term_cmd::tests::dev(|_| None).await;
+    let state = &d.svc.state;
+    let key = rapp_push::new_key();
+    assert_eq!(request(state, &peer(1), &on("tk1", &key))["ok"], true);
+    assert_eq!(request(state, &peer(2), &on("tk2", &key))["ok"], true);
+    // The third sleeps all day (UTC+8, quiet from 00:00 to 23:59).
+    let q = Op::PushReg { on: true, ticket: Some("tk3".into()), key: Some(key.clone()), quiet: Some((0, 1439)), tz: Some(480), muted: vec![] };
+    assert_eq!(request(state, &peer(3), &q)["ok"], true);
+    let world = Fake::new(12 * 3600);
+    world.answers.lock().unwrap().extend([Sent::Ok, Sent::Gone]);
+    send_sec_with(state, 3, &world).await;
+    let sent = world.sent.lock().unwrap().clone();
+    let tickets: Vec<&str> = sent.iter().map(|b| b["ticket"].as_str().unwrap()).collect();
+    assert_eq!(tickets, ["tk1", "tk2"]);
+    assert!(sent.iter().all(|b| b["k"] == "sec" && b["n"] == 3 && b.get("r").is_none()));
+    assert!(regs(state).get(&Fp([2; 32]).to_string()).is_none(), "gone");
+    assert_eq!(regs(state).phones.len(), 2);
+    // Nothing to tell: nothing sent.
+    send_sec_with(state, 0, &world).await;
+    assert_eq!(world.calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
 fn gateway_answers() {
     assert_eq!(sent_of(200, r#"{"ok":true}"#), Sent::Ok);
     assert_eq!(sent_of(200, r#"{"gone":true}"#), Sent::Gone);
