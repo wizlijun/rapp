@@ -81,8 +81,8 @@ Future<void> mainMobile({
   bool chmodData = true, // Android passes false
   Future<VoiceInput?>? voice, // Android: the answer asked at launch; null keeps the platform default (iOS)
   AndroidUpdate Function(DataDir data, MobilePaths paths, void Function(String) log)? update, // Android only: 全局设置 › 版本与升级
-  CharTableCache Function(String root)? charTableCache, // iOS only: where 「圆桌骑士」 keeps its pictures
-  bool pad = false, // iOS: an iPad (the character table's chat comes over half the window)
+  CharTableCache Function(String root)? charTableCache, // where 「圆桌骑士」 keeps its pictures (iOS, Android)
+  bool Function()? pad, // a tablet now (the character table's chat comes over half the window); null: never
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
   watchKeyboardAttached(channel); // 直打 only when the keyboard on screen is the soft one
@@ -272,7 +272,7 @@ Future<void> mainMobile({
   // 「圆桌骑士」: made once; it looks for pictures now, each time the center service is connected and whenever a
   // device comes online (char-table Task 16).
   if (hubClient != null && charTableCache != null) {
-    charTableEntry.value = charTableEntryOf(state, nav, charTableCache(root), pad: pad);
+    charTableEntry.value = charTableEntryOf(state, nav, charTableCache(root), pad: pad ?? () => false);
   }
   final rootNav = GlobalKey<NavigatorState>();
   if (hubClient != null) _startPush(state: state, hub: hubClient, nav: nav, channel: channel, os: os, log: log, root: rootNav);

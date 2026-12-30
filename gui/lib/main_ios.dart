@@ -39,6 +39,6 @@ Future<void> mainIos() async {
     rime: storeBuild ? null : RimeGlue.new,
     // 「圆桌骑士」's pictures: Application Support/rapp/char-table, where the Swift side reads them; not backed up.
     charTableCache: (root) => charTableCacheOf(root, iosChannel),
-    pad: idiom == 'pad',
+    pad: () => idiom == 'pad',
   );
 }

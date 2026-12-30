@@ -66,6 +66,7 @@ class RappApplication : Application() {
             registerViewFactory("rapp/copy", ReaderFactory(host::copy))
             registerViewFactory("rapp/web", ReaderFactory(host::web))
             registerViewFactory("rapp/canvas", CanvasFactory(engine.dartExecutor.binaryMessenger))
+            registerViewFactory("rapp/char-table", CharTableFactory(this@RappApplication, engine.dartExecutor.binaryMessenger))
         }
         unlock = UnlockHost(this, engine.dartExecutor.binaryMessenger)
         speech = speechHost(this, engine.dartExecutor.binaryMessenger, host)

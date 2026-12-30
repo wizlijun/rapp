@@ -1,8 +1,10 @@
 // The character table's web view as Dart sees it (iOS spec §6; the native side is gui/ios/Runner/CharTable.swift, whose
-// top comment is the contract): an abstract [CharTablePane] the controller talks to, and [ChannelCharTablePane] over the
-// channel `rapp/char-table`.
+// top comment is the contract, and on Android gui/android/app/src/main/kotlin/com/rapphub/rapp/CharTable.kt, the same
+// contract): an abstract [CharTablePane] the controller talks to, and [ChannelCharTablePane] over the channel
+// `rapp/char-table`.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -10,9 +12,30 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../l10n/language.dart';
+import '../ui/fullscreen.dart' show foldedShortSide;
 import 'bridge.dart' show CharRtRefused;
 import 'power.dart';
 import 'speak.dart' show CharSpeakSound;
+
+/// The character table's native side is Android's (CharTable.kt), not iOS's: an `AndroidView`, and the page's own
+/// address is [charTableAndroidBase]. Tests set it.
+@visibleForTesting
+bool charTableOnAndroid = Platform.isAndroid;
+
+/// Where the page and its files are on iOS: the scheme CharTable.swift answers.
+const charTableIosBase = 'rapp-chars://table/';
+
+/// Where they are on Android: a web view cannot have a scheme of its own there (`fetch` refuses one), so CharTable.kt
+/// answers this made-up address itself and nothing of it goes out (`.invalid` never resolves). http, not https: the TV may
+/// play from `http://127.0.0.1:<port>`, which an https page would not be let load.
+const charTableAndroidBase = 'http://table.rapp-chars.invalid/';
+
+/// The page's own address on this phone, ending in `/`: a file the page loads is under it (the TV's, tv.dart).
+String get charTableBase => charTableOnAndroid ? charTableAndroidBase : charTableIosBase;
+
+/// Whether a window of [size] (logical pixels) is a tablet's for the table: its shortest side is 600 or more, as the
+/// phone form has it. A tablet's chat comes over half the table, and the table is not turned sideways.
+bool charTablePadOf(Size size) => size.shortestSide >= foldedShortSide;
 
 /// What the shell says about the page.
 sealed class CharTableEvent {
@@ -162,7 +185,7 @@ CharTablePane Function() newCharTablePane = ChannelCharTablePane.new;
 /// The channel every [ChannelCharTablePane] talks over; the native side answers with `event`.
 const charTableChannel = MethodChannel('rapp/char-table');
 
-/// The web view the shell knows by [id]: a `UiKitView` of type `rapp/char-table` (iOS only).
+/// The web view the shell knows by [id]: a `UiKitView` (iOS) or an `AndroidView` (Android) of type `rapp/char-table`.
 class ChannelCharTablePane implements CharTablePane {
   ChannelCharTablePane() : id = 'char-table-${++_made}' {
     _open[id] = this;
@@ -232,13 +255,26 @@ class ChannelCharTablePane implements CharTablePane {
   };
 
   @override
-  Widget view() => UiKitView(
-        key: ValueKey(('char-table', id, _round)),
+  Widget view() {
+    final key = ValueKey(('char-table', id, _round));
+    final params = {'id': id, 'lang': currentLanguage.name};
+    if (charTableOnAndroid) {
+      return AndroidView(
+        key: key,
         viewType: 'rapp/char-table',
-        creationParams: {'id': id, 'lang': currentLanguage.name},
+        creationParams: params,
         creationParamsCodec: const StandardMessageCodec(),
         gestureRecognizers: _gestures,
       );
+    }
+    return UiKitView(
+      key: key,
+      viewType: 'rapp/char-table',
+      creationParams: params,
+      creationParamsCodec: const StandardMessageCodec(),
+      gestureRecognizers: _gestures,
+    );
+  }
 
   @override
   Stream<CharTableEvent> get events => _events.stream;

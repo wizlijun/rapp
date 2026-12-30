@@ -377,6 +377,12 @@ void main() {
     ]);
   });
 
+  test("Android's cache is <files>/rapp/char-table (the app keeps no backups: allowBackup is false)", () async {
+    final c = charTableCacheAt('${tmp.path}/rapp');
+    expect(c.root.path, '${tmp.path}/rapp/char-table');
+    expect(c.noBackup, isNull);
+  });
+
   test('the words are there in en, zh and ja', () {
     final en = lookupChatL10n(const Locale('en')), zh = lookupChatL10n(const Locale('zh')), ja = lookupChatL10n(const Locale('ja'));
     expect([en.charTable, zh.charTable, ja.charTable], ['Round table knights', '圆桌骑士', '円卓の騎士']);
