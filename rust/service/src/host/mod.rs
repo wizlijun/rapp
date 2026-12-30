@@ -3,6 +3,8 @@
 
 pub(crate) mod act;
 pub(crate) mod adopt;
+#[cfg(test)]
+pub(crate) mod center_test;
 pub(crate) mod check;
 pub(crate) mod component;
 pub(crate) mod cron;
@@ -14,6 +16,8 @@ mod ledger;
 pub(crate) mod login;
 pub mod maze;
 pub(crate) mod onboard;
+pub(crate) mod pics;
+pub(crate) mod rtset;
 pub(crate) mod plan;
 pub(crate) mod send;
 pub(crate) mod serve;
@@ -24,6 +28,7 @@ pub(crate) mod look;
 pub(crate) mod tally;
 pub(crate) mod tally_serve;
 mod upgrade;
+pub(crate) mod wear;
 
 pub use act::Ctl;
 pub use component::{HostComponent, HostOpts};

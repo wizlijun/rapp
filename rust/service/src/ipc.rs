@@ -82,9 +82,11 @@ pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBuf
 /// The microphone too (rapp-voice spec §4): a recording, and its words, are the owner's to start and take, and only the app may be
 /// the one that records; the Host and what it starts would otherwise hear the room. Picking a Host's face or voice, and
 /// starting its onboarding or asking for three more (onboard spec R4.2): the owner's choice, never a Host's.
-pub const OWNER_ONLY: [&str; 22] = [
+/// And any Host's wardrobe but one's own (round-table data spec 2026-12-31 §3.2); and which theme and recruit every device
+/// shows (`rt_set_own`, §2): a Host only puts candidates in.
+pub const OWNER_ONLY: [&str; 25] = [
     "connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore", "host_look_set", "chat_say_owner",
-    "voice_serve", "voice_start", "voice_stop", "host_face_pick", "host_face_seal", "sec_on", "sec_off", "sec_ok", "sec_quiet",
+    "voice_serve", "voice_start", "voice_stop", "host_face_pick", "host_face_seal", "host_face_voice", "host_wear_any", "rt_set_own", "sec_on", "sec_off", "sec_ok", "sec_quiet",
     "sec_mine", "sec_act", "sec_revoke", "host_onboard_start", "host_onboard_again",
 ];
 /// The answer to one of [`OWNER_ONLY`] without the owner's token.
@@ -394,10 +396,16 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "host_look" | "host_look_set" => crate::host::look::ipc(state, &cmd).await,
                     // `rapp host face` (host-face spec §8.1): picking and sealing are the owner's (`OWNER_ONLY`).
                     #[cfg(feature = "full")]
-                    "host_face" | "host_face_pick" | "host_face_seal" => crate::host::face::ipc(state, &cmd).await,
+                    "host_face" | "host_face_pick" | "host_face_seal" | "host_face_voice" => crate::host::face::ipc(state, &cmd).await,
                     // `rapp host onboard` (onboard spec §4): starting and asking for three more are the owner's (`OWNER_ONLY`).
                     #[cfg(feature = "full")]
                     "host_onboard" | "host_onboard_start" | "host_onboard_again" => crate::host::onboard::ipc(state, &cmd).await,
+                    // `rapp host wear` (round-table data spec §3.2): another Host's wardrobe is the owner's to change.
+                    #[cfg(feature = "full")]
+                    "host_wear" | "host_wear_any" => crate::host::wear::ipc(state, &cmd).await,
+        // `rapp rt …`: the round table's themes and recruits, in the center service.
+        #[cfg(feature = "full")]
+        "rt_set" | "rt_set_own" => crate::host::rtset::ipc(state, &cmd).await,
                     #[cfg(feature = "full")]
                     "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
                     #[cfg(feature = "full")]

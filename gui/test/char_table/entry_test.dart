@@ -1,12 +1,16 @@
 // 「圆桌骑士」 (Round table knights): where the character table is opened from (plan Task 16, as 峻哥 set it on 12-29).
-// On an iPad it sits in the needs-you list above 「圆桌画布 ›」, on an iPhone at the top of the chat list; only once an
-// export was found or one is kept here. On a computer it is whatever deskRtKnightsOpen holds.
+// On an iPad it sits in the needs-you list above 「圆桌画布 ›」, on an iPhone at the top of the chat list; only once
+// pictures were found (the center service's or a computer's) or some are kept here. On a computer it is whatever deskRtKnightsOpen holds.
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/char_table/cache.dart';
+import 'package:rapp/char_table/center.dart';
 import 'package:rapp/char_table/entry.dart';
 import 'package:rapp/char_table/sync.dart';
 import 'package:rapp/ios_channel.dart';
@@ -28,9 +32,13 @@ class _Api implements RtExportApi {
   Map<String, dynamic>? export;
   final asked = <String>[];
 
+  /// While there: the computer does not answer before it completes.
+  Completer<void>? held;
+
   @override
   Future<Map<String, dynamic>> index(String device) async {
     asked.add(device);
+    await held?.future;
     final e = export;
     if (e == null) throw RtExportException('none');
     return {...e};
@@ -43,6 +51,53 @@ class _Api implements RtExportApi {
 /// An export with no pictures: the table shows its placeholders.
 const _export = <String, dynamic>{'v': 1, 'made_at': '2026-12-29T00:00:00Z'};
 
+/// A center service with a theme in use.
+class _Center implements RtCenter {
+  /// How many times it was looked at.
+  int looks = 0;
+
+  static final _files = {
+    for (final p in ['table-bg', 'table-fg'])
+      '$p.webp': {'sha256': '${sha256.convert(utf8.encode(p))}', 'size': p.length, 'parts': 1},
+  };
+
+  @override
+  Future<Map<String, Object?>> all() async {
+    looks++;
+    return {
+      'rt-theme': {
+        'at': 1,
+        'data': {
+          'v': 1,
+          'use': 'th-aaaaaaaa',
+          'items': {
+            'th-aaaaaaaa': {'name': 'inn', 'status': 'ready'},
+          },
+        },
+      },
+      'rt-theme-th-aaaaaaaa': {
+        'at': 1,
+        'data': {
+          'v': 1,
+          'id': 'th-aaaaaaaa',
+          'config': {'v': 1},
+          'files': _files,
+        },
+      },
+    };
+  }
+
+  @override
+  Future<Object?> doc(String name) async {
+    for (final MapEntry(:key, :value) in _files.entries) {
+      if (name == 'hfb-aaaaaaaa-${'${value['sha256']}'.substring(0, 16)}-0') {
+        return {'data': base64Encode(utf8.encode(key.replaceAll('.webp', '')))};
+      }
+    }
+    return null;
+  }
+}
+
 class _Heard extends ChangeNotifier {
   void say() => notifyListeners();
 }
@@ -54,6 +109,7 @@ void main() {
   late _Heard heard;
   late List<String> online;
   late CharTableCache cache;
+  _Center? center;
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('char_entry');
@@ -61,6 +117,7 @@ void main() {
     api = _Api();
     heard = _Heard();
     online = ['m1'];
+    center = null;
     cache = CharTableCache(Directory('${tmp.path}/char-table'));
     charTableShowUnfound = false;
   });
@@ -78,7 +135,7 @@ void main() {
   CharTableEntry entry() {
     final e = CharTableEntry(
       heard: heard,
-      sync: CharTableSync(api: api, cache: cache, online: () => online),
+      sync: CharTableSync(api: api, cache: cache, online: () => online, center: () => center),
       page: (_) => const Scaffold(body: Text('the character table', key: Key('fake-char-table-page'))),
     );
     charTableEntry.value = e;
@@ -205,6 +262,82 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(api.asked, ['m1', 'm1', 'm2']);
       expect(e.shown, isFalse);
+    });
+  });
+
+  group('with a center service', () {
+    /// Until [test] holds, a second at most.
+    Future<void> until(bool Function() test) async {
+      for (var i = 0; i < 100 && !test(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    testWidgets('no computer online, a theme there: the row is there', (tester) async {
+      online = [];
+      center = _Center();
+      await needs(tester);
+      expect(knightsPad, findsNothing);
+      await tester.runAsync(() async {
+        final e = entry();
+        await until(() => e.shown);
+      });
+      await tester.pump();
+      expect(knightsPad, findsOneWidget);
+      expect(api.asked, isEmpty);
+      await chats(tester);
+      expect(knightsPhone, findsOneWidget);
+    });
+
+    test('looks when the app starts, and again each time the center service is connected, not on every change', () async {
+      online = [];
+      final e = entry();
+      heard.say();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(e.shown, isFalse);
+      final c = center = _Center();
+      heard.say();
+      heard.say();
+      await until(() => e.shown);
+      expect(e.shown, isTrue);
+      heard.say();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(c.looks, 1);
+      center = null;
+      heard.say();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(e.shown, isTrue, reason: 'what is kept here stays');
+      center = c;
+      heard.say();
+      await until(() => c.looks == 2);
+      expect(c.looks, 2);
+      expect(api.asked, isEmpty);
+    });
+
+    test('connected while the first look still waits for a computer: it is asked after that', () async {
+      final held = api.held = Completer<void>();
+      final e = entry();
+      await until(() => api.asked.isNotEmpty);
+      final c = center = _Center();
+      heard.say();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(c.looks, 0);
+      held.complete();
+      await until(() => e.shown);
+      expect(e.shown, isTrue);
+      expect(c.looks, 1);
+    });
+
+    test('put away while a look runs: nothing is told', () async {
+      online = [];
+      center = _Center();
+      final e = entry();
+      var told = 0;
+      e.addListener(() => told++);
+      charTableEntry.value = null;
+      e.dispose();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(told, 0);
     });
   });
 

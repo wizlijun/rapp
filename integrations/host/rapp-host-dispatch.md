@@ -102,20 +102,20 @@ rapp term end <编号>
 
 Host 目录里的 `MODELS.md` 是你的模型策略：表里是这台电脑上能用的模型，各在哪一档（顶级、强、中、轻）；「哪类活用哪一档」是你自己定的规矩。
 
-- 派之前运行 `rapp host status`，看「模型策略」那一行。东家确认过，就按 `MODELS.md` 选；还没确认，一律用各家默认的强档 · H：Opus 5.5 · H、GPT-6.2 Sol · H、Gemini 4 Neon · H、DeepSeek V4 Pro · H。
+- 派之前运行 `rapp host status`，看「模型策略」那一行。东家确认过，就按 `MODELS.md` 选；还没确认，一律用各家默认的强档 · H：Opus 5.6 · H、GPT-6.2 Sol · H、Gemini 4 Neon · H、DeepSeek V4 Pro · H。
 - 先按活的种类，在「哪类活用哪一档」里找到档；再在表里找你要开的 AI 工具那一家、这一档的型号和深度。读不懂的行不算数。
 - 在命令里写明型号和深度：
 
   | 工具 | 写法 | 例子 |
   |---|---|---|
-  | claude | `--model <型号> --effort <深度>` | `claude --model claude-opus-5-5 --effort high` |
+  | claude | `--model <型号> --effort <深度>` | `claude --model claude-opus-5-6 --effort high` |
   | codex | `-m <型号> -c model_reasoning_effort=<深度>` | `codex -m gpt-6.2-sol -c model_reasoning_effort=medium` |
   | agy | `--model <型号>-<深度>`：深度接在型号后面，型号里的点写成横线 | `agy --model gemini-4-neon-high` |
 
   深度对照：L 是 low，M 是 medium，H 是 high，XH 是 xhigh，MX 是 max，0 是 none（只有 codex 有）。
 - 表里没有的 AI 工具，也用它自己的参数写明模型。
 - 不能不写，也不能沿用上一个终端或这台电脑保存的设置。Host 开的 AI 工具命令里没写模型，`rapp term open` 会拒绝。
-- 开终端的 `--note` 里用一句话说选了哪一档、为什么，比如「强档 Opus 5.5 · H：要改 3 个文件的代码」。任务单里也写上。
+- 开终端的 `--note` 里用一句话说选了哪一档、为什么，比如「强档 Opus 5.6 · H：要改 3 个文件的代码」。任务单里也写上。
 
 ## 项目的事先找项目经理
 

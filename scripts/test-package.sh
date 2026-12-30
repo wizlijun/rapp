@@ -738,20 +738,33 @@ mkrt() {
     plutil -insert CFBundleShortVersionString -string 0.1.0 "$RT/Contents/Info.plist"
     printf '#!/bin/sh\n' >"$RT/Contents/MacOS/rapp-roundtable" && chmod +x "$RT/Contents/MacOS/rapp-roundtable"
     echo '{"public": true, "commit": "bd98f71"}' >"$RT/Contents/Resources/rapp-public.json"
-    echo png >"$RT/Contents/Resources/default/idle.png"
+    printf idle >"$RT/Contents/Resources/default/idle.webp"
+    printf bg >"$RT/Contents/Resources/theme/table-bg.webp"
+    printf '{\n  "default/idle.webp": "%s",\n  "theme/table-bg.webp": "%s"\n}\n' "$(printf idle | shasum -a 256 | cut -d' ' -f1)" "$(printf bg | shasum -a 256 | cut -d' ' -f1)" >"$T/rt/art.json"
+    ROUNDTABLE_ART=$T/rt/art.json
     echo '{}' >"$RT/Contents/Resources/theme/theme.json"
+    echo licence >"$RT/Contents/Resources/LICENSE-PICTURES.md"
     echo icns >"$RT/Contents/Resources/icon.icns"
 }
 mkrt
 check "roundtable/public build passes and says its version" eq "$(roundtable_app_check "$RT" 2>/dev/null)" 0.1.0
 check "roundtable/a trailing slash is the same app" eq "$(roundtable_app_check "$RT/" 2>/dev/null)" 0.1.0
+mkrt && printf other >"$RT/Contents/Resources/theme/table-bg.webp"
+check "roundtable/a backdrop not the default one is refused" not roundtable_app_check "$RT" 2>/dev/null
+mkrt && rm "$RT/Contents/Resources/theme/table-bg.webp"
+check "roundtable/an older build without the default theme passes" eq "$(roundtable_app_check "$RT" 2>/dev/null)" 0.1.0
+check "roundtable/and it is said" grep -q '少了 1 张' <(roundtable_app_check "$RT" 2>&1 >/dev/null || true)
+mkrt && rm "$RT/Contents/Resources/LICENSE-PICTURES.md"
+check "roundtable/pictures without their licence are refused" not roundtable_app_check "$RT" 2>/dev/null
+rm "$RT/Contents/Resources/default/idle.webp" "$RT/Contents/Resources/theme/table-bg.webp"
+check "roundtable/no picture needs no licence" eq "$(roundtable_app_check "$RT" 2>/dev/null)" 0.1.0
 mkrt && echo png >"$RT/Contents/Resources/theme/table-bg.png"
-check "roundtable/a backdrop is refused" not roundtable_app_check "$RT" 2>/dev/null
+check "roundtable/a picture not on the list is refused" not roundtable_app_check "$RT" 2>/dev/null
 check "roundtable/the refusal says it is private" grep -q 私有素材 <(roundtable_app_check "$RT" 2>&1 >/dev/null || true)
 mkrt && mkdir -p "$RT/Contents/Resources/characters/x" && echo png >"$RT/Contents/Resources/characters/x/idle.png"
-check "roundtable/a Host's picture outside default/ is refused" not roundtable_app_check "$RT" 2>/dev/null
+check "roundtable/a Host's picture is refused" not roundtable_app_check "$RT" 2>/dev/null
 mkrt && echo live >"$RT/Contents/Resources/model.p2lrt"
-check "roundtable/a live model outside default/ is refused" not roundtable_app_check "$RT" 2>/dev/null
+check "roundtable/a live model is refused" not roundtable_app_check "$RT" 2>/dev/null
 mkrt && rm "$RT/Contents/Resources/rapp-public.json"
 check "roundtable/no rapp-public.json is refused" not roundtable_app_check "$RT" 2>/dev/null
 mkrt && echo '{"public": false}' >"$RT/Contents/Resources/rapp-public.json"

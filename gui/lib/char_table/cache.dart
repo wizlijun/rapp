@@ -4,24 +4,40 @@
 //  - `index.json`: the export as the computer gave it.
 //  - `page-index.json`: `{recruit, packs}` as the page eats them (`packs/index.json`), paths relative to the pack, no `files`.
 //  - `routes.json`: each picture the page may ask for, `packs/<device>/<rel>` (the recruit's device is `@default`) and
-//    `theme/table-bg.png`, `theme/table-fg.png`, to `files/<sha256>.<ext>`.
+//    `theme/…`, to `files/<sha256>.<ext>`. A theme from the center service (center.dart) names its parts `table-bg.webp`,
+//    `docs-1.webp`, …: each is there by that name and by the one the page has always asked for (`table-bg.png`,
+//    `table-docs-1.png`), and its own config as `theme/theme.json` (without that route the page has the app's).
+//  - `parts.json`: while something of it is the center service's: `{center, export}`, each part of the index by itself.
 //  - `from.json`: which computer, and when.
 //  - `kept.json`: the files of the last indexes, newest first, for [CharTableCache.prune].
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
+
 /// The kinds of file an export holds; the computer's `rt_file` refuses any other.
 const rtExtensions = {'png', 'webp', 'p2lrt'};
 
 /// One file an index names: the page's path to it ([route]), the computer's name for it ([name], `<sha256>.<ext>`).
 class RtFile {
-  const RtFile({required this.route, required this.sha256, required this.ext, required this.bytes, required this.theme});
+  const RtFile(
+      {required this.route,
+      required this.sha256,
+      required this.ext,
+      required this.bytes,
+      required this.theme,
+      this.scope,
+      this.parts});
   final String route, sha256, ext;
   final int bytes;
 
   /// A table picture (`theme/…`), not a pack's.
   final bool theme;
+
+  /// Where its pieces are in the center service, and how many; null for a computer's.
+  final String? scope;
+  final int? parts;
 
   String get name => '$sha256.$ext';
 }
@@ -46,7 +62,15 @@ List<RtFile> rtFiles(Map<String, Object?> index) {
       final dot = rel.lastIndexOf('.');
       final ext = dot < 0 ? '' : rel.substring(dot + 1).toLowerCase();
       if (!rtExtensions.contains(ext)) throw FormatException('unknown kind $rel');
-      out.add(RtFile(route: '$prefix/$rel', sha256: sha, ext: ext, bytes: bytes, theme: theme));
+      final scope = value['scope'], parts = value['parts'];
+      out.add(RtFile(
+          route: '$prefix/$rel',
+          sha256: sha,
+          ext: ext,
+          bytes: bytes,
+          theme: theme,
+          scope: scope is String ? scope : null,
+          parts: parts is int ? parts : null));
     }
   }
 
@@ -70,8 +94,30 @@ bool _partOk(String s) => s.isNotEmpty && s != '.' && s != '..' && !s.contains('
 
 bool _relOk(String rel) => rel.split('/').every(_partOk);
 
+/// The name the page has always asked for a theme's part by, for the part's own name (`table-bg.webp`); null: no other.
+String? _pageName(String route) {
+  final m = RegExp(r'^theme/(?:(table-(?:bg|fg|chair))|(docs-[123]))\.webp$').firstMatch(route);
+  if (m == null) return null;
+  return m[1] != null ? 'theme/${m[1]}.png' : 'theme/table-${m[2]}.png';
+}
+
+/// The config of [index]'s theme as a file; null when it has none (a computer's export: the page has the app's).
+({String name, Uint8List bytes})? _themeConfig(Map<String, Object?> index) {
+  final theme = index['theme'];
+  final config = theme is Map ? theme['config'] : null;
+  if (config is! Map) return null;
+  final bytes = utf8.encode(jsonEncode(config));
+  return (name: '${crypto.sha256.convert(bytes)}.json', bytes: bytes);
+}
+
 /// `routes.json` for [index]: the page's path → `files/<sha256>.<ext>`.
-Map<String, String> charTableRoutes(Map<String, Object?> index) => {for (final f in rtFiles(index)) f.route: 'files/${f.name}'};
+Map<String, String> charTableRoutes(Map<String, Object?> index) => {
+      for (final f in rtFiles(index)) ...{
+        f.route: 'files/${f.name}',
+        if (f.theme) ?_pageName(f.route): 'files/${f.name}',
+      },
+      if (_themeConfig(index) case final c?) 'theme/theme.json': 'files/${c.name}',
+    };
 
 /// `page-index.json` for [index]: its recruit and packs without their `files`.
 Map<String, Object?> charTablePageIndex(Map<String, Object?> index) {
@@ -128,9 +174,30 @@ class CharTableCache {
     await _swap(File('${_files.path}/$file'), bytes);
   }
 
+  /// The parts of the index in use: the center service's, and the rest, a computer's.
+  Future<({Map<String, Object?>? center, Map<String, Object?>? export})> parts() async {
+    try {
+      final m = jsonDecode(await File('${root.path}/parts.json').readAsString());
+      if (m is Map && m['center'] is Map) {
+        final export = m['export'];
+        return (
+          center: (m['center'] as Map).cast<String, Object?>(),
+          export: export is Map ? export.cast<String, Object?>() : null
+        );
+      }
+    } catch (_) {
+      // None: all of it is a computer's.
+    }
+    return (center: null, export: await index());
+  }
+
   /// Puts [index] in use, every file it names already [put]: the routes and the page's index first, `index.json` last.
-  Future<void> commit(Map<String, Object?> index, {required String from, required DateTime at}) async {
+  /// [center] and [export] are the parts it was made of, when some of it is the center service's; [from]: the computer.
+  Future<void> commit(Map<String, Object?> index,
+      {required String? from, required DateTime at, Map<String, Object?>? center, Map<String, Object?>? export}) async {
     await _make();
+    if (_themeConfig(index) case final c? when !await has(c.name)) await put(c.name, c.bytes);
+    if (center != null) await _json('parts.json', {'center': center, 'export': export});
     final routes = charTableRoutes(index);
     final kept = await _kept();
     kept.insert(0, {...routes.values.map((v) => v.substring('files/'.length))}.toList()..sort());
@@ -139,6 +206,11 @@ class CharTableCache {
     await _json('kept.json', kept.take(_remember).toList());
     await _json('index.json', index);
     await _json('from.json', {'device': from, 'at': at.toUtc().toIso8601String()});
+    if (center == null) {
+      // Last: were it gone before the new index is in use, the old one would read as all a computer's.
+      final parts = File('${root.path}/parts.json');
+      if (await parts.exists()) await parts.delete();
+    }
   }
 
   /// Once `files/` holds more than [maxBytes], drops every file the last [keep] indexes do not name.

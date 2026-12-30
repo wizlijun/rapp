@@ -59,6 +59,8 @@ pub enum What {
     Face(crate::face::Cmd),
     /// `rapp host onboard` (host-onboard spec §4): the owner starts a Host's onboarding; the Host reads its task sheet.
     Onboard(crate::onboard::Cmd),
+    /// `rapp host wear` (round-table data spec 2026-12-31 §3.2): the wardrobes.
+    Wear(crate::wear::Cmd, crate::wear::Opts),
 }
 
 #[derive(Debug, PartialEq)]
@@ -76,7 +78,7 @@ pub struct Opts {
     pub json: bool,
 }
 
-pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send、queue、adopt、release、tally、look、face、onboard 或 cron";
+pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、lessons、rename、send、queue、adopt、release、tally、look、face、wear、onboard 或 cron";
 
 pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     let Some((verb, rest)) = args.split_first() else { return Err(format!("要写 {VERBS}")) };
@@ -92,6 +94,10 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     if verb == "onboard" {
         let (cmd, json) = crate::onboard::parse(rest)?;
         return Ok((What::Onboard(cmd), Opts { dir: None, json }));
+    }
+    if verb == "wear" {
+        let (cmd, opts) = crate::wear::parse(rest)?;
+        return Ok((What::Wear(cmd, opts), Opts::default()));
     }
     if verb == "send" {
         let (what, json) = parse_send(rest)?;
@@ -803,6 +809,7 @@ pub async fn run(what: What, o: Opts) {
         What::Look(cmd) => look(o.json, cmd).await,
         What::Face(cmd) => crate::face::run(cmd, o.json).await,
         What::Onboard(cmd) => crate::onboard::run(cmd, o.json).await,
+        What::Wear(cmd, opts) => crate::wear::run(cmd, opts).await,
         What::Adopt { term, off, hold } => crate::term::adopt(o.json, term, off, hold).await,
         What::Init => {
             if !dir.is_dir() {

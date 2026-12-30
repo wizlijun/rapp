@@ -255,9 +255,9 @@ impl Entry {
 
     /// A builtin's bytes on disk, or serialized in memory without a data directory.
     fn size_of(&self, m: &Mounted) -> u64 {
-        match (&self.data, m.b.disk()) {
-            (Some(d), Disk::File(f) | Disk::Dir(f)) => disk::size(&d.join(f)),
-            (None, _) => m.b.mem_size(),
+        match &self.data {
+            Some(d) => m.b.disk().paths().iter().map(|p| disk::size(&d.join(p))).sum(),
+            None => m.b.mem_size(),
         }
     }
 
@@ -280,9 +280,8 @@ impl Entry {
         blocks.sort_by_key(rank);
         let paths: Vec<String> = blocks
             .iter()
-            .flat_map(|m| match m.b.disk() {
-                Disk::File(f) | Disk::Dir(f) => backup::files_of(data, f),
-            })
+            .flat_map(|m| m.b.disk().paths())
+            .flat_map(|p| backup::files_of(data, p))
             .collect();
         let head = json!({"backup": 1, "tier": want.as_str(), "store": self.store()});
         let (out, body) = mpsc::channel(4);
@@ -323,15 +322,18 @@ pub async fn serve_with_log(cfg: Config, listener: TcpListener, log: Log) -> any
     let mut blocks = Vec::new();
     for b in builtin::table(&cfg) {
         let mut cx = base.clone();
+        if let Disk::FileAndDir(_, sub) = b.disk() {
+            b.open(cfg.data.as_ref().map(|d| d.join(sub)), &log);
+        }
         match (b.disk(), &cfg.data) {
-            (Disk::File(file), Some(dir)) => {
+            (Disk::File(file) | Disk::FileAndDir(file, _), Some(dir)) => {
                 load(&*b, dir, file, &log);
                 let n = Arc::new(Notify::new());
                 cx.dirty = Some(n.clone());
                 tasks.push(Ends(tokio::spawn(saver(b.clone(), dir.clone(), file, n, log.clone()))));
                 cx.mark(); // the load may have expired rows
             }
-            (Disk::File(_), None) => {}
+            (Disk::File(_) | Disk::FileAndDir(..), None) => {}
             (Disk::Dir(sub), data) => b.open(data.as_ref().map(|d| d.join(sub)), &log),
         }
         if let Some(t) = b.clone().spawn(cx.clone()) {

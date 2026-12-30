@@ -25,21 +25,21 @@ void main() {
   group('a Host\'s confirmed rows as a policy', () {
     test('rows the table knows; the rest left out', () {
       final p = policyOfRows(table, [
-        {'vendor': 'anthropic', 'model': 'claude-sonnet-5-5', 'effort': 'H', 'tier': 'strong'},
+        {'vendor': 'anthropic', 'model': 'claude-sonnet-5-6', 'effort': 'H', 'tier': 'strong'},
         {'vendor': 'openai', 'model': 'gpt-6.2-sol', 'effort': 'M', 'tier': 'light'},
         {'vendor': 'qwen', 'model': 'qwen3-max', 'effort': 'H', 'tier': 'mid'},
         {'vendor': 'anthropic', 'model': 'claude-unknown-9', 'effort': 'H', 'tier': 'mid'},
-        {'vendor': 'openai', 'model': 'claude-opus-5-5', 'effort': 'H', 'tier': 'top'},
-        {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'H', 'tier': 'huge'},
+        {'vendor': 'openai', 'model': 'claude-opus-5-6', 'effort': 'H', 'tier': 'top'},
+        {'vendor': 'anthropic', 'model': 'claude-opus-5-6', 'effort': 'H', 'tier': 'huge'},
         'not a row',
       ])!;
       expect(p.rows, {
-        const ModelPick(Vendor.anthropic, 'claude-sonnet-5-5', Effort.high): Tier.strong,
+        const ModelPick(Vendor.anthropic, 'claude-sonnet-5-6', Effort.high): Tier.strong,
         const ModelPick(Vendor.openai, 'gpt-6.2-sol', Effort.medium): Tier.light,
       });
       // The card's tier follows it; a model·depth it does not list is in the model's own tier.
-      expect(markOf(const AiRun(prog: 'claude', model: 'claude-sonnet-5-5', effort: 'high'), table, policy: p).tier, Tier.strong);
-      expect(markOf(const AiRun(prog: 'claude', model: 'claude-opus-5-5', effort: 'high'), table, policy: p).tier, Tier.strong);
+      expect(markOf(const AiRun(prog: 'claude', model: 'claude-sonnet-5-6', effort: 'high'), table, policy: p).tier, Tier.strong);
+      expect(markOf(const AiRun(prog: 'claude', model: 'claude-opus-5-6', effort: 'high'), table, policy: p).tier, Tier.strong);
       expect(markOf(const AiRun(prog: 'claude', model: 'claude-haiku-5-5', effort: 'high'), table, policy: p).tier, Tier.light);
     });
 
@@ -96,14 +96,14 @@ void main() {
       host(null);
       expect(st.modelPolicyOf('111'), isNull);
       host([
-        {'vendor': 'anthropic', 'model': 'claude-sonnet-5-5', 'effort': 'H', 'tier': 'strong'},
+        {'vendor': 'anthropic', 'model': 'claude-sonnet-5-6', 'effort': 'H', 'tier': 'strong'},
       ]);
       final p = st.modelPolicyOf('111')!;
       expect(p.rows.values.single, Tier.strong);
       expect(identical(st.modelPolicyOf('111'), p), isTrue);
       // A new list: made again.
       host([
-        {'vendor': 'anthropic', 'model': 'claude-sonnet-5-5', 'effort': 'H', 'tier': 'top'},
+        {'vendor': 'anthropic', 'model': 'claude-sonnet-5-6', 'effort': 'H', 'tier': 'top'},
       ]);
       expect(st.modelPolicyOf('111')!.rows.values.single, Tier.top);
       expect(st.modelPolicyOf('222'), isNull);
@@ -112,7 +112,7 @@ void main() {
     test('no table yet: null', () {
       ModelTable.current = null;
       host([
-        {'vendor': 'anthropic', 'model': 'claude-sonnet-5-5', 'effort': 'H', 'tier': 'strong'},
+        {'vendor': 'anthropic', 'model': 'claude-sonnet-5-6', 'effort': 'H', 'tier': 'strong'},
       ]);
       expect(st.modelPolicyOf('111'), isNull);
     });
@@ -124,7 +124,7 @@ void main() {
         'file': 'MODELS.md',
         'rev': 'm1',
         'rows': [
-          {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'anthropic', 'model': 'claude-opus-5-6', 'effort': 'H', 'tier': 'strong'},
           {'vendor': 'anthropic'},
         ],
         'uses': '- 写代码：强',
@@ -145,12 +145,12 @@ void main() {
       expect(hostModelsBody(m, confirm: true), {
         'models': {'rev': 'm1', 'confirm': true},
       });
-      const row = HostModelRow('anthropic', 'claude-opus-5-5', 'H', 'strong');
+      const row = HostModelRow('anthropic', 'claude-opus-5-6', 'H', 'strong');
       expect(hostModelsBody(m, rows: [row], uses: 'u', confirm: true), {
         'models': {
           'rev': 'm1',
           'rows': [
-            {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'H', 'tier': 'strong'},
+            {'vendor': 'anthropic', 'model': 'claude-opus-5-6', 'effort': 'H', 'tier': 'strong'},
           ],
           'uses': 'u',
           'confirm': true,
@@ -164,12 +164,12 @@ void main() {
       expect(groups.map((g) => g.vendor), Vendor.values.map((v) => v.name));
       final a = groups.first;
       String s(HostModelOption o) => '${o.model}·${o.effort.abbr}=${o.tier.name}';
-      expect(a.first.take(2).map(s), ['claude-opus-5-5·H=strong', 'claude-sonnet-5-5·H=mid']);
+      expect(a.first.take(2).map(s), ['claude-opus-5-6·H=strong', 'claude-sonnet-5-6·H=mid']);
       expect(a.first.map(s), isNot(contains('claude-haiku-5-5·M=light')));
       expect(a.first.every((o) => const {Effort.medium, Effort.high, Effort.xhigh}.contains(o.effort)), isTrue);
       expect(a.more.every((o) => const {Effort.max, Effort.none, Effort.low}.contains(o.effort)), isTrue);
       expect(a.more.map(s), contains('claude-fable-5-2·MX=top'));
-      expect(a.first.first.label, 'Opus 5.5 · H');
+      expect(a.first.first.label, 'Opus 5.6 · H');
       // Google has no 0.
       expect(groups[2].more.any((o) => o.effort == Effort.none), isFalse);
     });
@@ -179,7 +179,7 @@ void main() {
         'prog': 'opencode',
         'models': [
           for (final id in [
-            'opencode/claude-opus-5-5',
+            'opencode/claude-opus-5-6',
             'opencode/claude-opus-4-5',
             'opencode/gpt-6.2-sol',
             'ones/deepseek-v4.1-flash',
@@ -191,16 +191,16 @@ void main() {
         ],
       })!;
       expect(tool.prog, 'opencode');
-      final have = [const HostModelRow('anthropic', 'opencode/claude-opus-5-5', 'XH', 'strong')];
+      final have = [const HostModelRow('anthropic', 'opencode/claude-opus-5-6', 'XH', 'strong')];
       final groups = hostModelChoices(table, have, tool: tool);
       expect(groups.map((g) => g.vendor), ['anthropic', 'openai', 'deepseek', 'glm', 'kimi'], reason: 'no Google: opencode lists none here');
       final a = groups.first;
       // Each model once at H at once, its other depths under 更多; one in MODELS.md not offered again.
-      expect(a.first.map((o) => o.id), ['anthropic/opencode/claude-opus-5-5·H', 'anthropic/opencode/claude-opus-4-5·H']);
-      expect(a.more.map((o) => o.id), isNot(contains('anthropic/opencode/claude-opus-5-5·XH')));
+      expect(a.first.map((o) => o.id), ['anthropic/opencode/claude-opus-5-6·H', 'anthropic/opencode/claude-opus-4-5·H']);
+      expect(a.more.map((o) => o.id), isNot(contains('anthropic/opencode/claude-opus-5-6·XH')));
       expect(a.more.map((o) => o.effort).toSet(), {Effort.none, Effort.low, Effort.medium, Effort.xhigh, Effort.max});
-      // The table's name and tier for its own model only: 4.5 is not 「Opus 5.5」.
-      expect([for (final o in a.first) (o.name, o.tier)], [('Opus 5.5', Tier.strong), ('claude-opus-4-5', Tier.strong)]);
+      // The table's name and tier for its own model only: 4.5 is not 「Opus 5.6」.
+      expect([for (final o in a.first) (o.name, o.tier)], [('Opus 5.6', Tier.strong), ('claude-opus-4-5', Tier.strong)]);
       // Two providers of one model say which.
       expect(groups[2].first.map((o) => o.name), ['DeepSeek V4.1 Flash（ones）', 'DeepSeek V4.1 Flash（opencode）']);
       // A maker the table does not know: L M H, in 中.
@@ -217,7 +217,7 @@ void main() {
           {'id': 'gemini-4-neon-high', 'name': 'Gemini 4 Neon (High)'},
           {'id': 'gemini-4-neon-low', 'name': 'Gemini 4 Neon (Low)'},
           {'id': 'gemini-pro-orchestrator-neon', 'name': 'Orchestrator (Neon)'},
-          {'id': 'claude-sonnet-5-5-medium', 'name': 'Claude Sonnet 5.5 (Medium)'},
+          {'id': 'claude-sonnet-5-6-medium', 'name': 'Claude Sonnet 5.5 (Medium)'},
           {'id': 'bad id', 'name': 'x'},
         ],
       })!;
@@ -226,7 +226,7 @@ void main() {
       final g = groups[1];
       expect(g.first.map((o) => '${o.model}=${o.label}'), ['gemini-4-neon-high=Gemini 4 Neon · H', 'gemini-pro-orchestrator-neon=Orchestrator (Neon) · H']);
       expect(g.more.map((o) => o.label), ['Gemini 4 Neon · L']);
-      expect(groups[0].more.single.label, 'Sonnet 5.5 · M');
+      expect(groups[0].more.single.label, 'Sonnet 5.6 · M');
       expect(groups[0].more.single.tier, Tier.mid);
       // No list: none, and the table is used.
       expect(hostToolModels(null), isNull);

@@ -33,7 +33,7 @@ pub struct Vendor {
 #[derive(Deserialize, Debug)]
 pub struct Model {
     pub id: String,
-    /// How a person calls it, like `Opus 5.5`.
+    /// How a person calls it, like `Opus 5.6`.
     pub name: String,
     /// What a card shows, like `Op`.
     pub short: String,
@@ -79,7 +79,7 @@ impl Table {
     }
 }
 
-/// The arguments that start `prog` on its default model and effort, like `--model claude-opus-5-5 --effort high`; none for
+/// The arguments that start `prog` on its default model and effort, like `--model claude-opus-5-6 --effort high`; none for
 /// a CLI the table does not know.
 pub fn default_args(prog: &str) -> Option<Vec<String>> {
     let (cli, model, effort) = table()?.default_of(prog)?;
@@ -93,7 +93,7 @@ pub fn args_for(cli: &Cli, model: &str, effort: &str) -> Option<Vec<String>> {
     Some(cli.args.iter().map(|a| a.replace("{model_dashed}", &dashed).replace("{model}", model).replace("{effort}", effort)).collect())
 }
 
-/// What a person reads for the default of `prog`, like `Opus 5.5 · H`.
+/// What a person reads for the default of `prog`, like `Opus 5.6 · H`.
 pub fn default_text(prog: &str) -> Option<String> {
     let (_, model, effort) = table()?.default_of(prog)?;
     Some(format!("{} · {effort}", model.name))
@@ -124,7 +124,7 @@ mod tests {
     fn every_default_is_the_strong_tier_at_h() {
         let t = table().unwrap();
         let want = [
-            ("anthropic", "claude-opus-5-5"),
+            ("anthropic", "claude-opus-5-6"),
             ("openai", "gpt-6.2-sol"),
             ("google", "gemini-4-neon"),
             ("deepseek", "deepseek-v4-pro"),
@@ -145,7 +145,7 @@ mod tests {
             format!("{m}·{e}")
         };
         assert_eq!(tier("anthropic", "top"), "claude-fable-5-2·H");
-        assert_eq!(tier("anthropic", "mid"), "claude-sonnet-5-5·H");
+        assert_eq!(tier("anthropic", "mid"), "claude-sonnet-5-6·H");
         assert_eq!(tier("anthropic", "light"), "claude-haiku-5-5·M");
         assert_eq!(tier("openai", "mid"), "gpt-6.2-sol·M");
         assert_eq!(tier("deepseek", "top"), "deepseek-v4-pro·MX");
@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn default_args_of_each_cli() {
-        assert_eq!(default_args("claude").unwrap(), s(&["--model", "claude-opus-5-5", "--effort", "high"]));
+        assert_eq!(default_args("claude").unwrap(), s(&["--model", "claude-opus-5-6", "--effort", "high"]));
         assert_eq!(default_args("codex").unwrap(), s(&["-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=high"]));
         assert_eq!(default_args("agy").unwrap(), s(&["--model", "gemini-4-neon-high"]));
         assert_eq!(default_args("opencode"), None);
@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn default_text_and_flags() {
-        assert_eq!(default_text("claude").as_deref(), Some("Opus 5.5 · H"));
+        assert_eq!(default_text("claude").as_deref(), Some("Opus 5.6 · H"));
         assert_eq!(default_text("codex").as_deref(), Some("GPT-6.2 Sol · H"));
         assert_eq!(default_text("agy").as_deref(), Some("Gemini 4 Neon · H"));
         assert_eq!(model_flags("codex").unwrap(), s(&["-m", "--model"]).as_slice());

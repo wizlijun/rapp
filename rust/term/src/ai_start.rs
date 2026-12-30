@@ -557,15 +557,15 @@ mod tests {
     #[test]
     fn a_session_with_no_model_gets_the_default() {
         for (argv, want) in [
-            (&["claude"][..], Some(&["claude", "--model", "claude-opus-5-5", "--effort", "high"][..])),
-            (&["claude", "-c"], Some(&["claude", "--model", "claude-opus-5-5", "--effort", "high", "-c"])),
-            (&["claude", "fix the bug"], Some(&["claude", "--model", "claude-opus-5-5", "--effort", "high", "fix the bug"])),
-            (&["/usr/local/bin/claude", "-p", "hi"], Some(&["/usr/local/bin/claude", "--model", "claude-opus-5-5", "--effort", "high", "-p", "hi"])),
+            (&["claude"][..], Some(&["claude", "--model", "claude-opus-5-6", "--effort", "high"][..])),
+            (&["claude", "-c"], Some(&["claude", "--model", "claude-opus-5-6", "--effort", "high", "-c"])),
+            (&["claude", "fix the bug"], Some(&["claude", "--model", "claude-opus-5-6", "--effort", "high", "fix the bug"])),
+            (&["/usr/local/bin/claude", "-p", "hi"], Some(&["/usr/local/bin/claude", "--model", "claude-opus-5-6", "--effort", "high", "-p", "hi"])),
             (&["env", "A=1", "codex"], Some(&["env", "A=1", "codex", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=high"])),
             (&["codex", "resume", "--last"], Some(&["codex", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=high", "resume", "--last"])),
             (&["agy", "-i", "hi"], Some(&["agy", "--model", "gemini-4-neon-high", "-i", "hi"])),
             // The words after `--` are a prompt.
-            (&["claude", "--", "--model"], Some(&["claude", "--model", "claude-opus-5-5", "--effort", "high", "--", "--model"])),
+            (&["claude", "--", "--model"], Some(&["claude", "--model", "claude-opus-5-6", "--effort", "high", "--", "--model"])),
         ] {
             assert_eq!(with_default(&v(argv)), want.map(v), "{argv:?}");
             assert_eq!(wants_default(&v(argv)).is_some(), want.is_some(), "{argv:?}");
@@ -708,8 +708,8 @@ mod tests {
     #[test]
     fn env_carries_each_default_and_its_words() {
         let e: std::collections::BTreeMap<String, String> = env(None).into_iter().collect();
-        assert_eq!(e["RAPP_AI_CLAUDE"], "--model claude-opus-5-5 --effort high");
-        assert_eq!(e["RAPP_AI_CLAUDE_SAY"], "Opus 5.5 · H");
+        assert_eq!(e["RAPP_AI_CLAUDE"], "--model claude-opus-5-6 --effort high");
+        assert_eq!(e["RAPP_AI_CLAUDE_SAY"], "Opus 5.6 · H");
         assert_eq!(e["RAPP_AI_CLAUDE_PICK"], "--model");
         assert!(e["RAPP_AI_CLAUDE_SUBS"].split(' ').any(|s| s == "mcp"));
         assert_eq!(e["RAPP_AI_CODEX"], "-m gpt-6.2-sol -c model_reasoning_effort=high");
@@ -817,7 +817,7 @@ mod tests {
     fn the_crew_words_give_each_default() {
         assert_eq!(
             crew_words(),
-            "派小弟要写明模型和深度，比如：claude --model claude-opus-5-5 --effort high；codex -m gpt-6.2-sol -c model_reasoning_effort=high；agy --model gemini-4-neon-high"
+            "派小弟要写明模型和深度，比如：claude --model claude-opus-5-6 --effort high；codex -m gpt-6.2-sol -c model_reasoning_effort=high；agy --model gemini-4-neon-high"
         );
         // The CLI, which does not build on this crate, tells the Host the same words.
         assert!(include_str!("../../cli/src/term.rs").contains(&format!("没有开终端；{}\"", crew_words())));

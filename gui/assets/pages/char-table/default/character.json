@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "kind": "stills",
+  "name": "新人",
+  "color": "#8A8A8A",
+  "states": {
+    "idle": "idle.webp",
+    "work": "work.webp",
+    "report": "report.webp",
+    "wait": "wait.webp"
+  },
+  "clips": {},
+  "framing": {
+    "x": 0.5,
+    "y": 0.188,
+    "scale": 1.0
+  },
+  "expressions": {},
+  "source": {
+    "made_by": "rapp-roundtable",
+    "made_at": "2026-12-28",
+    "tools": [
+      "agy 的 image-generator",
+      "放大到 1536×2048",
+      "抠图",
+      "check_pack.py 量 framing"
+    ],
+    "rights": "原创。图只许在 rApp 里用，见 LICENSE-PICTURES.md"
+  }
+}

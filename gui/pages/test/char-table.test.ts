@@ -2,19 +2,20 @@
 // @ts-nocheck: Node's own modules, and no @types/node here (tsconfig.json leaves build.test.ts out for the same reason;
 // changing it would change the pages' source digest)
 // The Character table's page (iOS spec §5, §13; plan Task 8): rapp-roundtable's dist-ios/, vendored into
-// gui/assets/pages/char-table/ by vendor-char-table.mjs. What is there must be what SOURCE.json says, with no pictures
-// and no Live2D Cubism Core, and Flutter must ship every folder of it.
+// gui/assets/pages/char-table/ by vendor-char-table.mjs. What is there must be what SOURCE.json says, with no pictures but
+// the default theme's and the Recruit's (scripts/roundtable-art.json) and no Live2D Cubism Core, and Flutter must ship
+// every folder of it.
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 // @ts-expect-error: plain JavaScript
-import { vendor } from '../vendor-char-table.mjs'
+import { roundtableArt, vendor } from '../vendor-char-table.mjs'
 
 const gui = join(__dirname, '../..')
 const shipped = join(gui, 'assets/pages/char-table')
-const PICTURE = /\.(png|jpe?g|webp|gif|avif)$/i
+const PICTURE = /\.(png|jpe?g|webp|gif|avif|heic|tiff?|bmp)$/i
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex')
 
 function files(dir: string): string[] {
@@ -50,8 +51,14 @@ describe('the vendored Character table bundle', () => {
     for (const [f, want] of Object.entries(s.files)) expect(sha256(readFileSync(join(shipped, f))), f).toBe(want)
   })
 
-  it('no picture files', () => {
-    expect(there().filter(f => PICTURE.test(f))).toEqual([])
+  it('no pictures but the listed ones, whole and with their licence', () => {
+    const pictures = there().filter(f => PICTURE.test(f))
+    // A bundle from before the Recruit came with it has none at all; vendor-char-table.mjs takes no such one any more.
+    if (!('default/character.json' in source().files)) return expect(pictures).toEqual([])
+    const art: Record<string, string> = JSON.parse(readFileSync(join(gui, '../scripts/roundtable-art.json'), 'utf8'))
+    expect(pictures).toEqual(Object.keys(art).sort())
+    for (const [f, want] of Object.entries(art)) expect(sha256(readFileSync(join(shipped, f))), f).toBe(want)
+    expect(files(shipped)).toContain('LICENSE-PICTURES.md')
   })
 
   it('no live2dcubismcore', () => {
@@ -87,12 +94,19 @@ describe('vendor-char-table.mjs', () => {
   let n = 0
   const COMMIT = 'bd98f71dc534ebb9f747957b8bf711340234cdd4'
 
-  /** A dist-ios/ with [extra] files on top, and a SOURCE.json listing [listed] (all of them by default). */
-  function dist(extra: Record<string, string> = {}, edit: (s: any) => void = () => {}) {
+  /** The pictures a bundle has to have here, instead of the real ones. */
+  const ART = { 'default/tint/idle.webp': sha256(Buffer.from('mask')), 'theme/table-bg.webp': sha256(Buffer.from('bg')) }
+
+  /** A dist-ios/ with [extra] files on top (null: without that one), and a SOURCE.json listing them all, then [edit]ed. */
+  function dist(extra: Record<string, string | null> = {}, edit: (s: any) => void = () => {}) {
     const dir = join(tmp, 'dist' + n++)
-    const put: Record<string, string> = { 'index.html': '<script src="./assets/a.js"></script>', 'assets/a.js': 'x', 'p2l/LICENSE': 'MIT License', ...extra }
+    const put: Record<string, string | null> = {
+      'index.html': '<script src="./assets/a.js"></script>', 'assets/a.js': 'x', 'p2l/LICENSE': 'MIT License', 'LICENSE-PICTURES.md': 'Licence',
+      'default/tint/idle.webp': 'mask', 'theme/table-bg.webp': 'bg', ...extra,
+    }
     const list: Record<string, string> = {}
     for (const [f, text] of Object.entries(put)) {
+      if (text === null) continue
       mkdirSync(dirname(join(dir, f)), { recursive: true })
       writeFileSync(join(dir, f), text)
       list[f] = sha256(Buffer.from(text))
@@ -113,12 +127,29 @@ describe('vendor-char-table.mjs', () => {
 
   it('empties the folder and fills it with the bundle and its SOURCE.json', () => {
     const out = target()
-    expect(vendor(dist(), out)).toEqual({ files: 4, commit: COMMIT })
-    expect(files(out)).toEqual(['SOURCE.json', 'assets/a.js', 'index.html', 'p2l/LICENSE'])
+    expect(vendor(dist(), out, ART)).toEqual({ files: 7, commit: COMMIT })
+    expect(files(out)).toEqual([
+      'LICENSE-PICTURES.md', 'SOURCE.json', 'assets/a.js', 'default/tint/idle.webp', 'index.html', 'p2l/LICENSE', 'theme/table-bg.webp',
+    ])
+    expect(readFileSync(join(out, 'theme/table-bg.webp'), 'utf8')).toBe('bg')
+  })
+
+  it('takes the pictures of scripts/roundtable-art.json when not told otherwise', () => {
+    const art = JSON.parse(readFileSync(join(gui, '../scripts/roundtable-art.json'), 'utf8'))
+    expect(roundtableArt()).toEqual(art)
+    expect(Object.keys(art)).toContain('default/idle.webp')
+    const out = target()
+    expect(() => vendor(dist(), out)).toThrow(/picture changed: theme\/table-bg\.webp/)
+    expect(files(out)).toEqual(['old.js'])
   })
 
   it.each([
-    ['a picture', () => dist({ 'theme/table-bg.png': 'png' }), /picture: theme\/table-bg\.png/],
+    ['a picture not on the list', () => dist({ 'theme/table-bg.png': 'bg' }), /picture not on the list: theme\/table-bg\.png/],
+    ['a listed picture somewhere else', () => dist({ 'assets/table-bg.webp': 'bg' }), /picture not on the list: assets\/table-bg\.webp/],
+    ['a picture of a kind the list has not', () => dist({ 'default/idle.HEIC': 'x' }), /picture not on the list: default\/idle\.HEIC/],
+    ['a changed picture', () => dist({ 'theme/table-bg.webp': 'bg2' }), /picture changed: theme\/table-bg\.webp/],
+    ['a missing picture', () => dist({ 'default/tint/idle.webp': null }), /picture missing: default\/tint\/idle\.webp/],
+    ['pictures without their licence', () => dist({ 'LICENSE-PICTURES.md': null }), /missing: LICENSE-PICTURES\.md/],
     ['the Cubism Core', () => dist({ 'live2dcubismcore.min.js': 'x' }), /cubism: live2dcubismcore\.min\.js/],
     ['a wrong sha256', () => dist({}, s => (s.files['assets/a.js'] = '0'.repeat(64))), /sha256: assets\/a\.js/],
     ['a file SOURCE.json does not name', () => dist({}, s => delete s.files['assets/a.js']), /not in SOURCE\.json: assets\/a\.js/],
@@ -126,7 +157,7 @@ describe('vendor-char-table.mjs', () => {
     ['a build from changed files', () => dist({}, s => (s.commit = COMMIT + '-dirty')), /commit/],
   ])('refuses %s and leaves the folder as it was', (_, make, why) => {
     const out = target()
-    expect(() => vendor(make(), out)).toThrow(why)
+    expect(() => vendor(make(), out, ART)).toThrow(why)
     expect(files(out)).toEqual(['old.js'])
   })
 })

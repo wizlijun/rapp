@@ -21,6 +21,8 @@ pub const GREY: f64 = 0.15;
 pub const OPTIONS_MAX: usize = 3;
 /// How many emblems a card has (spec §2.1: one or two, on every outfit).
 pub const EMBLEMS: std::ops::RangeInclusive<usize> = 1..=2;
+/// A voice sample at most (round-table data spec 2026-12-31 §3.1).
+pub const VOICE_MAX: usize = 1 << 20;
 
 /// Why a step was refused: a word for the asker (`Usage`), the clashes with the others (`Clash`), or a code.
 #[derive(Debug, Clone, PartialEq)]
@@ -397,10 +399,14 @@ pub fn draft_into(doc: &Value, mut card: Value, me: &str, avoid: &[(String, Stri
     if opts > OPTIONS_MAX {
         return Err(Fail::Usage(format!("候选最多 {OPTIONS_MAX} 个")));
     }
-    for k in ["candidates", "picked", "sheets", "sheets_by", "review", "sealed", "history", "candidates_by"] {
+    for k in ["candidates", "picked", "sheets", "sheets_by", "review", "sealed", "history", "candidates_by", "voice"] {
         if let Some(o) = card.as_object_mut() {
             o.remove(k);
         }
+    }
+    // The voice stored is not of the looks: drafted again it stays.
+    if let Some(v) = before.as_ref().map(|b| &b["voice"]).filter(|v| v.is_object()) {
+        card["voice"] = v.clone();
     }
     card["v"] = json!(1);
     card["id"] = json!(id);
@@ -548,6 +554,52 @@ fn cards_doc(doc: &Value) -> Value {
         doc["cards"] = Value::Object(Map::new());
     }
     doc
+}
+
+/// The voice sample (round-table data spec 2026-12-31 §3.1): `voice` is its `{"sha256", "mime", "size"}`. This device's
+/// Host (`me`) stores its own until the card is sealed; from then on, and any other's, only the owner does. Of a sealed
+/// card the history says which sample was put aside.
+pub fn voice_into(mut card: Value, voice: Value, me: &str, owner: bool, now: &str) -> Result<Value, Fail> {
+    if !owner && (card["device"] != me || card["status"] == "sealed") {
+        return Err(Fail::Code("owner only"));
+    }
+    let before = card["voice"]["sha256"].clone();
+    if card["status"] == "sealed" && before.is_string() && before != voice["sha256"] {
+        let line = json!({"version": card["version"], "at": now, "by": "owner", "change": "换声音", "voice": before});
+        match card["history"].as_array_mut() {
+            Some(h) => h.push(line),
+            None => card["history"] = json!([line]),
+        }
+    }
+    card["voice"] = json!({"sha256": voice["sha256"], "mime": voice["mime"], "size": voice["size"], "at": now, "by": if owner { "owner" } else { me }});
+    Ok(card)
+}
+
+/// The types a voice sample may have and the extension each is saved with.
+pub const SOUNDS: [(&str, &str); 4] = [("audio/wav", "wav"), ("audio/mpeg", "mp3"), ("audio/mp4", "m4a"), ("audio/ogg", "ogg")];
+
+/// The type of a WAV, MP3, M4A or OGG by its first bytes, one of [`SOUNDS`].
+pub fn sound_of(b: &[u8]) -> Option<(&'static str, &'static str)> {
+    // An MPEG frame, layer III, with a bit rate and a sample rate that exist (AAC's own frames have layer 0).
+    let frame = || b.len() >= 4 && b[0] == 0xff && b[1] & 0xe6 == 0xe2 && b[2] >> 4 != 15 && (b[2] >> 2) & 3 != 3;
+    // An MP4 of a kind that carries sound; a HEIC picture is one too, of another.
+    let mp4 = || b.len() >= 12 && &b[4..8] == b"ftyp" && [b"M4A ", b"M4B ", b"mp41", b"mp42", b"isom", b"iso2"].iter().any(|k| &b[8..12] == *k);
+    if b.len() >= 12 && b.starts_with(b"RIFF") && &b[8..12] == b"WAVE" {
+        Some(SOUNDS[0])
+    } else if b.starts_with(b"ID3") || frame() {
+        Some(SOUNDS[1])
+    } else if mp4() {
+        Some(SOUNDS[2])
+    } else if b.starts_with(b"OggS") {
+        Some(SOUNDS[3])
+    } else {
+        None
+    }
+}
+
+/// The extension a sound of type `mime` is saved with.
+pub fn sound_ext(mime: &str) -> Option<&'static str> {
+    SOUNDS.iter().find(|s| s.0 == mime).map(|s| s.1)
 }
 
 /// The card `card` put back into `doc` under its number.
