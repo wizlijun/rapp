@@ -11,6 +11,7 @@ use anyhow::{bail, Context, Result};
 use rapp_net::config::{read_json, write_json, write_private};
 use rapp_net::log::timestamp;
 use rapp_wire::fp::Fp;
+use rapp_wire::msg::{is_valid_id, DeviceKind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -45,6 +46,21 @@ pub struct Device {
     /// `revoked`) only keeps it in this tenant's revocation list. Not a global revocation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub moved: bool,
+    /// What the device said it is in its first `register` that said (`set_kind`); never changed after. Moves with the device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DeviceKind>,
+    /// RFC 3339 UTC: when `kind` was written (P4 plan design 1: a computer may `revoke` 72 hours after). Moves with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind_at: Option<String>,
+}
+
+/// Why `Registry::find_in` found no one device.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Find {
+    /// No such device in the tenant (also: another tenant's, or not an ID or fingerprint at all).
+    Unknown,
+    /// The prefix fits more than one.
+    Ambiguous,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -472,6 +488,8 @@ impl Registry {
                     last_seen: old.as_ref().and_then(|d| d.last_seen.clone()),
                     stale: false,
                     moved: false,
+                    kind: old.as_ref().and_then(|d| d.kind),
+                    kind_at: old.as_ref().and_then(|d| d.kind_at.clone()),
                 };
                 let mut next = g.tenants.get(t).expect("checked").devices.clone();
                 next.insert(fp, d);
@@ -586,6 +604,50 @@ impl Registry {
         g.revoked_dirty = save_error.is_some();
         g.reindex();
         Revoked { changed: true, save_error }
+    }
+
+    /// Records `kind` for `fp` (enrolled, live), and `kind_at` now, unless its record has one already: the first one
+    /// stays. True when it wrote it.
+    pub fn set_kind(&self, fp: &Fp, kind: DeviceKind) -> Result<bool> {
+        let t = {
+            let g = self.lock();
+            match g.device(fp) {
+                Some(d) if d.kind.is_some() => return Ok(false),
+                Some(d) => d.tenant.clone(),
+                None => bail!("device {fp} is not enrolled"),
+            }
+        };
+        self.change(&t, |tab| match tab.get_mut(fp) {
+            Some(d) if d.kind.is_none() && !d.moved => {
+                d.kind = Some(kind);
+                d.kind_at = Some(now_ts());
+                Ok((true, true))
+            }
+            _ => Ok((false, false)),
+        })
+    }
+
+    /// The one device of tenant `t` that `target` names: its ID (not revoked), or its fingerprint or a prefix of
+    /// one (8 to 64 hex digits, either case; revoked ones too). The tombstones of devices that moved away are not
+    /// there.
+    pub fn find_in(&self, t: &str, target: &str) -> Result<Device, Find> {
+        let target = target.trim();
+        let g = self.lock();
+        let Some(tenant) = g.tenants.get(t) else { return Err(Find::Unknown) };
+        if is_valid_id(target) {
+            let fp = g.index.id.get(target).ok_or(Find::Unknown)?;
+            return tenant.devices.get(fp).filter(|d| !d.moved).cloned().ok_or(Find::Unknown);
+        }
+        let prefix = target.to_ascii_lowercase();
+        if !(8..=64).contains(&prefix.len()) || !prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Find::Unknown);
+        }
+        let mut found = tenant.devices.values().filter(|d| !d.moved && d.fp.to_string().starts_with(&prefix));
+        match (found.next(), found.next()) {
+            (Some(d), None) => Ok(d.clone()),
+            (None, _) => Err(Find::Unknown),
+            (Some(_), Some(_)) => Err(Find::Ambiguous),
+        }
     }
 
     /// Memory only; `flush` persists it.
@@ -935,6 +997,88 @@ mod tests {
         assert!(!r.revoke(&fp(9)).changed);
         assert!(d.path().join("data/users/default/devices.json").exists());
         assert!(d.path().join("data/revoked.json").exists());
+    }
+
+    #[test]
+    fn the_first_kind_is_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let r = open(&d);
+        r.set_join_hash(&hx('a')).unwrap();
+        r.enroll(fp(1), DEFAULT).unwrap();
+        assert_eq!(r.get(&fp(1)).unwrap().kind, None);
+        assert_eq!(r.get(&fp(1)).unwrap().kind_at, None);
+        let before = now_ts();
+        assert!(r.set_kind(&fp(1), DeviceKind::Phone).unwrap());
+        let at = r.get(&fp(1)).unwrap().kind_at.expect("written with the kind");
+        assert!(at >= before && at <= now_ts() && at.len() == before.len(), "{at}");
+        std::thread::sleep(Duration::from_millis(1100));
+        assert!(!r.set_kind(&fp(1), DeviceKind::Computer).unwrap());
+        assert!(!r.set_kind(&fp(1), DeviceKind::Phone).unwrap());
+        assert!(r.set_kind(&fp(9), DeviceKind::Computer).is_err());
+        drop(r);
+        let r = open(&d);
+        assert_eq!(r.get(&fp(1)).unwrap().kind, Some(DeviceKind::Phone));
+        assert_eq!(r.get(&fp(1)).unwrap().kind_at.as_deref(), Some(at.as_str()), "the first time stays too");
+        let text = std::fs::read_to_string(d.path().join("data/users/default/devices.json")).unwrap();
+        assert!(text.contains("\"kind\": \"phone\""), "{text}");
+        // A record without one writes none.
+        r.enroll(fp(2), DEFAULT).unwrap();
+        let text = std::fs::read_to_string(d.path().join("data/users/default/devices.json")).unwrap();
+        assert_eq!(text.matches("\"kind\"").count(), 1, "{text}");
+        assert_eq!(text.matches("\"kind_at\"").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn a_moved_device_keeps_its_kind() {
+        let d = tempfile::tempdir().unwrap();
+        let r = open(&d);
+        let (a, b) = (hx('1'), hx('2'));
+        r.invite(&a, &hx('3'), &hx('4'), DAY, 10).unwrap();
+        r.invite(&b, &hx('5'), &hx('6'), DAY, 10).unwrap();
+        r.enroll(fp(1), &a).unwrap();
+        r.set_kind(&fp(1), DeviceKind::Phone).unwrap();
+        let at = r.get(&fp(1)).unwrap().kind_at;
+        assert!(at.is_some());
+        r.enroll(fp(1), &b).unwrap();
+        assert_eq!(r.get(&fp(1)).unwrap().kind, Some(DeviceKind::Phone));
+        assert_eq!(r.get(&fp(1)).unwrap().kind_at, at, "the time moves with the kind");
+        assert!(!r.set_kind(&fp(1), DeviceKind::Computer).unwrap());
+    }
+
+    #[test]
+    fn a_device_is_found_in_its_own_tenant_only() {
+        let d = tempfile::tempdir().unwrap();
+        let r = open(&d);
+        let (a, b) = (hx('1'), hx('2'));
+        r.invite(&a, &hx('3'), &hx('4'), DAY, 10).unwrap();
+        r.invite(&b, &hx('5'), &hx('6'), DAY, 10).unwrap();
+        let mut twin = [0xabu8; 32];
+        r.enroll(Fp(twin), &a).unwrap();
+        twin[31] = 0xcd;
+        r.enroll(Fp(twin), &a).unwrap();
+        r.enroll(fp(7), &a).unwrap();
+        r.bind_id(&fp(7), "777777777").unwrap();
+        r.enroll(fp(8), &b).unwrap();
+        r.bind_id(&fp(8), "888888888").unwrap();
+        assert_eq!(r.find_in(&a, "777777777").unwrap().fp, fp(7));
+        assert_eq!(r.find_in(&a, &fp(7).to_string()[..8].to_uppercase()).unwrap().fp, fp(7));
+        assert_eq!(r.find_in(&a, &fp(7).to_string()).unwrap().fp, fp(7));
+        assert_eq!(r.find_in(&a, "abababab"), Err(Find::Ambiguous));
+        assert_eq!(r.find_in(&a, &Fp(twin).to_string()).unwrap().fp, Fp(twin));
+        // Another tenant's, by ID or by fingerprint: not there.
+        assert_eq!(r.find_in(&a, "888888888"), Err(Find::Unknown));
+        assert_eq!(r.find_in(&a, &fp(8).to_string()), Err(Find::Unknown));
+        assert_eq!(r.find_in(&a, "0707070"), Err(Find::Unknown));
+        assert_eq!(r.find_in(&a, "zzzzzzzzz"), Err(Find::Unknown));
+        assert_eq!(r.find_in(&a, ""), Err(Find::Unknown));
+        // A device that moved away leaves only a tombstone: not found there.
+        r.enroll(fp(7), &b).unwrap();
+        assert_eq!(r.find_in(&a, &fp(7).to_string()), Err(Find::Unknown));
+        assert_eq!(r.find_in(&b, "777777777").unwrap().fp, fp(7));
+        // A revoked one is found (by fingerprint: its ID is gone).
+        r.revoke(&fp(8));
+        assert!(r.find_in(&b, &fp(8).to_string()).unwrap().revoked);
+        assert_eq!(r.find_in(&b, "888888888"), Err(Find::Unknown));
     }
 
     #[test]

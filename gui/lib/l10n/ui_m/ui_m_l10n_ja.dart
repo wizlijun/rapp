@@ -1696,6 +1696,9 @@ class UiML10nJa extends UiML10n {
   String get ovModelRelayCut => '中継サーバーにつながりません';
 
   @override
+  String get ovModelRevoked => '失効済み';
+
+  @override
   String get ovModelFolded => '未接続';
 
   @override

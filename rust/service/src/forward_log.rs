@@ -3,11 +3,12 @@
 //! each (device, port) plus a `forward_sum` every `SUM_EVERY`; refusals are rate-limited. Only
 //! addresses, names, fingerprints, ports and byte counts are written.
 
+use crate::sec::ledger::{event_of, Ledger};
 use crate::state::Peer;
 use rapp_net::log::{Log, Lvl};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How often the service writes the `forward_sum` lines.
@@ -52,6 +53,8 @@ struct Inner {
 
 pub struct ForwardLog {
     log: Log,
+    /// `forward_open` and `forward_refused` go into the security event ledger too, as often as into the log.
+    ledger: Arc<Ledger>,
     inner: Mutex<Inner>,
 }
 
@@ -61,8 +64,8 @@ fn who(peer: &Peer) -> String {
 }
 
 impl ForwardLog {
-    pub fn new(log: Log) -> ForwardLog {
-        ForwardLog { log, inner: Mutex::default() }
+    pub fn new(log: Log, ledger: Arc<Ledger>) -> ForwardLog {
+        ForwardLog { log, ledger, inner: Mutex::default() }
     }
 
     /// One forwarded connection opened: written at once, so an access is on record while the
@@ -76,6 +79,9 @@ impl ForwardLog {
         if first {
             let more = json!({"fp": peer.fp.map(|f| f.to_string()), "port": port});
             self.log.event(Lvl::Info, "forward_open", peer.fields(more));
+            let mut e = event_of(peer, "forward_open");
+            e.port = Some(port);
+            self.ledger.add(e);
         }
     }
 
@@ -123,6 +129,9 @@ impl ForwardLog {
             more["port"] = json!(p);
         }
         self.log.event(Lvl::Warn, "forward_refused", peer.fields(more));
+        let mut e = event_of(peer, "forward_refused");
+        (e.port, e.result, e.reason) = (port, Some("refused".into()), Some(rapp_sec::event::cut(reason)));
+        self.ledger.add(e);
     }
 
     /// Writes one `forward_sum` line per (device, port) whose connections ended since the last
@@ -155,7 +164,26 @@ mod tests {
     }
 
     fn fl(dir: &Path) -> ForwardLog {
-        ForwardLog::new(Log::file(dir, "t.log"))
+        ForwardLog::new(Log::file(dir, "t.log"), Arc::new(Ledger::new(dir.join("sec"))))
+    }
+
+    #[test]
+    fn opens_and_refusals_go_into_the_ledger_as_often() {
+        let t = tempfile::tempdir().unwrap();
+        let f = fl(t.path());
+        f.opened(Mode::Summary, &peer(1), 3000);
+        f.opened(Mode::Summary, &peer(1), 3000);
+        f.refused(&peer(2), Some(3000), "not allowed");
+        f.refused(&peer(2), Some(3000), "not allowed");
+        type Row = (String, Option<String>, Option<u16>, Option<String>);
+        let got: Vec<Row> = f.ledger.read(0).into_iter().map(|e| (e.ev, e.fp8, e.port, e.reason)).collect();
+        assert_eq!(
+            got,
+            [
+                ("forward_open".into(), Some("01010101".into()), Some(3000), None),
+                ("forward_refused".into(), Some("02020202".into()), Some(3000), Some("not allowed".into())),
+            ]
+        );
     }
 
     fn all(fl: &ForwardLog, dir: &Path) -> Vec<Value> {

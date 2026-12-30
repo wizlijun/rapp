@@ -9,6 +9,8 @@ description: 收到以「巡检」开头的一句话时用（rApp 的 Host 组�
 
 你担任项目经理或畅想家时，它还会送「迷宫：…」「上线：…」：照 rapp-host-maze 做。
 
+安全巡检的事交给当班的 sec-patrol 小弟，不自己翻日志。要开这个小弟，照 rapp-host-sec 做。
+
 先看一眼巡检的情况：
 
 ```

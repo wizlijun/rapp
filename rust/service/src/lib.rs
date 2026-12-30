@@ -629,6 +629,7 @@ impl Service {
             components::Components::new(&opts.home, list, log.clone(), components::Timing::default())
         };
         let own_id = cfg.id.clone().unwrap_or_default();
+        let sec_ledger = Arc::new(sec::ledger::Ledger::new(sec::ledger::dir(&opts.home)));
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
@@ -671,7 +672,8 @@ impl Service {
             paired,
             relay: Mutex::new(("off", None)),
             relay_settings: tokio::sync::watch::channel(0).0,
-            forward_log: forward_log::ForwardLog::new(log.clone()),
+            forward_log: forward_log::ForwardLog::new(log.clone(), sec_ledger.clone()),
+            sec_ledger,
             shares,
             kvm: Default::default(),
             labels,
@@ -800,6 +802,8 @@ impl Service {
             own_name::spawn(state.clone()),
             companion::spawn(state.clone()),
             auth::spawn(state.clone()),
+            // The security check's time table and lease (security patrol spec §5.1, §5.4).
+            sec::sched::spawn(state.clone()),
         ]);
         // `rapp-host screen`, while this service follows the screen.
         tasks.extend(screen::spawn(state.clone()));
@@ -900,6 +904,7 @@ impl Service {
 
         #[cfg(feature = "full")]
         let components = components::Components::none(log.clone());
+        let sec_ledger = Arc::new(sec::ledger::Ledger::for_prelogin(&opts.home));
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
@@ -943,7 +948,8 @@ impl Service {
             paired,
             relay: Mutex::new(("off", None)),
             relay_settings: tokio::sync::watch::channel(0).0,
-            forward_log: forward_log::ForwardLog::new(log.clone()),
+            forward_log: forward_log::ForwardLog::new(log.clone(), sec_ledger.clone()),
+            sec_ledger,
             shares,
             kvm: Default::default(),
             labels,
@@ -1088,6 +1094,7 @@ impl Service {
             self.state.log.event(Lvl::Info, "session_end", f);
         }
         self.state.forward_log.flush();
+        self.state.sec_ledger.flush();
         self.state.log.event(Lvl::Info, "service_stop", json!({}));
         self.state.log.flush();
         self.state.no_lock.stop();

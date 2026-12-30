@@ -2098,6 +2098,10 @@
   "@ovModelRelayCut": {
     "description": "设备灯旁边的字"
   },
+  "ovModelRevoked": "Revoked",
+  "@ovModelRevoked": {
+    "description": "设备列表里设备名旁边的字：这台在中继上被吊销了"
+  },
   "ovModelFolded": "Not connected",
   "@ovModelFolded": {
     "description": "在全景里收起的设备：没去连它"

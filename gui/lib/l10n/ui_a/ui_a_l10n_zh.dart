@@ -2839,4 +2839,7 @@ class UiAL10nZh extends UiAL10n {
   String hostMazeDetailsBudgetShare(String maze, String daily, int pct) {
     return '这一份额度约 $maze token（上周日均 $daily × $pct%）';
   }
+
+  @override
+  String get addDeviceMaybeOff => '连不上：对方可能关机了';
 }

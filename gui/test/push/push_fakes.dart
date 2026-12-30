@@ -58,6 +58,12 @@ class FakeNative implements PushNative {
   }
 
   @override
+  Future<void> notifySec(int n) async {
+    log.add('native:notify sec');
+    notified.add({'sec': n});
+  }
+
+  @override
   Future<bool> vendor() async {
     log.add('native:vendor');
     return true;

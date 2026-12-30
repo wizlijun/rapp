@@ -83,7 +83,12 @@ class Alerts(
         const val EXTRA_TERM = "com.rapphub.rapp.alert.term"
         const val NEEDS = "needs"
         const val WATCH = "watch"
+        /** The security check's own channel (security patrol plan 「安卓」): turned off on its own in the system settings. */
+        const val SEC = "sec"
         const val WATCH_ID = 1
+
+        /** The channel of the notification for [id]: the security check's ([SEC], its tap id too) on its own one. */
+        fun channelOf(id: String): String = if (id == SEC) SEC else NEEDS
 
         /** Device [id]'s notification: one per device, the next one takes its place. Never [WATCH_ID]. */
         fun noteId(id: String): Int = 1000 + (id.hashCode() and 0x7fffffff) % 1_000_000
@@ -163,6 +168,9 @@ class Alerts(
         call.argument<String>("watchChannel")?.let {
             manager.createNotificationChannel(NotificationChannel(WATCH, it, NotificationManager.IMPORTANCE_MIN))
         }
+        call.argument<String>("secChannel")?.let {
+            manager.createNotificationChannel(NotificationChannel(SEC, it, NotificationManager.IMPORTANCE_HIGH))
+        }
     }
 
     private fun start(call: MethodCall) {
@@ -189,7 +197,9 @@ class Alerts(
             .putExtra(EXTRA_ID, id)
             .putExtra(EXTRA_TERM, term)
         val tap = PendingIntent.getActivity(app, noteId(id), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val note = NotificationCompat.Builder(app, NEEDS)
+        // A channel never made (no words came) would drop it: the needs' one then.
+        val ch = channelOf(id).takeIf { manager.getNotificationChannel(it) != null } ?: NEEDS
+        val note = NotificationCompat.Builder(app, ch)
             .setSmallIcon(R.drawable.ic_stat_rapp)
             .setContentTitle(call.argument<String>("title") ?: "rApp")
             .setContentText(call.argument<String>("text") ?: "")

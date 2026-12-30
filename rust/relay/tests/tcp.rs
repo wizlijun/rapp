@@ -112,12 +112,12 @@ async fn l2_transcript(a_tcp: bool, b_tcp: bool) -> Vec<Value> {
     v["version"] = json!("<v>");
     out.push(v);
     out.push(serde_json::to_value(a.next_push().await).unwrap());
-    out.push(a.req(&Req::Register { id: "1".into(), lan: vec![] }).await);
+    out.push(a.req(&Req::Register { id: "1".into(), lan: vec![], kind: None }).await);
     out.push(a.req(&Req::Connect { id: "123456789".into() }).await);
     assert_eq!(b.enroll(&r.key).await["ok"], true);
     out.push(serde_json::to_value(b.next_push().await).unwrap());
-    out.push(b.req(&Req::Register { id: "123456789".into(), lan: vec!["192.168.1.5:22028".into()] }).await);
-    out.push(a.req(&Req::Register { id: "987654321".into(), lan: vec![] }).await);
+    out.push(b.req(&Req::Register { id: "123456789".into(), lan: vec!["192.168.1.5:22028".into()], kind: None }).await);
+    out.push(a.req(&Req::Register { id: "987654321".into(), lan: vec![], kind: None }).await);
     out.push(a.req(&Req::Center { port: None }).await);
     out.push(b.req(&Req::Center { port: Some(8102) }).await);
     out.push(serde_json::to_value(a.next_push().await).unwrap());

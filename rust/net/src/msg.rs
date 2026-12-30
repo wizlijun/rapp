@@ -652,6 +652,29 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Value::is_null")]
         args: Value,
     },
+    /// The security check (security patrol spec §7.2): what this computer's own ledger of security events gives of the
+    /// last `since` minutes (1–43200): `{"ok":true,"local":{device,findings,counts,coverage}}`, its own findings and the
+    /// hourly counts the computer that sums up runs the family's rules on. A paired key-trusted device only, never a
+    /// guest. An older device answers "unknown op".
+    SecFindings { since: u32 },
+    /// 现在查一次 on the computer that sums up: `{"ok":true,"report","status"}`. Another answers `{"ok":false,"error":
+    /// "not_summarizer","summarizer":{device,name}}` (`summarizer` null when nobody does), one already running
+    /// `{"ok":false,"error":"busy"}`. A paired key-trusted device only.
+    SecScan,
+    /// The security check's findings of the last `days` (7 by default, at most 90), the allow list and the status:
+    /// `{"ok":true,"findings","allow","status"}`. A paired key-trusted device only.
+    SecLs {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        days: Option<u32>,
+    },
+    /// A finding's button on the computer that sums up: `act` is `ok` (正常, for `days`, 90 by default), `quiet` (30 天别报),
+    /// `mine` (是我加的) or `seen` (已看). `{"ok":true,"finding"}`. A paired key-trusted device only.
+    SecAct {
+        id: String,
+        act: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        days: Option<u32>,
+    },
 }
 
 impl Op {
@@ -1091,6 +1114,25 @@ mod tests {
         let approve = json!({"op":"host_cron","act":"approve","job":"b","rev":"s","ui":"desktop"});
         assert_eq!(serde_json::to_value(serde_json::from_value::<Op>(approve.clone()).unwrap()).unwrap(), approve);
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_get"})).unwrap(), Op::HostGet);
+    }
+
+    #[test]
+    fn sec_roundtrip() {
+        let cases = [
+            (Op::SecFindings { since: 60 }, json!({"op":"sec_findings","since":60})),
+            (Op::SecScan, json!({"op":"sec_scan"})),
+            (Op::SecLs { days: None }, json!({"op":"sec_ls"})),
+            (Op::SecLs { days: Some(30) }, json!({"op":"sec_ls","days":30})),
+            (Op::SecAct { id: "a1b2c3d4e5f6".into(), act: "ok".into(), days: Some(90) }, json!({"op":"sec_act","id":"a1b2c3d4e5f6","act":"ok","days":90})),
+            (Op::SecAct { id: "a1".into(), act: "seen".into(), days: None }, json!({"op":"sec_act","id":"a1","act":"seen"})),
+        ];
+        for (op, j) in cases {
+            assert_eq!(serde_json::to_value(&op).unwrap(), j);
+            assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
+        }
+        assert!(serde_json::from_value::<Op>(json!({"op":"sec_findings"})).is_err(), "since is needed");
+        assert!(serde_json::from_value::<Op>(json!({"op":"sec_act","id":"a"})).is_err(), "act is needed");
+        assert!(!Op::SecAct { id: "a".into(), act: "ok".into(), days: None }.once());
     }
 
     #[test]

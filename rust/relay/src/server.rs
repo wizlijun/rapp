@@ -11,7 +11,7 @@
 //! The relay also serves the local admin socket (`crate::admin`), and stops gracefully: it tells
 //! every device it is going away before it closes (§9.3).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 use rapp_net::log::{Log, Lvl};
 use rapp_wire::line::{err, ok, read_json, write_json};
-use rapp_wire::msg::{is_valid_id, Center, Push, Req, MAX_LAN, MAX_LAN_LEN};
+use rapp_wire::msg::{is_valid_id, Center, DeviceKind, Push, Req, MAX_LAN, MAX_LAN_LEN};
 use rapp_wire::tls;
 use rapp_wire::{join_hash, Fp, Identity};
 use rapp_sec::digest::{Device as SecDevice, MAX_SINCE_MIN, PAGE as DIGEST_PAGE};
@@ -37,7 +37,7 @@ use crate::config::{Config, Enroll};
 use crate::limits::{source_key, Backoff, Bucket, ConnGuard, Conns, Rate, Tenants, TlsShape, Usage};
 use crate::link::{self, BiStream, Link, RecvStream, SendStream, TcpLimits, TcpLink};
 use crate::metrics::{MetricsServer, Stats};
-use crate::store::{short, Bind, Enrolled, InviteError, Registry, Revoked};
+use crate::store::{short, Bind, Enrolled, Find, InviteError, Registry, Revoked};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -135,6 +135,10 @@ struct Shared {
     tcp_live: Mutex<HashMap<usize, Link>>,
     /// `audit_digest`s per device fingerprint (`DIGEST_PER_MIN`).
     digest_rate: Rate,
+    /// `revoke`s per device fingerprint (`REVOKE_PER_MIN`).
+    revoke_rate: Rate,
+    /// When each device's `revoke`s that revoked one were (`REVOKES_PER_DAY`). Memory only: a restart starts over.
+    revoked_by: Mutex<HashMap<Fp, VecDeque<Instant>>>,
     /// When each revoked device that came back was last audited (`revoked`, once a minute each).
     revoked_seen: Mutex<HashMap<Fp, Instant>>,
 }
@@ -144,8 +148,18 @@ struct Shared {
 const DIGEST_PER_MIN: u32 = 2;
 /// A revoked device that keeps coming back is audited once this often.
 const REVOKED_EVERY: Duration = Duration::from_secs(60);
+/// `revoke`s one device may send a minute, whatever they answer.
+const REVOKE_PER_MIN: u32 = 5;
+/// A device may `revoke` only this long after it enrolled and after it first said it is a computer (P4 plan design 1):
+/// a device enrolled with a key taken from a phone is seen (L4, high) and revoked first, and so is one enrolled long
+/// ago that never said what it is (a phone that never registered) and now says `computer`.
+const REVOKE_AFTER: Duration = Duration::from_secs(72 * 3600);
+/// Devices one device may revoke in 24 hours (P4 plan design 2): one that someone else controls cannot revoke the whole
+/// family at once. Ones revoked already do not count.
+const REVOKES_PER_DAY: usize = 3;
+const DAY: Duration = Duration::from_secs(86_400);
 /// What the relay tells a device it can do besides the requests every version has (`enroll`'s reply).
-const FEATURES: [&str; 1] = ["audit_digest"];
+const FEATURES: [&str; 3] = ["audit_digest", "revoke", "kind"];
 
 /// The live connections. One lock covers both tables, so an admission, a `register` and a
 /// `revoke` never interleave.
@@ -262,6 +276,8 @@ impl Relay {
             activate: crate::activate::Gate::new(config.activate.allow.clone()),
             tcp_live: Mutex::default(),
             digest_rate: Rate::new(DIGEST_PER_MIN),
+            revoke_rate: Rate::new(REVOKE_PER_MIN),
+            revoked_by: Mutex::default(),
             revoked_seen: Mutex::default(),
             config,
         });
@@ -593,7 +609,7 @@ impl Shared {
         match req {
             Req::Enroll { join } => self.enroll(peer, &join),
             _ if !peer.enrolled() => err("not enrolled"),
-            Req::Register { id, lan } => self.register(peer, id, lan),
+            Req::Register { id, lan, kind } => self.register(peer, id, lan, kind),
             Req::Connect { id } => self.connect(peer, &id).await,
             Req::Center { port: Some(0) } => err(BAD_REQUEST),
             Req::Center { port } => {
@@ -603,6 +619,7 @@ impl Shared {
                 ok(json!({}))
             }
             Req::AuditDigest { since, cursor } => self.audit_digest(peer, since, cursor.as_deref()),
+            Req::Revoke { target } => self.device_revoke(peer, &target),
             // Enrolled `relay`s take over their stream in `stream`.
             Req::Relay { .. } => err(BAD_REQUEST),
         }
@@ -619,7 +636,12 @@ impl Shared {
             self.limit("digest_per_min", Some(&peer.fp), peer.from);
             return err("limit");
         }
+        // The tenant the registry has this device in now, not the one this connection enrolled in: a connection left
+        // over from before the device moved reads nothing of its old tenant.
         let tenant = peer.tenant();
+        if self.registry.get(&peer.fp).map(|d| d.tenant).as_deref() != Some(tenant.as_str()) {
+            return err("moved");
+        }
         let from = SystemTime::now() - Duration::from_secs(u64::from(since) * 60);
         let mut d = self.audit.digest(&tenant, from, cursor, DIGEST_PAGE);
         if cursor.is_none() {
@@ -628,10 +650,71 @@ impl Shared {
                 .list_tenant(&tenant)
                 .into_iter()
                 .filter(|x| !x.moved)
-                .map(|x| SecDevice { fp: x.fp.to_string(), id: x.id, enrolled_at: Some(x.enrolled_at), revoked: x.revoked })
+                .map(|x| SecDevice {
+                    fp: x.fp.to_string(),
+                    id: x.id,
+                    enrolled_at: Some(x.enrolled_at),
+                    revoked: x.revoked,
+                    kind: x.kind.map(|k| kind_name(k).to_string()),
+                })
                 .collect();
         }
         ok(json!({"digest": d}))
+    }
+
+    /// `revoke` from a device (security check spec §7.2): a computer of the tenant, enrolled and known as a computer at
+    /// least `REVOKE_AFTER` ago, revokes another device of its own tenant, `REVOKES_PER_DAY` at most. Another tenant's
+    /// device is `unknown device`, like one that is not there.
+    fn device_revoke(&self, peer: &Peer, target: &str) -> Value {
+        if !self.revoke_rate.allow(&peer.fp.to_string(), Instant::now()) {
+            self.limit("revoke_per_min", Some(&peer.fp), peer.from);
+            return err("limit");
+        }
+        // One at a time with every enroll, key change and other device's `revoke`: the asker's record and the target are
+        // read and acted on with neither moving to another tenant, going stale or being revoked in between (two
+        // computers that revoke each other at once: the second is revoked already).
+        let _one_at_a_time = self.enroll_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let tenant = peer.tenant();
+        let Some(me) = self.registry.get(&peer.fp) else { return err("not enrolled") };
+        // Like `audit_digest`: a connection left over from before the device moved acts for no tenant.
+        if me.tenant != tenant {
+            return err("moved");
+        }
+        let old_enough = rapp_net::log::timestamp(SystemTime::now() - REVOKE_AFTER);
+        let new = me.enrolled_at > old_enough || me.kind_at.as_ref().is_none_or(|at| *at > old_enough);
+        if me.kind != Some(DeviceKind::Computer) || me.revoked || me.stale || new {
+            return err("not a computer");
+        }
+        let d = match self.registry.find_in(&tenant, target) {
+            Ok(d) => d,
+            Err(Find::Unknown) => return err("unknown device"),
+            Err(Find::Ambiguous) => return err("ambiguous"),
+        };
+        if d.fp == peer.fp {
+            return err("own device");
+        }
+        let now = Instant::now();
+        let mut by = self.revoked_by.lock().unwrap_or_else(|e| e.into_inner());
+        by.retain(|_, q| {
+            while q.front().is_some_and(|t| now.saturating_duration_since(*t) >= DAY) {
+                q.pop_front();
+            }
+            !q.is_empty()
+        });
+        if !d.revoked && by.get(&peer.fp).is_some_and(|q| q.len() >= REVOKES_PER_DAY) {
+            drop(by);
+            self.limit("revoke_per_day", Some(&peer.fp), peer.from);
+            return err("limit");
+        }
+        let done = self.revoke_by(&d.fp, Some(peer));
+        if done.changed {
+            by.entry(peer.fp).or_default().push_back(now);
+        }
+        drop(by);
+        if let Some(e) = &done.save_error {
+            self.log.event(Lvl::Error, "revoke_not_saved", json!({"fp": d.fp.short(), "error": e}));
+        }
+        ok(json!({"changed": done.changed, "fp": d.fp.to_string()}))
     }
 
     /// A revoked device came back and was turned away: audited in its tenant (the relay's own audit when its record is
@@ -783,6 +866,11 @@ impl Shared {
     }
 
     fn revoke(&self, fp: &Fp) -> Revoked {
+        self.revoke_by(fp, None)
+    }
+
+    /// `revoke`; `by`: the device that asked (else the admin socket), recorded in the audit line.
+    fn revoke_by(&self, fp: &Fp, by: Option<&Peer>) -> Revoked {
         let tenant = self.registry.get(fp).map(|d| d.tenant).unwrap_or_default();
         let done = self.registry.revoke(fp);
         if !done.changed {
@@ -800,6 +888,11 @@ impl Shared {
         }
         self.push_revoked(rest);
         let mut rec = json!({"fp": fp.to_string()});
+        if let Some(p) = by {
+            rec["by"] = p.fp.to_string().into();
+            rec["from"] = p.from.to_string().into();
+            rec["via"] = "device".into();
+        }
         if let Some(e) = &done.save_error {
             rec["saved"] = false.into();
             rec["error"] = e.clone().into();
@@ -846,12 +939,29 @@ impl Shared {
         Ok(Some(gone.len()))
     }
 
-    /// A device that was enrolled in `from` enrolled in `to`: the devices of `from` that are online
-    /// are told it is revoked for them, both tenants' center lists are refreshed, and both audits
-    /// record it.
+    /// A device that was enrolled in `from` enrolled in `to`: its other connections, still `from`'s, are taken out
+    /// of the tables and closed (code 0, `moved`: the device is not revoked, its new connection stays), the devices
+    /// of `from` that are online are told it is revoked for them, both tenants' center lists are refreshed, and both
+    /// audits record it.
     fn moved(&self, peer: &Arc<Peer>, from: &str, to: &str) {
-        let rest: Vec<Arc<Peer>> =
-            self.online().all.values().filter(|p| p.fp != peer.fp && p.tenant() == from).cloned().collect();
+        let (old, rest): (Vec<Arc<Peer>>, Vec<Arc<Peer>>) = {
+            let mut on = self.online();
+            let old: Vec<Arc<Peer>> = on
+                .all
+                .values()
+                .filter(|p| p.fp == peer.fp && p.key() != peer.key() && p.tenant() == from)
+                .cloned()
+                .collect();
+            let keys: HashSet<usize> = old.iter().map(|p| p.key()).collect();
+            on.all.retain(|k, _| !keys.contains(k));
+            on.by_id.retain(|_, r| !keys.contains(&r.peer.key()));
+            on.centers.retain(|k, _| !keys.contains(k));
+            let rest = on.all.values().filter(|p| p.fp != peer.fp && p.tenant() == from).cloned().collect();
+            (old, rest)
+        };
+        for p in &old {
+            p.conn.close(CLOSE_NORMAL, b"moved");
+        }
         self.push_revoked(rest);
         self.push_centers(from, None);
         self.push_centers(to, None);
@@ -863,7 +973,7 @@ impl Shared {
     }
 
     /// `register`: claims `id` for this device and makes this connection the one it reaches.
-    fn register(&self, peer: &Arc<Peer>, id: String, lan: Vec<String>) -> Value {
+    fn register(&self, peer: &Arc<Peer>, id: String, lan: Vec<String>, kind: Option<DeviceKind>) -> Value {
         if !is_valid_id(&id) {
             return err("bad id");
         }
@@ -873,6 +983,12 @@ impl Shared {
         if !self.register_rate.allow(&peer.fp.to_string(), Instant::now()) {
             self.limit("register_per_min", Some(&peer.fp), peer.from);
             return err("limit");
+        }
+        // The first kind a device says stays (P4 plan design 1): written once, not on every `register`.
+        if let Some(k) = kind {
+            if let Err(e) = self.registry.set_kind(&peer.fp, k) {
+                self.log.event(Lvl::Error, "set_kind_failed", json!({"fp": peer.fp.short(), "error": format!("{e:#}")}));
+            }
         }
         let result = match self.bind(peer, &id, lan) {
             Ok(r) => r,
@@ -1305,6 +1421,14 @@ impl Control for Shared {
 
     fn key_changed(&self, tenant: &str) {
         Shared::key_changed(self, tenant)
+    }
+}
+
+/// The wire name of `kind`.
+fn kind_name(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Computer => "computer",
+        DeviceKind::Phone => "phone",
     }
 }
 

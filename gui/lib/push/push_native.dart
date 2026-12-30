@@ -1,6 +1,7 @@
 // What the push needs of the phone itself (push spec §4, §5, §9): iOS on `rapp/ios` (gui/ios/Runner/IosPlugin.swift),
-// Android on `rapp/android` (Alerts.kt). A tap comes as `pushTap {r}` (iOS) or `alertsTap {id, term}` (Android); one
-// made before Dart listened is kept by the native side and given by [PushNative.taken].
+// Android on `rapp/android` (Alerts.kt). A tap comes as `pushTap {r, k?}` (iOS; `k: sec` for the security check's) or
+// `alertsTap {id, term}` (Android; [pushSecTap] for both for the security check's); one made before Dart listened is
+// kept by the native side and given by [PushNative.taken].
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -19,6 +20,13 @@ class PushNativeError implements Exception {
   @override
   String toString() => 'push: $code';
 }
+
+/// The security check's notification on Android (plan 「安卓」): its `id` and `term`, given back by a tap. Never a device's
+/// (those are digits).
+const pushSecTap = 'sec';
+
+/// What an iOS tap carries for a push of the security check (`k`: its `thread-id`).
+const pushSecKind = 'sec';
 
 abstract class PushNative {
   /// Asks for notifications (the system's prompt the first time); whether they are allowed.
@@ -46,17 +54,33 @@ abstract class PushNative {
   /// Android: one notification for [n] needs on device [id]; a tap gives back [id] and [term].
   Future<void> notify(String id, int n, String term, int seq);
 
+  /// Android: the security check's own notification, [n] 高 to look at (the count only); a tap gives back [pushSecTap].
+  Future<void> notifySec(int n);
+
   /// Android: the vendor's background settings for this app (auto start, battery); whether one opened.
   Future<bool> vendor();
 }
 
 /// The words Android shows itself (the channels, the ongoing notification, a due one); from the ARB files.
 class AlertWords {
-  const AlertWords({required this.title, required this.watching, required this.needs, required this.alertsChannel, required this.watchChannel});
+  const AlertWords(
+      {required this.title,
+      required this.watching,
+      required this.needs,
+      required this.sec,
+      required this.alertsChannel,
+      required this.watchChannel,
+      required this.secChannel});
   final String title;
   final String Function(int count) watching;
   final String Function(int n) needs;
+
+  /// 「安全巡检：有 N 件要你看」.
+  final String Function(int n) sec;
   final String alertsChannel, watchChannel;
+
+  /// The security check's own channel (Android `sec`), to be turned off on its own in the system settings.
+  final String secChannel;
 }
 
 Map<String, Object?> _map(Object? v) => v is Map ? {for (final e in v.entries) if (e.key is String) e.key as String: e.value} : const {};
@@ -122,7 +146,13 @@ class ChannelPushNative implements PushNative {
     final w = words?.call();
     return _quiet('alertsStart', {
       'count': count,
-      if (w != null) ...{'title': w.title, 'text': w.watching(count), 'alertsChannel': w.alertsChannel, 'watchChannel': w.watchChannel},
+      if (w != null) ...{
+        'title': w.title,
+        'text': w.watching(count),
+        'alertsChannel': w.alertsChannel,
+        'watchChannel': w.watchChannel,
+        'secChannel': w.secChannel,
+      },
     });
   }
 
@@ -138,6 +168,18 @@ class ChannelPushNative implements PushNative {
       'term': term,
       'seq': seq,
       if (w != null) ...{'title': w.title, 'text': w.needs(n), 'alertsChannel': w.alertsChannel},
+    });
+  }
+
+  @override
+  Future<void> notifySec(int n) {
+    final w = words?.call();
+    return _quiet('alertsNotify', {
+      'id': pushSecTap,
+      'n': n,
+      'term': pushSecTap,
+      'seq': 0,
+      if (w != null) ...{'title': w.title, 'text': w.sec(n), 'secChannel': w.secChannel},
     });
   }
 

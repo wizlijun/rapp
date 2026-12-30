@@ -17,6 +17,7 @@ import 'labels.dart';
 import 'load_model.dart';
 import 'log_view.dart';
 import 'model_tier.dart' show AiRun, aiRunOfRow;
+import 'pages/sec_model.dart' show SecFinding, SecList, SecScan, SecWho;
 import 'state/service_switch.dart';
 import 'term/files_api.dart';
 import 'term/link_api.dart';
@@ -126,7 +127,7 @@ class RestoredTerms {
 }
 
 class HubHost {
-  const HubHost(this.id, this.name, {this.lan = const [], this.route, this.os, this.fp});
+  const HubHost(this.id, this.name, {this.lan = const [], this.route, this.os, this.fp, this.revoked = false});
   final String id;
   final String name;
 
@@ -143,6 +144,9 @@ class HubHost {
 
   /// The host's fingerprint, as the hub knows it; null when never heard.
   final String? fp;
+
+  /// Its fingerprint is on the relay's list of revoked devices, as the hub last heard it.
+  final bool revoked;
 }
 
 /// One of A's screens, as the `desktop:` entry of its app list names them (main first).
@@ -1536,6 +1540,28 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// a `host_init` that stopped at a step (`steps`) are answers; other refusals (`old version`, …) are thrown.
   Future<Map<String, dynamic>> hostGet(String id) => _request({'cmd': 'host_get', 'id': id}, 'host_get');
 
+  /// 安全巡检 on device [id] (security patrol plan 2026-12-30 「数据约定」): `sec_ls` — its findings of the last [days],
+  /// the allow list and the status. Only the device that sums up has findings; another says who does in its status.
+  Future<SecList> secLs(String id, {int? days}) async =>
+      SecList.fromJson(await _request({'cmd': 'sec_ls', 'id': id, 'days': ?days}, 'sec_ls'));
+
+  /// `sec_scan`: 现在查一次 on device [id], the one that sums up. One that does not (`not_summarizer`) or that is running
+  /// already (`busy`) is an answer, whether the hub hands it on as the event or as its error.
+  Future<SecScan> secScan(String id) async {
+    try {
+      return SecScan.fromJson(await _request({'cmd': 'sec_scan', 'id': id}, 'sec_scan'));
+    } on HubException catch (e) {
+      if (e.message == 'busy') return const SecScan(busy: true, error: 'busy');
+      if (e.message != 'not_summarizer') rethrow;
+      return SecScan(elsewhere: SecWho('', e.name ?? ''), error: e.message);
+    }
+  }
+
+  /// `sec_act`: a button of finding [fid] on device [id] ([act]: `ok`, `quiet`, `mine`, `seen`; [days] for `ok`); the
+  /// finding as it is then, when the reply has it.
+  Future<SecFinding?> secAct(String id, String fid, String act, {int? days}) async =>
+      SecFinding.fromJson((await _request({'cmd': 'sec_act', 'id': id, 'fid': fid, 'act': act, 'days': ?days}, 'sec_act'))['finding']);
+
   /// `push_reg` to device [id] (push spec §6): [body] is `{on, ticket?, key?, quiet?, tz?, muted?}`; `{on: false}` drops it.
   Future<void> pushReg(String id, Map<String, Object?> body) => _request({...body, 'cmd': 'push_reg', 'id': id}, 'push_reg');
 
@@ -1546,7 +1572,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// [pushDue].
   Future<void> alerts(Map<String, Object?> body) => _request({...body, 'cmd': 'alerts'}, 'alerts');
 
-  /// `push_due {id, n, term, seq}` as the hub says them.
+  /// `push_due {id, n, term, seq}` as the hub says them, and `sec_due {n}` (the security check's 高 count, plan 「安卓」).
   Stream<Map<String, dynamic>> get pushDue => _pushDue.stream;
   final _pushDue = StreamController<Map<String, dynamic>>.broadcast();
   Future<Map<String, dynamic>> hostSet(String id, Map<String, dynamic> body) =>
@@ -2089,7 +2115,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
       case {'event': 'doc_moved'}:
         _moved.add(m);
         return;
-      case {'event': 'push_due'}:
+      case {'event': 'push_due'} || {'event': 'sec_due'}:
         _pushDue.add(m);
         return;
       case {'event': 'doc_more'}:
@@ -2121,7 +2147,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
                 lan: [for (final a in (h['lan'] as List? ?? const [])) '$a'],
                 route: h['route'] is String ? h['route'] as String : null,
                 os: _word(h['os']),
-                fp: _word(h['fp'])))
+                fp: _word(h['fp']),
+                revoked: h['revoked'] == true))
             .toList();
         // A removed host's link is gone with it.
         final ids = {for (final h in hosts) h.id};
@@ -2140,7 +2167,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         final was = hosts.where((h) => h.id == id).firstOrNull;
         hosts = [
           ...hosts.where((h) => h.id != id),
-          HubHost(id, '${m['name'] ?? ''}', lan: was?.lan ?? const [], route: was?.route, os: was?.os, fp: was?.fp),
+          HubHost(id, '${m['name'] ?? ''}',
+              lan: was?.lan ?? const [], route: was?.route, os: was?.os, fp: was?.fp, revoked: was?.revoked ?? false),
         ];
       case 'opened':
         if (m['sid'] != null) _sessions[m['sid'] as Object] = _session(m);

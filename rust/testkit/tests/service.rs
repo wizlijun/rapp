@@ -1056,7 +1056,12 @@ async fn rapp2_different_key_refused() {
     let other = new_key();
     let e = req2(&conn, &b, &a.id, Some(&other), json!({"op":"list_apps"})).await.expect_err("refused");
     assert!(format!("{e:#}").contains("not trusted"), "{e:#}");
-    wait_log(a.home.path(), "trust", |v| v["result"] == "refused").await;
+    let t = wait_log(a.home.path(), "trust", |v| v["result"] == "refused").await;
+    // The device is known by its fingerprint by then (security patrol spec §7.2.2), in the log and the security ledger.
+    assert_eq!(t["fp8"], json!(b.fp.short()), "{t}");
+    let ledger: String = std::fs::read_dir(a.home.path().join("sec")).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+    let line: Value = serde_json::from_str(ledger.lines().find(|l| l.contains(r#""ev":"trust""#)).unwrap()).unwrap();
+    assert_eq!((&line["result"], &line["fp8"], &line["path"]), (&json!("refused"), &json!(b.fp.short()), &json!("lan")), "{line}");
     tokio::time::timeout(WAIT, conn.closed()).await.expect("connection closed");
     assert!(!log_events(a.home.path()).iter().any(|v| v["ev"] == "request"), "request was served");
     assert!(!a.home.path().join("paired.json").exists());

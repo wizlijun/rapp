@@ -16,7 +16,7 @@ import 'host_badge.dart';
 import 'device_apps.dart';
 import 'inline_edit.dart';
 import 'lamp.dart';
-import 'overview_model.dart' show relayCutWord;
+import 'overview_model.dart' show relayCutWord, revokedWord;
 import 'lifecycle.dart';
 import 'main_state.dart';
 import 'password_prompt.dart';
@@ -180,6 +180,7 @@ class _DevicesTabState extends State<DevicesTab> {
     final p = state.probes[id];
     final name = state.deviceName(id);
     final w = context.uiAWords;
+    if (state.deviceRevoked(id)) return w.devicesTabNameState(name, revokedWord);
     if (state.relayCut.contains(id)) return w.devicesTabNameState(name, relayCutWord);
     return p == null ? name : w.devicesTabNameState(name, p.word);
   }
@@ -322,7 +323,10 @@ class _DevicesTabState extends State<DevicesTab> {
         children: [
           Text(name, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
           Text(id, style: _mono(t)),
-          if (p != null)
+          // Revoked on the relay: said in words, as the other states are.
+          if (state.deviceRevoked(id))
+            Text(revokedWord, key: Key('device-revoked-$id'), style: TextStyle(color: t.muted))
+          else if (p != null)
             Row(mainAxisSize: MainAxisSize.min, children: [
               StatusLamp(state.relayCut.contains(id) ? Lamp.disconnected : p.lamp),
               const SizedBox(width: 6),

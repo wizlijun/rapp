@@ -1696,6 +1696,9 @@ class UiML10nZh extends UiML10n {
   String get ovModelRelayCut => '中继连不上';
 
   @override
+  String get ovModelRevoked => '已吊销';
+
+  @override
   String get ovModelFolded => '没连接';
 
   @override

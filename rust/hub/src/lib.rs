@@ -31,6 +31,7 @@ mod push;
 mod refusal;
 mod screen;
 mod register;
+mod sec;
 mod res;
 mod services;
 mod session;
@@ -197,6 +198,8 @@ pub(crate) struct Hub {
     ports: std::sync::OnceLock<Arc<ports::HubPorts>>,
     /// Ids the relay said another device holds, in this run: not registered again (`register`).
     taken: register::Taken,
+    /// The relay's list of revoked fingerprints changed on file: `register::tell_revoked` sends the hosts again.
+    revoked: Arc<tokio::sync::Notify>,
     /// The files being got from other devices and sent to them (`res`).
     runs: res::Runs,
     /// The open documents that are followed (`docs`).
@@ -225,6 +228,7 @@ where
     let upgrade = tokio::spawn(upgrade::run(hub.clone()));
     let netmon = tokio::spawn(netmon::run(hub.clone()));
     let register = tokio::spawn(register::at_start(hub.clone()));
+    let revoked = tokio::spawn(register::tell_revoked(hub.clone()));
     let left = tokio::spawn(docs_out::start(hub.clone()));
     let mut lines = BufReader::new(input).lines();
     let read = async {
@@ -263,6 +267,8 @@ where
     let _ = netmon.await;
     register.abort();
     let _ = register.await;
+    revoked.abort();
+    let _ = revoked.await;
     if let Some(m) = maps {
         m.abort();
         let _ = m.await;
@@ -361,6 +367,7 @@ where
         folded_known: tokio::sync::watch::channel(!opts.wait_folded).0,
         ports: Default::default(),
         taken: Default::default(),
+        revoked: Default::default(),
         runs: Default::default(),
         docs: Default::default(),
         docs_out: Default::default(),
@@ -474,8 +481,11 @@ impl Hub {
 
     fn hosts_event(&self) -> Value {
         // `me` is this app's own fingerprint, so the GUI can tell which listed device is itself.
-        let me = self.at_home().1.fp.to_string();
-        json!({"event":"hosts","hosts":self.hosts.summary(),"me":me,"name":self.name(),"version":env!("CARGO_PKG_VERSION")})
+        let (home, identity) = self.at_home();
+        let me = identity.fp.to_string();
+        // A host the relay revoked is `"revoked": true` (P4 plan design 3).
+        let hosts = self.hosts.summary_marked(&crate::register::revoked_on_file(&home));
+        json!({"event":"hosts","hosts":hosts,"me":me,"name":self.name(),"version":env!("CARGO_PKG_VERSION")})
     }
 
     /// `stop`: what `Runs::read` gave for the line.
@@ -735,6 +745,7 @@ impl Hub {
             Some(c @ ("host_get" | "host_set" | "host_init" | "host_cron" | "host_act")) => host_settings::command(self, c, v).await?,
             Some("diag") => diag::command(self, v).await?,
             Some("chat") => chat::command(self, v).await?,
+            Some(c @ ("sec_ls" | "sec_scan" | "sec_act")) => sec::command(self, c, v).await?,
             Some(c @ ("canvas_derive" | "canvas_diff" | "canvas_list" | "canvas_files" | "project_file" | "canvas_place")) => {
                 canvas::command(self, c, v).await?
             }

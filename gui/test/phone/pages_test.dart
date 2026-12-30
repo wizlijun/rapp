@@ -170,6 +170,46 @@ void main() {
         await tester.pump();
       });
 
+      testWidgets('编号不在了: said on the device, with 删掉 and 重新添加 (security patrol spec §7.3.3)', (tester) async {
+        size(tester);
+        await boot(tester, apps: ['m2/a']);
+        s.probes['m1'] = DeviceProbe(Lamp.offline, '离线', error: 'unknown id: this ID is gone (the relay knew it before)');
+        // Only off, or not known for sure: no such row.
+        s.probes['m2'] = DeviceProbe(Lamp.offline, '离线', error: "unknown id: the relay doesn't know this ID");
+        await tester.pumpWidget(app(th, DevicesPage(state: s, nav: nav)));
+        await tester.pump();
+        expect(find.descendant(of: find.byKey(const Key('phone-id-gone-m1')), matching: find.text('这个 ID 已经不在了')), findsOneWidget);
+        expect(find.byKey(const Key('phone-id-gone-m2')), findsNothing);
+        await tester.tap(find.byKey(const Key('phone-id-gone-readd-m1')));
+        await tester.pump();
+        final form = find.byType(AddDeviceForm);
+        expect(form, findsOneWidget);
+        expect(tester.widget<AddDeviceForm>(form).initialId, startsWith('m1'));
+        await tester.tap(find.byKey(const Key('phone-id-gone-remove-m1')));
+        await tester.runAsync(flush);
+        await tester.pump();
+        expect(t.sent.where((m) => m['cmd'] == 'remove_host').map((m) => m['id']), ['m1']);
+      });
+
+      testWidgets('a revoked device says 已吊销 on its row', (tester) async {
+        size(tester);
+        await boot(tester);
+        await tester.runAsync(() async {
+          t.emit({
+            'event': 'hosts',
+            'hosts': [
+              {'id': 'm1', 'name': 'mini', 'fp': 'aa11bb22cc33dd44', 'revoked': true},
+              {'id': 'm2', 'name': 'mac2'},
+            ],
+          });
+          await flush();
+        });
+        await tester.pumpWidget(app(th, DevicesPage(state: s, nav: nav)));
+        await tester.pump();
+        expect(tester.widget<Text>(find.byKey(const Key('phone-revoked-m1'))).data, '已吊销');
+        expect(find.byKey(const Key('phone-revoked-m2')), findsNothing);
+      });
+
       testWidgets('device rows are 56', (tester) async {
         size(tester);
         await boot(tester, apps: ['m1/a', 'm1/b', 'm2/a', 'm2/b']);

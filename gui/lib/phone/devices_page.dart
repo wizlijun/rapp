@@ -3,12 +3,13 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../hub_client.dart' show HubHost;
 import '../ui/add_device_form.dart';
 import '../ui/card_menu.dart' show cardActed;
 import '../ui/ai_usage_card.dart' show aiUsageCardOf;
 import '../ui/device_os.dart';
 import '../ui/lamp.dart';
-import '../ui/lifecycle.dart' show disconnectWord, needsPassword;
+import '../ui/lifecycle.dart' show Drop, disconnectWord, dropOf, needsPassword;
 import '../ui/main_state.dart';
 import '../ui/no_lock_toggle.dart';
 import '../ui/os_mark.dart';
@@ -43,6 +44,9 @@ class DeviceList extends StatefulWidget {
 
 class _DeviceListState extends State<DeviceList> {
   bool _adding = false;
+
+  /// 重新添加 of a device whose ID is gone: what its add form starts with.
+  String? _readd;
   late EnterWhenOpen _enter = EnterWhenOpen(widget.state, widget.nav);
 
   @override
@@ -73,6 +77,12 @@ class _DeviceListState extends State<DeviceList> {
     widget.state.removeListener(_onAsk);
     _enter.dispose();
     super.dispose();
+  }
+
+  /// What 重新添加 of [id] fills in: the bare ID with a relay, else ID@ its last LAN address (the hub's syntax).
+  String _readdId(String id) {
+    final lan = [for (final h in widget.state.hub?.hosts ?? const <HubHost>[]) if (h.id == id) ...h.lan];
+    return widget.state.relaySet || lan.isEmpty ? id : '$id@${lan.first}';
   }
 
   /// [id]'s 终端 entry.
@@ -139,7 +149,10 @@ class _DeviceListState extends State<DeviceList> {
                         style: style?.copyWith(color: c.offline ? t.muted : t.text, fontWeight: FontWeight.w600)),
                   ),
                   // The relay keeps it away (service-down spec §3.5): said in words, not only by the lamp.
-                  if (c.relayCut)
+                  // Revoked on the relay (security patrol P4): said in words, as 中继连不上 is.
+                  if (state.deviceRevoked(c.id!))
+                    Text(revokedWord, key: Key('phone-revoked-${c.id}'), style: style?.copyWith(color: t.muted))
+                  else if (c.relayCut)
                     Text(relayCutWord, key: Key('phone-relay-cut-${c.id}'), style: style?.copyWith(color: t.muted)),
                   // 清理 (term-clean spec §7.1): only where the device can.
                   if (!c.offline && state.canClean(c.id!))
@@ -192,6 +205,30 @@ class _DeviceListState extends State<DeviceList> {
                       key: const Key('enter-password'),
                       label: context.phoneWords.widgetsEnterPassword,
                       onPressed: enterDevicePassword(context, state, c.id!),
+                    ),
+                  ]),
+                ),
+              // 编号不在了 (security patrol spec §7.3.3): the hub knows the relay knew this ID and does not any more.
+              if (dropOf(state.probes[c.id]?.error) == Drop.idGone)
+                Padding(
+                  key: Key('phone-id-gone-${c.id}'),
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Text(context.pagesWords.devicesIdGone, style: style?.copyWith(color: t.muted)),
+                    const SizedBox(height: 8),
+                    PhoneButton(
+                      key: Key('phone-id-gone-remove-${c.id}'),
+                      label: context.pagesWords.devicesIdGoneRemove,
+                      onPressed: state.hubUsable ? () => state.removeDevice(c.id!) : null,
+                    ),
+                    const SizedBox(height: 8),
+                    PhoneButton(
+                      key: Key('phone-id-gone-readd-${c.id}'),
+                      label: context.pagesWords.devicesIdGoneReadd,
+                      onPressed: state.hub == null ? null : () => setState(() {
+                                _adding = true;
+                                _readd = _readdId(c.id!);
+                              }),
                     ),
                   ]),
                 ),
@@ -269,16 +306,26 @@ class _DeviceListState extends State<DeviceList> {
                   ),
                 ),
             ],
-            PhoneButton(label: context.phoneWords.devicesAdd, onPressed: state.hub == null ? null : () => setState(() => _adding = !_adding)),
+            PhoneButton(
+                label: context.phoneWords.devicesAdd,
+                onPressed: state.hub == null ? null : () => setState(() {
+                      _adding = !_adding;
+                      _readd = null;
+                    })),
             if (_adding && state.hub != null)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: AddDeviceForm(
+                  key: ValueKey(_readd),
+                  initialId: _readd,
                   hub: state.hub!,
                   enabled: state.hubUsable,
                   relaySet: state.relaySet,
                   onAdded: (id) {
-                    setState(() => _adding = false);
+                    setState(() {
+                      _adding = false;
+                      _readd = null;
+                    });
                     state.selectDevice(id);
                     state.probe(id);
                   },

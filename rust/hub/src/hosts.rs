@@ -63,7 +63,13 @@ impl Hosts {
     }
 
     /// `[{"id","name"}]`
+    #[cfg(test)]
     pub fn summary(&self) -> Value {
+        self.summary_marked(&[])
+    }
+
+    /// `summary`, with `"revoked": true` on each host whose fingerprint is in `revoked` (the relay's list).
+    pub fn summary_marked(&self, revoked: &[String]) -> Value {
         let state = self.state.lock().unwrap();
         let list = &state.1;
         // `lan` (A's LAN addresses, for 屏幕共享) only when known; the password never leaves the hub.
@@ -80,6 +86,9 @@ impl Hosts {
             }
             if let Some(os) = &h.os {
                 v["os"] = os.as_str().into();
+            }
+            if h.fp.is_some_and(|fp| revoked.contains(&fp.to_string())) {
+                v["revoked"] = true.into();
             }
             v
         };
@@ -199,6 +208,22 @@ mod tests {
             json!([{"id": "1", "name": "a"}, {"id": "2", "name": "b", "lan": ["192.168.1.5:22028"]}])
         );
         assert!(!hosts.summary().to_string().contains("secret"));
+    }
+
+    #[test]
+    fn a_revoked_host_is_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = Hosts::load(dir.path()).unwrap();
+        hosts.upsert(host("a")).unwrap();
+        hosts.upsert(Host { id: "2".into(), name: "b".into(), ..host("b") }).unwrap();
+        let (fa, fb): (Fp, Fp) = ("ab".repeat(32).parse().unwrap(), "cd".repeat(32).parse().unwrap());
+        hosts.set_fp("1", fa).unwrap();
+        hosts.set_fp("2", fb).unwrap();
+        let revoked = vec![fb.to_string(), "ef".repeat(32)];
+        let v = hosts.summary_marked(&revoked);
+        assert_eq!(v[0].get("revoked"), None);
+        assert_eq!(v[1]["revoked"], true);
+        assert_eq!(hosts.summary_marked(&[]), hosts.summary());
     }
 
     #[test]

@@ -3,9 +3,11 @@
 // POST /api/push/v1/ticket {token, env, platform}: the phone trades its APNs device token for a
 //   ticket, which it hands to its own computers. A ticket is the token sealed by this gateway, so a
 //   computer holding one never sees the token.
-// POST /api/push/v1/send {ticket, n, r?, c?}: a computer asks for "n things need you" on that phone.
+// POST /api/push/v1/send {ticket, n, r?, c?, k?}: a computer asks for "n things need you" on that phone.
 //   The gateway writes the notification itself; callers fill in only the count n, an opaque r
-//   (passed through, only the phone can read it) and a collapse id c.
+//   (passed through, only the phone can read it), a collapse id c and the kind k: none for things
+//   that wait, "sec" for the security check ("Security check: n things need you"; security patrol
+//   spec §6.2, Q4). Any other k is bad_request.
 //
 // Tickets: AES-256-GCM. The key is derived from the PUSH_TICKET_SECRET secret (base64, at least 32
 // bytes) with HKDF-SHA256, empty salt, info "rapp push ticket/1". A ticket is
@@ -171,8 +173,9 @@ async function ticket(request, env, deps) {
 
 async function send(request, env, deps) {
   const body = await readJson(request);
-  if (!body || !onlyKeys(body, ['ticket', 'n'], ['r', 'c'])) return BAD();
-  const { ticket: t, n, r, c } = body;
+  if (!body || !onlyKeys(body, ['ticket', 'n'], ['r', 'c', 'k'])) return BAD();
+  const { ticket: t, n, r, c, k } = body;
+  if (k !== undefined && k !== 'sec') return BAD();
   if (typeof t !== 'string' || t.length < 1 || t.length > 1024) return BAD();
   if (!Number.isInteger(n) || n < 1 || n > 99) return BAD();
   if (r !== undefined && !(typeof r === 'string' && r.length <= 256 && B64URL.test(r))) return BAD();
@@ -190,8 +193,9 @@ async function send(request, env, deps) {
   const jwt = await providerJwt(env, now);
   if (!jwt) return NOT_SET_UP();
   // One: its own words ("Something needs you"); more: the count goes in (the app's strings, so no words pass here).
-  const alert = n === 1 ? { 'title-loc-key': 'PUSH_TITLE', 'loc-key': 'PUSH_NEEDS_ONE' } : { 'title-loc-key': 'PUSH_TITLE', 'loc-key': 'PUSH_NEEDS', 'loc-args': [String(n)] };
-  const payload = { aps: { alert, sound: 'default', 'thread-id': 'needs' } };
+  const [oneKey, moreKey, thread] = k === 'sec' ? ['PUSH_SEC_ONE', 'PUSH_SEC', 'sec'] : ['PUSH_NEEDS_ONE', 'PUSH_NEEDS', 'needs'];
+  const alert = n === 1 ? { 'title-loc-key': 'PUSH_TITLE', 'loc-key': oneKey } : { 'title-loc-key': 'PUSH_TITLE', 'loc-key': moreKey, 'loc-args': [String(n)] };
+  const payload = { aps: { alert, sound: 'default', 'thread-id': thread } };
   if (r !== undefined) payload.r = r;
   const headers = {
     authorization: 'bearer ' + jwt,

@@ -36,9 +36,9 @@ final class IosPlugin: NSObject, FlutterPlugin {
     AttachPicker.sweep()
     attach.coming = { [weak self] in self?.attachmentsComing() }
     // A tapped push goes to Dart as `pushTap`; one Dart did not hear stays for `pushTaken`.
-    PushCenter.shared.deliver = { [weak self] r, heard in
+    PushCenter.shared.deliver = { [weak self] tap, heard in
       guard let self else { return heard(false) }
-      self.channel.invokeMethod("pushTap", arguments: ["r": r]) { heard(($0 as? Bool) == true) }
+      self.channel.invokeMethod("pushTap", arguments: tap) { heard(($0 as? Bool) == true) }
     }
   }
 
@@ -268,7 +268,7 @@ final class IosPlugin: NSObject, FlutterPlugin {
       UIApplication.shared.unregisterForRemoteNotifications()
       result(nil)
     case "pushTaken":
-      result(PushCenter.shared.take().map { ["r": $0] })
+      result(PushCenter.shared.take())
     case "pushClear":
       let center = UNUserNotificationCenter.current()
       center.removeAllDeliveredNotifications()
@@ -517,16 +517,27 @@ final class FilePreview: QLPreviewController, QLPreviewControllerDataSource {
 }
 
 /// The notification center's delegate (push spec §9), set by AppDelegate before the app finishes launching so the tap that
-/// starts the app is not lost. In front nothing is shown: 需要你 is on the screen. A tap's `r` goes to Dart through [deliver];
-/// one Dart did not hear stays until `pushTaken`.
+/// starts the app is not lost. In front nothing is shown: 需要你 is on the screen. A tap goes to Dart through [deliver] as
+/// [tap(userInfo:thread:)] makes it; one Dart did not hear stays until `pushTaken`.
 final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
   static let shared = PushCenter()
 
+  /// The thread of the security check's pushes (website/push-api.mjs): they have no `r`, and open the 安全巡检 page.
+  static let secThread = "sec"
+
+  /// What a tapped push says to Dart: its `r` ("" when it had none: the app opens on 需要你), and `k: sec` for one of
+  /// the security check (its thread `sec`).
+  static func tap(userInfo: [AnyHashable: Any], thread: String) -> [String: String] {
+    var tap = ["r": userInfo["r"] as? String ?? ""]
+    if thread == secThread { tap["k"] = secThread }
+    return tap
+  }
+
   /// The last tap nobody heard yet.
-  private(set) var pending: String?
+  private(set) var pending: [String: String]?
 
   /// Hands a tap to Dart and calls back whether Dart heard it (IosPlugin).
-  var deliver: ((String, @escaping (Bool) -> Void) -> Void)?
+  var deliver: (([String: String], @escaping (Bool) -> Void) -> Void)?
 
   func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -541,19 +552,20 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
   ) {
     defer { completionHandler() }
     guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
-    tapped(response.notification.request.content.userInfo["r"] as? String ?? "")
+    let content = response.notification.request.content
+    tapped(Self.tap(userInfo: content.userInfo, thread: content.threadIdentifier))
   }
 
-  /// A tap with [r] ("" when the push had none: the app opens on 需要你).
-  func tapped(_ r: String) {
-    pending = r
-    deliver?(r) { [weak self] heard in
-      if heard, self?.pending == r { self?.pending = nil }
+  /// A tap, as [tap(userInfo:thread:)] makes it.
+  func tapped(_ tap: [String: String]) {
+    pending = tap
+    deliver?(tap) { [weak self] heard in
+      if heard, self?.pending == tap { self?.pending = nil }
     }
   }
 
   /// The tap nobody heard, once.
-  func take() -> String? {
+  func take() -> [String: String]? {
     defer { pending = nil }
     return pending
   }

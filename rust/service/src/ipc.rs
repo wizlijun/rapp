@@ -76,9 +76,10 @@ pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBuf
 /// round-table window (`chat_say_owner`, round-table spec §9 rule 6): with it a Host could put words in the owner's mouth.
 /// The microphone too (rapp-voice spec §4): a recording, and its words, are the owner's to start and take, and only the app may be
 /// the one that records; the Host and what it starts would otherwise hear the room.
-pub const OWNER_ONLY: [&str; 13] = [
+pub const OWNER_ONLY: [&str; 20] = [
     "connect", "show_key", "set_password", "set_relay", "center_backup_set", "center_restore", "host_look_set", "chat_say_owner",
-    "voice_serve", "voice_start", "voice_stop", "host_face_pick", "host_face_seal",
+    "voice_serve", "voice_start", "voice_stop", "host_face_pick", "host_face_seal", "sec_on", "sec_off", "sec_ok", "sec_quiet",
+    "sec_mine", "sec_act", "sec_revoke",
 ];
 /// The answer to one of [`OWNER_ONLY`] without the owner's token.
 pub const OWNER_REFUSED: &str = "owner only";
@@ -309,7 +310,28 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                     "who_check" => crate::who::check_ipc(state, &cmd).await,
                     #[cfg(feature = "full")]
                     "who_scan" => crate::who::scan_ipc(state, &cmd).await,
-                    // The security check, phase 1: the relay's digest of this tenant, through the rules (spec 2026-12-28).
+                    // The security check (spec 2026-12-28, plan 2026-12-30): asked of the computer that sums up when `device`
+                    // names another.
+                    // The security crew (plan 2026-12-30 phase 3): who asks is told by the process and the terminal it runs in, never by
+                    // what the request says; putting one on duty is the owner's (their token) or the Host's.
+                    #[cfg(feature = "full")]
+                    "sec_crew" | "sec_note" => {
+                        let by = crate::sec::crew::asker(state, origin.pid().await).await;
+                        match cmd["cmd"].as_str() {
+                            Some("sec_crew") => crate::sec::crew::crew_ipc(state, &cmd, owner, by).await,
+                            _ => crate::sec::crew::note_ipc(state, &cmd, by).await,
+                        }
+                    }
+                    // Revoking a device of the family through the relay (P4 plan design 3): this computer's own, never `device`.
+                    "sec_revoke" => crate::sec::revoke::ipc(state, &cmd).await,
+                    #[cfg(feature = "full")]
+                    "sec_ls" | "sec_scan" | "sec_act" if cmd["device"].is_string() => sec_at(state, &cmd).await,
+                    #[cfg(feature = "full")]
+                    "sec_status" | "sec_ls" | "sec_show" | "sec_scan" | "sec_on" | "sec_off" | "sec_ok" | "sec_quiet" | "sec_mine" | "sec_act" => {
+                        crate::sec::ipc(state, &cmd).await
+                    }
+                    // Phase 1: the relay's digest of this tenant, through the rules.
+                    #[cfg(not(feature = "full"))]
                     "sec_scan" => crate::sec::scan_ipc(state, &cmd).await,
                     // The canvas file channel (canvas spec §9, D30), for this device's repos.
                     #[cfg(feature = "full")]
@@ -847,6 +869,7 @@ fn set_password(state: &State, password: &str) -> Value {
     }
     let closed = state.conns.close_all();
     state.log.event(Lvl::Info, "password_changed", json!({"closed": closed, "cleared": cleared}));
+    state.sec_ledger.add(crate::sec::ledger::now_event("password_changed"));
     state.notify();
     match unwritten {
         None => ok(json!({})),
@@ -1171,6 +1194,35 @@ async fn host_settings_at(state: &Arc<State>, cmd: &Value) -> Value {
     r
 }
 
+/// `sec_ls`, `sec_scan` and `sec_act` with `device`: done here or on that device (the computer that sums up), with its
+/// `device` and `device_name`. `level` is applied to what another device's `sec_ls` gives.
+#[cfg(feature = "full")]
+async fn sec_at(state: &Arc<State>, cmd: &Value) -> Value {
+    use rapp_net::msg::Op;
+    let days = match cmd.get("days") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()) {
+            Some(n) => Some(n),
+            None => return err("days: a number"),
+        },
+    };
+    let op = match cmd["cmd"].as_str().unwrap_or("") {
+        "sec_ls" => Op::SecLs { days },
+        "sec_scan" => Op::SecScan,
+        _ => Op::SecAct { id: cmd["id"].as_str().unwrap_or("").into(), act: cmd["act"].as_str().unwrap_or("").into(), days },
+    };
+    let wait = if matches!(op, Op::SecScan) { HOST_ACT_WAIT } else { HOSTS_WAIT * 3 };
+    let Some((mut r, id, dname)) = at_device_for(state, cmd, crate::sec::ipc(state, cmd), op, wait).await else {
+        return err("unknown name");
+    };
+    if let (Some(level), Some(list)) = (cmd["level"].as_str(), r["findings"].as_array_mut()) {
+        list.retain(|f| f["level"] == level);
+    }
+    r["device"] = json!(id);
+    r["device_name"] = json!(dname);
+    r
+}
+
 /// `diag` for the device `cmd["device"]` names: this one's own answer, or another's, given longer for a `start`.
 #[cfg(feature = "full")]
 async fn diag_at(state: &Arc<State>, cmd: &Value) -> Value {
@@ -1486,6 +1538,16 @@ mod tests {
         program.write_all(b"next\n").await.unwrap();
         assert_eq!(attended(&mut near, work).await, (false, false));
         assert_eq!(near.lines().next_line().await.unwrap().unwrap(), "next");
+    }
+
+    #[test]
+    fn owner_only_lists_the_sec_commands() {
+        for c in ["sec_on", "sec_off", "sec_ok", "sec_quiet", "sec_mine", "sec_act", "sec_revoke"] {
+            assert!(OWNER_ONLY.contains(&c), "{c}");
+        }
+        for c in ["sec_status", "sec_ls", "sec_show", "sec_scan"] {
+            assert!(!OWNER_ONLY.contains(&c), "{c} changes nothing");
+        }
     }
 
     #[test]

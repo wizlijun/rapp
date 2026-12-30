@@ -1888,6 +1888,10 @@
   "@pushChannelWatch": {
     "description": "安卓通知渠道名：常驻的那一条"
   },
+  "pushChannelSec": "Security check",
+  "@pushChannelSec": {
+    "description": "安卓通知渠道名：安全巡检的提醒，系统设置里能单独关"
+  },
   "trustApproveHeading": "Approvals you allowed",
   "@trustApproveHeading": {
     "description": "放行页一节的标题（审批分档）：人在卡片上按了「这个会话都允许」「在项目里都允许」留下的规则"
@@ -1931,5 +1935,464 @@
   "trustWhoRule": "Approval",
   "@trustWhoRule": {
     "description": "记录里「谁」：审批放行的规则"
+  },
+  "secTitle": "Security check",
+  "@secTitle": {
+    "description": "「全局设置」里的一行和安全巡检页的标题 (security patrol spec §5.2)"
+  },
+  "secScheduled": "Scheduled check",
+  "@secScheduled": {
+    "description": "安全巡检页顶上的开关：打开后这台电脑就是汇总的那台"
+  },
+  "secPhoneNote": "Scheduled check is turned on from a computer",
+  "@secPhoneNote": {
+    "description": "手机上的安全巡检页没有开关时的说明"
+  },
+  "secCheckNow": "Check now",
+  "@secCheckNow": {
+    "description": "按钮：让汇总的那台马上查一遍"
+  },
+  "secChecking": "Checking…",
+  "@secChecking": {
+    "description": "「现在查一次」跑着时按钮上的字"
+  },
+  "secWhoChecks": "{name} is checking now",
+  "@secWhoChecks": {
+    "description": "开关下面：别的设备在汇总",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "secNobody": "No device is checking",
+  "@secNobody": {
+    "description": "没有设备在汇总"
+  },
+  "secBoth": "{names} are all checking. Turn one off",
+  "@secBoth": {
+    "description": "没有中心服务、好几台都开了定时巡检；names 用 secAnd 连起来",
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "secAnd": " and ",
+  "@secAnd": {
+    "description": "把几台设备的名字连起来（secBoth 里用）"
+  },
+  "secTakeAsk": "{name} is checking now. Switch to this device?",
+  "@secTakeAsk": {
+    "description": "打开定时巡检时，别的设备拿着汇总",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "secTake": "Switch here",
+  "@secTake": {
+    "description": "上面那个问题的确认按钮"
+  },
+  "secNotHere": "This device isn't checking. Check on {name}",
+  "@secNotHere": {
+    "description": "「现在查一次」发给了不在汇总的设备",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "secNotHereNobody": "No device is checking. Turn on Scheduled check on a computer",
+  "@secNotHereNobody": {
+    "description": "「现在查一次」时谁也没在汇总"
+  },
+  "secBusy": "A check is already running. Try again in a moment",
+  "@secBusy": {
+    "description": "「现在查一次」时已经在跑"
+  },
+  "secFailed": "Couldn't do it: {why}",
+  "@secFailed": {
+    "description": "安全巡检的操作失败；why 是原因",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "secCantRead": "Couldn't read it: {why}",
+  "@secCantRead": {
+    "description": "安全巡检页读不到发现",
+    "placeholders": {
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "secLoading": "Loading…",
+  "@secLoading": {
+    "description": "安全巡检页正在读"
+  },
+  "secDaily": "Security check: yesterday {high} high, {medium} medium, {low} low",
+  "@secDaily": {
+    "description": "早报那一行 (spec §6.3)：只有件数",
+    "placeholders": {
+      "high": {
+        "type": "int"
+      },
+      "medium": {
+        "type": "int"
+      },
+      "low": {
+        "type": "int"
+      }
+    }
+  },
+  "secDailyLearning": "Security check: yesterday {high} high, {medium} medium, {low} low. Still getting to know your devices",
+  "@secDailyLearning": {
+    "description": "早报那一行，基线还没学够 14 天",
+    "placeholders": {
+      "high": {
+        "type": "int"
+      },
+      "medium": {
+        "type": "int"
+      },
+      "low": {
+        "type": "int"
+      }
+    }
+  },
+  "secCoverage": "Not fully checked",
+  "@secCoverage": {
+    "description": "标题：这次哪些来源没查到，下面每条一行"
+  },
+  "secNone": "Nothing found",
+  "@secNone": {
+    "description": "列表是空的"
+  },
+  "secHistory": "History",
+  "@secHistory": {
+    "description": "折叠：90 天里的全部发现"
+  },
+  "secMarkedNormal": "Marked normal",
+  "@secMarkedNormal": {
+    "description": "折叠：名单，每条带到期日"
+  },
+  "secUntil": "until {date}",
+  "@secUntil": {
+    "description": "名单一条的到期日",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "secForGood": "for good",
+  "@secForGood": {
+    "description": "名单一条没有到期日（是我加的）"
+  },
+  "secLevelHigh": "High",
+  "@secLevelHigh": {
+    "description": "程度：高"
+  },
+  "secLevelMedium": "Medium",
+  "@secLevelMedium": {
+    "description": "程度：中"
+  },
+  "secLevelLow": "Low",
+  "@secLevelLow": {
+    "description": "程度：低"
+  },
+  "secHeading": "Security check · {level}",
+  "@secHeading": {
+    "description": "详情顶上",
+    "placeholders": {
+      "level": {
+        "type": "String"
+      }
+    }
+  },
+  "secLine": "{label}: {value}",
+  "@secLine": {
+    "description": "详情的一行：标签和内容",
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "secWho": "Who",
+  "@secWho": {
+    "description": "详情：哪台设备"
+  },
+  "secFrom": "From",
+  "@secFrom": {
+    "description": "详情：IP（完整的）"
+  },
+  "secTarget": "Went for",
+  "@secTarget": {
+    "description": "详情：连的编号或端口"
+  },
+  "secCount": "How many",
+  "@secCount": {
+    "description": "详情：次数和时间"
+  },
+  "secEffect": "What it caused",
+  "@secEffect": {
+    "description": "详情：锁了几波、连累了谁"
+  },
+  "secFix": "What to do",
+  "@secFix": {
+    "description": "详情：建议"
+  },
+  "secNote": "Note",
+  "@secNote": {
+    "description": "详情：小弟交回的说明"
+  },
+  "secMine": "your device",
+  "@secMine": {
+    "description": "详情「谁」：是自家的设备"
+  },
+  "secNotMine": "a device you don't know",
+  "@secNotMine": {
+    "description": "详情「谁」：不认得"
+  },
+  "secSeenBefore": "seen before",
+  "@secSeenBefore": {
+    "description": "详情「从哪」：这个 IP 段以前见过"
+  },
+  "secNeverSeen": "never seen before",
+  "@secNeverSeen": {
+    "description": "详情「从哪」：以前没见过"
+  },
+  "secTargetId": "ID {id}",
+  "@secTargetId": {
+    "description": "详情「连了谁」",
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "secCountSpan": "{span}, {n} times",
+  "@secCountSpan": {
+    "description": "详情「几次」；span 是时间段",
+    "placeholders": {
+      "span": {
+        "type": "String"
+      },
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "secLocks": "locked {waves} times, the longest {max} s",
+  "@secLocks": {
+    "description": "详情「后果」：这台设备被锁",
+    "placeholders": {
+      "waves": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "secLocksIp": "the same public IP was locked {waves} times, the longest {max} s",
+  "@secLocksIp": {
+    "description": "详情「后果」：同一个公网 IP 后面的设备都被锁",
+    "placeholders": {
+      "waves": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "secLocked": "some connections were locked",
+  "@secLocked": {
+    "description": "详情「后果」：锁了但没数到几波"
+  },
+  "secHit": "{names} couldn't connect then",
+  "@secHit": {
+    "description": "详情「后果」：连累的自家设备",
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "secListSep": ", ",
+  "@secListSep": {
+    "description": "把几样东西连起来"
+  },
+  "secQuietUntil": "Quiet until {date}. Still recorded",
+  "@secQuietUntil": {
+    "description": "详情：点过「30 天别报」",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "secActOk": "Normal",
+  "@secActOk": {
+    "description": "按钮：这是正常的，90 天不报"
+  },
+  "secActQuiet": "Quiet 30 days",
+  "@secActQuiet": {
+    "description": "按钮：30 天不提醒，照样记"
+  },
+  "secActMine": "I added it",
+  "@secActMine": {
+    "description": "按钮：新设备是我加的"
+  },
+  "secActRevoke": "Revoke",
+  "@secActRevoke": {
+    "description": "按钮：吊销这台设备（电脑上先问再吊销，手机上只弹说明）"
+  },
+  "secActLater": "Later",
+  "@secActLater": {
+    "description": "按钮：先不管，标成已看"
+  },
+  "secRevokeBody": "This device has to be revoked on the relay. Give this command to the relay's admin:",
+  "@secRevokeBody": {
+    "description": "「吊销这台」弹出的说明，下面是一条命令"
+  },
+  "secRevokeOnComputer": "You can also revoke it in rApp on a computer: open this finding and tap Revoke",
+  "@secRevokeOnComputer": {
+    "description": "手机上「吊销这台」说明的最后一句：到电脑上吊销"
+  },
+  "secRevokeAsk": "Revoke {name}?",
+  "@secRevokeAsk": {
+    "description": "电脑上「吊销这台」确认框的标题；name 是设备名或编号",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "secRevokeAskBody": "Once revoked, it has to be added again before it can connect. The relay disconnects it right away.",
+  "@secRevokeAskBody": {
+    "description": "电脑上「吊销这台」确认框的正文"
+  },
+  "secRevokeYes": "Revoke",
+  "@secRevokeYes": {
+    "description": "确认框里的吊销按钮（危险色）"
+  },
+  "secRevokeDone": "{name} is revoked. It has to be added again to connect",
+  "@secRevokeDone": {
+    "description": "吊销成功",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "secRevokeAlready": "{name} was already revoked",
+  "@secRevokeAlready": {
+    "description": "吊销时它已经是吊销的",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "secStateNew": "New",
+  "@secStateNew": {
+    "description": "发现的状态：新"
+  },
+  "secStateSeen": "Seen",
+  "@secStateSeen": {
+    "description": "发现的状态：已看"
+  },
+  "secStateNormal": "Normal",
+  "@secStateNormal": {
+    "description": "发现的状态：正常"
+  },
+  "secStateDone": "Dealt with",
+  "@secStateDone": {
+    "description": "发现的状态：已处理"
+  },
+  "devicesIdGone": "This ID is gone",
+  "@devicesIdGone": {
+    "description": "手机设备列表：hub 说这台的编号不在了 (spec §7.3.3)"
+  },
+  "devicesIdGoneRemove": "Remove",
+  "@devicesIdGoneRemove": {
+    "description": "编号不在了那一行的按钮：从列表删掉"
+  },
+  "devicesIdGoneReadd": "Add again",
+  "@devicesIdGoneReadd": {
+    "description": "编号不在了那一行的按钮：打开加设备表单"
+  },
+  "secParen": "{text} ({note})",
+  "@secParen": {
+    "description": "一样东西后面加括号说明",
+    "placeholders": {
+      "text": {
+        "type": "String"
+      },
+      "note": {
+        "type": "String"
+      }
+    }
+  },
+  "secAlso": "{a}, {b}",
+  "@secAlso": {
+    "description": "一句里接着说第二件",
+    "placeholders": {
+      "a": {
+        "type": "String"
+      },
+      "b": {
+        "type": "String"
+      }
+    }
+  },
+  "secHand": "Hand to Host",
+  "@secHand": {
+    "description": "安全巡检页的按钮：让本机 Host 开一个安全巡检小弟"
+  },
+  "secHandSent": "Sent to Host",
+  "@secHandSent": {
+    "description": "点了「交给 Host」以后，按钮旁边的字"
+  },
+  "secNoHost": "This computer has no Host. Switch to one that has",
+  "@secNoHost": {
+    "description": "这台在汇总安全巡检，但没有 Host"
+  },
+  "secCrewOn": "Security crew: {name} is on duty",
+  "@secCrewOn": {
+    "description": "当班的安全巡检小弟",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "secCrewMissed": "Security crew: {name} is on duty, but didn't answer the last two times",
+  "@secCrewMissed": {
+    "description": "当班的安全巡检小弟，连着两轮没交回说明",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "pushSec": "{n, plural, =1{Security check: 1 thing needs you} other{Security check: {n} things need you}}",
+  "@pushSec": {
+    "description": "安卓通知的正文：安全巡检有几件高的要看（只有件数）",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
   }
 }

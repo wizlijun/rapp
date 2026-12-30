@@ -5,6 +5,17 @@
 //! The report names IP addresses, device names and fingerprints: it goes to the local IPC only, never to the center,
 //! an emit, the group chat or the who directory (spec §6.6). Phase 1 sends nothing anywhere.
 
+#[cfg(feature = "full")]
+pub mod crew;
+#[cfg(feature = "full")]
+pub mod engine;
+pub mod ledger;
+pub mod notify;
+pub mod ops;
+pub mod revoke;
+#[cfg(feature = "full")]
+pub mod sched;
+
 use crate::state::State;
 use rapp_net::line::{err, ok};
 use rapp_sec::digest::{Digest, MAX_SINCE_MIN};
@@ -116,14 +127,67 @@ pub fn known(state: &State) -> Known {
     Known { names, mine, since: None }
 }
 
-/// IPC `sec_scan` `{since?: minutes}`: the report now.
+fn since_of(cmd: &Value) -> Result<u32, Value> {
+    match cmd.get("since") {
+        None | Some(Value::Null) => Ok(DEFAULT_SINCE_MIN),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| (1..=MAX_SINCE_MIN).contains(n))
+            .ok_or_else(|| err(&format!("since: 1 to {MAX_SINCE_MIN} minutes"))),
+    }
+}
+
+#[cfg(feature = "full")]
+fn days_of(cmd: &Value) -> Result<Option<u32>, Value> {
+    match cmd.get("days") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_u64().and_then(|n| u32::try_from(n).ok()).map(Some).ok_or_else(|| err("days: a number")),
+    }
+}
+
+/// The IPC of the security check, on this computer (plan 2026-12-30 「数据约定」): `sec_status`, `sec_ls`, `sec_show`,
+/// `sec_scan`, `sec_on`, `sec_off`, `sec_ok`, `sec_quiet`, `sec_mine`, `sec_act`. The owner's token of those that change
+/// something is checked before (`ipc::OWNER_ONLY`); those with `device` went to that device before.
+#[cfg(feature = "full")]
+pub async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
+    let s = |k: &str| cmd[k].as_str().unwrap_or("");
+    let days = match days_of(cmd) {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    match s("cmd") {
+        "sec_status" => ok(engine::status(state).await),
+        "sec_ls" => engine::ls(state, days, cmd["level"].as_str()).await,
+        "sec_show" => engine::show(state, s("id")).await,
+        "sec_scan" => {
+            let since = match since_of(cmd) {
+                Ok(n) => n,
+                Err(e) => return e,
+            };
+            if engine::summing(state) {
+                return engine::scan_now(state).await;
+            }
+            // Not the computer that sums up: phase 1's report of the relay only.
+            let report = report_of(fetch(state, since).await, &known(state));
+            ok(json!({"report": report, "relay_only": true, "status": engine::status(state).await}))
+        }
+        "sec_on" => sched::on(state, cmd).await,
+        "sec_off" => sched::off(state).await,
+        "sec_ok" => engine::act(state, s("id"), "ok", days).await,
+        "sec_quiet" => engine::act(state, s("id"), "quiet", None).await,
+        "sec_mine" => engine::mine(state, s("fp8")),
+        "sec_act" => engine::act(state, s("id"), s("act"), days).await,
+        _ => err("unknown cmd"),
+    }
+}
+
+/// IPC `sec_scan` `{since?: minutes}`: the report now (the build without the engine).
+#[cfg(not(feature = "full"))]
 pub async fn scan_ipc(state: &Arc<State>, cmd: &Value) -> Value {
-    let since = match cmd.get("since") {
-        None | Some(Value::Null) => DEFAULT_SINCE_MIN,
-        Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| (1..=MAX_SINCE_MIN).contains(n)) {
-            Some(n) => n,
-            None => return err(&format!("since: 1 to {MAX_SINCE_MIN} minutes")),
-        },
+    let since = match since_of(cmd) {
+        Ok(n) => n,
+        Err(e) => return e,
     };
     let got = fetch(state, since).await;
     let report = report_of(got, &known(state));

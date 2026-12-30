@@ -67,6 +67,7 @@ class AddDeviceForm extends StatefulWidget {
     this.relaySet = false,
     this.scanner,
     this.openSettings,
+    this.initialId,
   });
   final HubClient hub;
   final ValueChanged<String> onAdded;
@@ -81,12 +82,15 @@ class AddDeviceForm extends StatefulWidget {
   /// 去设置 after the camera was refused; null opens this app's page in the system settings.
   final VoidCallback? openSettings;
 
+  /// What the ID field starts with: 重新添加 of a device whose ID is gone (security patrol spec §7.3.3).
+  final String? initialId;
+
   @override
   State<AddDeviceForm> createState() => _AddDeviceFormState();
 }
 
 class _AddDeviceFormState extends State<AddDeviceForm> {
-  final _id = TextEditingController();
+  late final _id = TextEditingController(text: widget.initialId);
   final _pw = TextEditingController();
   String? _error;
   bool _busy = false;
@@ -134,10 +138,7 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
       _pw.clear();
       widget.onAdded(host.id);
     } catch (e) {
-      // Adding asks the relay whether the ID is there at all, not to reach a device seen before: no such ID says so.
-      _error = dropOf('$e') == Drop.unknownId
-          ? context.uiAWords.addDeviceNoSuchId
-          : connectionFailureHint('$e', peerPort: _peerPort(id), relayed: !id.contains('@') && widget.relaySet);
+      _error = addFailureWords(context, '$e', id, peerPort: _peerPort(id), relayed: !id.contains('@') && widget.relaySet);
     }
     if (mounted) setState(() => _busy = false);
   }
@@ -274,4 +275,15 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
       ],
     );
   }
+}
+
+/// Why adding [input] failed, in words, by what the hub said ([raw]). Only the relay's own `unknown id`, asked about a bare
+/// ID, means no device has it. At an address (`ID@IP`) the relay is not asked, so an unknown ID there is a device that
+/// may only be off. The hub's longer words (`unknown id: …`) are about a device saved before, said as elsewhere.
+String addFailureWords(BuildContext context, String raw, String input, {int? peerPort, bool relayed = false}) {
+  final said = raw.trim().replaceFirst(RegExp(r'^(?:rapp-client|rapp-hub): '), '');
+  final drop = dropOf(said);
+  if (input.contains('@') && (drop == Drop.unknownId || drop == Drop.idGone)) return context.uiAWords.addDeviceMaybeOff;
+  if (said == 'unknown id') return context.uiAWords.addDeviceNoSuchId;
+  return connectionFailureHint(raw, peerPort: peerPort, relayed: relayed);
 }

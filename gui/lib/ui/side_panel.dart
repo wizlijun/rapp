@@ -20,6 +20,8 @@ import '../pages/layout_page.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pages/trust_page.dart' show openTrustDevicesPage, openTrustPage, trustSources;
 import '../pages/phrases_page.dart';
+import '../pages/sec_page.dart' show openSecPage;
+import '../pages/sec_source.dart' show secSourceOf;
 import '../roundtable/rt_first.dart';
 import '../store_build.dart';
 import '../trust_model.dart' show LocalTrustSource;
@@ -452,6 +454,20 @@ class _Footer extends StatelessWidget {
                   height: rowHeight,
                   child: Row(children: [
                     Expanded(child: Text(w.sidePanelTrust, style: small)),
+                    Icon(Icons.chevron_right, color: t.muted, size: 18),
+                  ]),
+                ),
+              ),
+            // 安全巡检 (security patrol spec §5.2): this computer's service, else the devices the hub knows.
+            if (secSourceOf(state) case final sec?)
+              InkWell(
+                key: const Key('sec-settings'),
+                borderRadius: BorderRadius.circular(t.r),
+                onTap: () => openSecPage(context, sec),
+                child: SizedBox(
+                  height: rowHeight,
+                  child: Row(children: [
+                    Expanded(child: Text(context.pagesWords.secTitle, style: small)),
                     Icon(Icons.chevron_right, color: t.muted, size: 18),
                   ]),
                 ),

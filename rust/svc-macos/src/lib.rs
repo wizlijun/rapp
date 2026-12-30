@@ -21,6 +21,8 @@ pub mod policy;
 #[cfg(target_os = "macos")]
 pub mod prelogin_child;
 pub mod proto;
+#[cfg(target_os = "macos")]
+pub mod sec_dir;
 #[cfg(unix)]
 pub mod secure;
 #[cfg(target_os = "macos")]

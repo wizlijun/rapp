@@ -157,6 +157,40 @@ pub(crate) fn body(reg: &Reg, due: &Due, device: &str) -> Option<Value> {
     Some(json!({"ticket": reg.ticket, "n": due.n, "r": r, "c": reg.c}))
 }
 
+/// The most the gateway takes for `n`.
+const N_MAX: u32 = 99;
+
+/// What the gateway is asked for the security check (security patrol spec §6.2, Q4): the ticket, how many findings
+/// need the owner, the kind and the collapse id; no card (`r`), no level, nothing of a finding.
+pub(crate) fn sec_body(reg: &Reg, n: u32) -> Value {
+    json!({"ticket": reg.ticket, "n": n.min(N_MAX), "k": rapp_push::KIND_SEC, "c": reg.sec_c()})
+}
+
+/// Tells every registered phone, out of its quiet hours, that `n` findings need the owner; once, not tried again.
+pub(crate) async fn send_sec(state: &State, n: u32) {
+    send_sec_with(state, n, &Real).await
+}
+
+pub(crate) async fn send_sec_with(state: &State, n: u32, world: &impl World) {
+    if n == 0 {
+        return;
+    }
+    for reg in regs(state).phones {
+        if reg.quiet_now(world.now()) {
+            continue;
+        }
+        match world.send(sec_body(&reg, n)).await {
+            Sent::Ok => state.log.event(Lvl::Info, "push_sent", json!({"k": rapp_push::KIND_SEC, "n": n})),
+            Sent::Gone => {
+                let fp = reg.fp.clone();
+                let _ = change(state, |r| r.remove(&fp));
+                state.log.event(Lvl::Info, "push_gone", json!({}));
+            }
+            Sent::Failed(why) => state.log.event(Lvl::Warn, "push_failed", json!({"k": rapp_push::KIND_SEC, "why": why})),
+        }
+    }
+}
+
 /// What a gateway answer means for the registration.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Sent {

@@ -48,6 +48,23 @@ pub fn pipe_name(mode: Mode, user_sid: &str) -> String {
     }
 }
 
+/// The prelogin security event ledger (`%ProgramData%\rapp\sec`, security patrol spec §7.2.7): written by
+/// `rapp-service --prelogin` (SYSTEM), read by the owner's `rapp-service` when it answers `sec_findings`.
+/// Must match `rapp_service::sec::ledger::prelogin_dir`.
+pub fn sec_dir_of(program_data: &Path) -> PathBuf {
+    crate::install::join_win(&crate::install::join_win(program_data, "rapp"), "sec")
+}
+
+/// The protected DACL of the prelogin ledger directory, inherited by its files: SYSTEM and Administrators full
+/// control, the owner (when a valid SID) read only.
+pub fn sec_dir_sddl(owner: Option<&str>) -> String {
+    let mut sddl = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)".to_string();
+    if let Some(sid) = owner.filter(|s| crate::settings::valid_sid(s)) {
+        sddl.push_str(&format!("(A;OICI;FR;;;{sid})"));
+    }
+    sddl
+}
+
 /// Arguments passed when supervising `rapp-service.exe`.
 /// Passes `--supervised`, `--resident <system|user>`, and `--prelogin` when `prelogin` is true.
 pub fn service_args(mode: Mode, prelogin: bool) -> Vec<String> {
@@ -82,6 +99,16 @@ mod tests {
     fn pipe_names() {
         assert_eq!(pipe_name(Mode::User, "S-1-5-21-123-1001"), r"\\.\pipe\rapp-svc.user.S-1-5-21-123-1001");
         assert_eq!(pipe_name(Mode::System, "S-1-5-21-123-1001"), r"\\.\pipe\rapp-svc");
+    }
+
+    #[test]
+    fn sec_dir_is_beside_the_logs_and_the_owner_only_reads() {
+        assert_eq!(sec_dir_of(Path::new(r"C:\ProgramData")), PathBuf::from(r"C:\ProgramData\rapp\sec"));
+        let sid = "S-1-5-21-1-2-3-1001";
+        assert_eq!(sec_dir_sddl(Some(sid)), format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;{sid})"));
+        // No owner, or one that is not a SID, reads nothing.
+        assert_eq!(sec_dir_sddl(None), "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+        assert_eq!(sec_dir_sddl(Some("S-1-5-21-1)(A;;FA;;;WD")), "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
     }
 
     #[test]

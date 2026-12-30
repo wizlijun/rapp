@@ -224,6 +224,28 @@ test('one need has its own words and no count', async () => {
   assert.equal(apns.calls[0].body, '{"aps":{"alert":{"title-loc-key":"PUSH_TITLE","loc-key":"PUSH_NEEDS_ONE"},"sound":"default","thread-id":"needs"}}');
 });
 
+test('k=sec 用安全巡检那句', async () => {
+  const env = makeEnv();
+  const ticket = await ticketFor(env);
+  const one = await send(env, { ticket, n: 1, k: 'sec', c: 'host_7f3a-9-sec' });
+  assert.deepEqual(one.json, { ok: true });
+  assert.equal(one.apns.calls[0].body, '{"aps":{"alert":{"title-loc-key":"PUSH_TITLE","loc-key":"PUSH_SEC_ONE"},"sound":"default","thread-id":"sec"}}');
+  assert.equal(one.apns.calls[0].headers['apns-collapse-id'], 'host_7f3a-9-sec');
+  const more = await send(env, { ticket, n: 3, k: 'sec' });
+  assert.equal(more.apns.calls[0].body, '{"aps":{"alert":{"title-loc-key":"PUSH_TITLE","loc-key":"PUSH_SEC","loc-args":["3"]},"sound":"default","thread-id":"sec"}}');
+});
+
+test('k 是别的值回 400', async () => {
+  const env = makeEnv();
+  const ticket = await ticketFor(env);
+  for (const k of ['needs', 'SEC', '', 7, null, ['sec']]) {
+    const { res, json, apns } = await send(env, { ticket, n: 1, k });
+    assert.equal(res.status, 400, JSON.stringify(k));
+    assert.deepEqual(json, { error: 'bad_request' });
+    assert.equal(apns.calls.length, 0);
+  }
+});
+
 test('n, r and c outside their shapes are bad_request', async () => {
   const env = makeEnv();
   const ticket = await ticketFor(env);

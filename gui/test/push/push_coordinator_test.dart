@@ -24,7 +24,7 @@ void main() {
   String file() => '${dir.path}/push-phone.json';
   int tz() => now.timeZoneOffset.inMinutes;
 
-  PushCoordinator make({bool ios = true}) => PushCoordinator(
+  PushCoordinator make({bool ios = true, bool sec = true}) => PushCoordinator(
         ios: ios,
         file: file(),
         native: native,
@@ -40,6 +40,7 @@ void main() {
           log.add('needs');
           needsShown++;
         },
+        secPage: sec ? () => log.add('sec page') : null,
         unlocked: () => lock?.future ?? Future.value(),
         clock: () => now,
       );
@@ -214,6 +215,20 @@ void main() {
       expect(needsShown, 2);
     });
 
+    test('a security check push (thread sec, no r): the 安全巡检 page, nothing opened', () async {
+      final c = make();
+      await c.setOn(true);
+      log.clear();
+      await c.tap({'r': '', 'k': 'sec'});
+      expect(log, ['sec page']);
+      await c.tap({'k': 'sec'});
+      expect(log, ['sec page', 'sec page']);
+      final old = make(sec: false);
+      log.clear();
+      await old.tap({'r': '', 'k': 'sec'});
+      expect(log, ['needs'], reason: 'nowhere else to go');
+    });
+
     test('the tap that started the app is taken once the app is ready, and taps come in as they happen', () async {
       final c = make();
       await c.setOn(true);
@@ -284,6 +299,25 @@ void main() {
       ]);
       await c.tap({'id': 'd1', 'term': 't-5'});
       expect(went, [('d1', 't-5')]);
+    });
+
+    test('the security check\'s count is its own notification; a tap on it opens the 安全巡检 page', () async {
+      final c = make(ios: false);
+      await c.start();
+      hub.dueOut.add({'event': 'sec_due', 'n': 2});
+      await Future<void>.delayed(Duration.zero);
+      expect(native.notified, isEmpty, reason: 'off: nothing');
+      await c.setOn(true);
+      hub.dueOut.add({'event': 'sec_due', 'n': 2});
+      hub.dueOut.add({'event': 'sec_due', 'n': 'x'});
+      await Future<void>.delayed(Duration.zero);
+      expect(native.notified, [
+        {'sec': 2},
+      ]);
+      log.clear();
+      await c.tap({'id': pushSecTap, 'term': pushSecTap});
+      expect(log, ['sec page']);
+      expect(went, isEmpty);
     });
 
     test('refused: stays off', () async {

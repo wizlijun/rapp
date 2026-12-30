@@ -392,6 +392,12 @@ impl Outbound {
         conn.audit_digest(since_min, cursor).await
     }
 
+    /// Has the relay revoke `target` of this device's tenant (`RelayConn::revoke`), on the connection held.
+    pub async fn revoke(&self, addr: &str, key: &Key, target: &str) -> Result<Value> {
+        let conn = self.relay_conn(addr, key).await?;
+        conn.revoke(target).await
+    }
+
     /// The name the next hellos carry. A connection or channel already held keeps the one it said.
     pub fn set_name(&self, name: &str) {
         *self.name.lock().unwrap_or_else(|e| e.into_inner()) = name.to_string();
@@ -913,6 +919,8 @@ fn reply_limit(op: &Op) -> usize {
         Op::CanvasList { .. } | Op::CanvasFiles { .. } | Op::ProjectFile { .. } => rapp_net::line::FILES_LINE,
         // Notes, versions and conflicts of a live document, and the list of those kept open (step 2, §13.1).
         Op::DocNotes { .. } | Op::DocLog { .. } | Op::DocAsks { .. } | Op::DocList => rapp_net::line::FILES_LINE,
+        // A computer's hourly counts of up to 30 days, and the findings of up to 90 (security patrol spec §7.2).
+        Op::SecFindings { .. } | Op::SecScan | Op::SecLs { .. } | Op::SecAct { .. } => rapp_net::line::FILES_LINE,
         _ => MAX_LINE,
     }
 }
@@ -932,6 +940,8 @@ pub fn reply_wait(op: &Op) -> Duration {
         // A command of this computer changes a document there: that one may wait up to 30 s for a person (live documents
         // step 3 spec §6.3).
         Op::DocBy { .. } => DOC_BY_WAIT,
+        // A run of the security check asks every computer, each given 20 s; 30 days of a ledger take a while to read.
+        Op::SecScan | Op::SecFindings { .. } => HOST_ACT_WAIT,
         _ => REPLY_WAIT,
     }
 }

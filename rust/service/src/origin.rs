@@ -243,8 +243,70 @@ fn inode_of(table: &str, local: u16, remote: u16) -> Option<u64> {
     })
 }
 
-/// Elsewhere (Windows) not looked up in this part (§8).
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+/// From Windows' table of IPv4 TCP connections and their processes. IPv4 only: the IPC listens on 127.0.0.1 alone.
+#[cfg(windows)]
+fn tcp_pid(peer: u16, ipc: u16) -> Option<u32> {
+    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_CONNECTIONS};
+    use windows_sys::Win32::Networking::WinSock::AF_INET;
+    // The table is `dwNumEntries` and then its rows, all DWORDs: kept in u32s, it is aligned as it should be.
+    const ROW: usize = std::mem::size_of::<MIB_TCPROW_OWNER_PID>() / 4;
+    let mut buf = vec![0u32; 1 + 256 * ROW];
+    // Connections come and go between asking for the size and asking again: a few tries.
+    for _ in 0..4 {
+        let mut size = u32::try_from(buf.len() * 4).ok()?;
+        // SAFETY: `buf` has room for `size` bytes, which is all the call writes.
+        let r = unsafe { GetExtendedTcpTable(buf.as_mut_ptr().cast(), &mut size, 0, u32::from(AF_INET), TCP_TABLE_OWNER_PID_CONNECTIONS, 0) };
+        match r {
+            NO_ERROR => {
+                let n = *buf.first()? as usize;
+                let rows = buf.get(1..)?.as_chunks::<ROW>().0.iter().take(n);
+                // [dwState, dwLocalAddr, dwLocalPort, dwRemoteAddr, dwRemotePort, dwOwningPid].
+                let rows: Vec<TcpRow> = rows.map(|r| TcpRow { local_port: r[2], remote_addr: r[3], remote_port: r[4], pid: r[5] }).collect();
+                return owner_in(&rows, peer, ipc, std::process::id());
+            }
+            // With room for some that come meanwhile.
+            ERROR_INSUFFICIENT_BUFFER => buf = vec![0u32; (size as usize).div_ceil(4) + 16 * ROW],
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// One row of Windows' TCP table, as it has it: see [`table_port`] and [`table_addr`].
+#[cfg(any(windows, test))]
+struct TcpRow {
+    local_port: u32,
+    remote_addr: u32,
+    remote_port: u32,
+    pid: u32,
+}
+
+/// The process of the connection in `rows` whose own port is `local` and whose other end is `remote` on this machine;
+/// never `me`, nor the system's 0 (a row in TIME_WAIT has no process: one with the same ports may be live).
+#[cfg(any(windows, test))]
+fn owner_in(rows: &[TcpRow], local: u16, remote: u16, me: u32) -> Option<u32> {
+    rows.iter()
+        .filter(|r| r.pid != 0 && r.pid != me)
+        .find(|r| table_port(r.local_port) == local && table_port(r.remote_port) == remote && table_addr(r.remote_addr).is_loopback())
+        .map(|r| r.pid)
+}
+
+/// A port of Windows' TCP table: in the network's byte order in the low 16 bits of the DWORD (whose bytes come low first).
+#[cfg(any(windows, test))]
+fn table_port(dw: u32) -> u16 {
+    let [a, b, _, _] = dw.to_le_bytes();
+    u16::from_be_bytes([a, b])
+}
+
+/// An address of Windows' TCP table: the DWORD's bytes, low first, are the address as the network has it.
+#[cfg(any(windows, test))]
+fn table_addr(dw: u32) -> std::net::Ipv4Addr {
+    std::net::Ipv4Addr::from(dw.to_le_bytes())
+}
+
+/// Elsewhere not looked up.
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn tcp_pid(_peer: u16, _ipc: u16) -> Option<u32> {
     None
 }
@@ -255,13 +317,19 @@ mod tests {
 
     /// A connection this process makes to itself on 127.0.0.1: the process found for its client end is this one. (The
     /// lookup leaves out the service's own process, so it is asked here of a child that holds the client end.)
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     #[test]
     fn a_tcp_connection_tells_its_process() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let ipc = l.local_addr().unwrap().port();
-        // A child process holds the client end: `nc` when installed (macOS), else `python3` (Arch/Omarchy).
-        let mut cmd = if std::path::Path::new("/usr/bin/nc").exists() {
+        // A child process holds the client end: PowerShell on Windows, `nc` when installed (macOS), else `python3`
+        // (Arch/Omarchy). Each holds it until its input closes.
+        let mut cmd = if cfg!(windows) {
+            let mut c = std::process::Command::new("powershell.exe");
+            let script = format!("$c = New-Object System.Net.Sockets.TcpClient('127.0.0.1', {ipc}); [Console]::In.ReadToEnd() | Out-Null");
+            c.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+            c
+        } else if std::path::Path::new("/usr/bin/nc").exists() {
             let mut c = std::process::Command::new("/usr/bin/nc");
             c.args(["127.0.0.1", &ipc.to_string()]);
             c
@@ -286,7 +354,7 @@ mod tests {
     }
 
     /// This process's own sockets are left out: the service holds the other end of every IPC connection.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     #[test]
     fn its_own_end_is_not_taken() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -294,6 +362,42 @@ mod tests {
         let c = std::net::TcpStream::connect(("127.0.0.1", ipc)).unwrap();
         let _accepted = l.accept().unwrap();
         assert_eq!(tcp_pid(c.local_addr().unwrap().port(), ipc), None);
+    }
+
+    /// Windows' TCP table has each port in the network's byte order in the low 16 bits of a DWORD, and each address as the
+    /// network has it in the DWORD's bytes (Windows is little-endian).
+    #[test]
+    fn the_owner_of_a_connection_in_the_windows_table() {
+        // 22037 is 0x5615, 50000 0xC350: in the network's order the bytes 56 15 and C3 50, read as little-endian DWORDs.
+        assert_eq!(table_port(0x0000_1556), 22037);
+        assert_eq!(table_port(0x0000_50C3), 50000);
+        // Only the low 16 bits are the port.
+        assert_eq!(table_port(0xABCD_50C3), 50000);
+        // 127.0.0.1 is the bytes 7F 00 00 01.
+        let lo = 0x0100_007F;
+        assert_eq!(table_addr(lo), std::net::Ipv4Addr::LOCALHOST);
+        let row = |lport: u16, raddr: u32, rport: u16, pid: u32| TcpRow {
+            local_port: u32::from(lport.swap_bytes()),
+            remote_addr: raddr,
+            remote_port: u32::from(rport.swap_bytes()),
+            pid,
+        };
+        let rows = [
+            // The service's own end, from 22037 to 50000.
+            row(22037, lo, 50000, 10),
+            // The client's end, from 50000 to 22037.
+            row(50000, lo, 22037, 20),
+        ];
+        assert_eq!(owner_in(&rows, 50000, 22037, 10), Some(20));
+        assert_eq!(owner_in(&rows, 22037, 50000, 10), None, "the service itself is left out");
+        assert_eq!(owner_in(&rows, 50001, 22037, 10), None);
+        // The same ports to an address elsewhere are another connection.
+        assert_eq!(owner_in(&[row(50000, 0x0101_A8C0, 22037, 30)], 50000, 22037, 10), None);
+        // A row the system has no process for.
+        assert_eq!(owner_in(&[row(50000, lo, 22037, 0)], 50000, 22037, 10), None);
+        assert_eq!(owner_in(&[], 1, 2, 10), None);
+        // A row the system has no process for (one in TIME_WAIT, say) does not hide the live one of the same ports.
+        assert_eq!(owner_in(&[row(50000, lo, 22037, 0), row(50000, lo, 22037, 20)], 50000, 22037, 10), Some(20));
     }
 
     #[test]

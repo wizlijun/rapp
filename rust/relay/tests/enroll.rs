@@ -22,7 +22,7 @@ use tokio::time::timeout;
 const ID: &str = "123456789";
 
 fn register() -> Req {
-    Req::Register { id: ID.into(), lan: vec![] }
+    Req::Register { id: ID.into(), lan: vec![], kind: None }
 }
 
 fn app_close_code(e: &quinn::ConnectionError) -> Option<u64> {
@@ -38,7 +38,7 @@ async fn right_key_enrolls_and_is_audited() {
     let d = FakeDevice::dial(&r).await;
     let v = d.enroll(&r.key).await;
     assert_eq!(v["ok"], true, "{v}");
-    assert_eq!(v["relay"], json!({"version": env!("CARGO_PKG_VERSION"), "features": ["audit_digest"]}));
+    assert_eq!(v["relay"], json!({"version": env!("CARGO_PKG_VERSION"), "features": ["audit_digest", "revoke", "kind"]}));
     assert_eq!(v["from"], d.local_addr().to_string(), "the reply names the address the relay saw");
 
     let dev = r.relay.registry().get(&d.id.fp).expect("device is in the registry");

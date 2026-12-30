@@ -2839,4 +2839,7 @@ class UiAL10nJa extends UiAL10n {
   String hostMazeDetailsBudgetShare(String maze, String daily, int pct) {
     return 'この枠は約 $maze トークン（先週の 1 日平均 $daily × $pct%）';
   }
+
+  @override
+  String get addDeviceMaybeOff => '接続できません：相手の電源が切れているかもしれません';
 }

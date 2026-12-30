@@ -5,8 +5,9 @@
 // one as it comes online; again when the quiet hours, the muted sessions or the ticket change. Off: `push_reg {off}` to
 // those online, the others once they are (kept in the file), APNs let go, key and ticket deleted. A ticket older than 7
 // days is got again at start. Android on: permission → the foreground service → the hub's `alerts`, told whether the app
-// is in front; a `push_due` is a local notification. A tap opens the app lock first, then goes to that session, or to
-// 需要你 when it cannot be told which.
+// is in front; a `push_due` is a local notification, and so is a `sec_due` (the security check's 高 count, its own one).
+// A tap opens the app lock first, then goes to that session, or to 需要你 when it cannot be told which; one of the
+// security check's (Android's own, or an iOS push of thread `sec`) to the 安全巡检 page.
 import 'dart:async';
 import 'dart:convert';
 
@@ -28,7 +29,7 @@ abstract class PushHub {
   /// `alerts` (Android).
   Future<void> alerts(Map<String, Object?> body);
 
-  /// `push_due` as the hub says them (Android).
+  /// `push_due` and `sec_due` as the hub says them (Android).
   Stream<Map<String, dynamic>> get due;
 }
 
@@ -68,6 +69,7 @@ class PushCoordinator extends ChangeNotifier {
     required this.muted,
     required this.go,
     required this.needsList,
+    this.secPage,
     this.unlocked,
     DateTime Function()? clock,
     void Function(String)? log,
@@ -98,6 +100,9 @@ class PushCoordinator extends ChangeNotifier {
 
   /// To 需要你.
   final void Function() needsList;
+
+  /// To the 安全巡检 page; null: 需要你 instead.
+  final void Function()? secPage;
 
   /// Completes once the app lock is open (at once when there is none or it is open).
   final Future<void> Function()? unlocked;
@@ -319,16 +324,21 @@ class PushCoordinator extends ChangeNotifier {
 
   void _onDue(Map<String, dynamic> m) {
     if (ios || !settings.on) return;
+    if (m['event'] == 'sec_due') {
+      if (m['n'] case final int n when n > 0) unawaited(_try('alerts notify sec', () => native.notifySec(n)));
+      return;
+    }
     final id = m['id'], n = m['n'], term = m['term'], seq = m['seq'];
     if (id is! String || n is! int || term is! String) return;
     unawaited(_try('alerts notify', () => native.notify(id, n, term, seq is int ? seq : 0)));
   }
 
-  /// A tapped notification: `{r}` (iOS) or `{id, term}` (Android).
+  /// A tapped notification: `{r, k?}` (iOS) or `{id, term}` (Android).
   Future<void> tap(Map<String, Object?> m) async {
     if (!settings.on || _disposed) return;
     await unlocked?.call();
     if (_disposed) return;
+    if (ios ? m['k'] == pushSecKind : m['id'] == pushSecTap) return (secPage ?? needsList)();
     if (!ios) {
       final id = m['id'], term = m['term'];
       if (id is String && term is String && id.isNotEmpty && term.isNotEmpty) return go(id, term);

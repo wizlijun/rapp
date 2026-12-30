@@ -3019,4 +3019,7 @@ class UiAL10nEn extends UiAL10n {
   String hostMazeDetailsBudgetShare(String maze, String daily, int pct) {
     return 'About $maze tokens in this quota (last week’s daily average $daily × $pct%)';
   }
+
+  @override
+  String get addDeviceMaybeOff => 'Can\'t connect: the other device may be off';
 }

@@ -1830,6 +1830,9 @@ class PagesL10nJa extends PagesL10n {
   String get pushChannelWatch => 'バックグラウンド通知';
 
   @override
+  String get pushChannelSec => 'セキュリティ点検';
+
+  @override
   String get trustApproveHeading => '承認の許可';
 
   @override
@@ -1856,4 +1859,287 @@ class PagesL10nJa extends PagesL10n {
 
   @override
   String get trustWhoRule => '承認の許可';
+
+  @override
+  String get secTitle => 'セキュリティ点検';
+
+  @override
+  String get secScheduled => '定期点検';
+
+  @override
+  String get secPhoneNote => '定期点検はパソコンでオンにします';
+
+  @override
+  String get secCheckNow => '今すぐ点検';
+
+  @override
+  String get secChecking => '点検中…';
+
+  @override
+  String secWhoChecks(String name) {
+    return '今は $name が点検しています';
+  }
+
+  @override
+  String get secNobody => 'どの機器も点検していません';
+
+  @override
+  String secBoth(String names) {
+    return '$names がどれも点検しています。1 台をオフにしてください';
+  }
+
+  @override
+  String get secAnd => ' と ';
+
+  @override
+  String secTakeAsk(String name) {
+    return '今は $name が点検しています。この機器に切り替えますか？';
+  }
+
+  @override
+  String get secTake => 'ここに切り替える';
+
+  @override
+  String secNotHere(String name) {
+    return 'この機器は点検していません。$name で点検してください';
+  }
+
+  @override
+  String get secNotHereNobody => 'どの機器も点検していません。パソコンで「定期点検」をオンにしてください';
+
+  @override
+  String get secBusy => 'すでに点検中です。少し待ってから試してください';
+
+  @override
+  String secFailed(String why) {
+    return 'できませんでした：$why';
+  }
+
+  @override
+  String secCantRead(String why) {
+    return '読めませんでした：$why';
+  }
+
+  @override
+  String get secLoading => '読み込み中…';
+
+  @override
+  String secDaily(int high, int medium, int low) {
+    return 'セキュリティ点検：昨日 高 $high 件、中 $medium 件、低 $low 件';
+  }
+
+  @override
+  String secDailyLearning(int high, int medium, int low) {
+    return 'セキュリティ点検：昨日 高 $high 件、中 $medium 件、低 $low 件。まだ機器のふだんを覚えているところです';
+  }
+
+  @override
+  String get secCoverage => '確認しきれなかったところ';
+
+  @override
+  String get secNone => '見つかったものはありません';
+
+  @override
+  String get secHistory => '履歴';
+
+  @override
+  String get secMarkedNormal => '正常と伝えたもの';
+
+  @override
+  String secUntil(String date) {
+    return '$date まで';
+  }
+
+  @override
+  String get secForGood => 'ずっと';
+
+  @override
+  String get secLevelHigh => '高';
+
+  @override
+  String get secLevelMedium => '中';
+
+  @override
+  String get secLevelLow => '低';
+
+  @override
+  String secHeading(String level) {
+    return 'セキュリティ点検 · $level';
+  }
+
+  @override
+  String secLine(String label, String value) {
+    return '$label：$value';
+  }
+
+  @override
+  String get secWho => 'だれ';
+
+  @override
+  String get secFrom => 'どこから';
+
+  @override
+  String get secTarget => '接続先';
+
+  @override
+  String get secCount => '回数';
+
+  @override
+  String get secEffect => '影響';
+
+  @override
+  String get secFix => '対処';
+
+  @override
+  String get secNote => 'メモ';
+
+  @override
+  String get secMine => '自分の機器';
+
+  @override
+  String get secNotMine => '知らない機器';
+
+  @override
+  String get secSeenBefore => '以前にも';
+
+  @override
+  String get secNeverSeen => '初めて';
+
+  @override
+  String secTargetId(String id) {
+    return 'ID $id';
+  }
+
+  @override
+  String secCountSpan(String span, int n) {
+    return '$span、$n 回';
+  }
+
+  @override
+  String secLocks(int waves, int max) {
+    return '$waves 回ロック、最長 $max 秒';
+  }
+
+  @override
+  String secLocksIp(int waves, int max) {
+    return '同じグローバル IP が $waves 回ロック、最長 $max 秒';
+  }
+
+  @override
+  String get secLocked => 'ロックされた接続がありました';
+
+  @override
+  String secHit(String names) {
+    return '$names はその間つながりませんでした';
+  }
+
+  @override
+  String get secListSep => '、';
+
+  @override
+  String secQuietUntil(String date) {
+    return '$date まで知らせません。記録は続けます';
+  }
+
+  @override
+  String get secActOk => '正常';
+
+  @override
+  String get secActQuiet => '30 日間知らせない';
+
+  @override
+  String get secActMine => '自分で追加した';
+
+  @override
+  String get secActRevoke => '失効させる';
+
+  @override
+  String get secActLater => 'あとで';
+
+  @override
+  String get secRevokeBody => 'この機器は中継側で失効させる必要があります。次のコマンドを中継の管理者に渡してください：';
+
+  @override
+  String get secRevokeOnComputer => 'パソコンの rApp でも失効できます：この項目を開いて「失効させる」を押してください';
+
+  @override
+  String secRevokeAsk(String name) {
+    return '$name を失効させますか？';
+  }
+
+  @override
+  String get secRevokeAskBody => '失効させると、もう一度追加しないとつながりません。中継はすぐに切断します。';
+
+  @override
+  String get secRevokeYes => '失効させる';
+
+  @override
+  String secRevokeDone(String name) {
+    return '$name を失効させました。もう一度追加しないとつながりません';
+  }
+
+  @override
+  String secRevokeAlready(String name) {
+    return '$name はもう失効しています';
+  }
+
+  @override
+  String get secStateNew => '新規';
+
+  @override
+  String get secStateSeen => '確認済み';
+
+  @override
+  String get secStateNormal => '正常';
+
+  @override
+  String get secStateDone => '対処済み';
+
+  @override
+  String get devicesIdGone => 'この ID はもうありません';
+
+  @override
+  String get devicesIdGoneRemove => '削除';
+
+  @override
+  String get devicesIdGoneReadd => 'もう一度追加';
+
+  @override
+  String secParen(String text, String note) {
+    return '$text（$note）';
+  }
+
+  @override
+  String secAlso(String a, String b) {
+    return '$a、$b';
+  }
+
+  @override
+  String get secHand => 'Host に任せる';
+
+  @override
+  String get secHandSent => 'Host に渡しました';
+
+  @override
+  String get secNoHost => 'このパソコンには Host がいません。Host がいるパソコンに切り替えてください';
+
+  @override
+  String secCrewOn(String name) {
+    return 'セキュリティ点検の子分：$name が当番です';
+  }
+
+  @override
+  String secCrewMissed(String name) {
+    return 'セキュリティ点検の子分：$name が当番です。最近 2 回、返事がありません';
+  }
+
+  @override
+  String pushSec(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'セキュリティ点検：見てほしいものが $n 件あります',
+    );
+    return '$_temp0';
+  }
 }

@@ -2954,5 +2954,9 @@
         "type": "int"
       }
     }
+  },
+  "addDeviceMaybeOff": "Can't connect: the other device may be off",
+  "@addDeviceMaybeOff": {
+    "description": "Adding a device at an address (ID@IP): the relay was not asked, so an unknown-ID answer cannot mean there is no such ID"
   }
 }

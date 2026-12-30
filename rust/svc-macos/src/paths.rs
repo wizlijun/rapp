@@ -12,6 +12,9 @@ pub const OWNER_FILE: &str = "/Library/Application Support/rapp/owner";
 pub const UPDATE_URL_FILE: &str = "/Library/Application Support/rapp/update-url";
 pub const PREVIOUS_DIR: &str = "/Library/Application Support/rapp/previous";
 pub const INSTALL_LEVEL_FILE: &str = "/Library/Application Support/rapp/install-level";
+/// The prelogin security event ledger (security patrol spec §7.2.7): written by `rapp-service --prelogin` (root),
+/// read by the owner's `rapp-service` through an ACL (`sec_dir::prepare`). Must be `sec_dir_in(SUPPORT_DIR)`.
+pub const SEC_DIR: &str = "/Library/Application Support/rapp/sec";
 /// `daemon.log`, `prelogin.log` and `hand.log` live here.
 pub const LOG_DIR: &str = "/Library/Logs/rapp";
 pub const SOCK: &str = "/var/run/rapp/daemon.sock";
@@ -29,6 +32,11 @@ pub const BACKOFF_MAX: Duration = Duration::from_secs(60);
 pub const HANDOFF_GRACE: Duration = Duration::from_secs(10);
 pub const HELLO_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 pub const SPAWN_HOST_CONCURRENCY: usize = 4;
+
+/// The prelogin security event ledger in `support` (the daemon's `SUPPORT_DIR`; a temporary one in tests).
+pub fn sec_dir_in(support: &std::path::Path) -> PathBuf {
+    support.join("sec")
+}
 
 /// The daemon socket; tests override it with `RAPP_DAEMON_SOCK`.
 pub fn sock_path() -> PathBuf {
@@ -56,6 +64,12 @@ mod tests {
         assert_eq!(sock_path(), std::path::PathBuf::from("/tmp/t.sock"));
         std::env::remove_var("RAPP_DAEMON_SOCK");
         assert_eq!(sock_path(), std::path::PathBuf::from(SOCK));
+    }
+
+    #[test]
+    fn sec_dir_is_in_the_support_dir() {
+        assert_eq!(sec_dir_in(std::path::Path::new(SUPPORT_DIR)), std::path::PathBuf::from(SEC_DIR));
+        assert_eq!(SEC_DIR, "/Library/Application Support/rapp/sec");
     }
 
     #[test]
