@@ -5,6 +5,7 @@
 //! only, never the center service, an emit, the group chat or the who directory (spec §6.6).
 
 pub mod digest;
+pub mod event;
 pub mod finding;
 pub mod rules;
 #[doc(hidden)]
@@ -12,5 +13,6 @@ pub mod sample;
 pub mod time;
 
 pub use digest::{Device, Digest, Enroll, Group, Lockout, Revoked, Tally};
+pub use event::{tier_of, Event, Tier};
 pub use finding::{Finding, Report};
 pub use rules::{scan, Known};
