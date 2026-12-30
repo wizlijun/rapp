@@ -260,6 +260,8 @@ mod tests {
             note: None,
             segs: 1,
             quiet_until: None,
+            scopes: Default::default(),
+            by_hour: Default::default(),
         }
     }
 
