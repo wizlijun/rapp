@@ -9,6 +9,7 @@
 pub mod allow;
 pub mod baseline;
 pub mod book;
+pub mod crew;
 pub mod digest;
 pub mod event;
 pub mod family;
