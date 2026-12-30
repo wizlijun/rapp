@@ -25,6 +25,8 @@ async fn host_as(id: &'static str, name: &str) -> (Dev, tempfile::TempDir, PathB
     let d = dev_as(id, name, move |req| match req["op"].as_str() {
         Some("list") => Some(json!({"terms": rows.clone()})),
         Some("told") => Some(json!({"ok": true, "busy": false, "terms": rows.clone()})),
+        // The Host's timeline: as an older worker, at once (`chat ls` reads its end).
+        Some("record") => Some(json!({"ok": false, "error": "unknown op"})),
         _ => None,
     })
     .await;
@@ -202,6 +204,26 @@ async fn rapp_view_of_another_devices_address_gets_it_first() {
     assert_eq!(shown.recv().await.unwrap()["path"], r["path"]);
     assert_eq!(docs_of(&a, json!({"cmd": "term_ls", "device": OTHER, "docs": true})).await, Value::Null);
     assert!(b.svc.state.res.list(H)[0].opened);
+}
+
+/// `chat ls` has them on the Host's line as the Host's device said them; the report's sample is what this prints.
+#[tokio::test]
+async fn chat_ls_has_the_papers_on_the_hosts_line() {
+    let (d, _t, files) = host().await;
+    said(&d, &files, H, "周报.md", 1_798_600_000_000);
+    said(&d, &files, C, "对比表.md", 1_798_600_300_000);
+    let mut v = Value::Null;
+    for _ in 0..50 {
+        v = ipc(&d, json!({"cmd": "chat_ls"})).await;
+        if v["hosts"][0]["docs"].is_object() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let host = v["hosts"].as_array().unwrap().iter().find(|h| h["device"] == ID).unwrap_or_else(|| panic!("{v}"));
+    assert_eq!((&host["term"], &host["docs"]["unseen"]), (&json!(H), &json!(2)), "{v}");
+    assert_eq!(names(&host["docs"]), ["对比表.md", "周报.md"]);
+    eprintln!("SAMPLE {}", serde_json::to_string_pretty(host).unwrap());
 }
 
 /// What `docs` costs (rt-docs report): `term_ls` without and with it, with 0, 20 and 500 files handed over, and `chat ls`
