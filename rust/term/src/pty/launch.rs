@@ -150,6 +150,8 @@ const DESKTOP_ENV: &[&str] = &[
     "DISPLAY",
     "WAYLAND_DISPLAY",
     "HYPRLAND_INSTANCE_SIGNATURE",
+    // The desktop's own terminal (linux-parity #9, desktop_terminal).
+    "TERMINAL",
     "XDG_RUNTIME_DIR",
     "XDG_SESSION_ID",
     "XDG_SESSION_TYPE",
@@ -398,14 +400,52 @@ pub fn known(app: &str) -> bool {
 /// Linux's terminal programs: with a desktop, the window apps installed (none without `systemd-run`, as before);
 /// with none, tmux alone when it is installed (`has` says whether a program is on the PATH).
 #[cfg(unix)]
-fn linux_launchers(desktop: bool, systemd_run: bool, has: impl Fn(&str) -> bool) -> Vec<String> {
+fn linux_launchers(desktop: bool, systemd_run: bool, preferred: Option<&str>, has: impl Fn(&str) -> bool) -> Vec<String> {
     if !desktop {
         return if has(TMUX) { vec![TMUX.into()] } else { Vec::new() };
     }
     if !systemd_run {
         return Vec::new();
     }
-    LINUX_APPS.iter().filter(|a| has(a)).map(|a| (*a).into()).collect()
+    let mut found: Vec<String> = LINUX_APPS.iter().filter(|a| has(a)).map(|a| (*a).into()).collect();
+    // The desktop's own terminal first (linux-parity #9); the person's order, when there is one, still comes after.
+    if let Some(i) = preferred.and_then(|p| found.iter().position(|f| f == p)) {
+        let own = found.remove(i);
+        found.insert(0, own);
+    }
+    found
+}
+
+/// The terminal the desktop itself opens, among [`LINUX_APPS`]: `$TERMINAL` (a name or a path), else the first entry
+/// of xdg-terminal-exec's list (`xdg-terminals.list`, Omarchy's way: desktop ids like `Alacritty.desktop`). None when
+/// neither names one rApp knows.
+#[cfg(unix)]
+fn desktop_terminal(terminal: Option<&str>, xdg_list: Option<&str>) -> Option<&'static str> {
+    let named = |s: &str| LINUX_APPS.iter().copied().find(|a| *a == s);
+    if let Some(t) = terminal.map(str::trim).filter(|t| !t.is_empty()) {
+        if let Some(a) = named(t.rsplit('/').next().unwrap_or(t)) {
+            return Some(a);
+        }
+    }
+    let first = xdg_list?.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))?;
+    let id = first.trim_end_matches(".desktop").to_ascii_lowercase();
+    if id.ends_with("gnome.terminal") {
+        return Some("gnome-terminal");
+    }
+    LINUX_APPS.iter().copied().find(|a| id == *a || id.ends_with(&format!(".{a}")))
+}
+
+/// [`desktop_terminal`] of this desktop: `env`'s `TERMINAL`, and the person's `xdg-terminals.list` (else the system's).
+#[cfg(unix)]
+fn this_desktop_terminal(env: &BTreeMap<String, String>) -> Option<&'static str> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    let list = config
+        .and_then(|c| std::fs::read_to_string(c.join("xdg-terminals.list")).ok())
+        .or_else(|| std::fs::read_to_string("/etc/xdg/xdg-terminals.list").ok());
+    desktop_terminal(env.get("TERMINAL").map(String::as_str), list.as_deref())
 }
 
 /// The tmux session a terminal opened from `file` lives in: `rapp-<file name>`, with only characters tmux keeps in a
@@ -495,7 +535,9 @@ pub fn launchers(last: &[String]) -> Vec<String> {
         if cfg!(target_os = "linux") {
             let env = desktop_env();
             let path = std::ffi::OsStr::new(env.get("PATH").map(String::as_str).unwrap_or(""));
-            return linux_launchers(has_desktop(&env), executable("systemd-run").is_some(), |a| executable_in(a, path).is_some());
+            return linux_launchers(has_desktop(&env), executable("systemd-run").is_some(), this_desktop_terminal(&env), |a| {
+                executable_in(a, path).is_some()
+            });
         }
         if !cfg!(target_os = "macos") { return Vec::new(); }
         let mut v = vec!["Terminal".to_string()];
@@ -1549,11 +1591,29 @@ mod tests {
     #[test]
     fn tmux_is_the_window_only_without_a_desktop() {
         let installed = |names: &'static [&'static str]| move |a: &str| names.contains(&a);
-        assert_eq!(linux_launchers(false, false, installed(&["tmux"])), ["tmux"]);
-        assert_eq!(linux_launchers(false, true, installed(&["tmux", "kitty"])), ["tmux"]);
-        assert!(linux_launchers(false, true, installed(&["kitty"])).is_empty());
-        assert_eq!(linux_launchers(true, true, installed(&["tmux", "kitty", "foot"])), ["kitty", "foot"]);
-        assert!(linux_launchers(true, false, installed(&["tmux", "kitty"])).is_empty());
+        assert_eq!(linux_launchers(false, false, None, installed(&["tmux"])), ["tmux"]);
+        assert_eq!(linux_launchers(false, true, None, installed(&["tmux", "kitty"])), ["tmux"]);
+        assert!(linux_launchers(false, true, None, installed(&["kitty"])).is_empty());
+        assert_eq!(linux_launchers(true, true, None, installed(&["tmux", "kitty", "foot"])), ["kitty", "foot"]);
+        assert!(linux_launchers(true, false, None, installed(&["tmux", "kitty"])).is_empty());
+    }
+
+    /// Omarchy (linux-parity #9): the desktop's own terminal comes first, ahead of the built-in order (Ghostty before
+    /// Alacritty), until the person orders them. One not installed changes nothing.
+    #[test]
+    fn the_desktops_own_terminal_comes_first() {
+        let installed = |names: &'static [&'static str]| move |a: &str| names.contains(&a);
+        let both = installed(&["ghostty", "alacritty"]);
+        assert_eq!(linux_launchers(true, true, Some("alacritty"), both), ["alacritty", "ghostty"]);
+        assert_eq!(linux_launchers(true, true, Some("kitty"), installed(&["ghostty", "alacritty"])), ["ghostty", "alacritty"]);
+        // $TERMINAL first, as a name or a path; xdg-terminal-exec's list (Omarchy's) next, by its desktop ids.
+        assert_eq!(desktop_terminal(Some("/usr/bin/alacritty"), Some("com.mitchellh.ghostty.desktop\n")), Some("alacritty"));
+        assert_eq!(desktop_terminal(Some("xdg-terminal-exec"), Some("# mine\n\nAlacritty.desktop\nkitty.desktop\n")), Some("alacritty"));
+        assert_eq!(desktop_terminal(None, Some("com.mitchellh.ghostty.desktop")), Some("ghostty"));
+        assert_eq!(desktop_terminal(None, Some("org.gnome.Terminal.desktop")), Some("gnome-terminal"));
+        assert_eq!(desktop_terminal(None, Some("org.wezfurlong.wezterm.desktop")), Some("wezterm"));
+        assert_eq!(desktop_terminal(Some(""), Some("nothing-known.desktop")), None);
+        assert_eq!(desktop_terminal(None, None), None);
     }
 
     #[test]
