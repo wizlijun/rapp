@@ -425,7 +425,8 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         }
         "waiting" if verb == "adopt" => "在等东家在 rApp 里点「允许交」：卡片还在，还没交给 Host。用同样的参数再运行一次接着等",
         "cannot adopt" => return (code, format!("不能交给 Host：{}", text("msg"))),
-        "adopt full" => "Host 已经管着 8 个交过来的终端，先收回一个（rapp host release <会话>）",
+        // Only an older device still has a cap (slots-unlimited).
+        "adopt full" => "那台设备的 rApp 是旧版：Host 最多管 8 个交过来的终端；先升级那台的 rApp，或者收回一个（rapp host release <会话>）",
         "no host" => "没有在岗的 Host；在「Host」设置里打开它",
         "crew" => "接管的终端、Host 开的小弟和它们开的终端不能收回；请东家或 Host 来收回",
         "waiting" if verb == "risk" => "在等东家在 rApp 里点「允许取消」：卡片还在，外部风险标还没取消。用同样的参数再运行一次接着等",
@@ -454,9 +455,10 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         "only host" => "只有 Host 和东家能清理终端；小弟只能 --dry-run 看",
         "far clean" => "别的设备只能 --dry-run 看；要关就在 rApp 里按「清理」，或者让那台的 Host 清",
         "not cleaned" => "这个编号不是清理关掉的；只有 rapp term clean 关掉、拿掉的才能 --undo",
-        "too many" => "当前终端开的、在干活的终端太多：同时在干活的不超过 8 个，常驻的不算（常驻最多 4 个）；先用 rapp term end 结束不用的",
-        "keep full" if verb == "keep" => "常驻最多 4 个，没有标；先用 rapp term keep <编号> --off 取消一个，或者 rapp term end 结束不用的常驻终端",
-        "keep full" => "常驻最多 4 个，没有开终端；先用 rapp term keep <编号> --off 取消一个，或者 rapp term end 结束不用的常驻终端",
+        "too many" => "当前终端开的、在干活的终端太多：同时在干活的不超过 8 个，常驻的不算，常驻不限个数；先用 rapp term end 结束不用的",
+        // Only an older device still has a cap (slots-unlimited).
+        "keep full" if verb == "keep" => "那台设备的 rApp 是旧版：常驻最多 4 个，没有标；先升级那台的 rApp，或者用 rapp term keep <编号> --off 取消一个、rapp term end 结束不用的常驻终端",
+        "keep full" => "那台设备的 rApp 是旧版：常驻最多 4 个，没有开终端；先升级那台的 rApp，或者用 rapp term keep <编号> --off 取消一个、rapp term end 结束不用的常驻终端",
         "invalid name" => "名字不能用，没有开终端；不能有冒号、句点和控制字符",
         "no such directory" => "没有这个目录，没有开终端；用 --cwd 写一个有的目录",
         "no prompt" => return (code, no_prompt(r)),
@@ -1862,9 +1864,11 @@ mod tests {
                 assert!(line(verb, json!({"error": code})).contains("收起、接回、结束、答复和标常驻"), "{verb} {code}");
             }
         }
-        assert!(line("open", json!({"error": "too many"})).contains("同时在干活的不超过 8 个，常驻的不算（常驻最多 4 个）"));
-        assert!(line("open", json!({"error": "keep full"})).starts_with("常驻最多 4 个，没有开终端"));
-        assert!(line("keep", json!({"error": "keep full", "term": "term:pty:a"})).starts_with("常驻最多 4 个，没有标"));
+        assert!(line("open", json!({"error": "too many"})).contains("同时在干活的不超过 8 个，常驻的不算，常驻不限个数"));
+        assert!(!line("open", json!({"error": "too many"})).contains("常驻最多"), "no cap on kept ones (slots-unlimited)");
+        // Only an older device still says keep full.
+        assert!(line("open", json!({"error": "keep full"})).starts_with("那台设备的 rApp 是旧版：常驻最多 4 个，没有开终端"));
+        assert!(line("keep", json!({"error": "keep full", "term": "term:pty:a"})).starts_with("那台设备的 rApp 是旧版：常驻最多 4 个，没有标"));
         assert_eq!((exit("too many"), exit("keep full")), (3, 3));
         for verb in ["park", "resume"] {
             assert_eq!(line(verb, json!({"error": "unsupported"})), "这个系统上还不能收起和接回终端");
@@ -1957,7 +1961,8 @@ mod tests {
             (code.to_string(), line)
         };
         assert_eq!(line(json!({"error": "cannot adopt", "why": "risk", "msg": "外部风险卡片不能交给 Host"})), ("cannot adopt".into(), "不能交给 Host：外部风险卡片不能交给 Host".into()));
-        assert!(line(json!({"error": "adopt full"})).1.contains("8 个"));
+        // Only an older device still says adopt full.
+        assert!(line(json!({"error": "adopt full"})).1.starts_with("那台设备的 rApp 是旧版"));
         assert!(line(json!({"error": "no host"})).1.contains("没有在岗的 Host"));
         assert!(line(json!({"error": "crew"})).1.contains("不能收回"));
         assert!(line(json!({"error": "waiting"})).1.contains("允许交"));

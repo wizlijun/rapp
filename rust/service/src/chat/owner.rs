@@ -61,8 +61,22 @@ fn known() -> &'static super::fresh::Each<Known> {
 /// is given at once and asked again beside.
 const CALL_FIRST: Duration = Duration::from_millis(150);
 
+/// How long `chat_say` with `spoken` waits for a profile asked for the first time (spoken-say); past it, owner.
+const CALL_SAY_FIRST: Duration = Duration::from_secs(1);
+
+/// `device`'s Host's call, for `chat_say` with `spoken` ([`super::spoken_hint`]): as [`call_of`], waited for a little longer
+/// the first time.
+pub async fn call_now(state: &Arc<State>, device: &str) -> Option<String> {
+    call_within(state, device, CALL_SAY_FIRST).await
+}
+
 /// `device`'s Host's call (`profile.call` in its `host_profile`), read again when older than [`CALL_EVERY`].
 async fn call_of(state: &Arc<State>, device: &str, _now: u64) -> Option<String> {
+    call_within(state, device, CALL_FIRST).await
+}
+
+/// [`call_of`], waiting up to `first` for a profile asked for the first time.
+async fn call_within(state: &Arc<State>, device: &str, first: Duration) -> Option<String> {
     let cell = known().of(device);
     let had = cell.last().map(|g| g.1);
     let ask = {
@@ -83,7 +97,7 @@ async fn call_of(state: &Arc<State>, device: &str, _now: u64) -> Option<String> 
             }
         }
     };
-    cell.get(|k| k.every, Duration::MAX, (Duration::ZERO, CALL_FIRST), ask).await.and_then(|g| g.1.call)
+    cell.get(|k| k.every, Duration::MAX, (Duration::ZERO, first), ask).await.and_then(|g| g.1.call)
 }
 
 /// [`call_for`] with the Hosts' profiles read (at most two, at once).

@@ -12,9 +12,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// The most terminals handed to the Host at a time, counting those alive and those to be opened again, not those put away
-/// (§2.1.2).
-pub const MAX_ADOPTED: usize = 8;
 /// What a card that asks a person to hand a terminal to the Host is about (its [`AskOf::key`](super::gate::AskOf::key)), and
 /// what its allow button says (§2.3).
 pub const ON_KEY: &str = "adopt:on";

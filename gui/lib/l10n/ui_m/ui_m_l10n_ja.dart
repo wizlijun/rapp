@@ -655,7 +655,7 @@ class UiML10nJa extends UiML10n {
   String get msAdoptNoHost => 'このデバイスのホストは今いません';
 
   @override
-  String get msAdoptFull => 'ホストはすでに任された 8 個のターミナルを見ています。先に 1 つ取り戻してください';
+  String get msAdoptFull => 'そのデバイスの rApp は古い版です。ホストが見られる任されたターミナルは 8 個までです。そのデバイスを更新するか、1 つ取り戻してください';
 
   @override
   String get msAdoptCrew => 'このターミナルはホストのものなので、その中からは取り戻せません';

@@ -71,7 +71,7 @@ rapp term clean --undo <编号>… [--json]       找回清理关掉、拿掉的
 （open 跑 claude、opencode 时给这次对话一个编号，接回时接的就是它；--no-pin 不给）
 （park 时程序在干活或在等确认就不收，--force 照收；resume 默认只把命令填好，--run 直接运行）
 （--sandbox：-- 后面是 claude 时，让它在和 Host 一样的沙箱里跑，读写不了 rApp 的数据；Host 这样开小弟不用等东家点。不带它，Host 开 AI 要东家点）
-（--keep 常驻：一直开着的终端，不算进同时 8 个的上限。同时在干活的小弟不超过 8 个，常驻的不算（常驻最多 4 个）；取消常驻不结束终端，超了的话下一次 open 才报满）
+（--keep 常驻：一直开着的终端，不算进同时 8 个的上限，常驻不限个数。同时在干活的小弟不超过 8 个，常驻的不算；取消常驻不结束终端，超了的话下一次 open 才报满）
 （--on 别的设备时，--cwd 不写就是那台设备的家目录，相对路径也从那里算起）
 （答复提问时，文字就是答案；权限确认框只认 --allow-once、--deny，只有开它的终端能答）
 （往 shell 送命令、带命令开终端，没放开的要东家在 rApp 里点允许（手机、平板、电脑都行）：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等）
@@ -218,8 +218,9 @@ rapp chat log <设备> [--limit N] [--json]       一位 Host 的聊天记录，
 rapp chat log --all [--pair <设备> <设备>] [--limit N] [--json]   大群：所有在岗 Host 的话按时间合在一起，加建议；--pair 只看这两位之间说的
 rapp chat seen <设备>                          标成看过
 rapp chat seat [ls]|set <设备>…|rm <设备>|honor <设备>|lead <设备>|first <3-8>   看座位、由近到远摆座位、撤座位、定上位、定接话的人、第一圈坐几位（后面的按入职先后）
-rapp chat say [--on 设备] [--queue] [--owner] [--trace 编号] [--json] [--] <一句话>   说一句；它在干活时这一步做完就读到，--queue 是这一轮做完再读（工具没有这个键时 rApp 替它排着）；不写 --on 就给接话的人；--trace 把 rapp voice 给的编号记进日志（不记话）
+rapp chat say [--on 设备] [--queue] [--owner] [--spoken] [--trace 编号] [--json] [--] <一句话>   说一句；它在干活时这一步做完就读到，--queue 是这一轮做完再读（工具没有这个键时 rApp 替它排着）；不写 --on 就给接话的人；--trace 把 rapp voice 给的编号记进日志（不记话）
                                                --owner：东家本人在自己的圆桌窗口里说，句尾写「（东家在 <设备名> 的圆桌说）」，不算哪个终端说的；凭本机 rApp 的东家凭据，Host、小弟和它们开的程序用不了（退出 5）
+                                               --spoken：开着喇叭在听。Host 收到的话末尾多一行，要它先用一两句能念出来的短句答，细节另起一段；--json 回 spoken: true（本机服务太旧时是 false，话照常送）
 rapp chat unsay --on <设备> <号> [--json]        撤回排着、还没送进去的一句（号是 say --queue 给的）
 rapp chat stop --on <设备> [--json]             让它停下手上这一轮（只在它干活时）
 rapp tv [ls] [--json]                          圆桌的电视：现在放的是什么、谁切的，和登记的台

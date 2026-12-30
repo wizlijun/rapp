@@ -764,8 +764,12 @@ pub async fn say(
     owner: Option<crate::host::send::Owner<'_>>,
     left: impl std::future::Future<Output = ()>,
 ) -> Value {
-    let r = say_to(state, cmd, peer_pid, card, owner, left).await;
+    let mut r = say_to(state, cmd, peer_pid, card, owner, left).await;
     note_say(state, cmd, &r);
+    // Told back, so that the command line knows this service took `spoken` (an older one leaves it be).
+    if cmd["spoken"] == true {
+        r["spoken"] = json!(true);
+    }
     r
 }
 
@@ -797,7 +801,13 @@ async fn say_to(
     if queue && ps.as_ref().is_some_and(|p| p.state == "working") && !may_queue(ps.as_ref().and_then(|p| p.app.as_deref())) {
         return named(no_queue(), &dev);
     }
-    let mut send = json!({"cmd": "host_send", "text": cmd["text"], "caller": cmd["caller"]});
+    // spoken-say: the hint goes with the words, so that another device, however old, gives its Host the same.
+    let spoken = cmd["spoken"] == true;
+    let call = match spoken {
+        true => owner::call_now(state, &dev.id).await,
+        false => None,
+    };
+    let mut send = json!({"cmd": "host_send", "text": spoken_words(&cmd["text"], spoken, call.as_deref()), "caller": cmd["caller"]});
     if queue {
         send["queue"] = json!(true);
     }
@@ -828,6 +838,27 @@ async fn say_to(
     }
     stamp(&mut r, sent_at);
     named(r, &dev)
+}
+
+/// spoken-say (峻哥（owner）12-31): the owner listens at the round table with the speaker on, and a long answer read out
+/// is slow. With `spoken` the Host is asked, on a line of its own at the end of what it is told, for a short spoken
+/// answer first and the rest in a paragraph of its own that is only read. `call`: what the Host calls the owner
+/// (`profile.call`); none: owner. The same for every program (agy, Claude Code, Codex…).
+pub(crate) fn spoken_hint(call: Option<&str>) -> String {
+    let who = match call.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(c) => format!("{c}（owner）"),
+        None => "owner ".to_string(),
+    };
+    format!("（{who}开着喇叭在听：先用一两句口语短句回答结论，30 字以内，能直接念出来，不要路径、代码、表格；细节另起一段写，那段只看不念。）")
+}
+
+/// The words `chat_say` sends on: as they were given; with `spoken`, [`spoken_hint`] as a line of its own after them.
+/// No words (or none but spaces) are left as they are, for the refusal that has.
+fn spoken_words(text: &Value, spoken: bool, call: Option<&str>) -> Value {
+    match text.as_str() {
+        Some(t) if spoken && !t.trim().is_empty() => json!(format!("{t}\n{}", spoken_hint(call))),
+        _ => text.clone(),
+    }
 }
 
 /// When a line went, `sent_at` (Unix seconds by this clock), as the answer `r` of `chat_say` has it: `sent_at` by the clock
@@ -1238,6 +1269,72 @@ mod tests {
         let log = d.service_log();
         let last = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).rfind(|l| l["ev"] == "chat_say").unwrap();
         assert_eq!(last["trace"], Value::Null);
+    }
+
+    /// spoken-say: with `spoken` the words end with the hint, on a line of its own, before the source; without, they are
+    /// as they were given, to the letter.
+    #[test]
+    fn spoken_words_end_with_the_hint_on_a_line_of_their_own() {
+        let hint = spoken_hint(Some("峻哥"));
+        assert!(hint.starts_with("（峻哥（owner）开着喇叭在听：") && hint.ends_with("那段只看不念。）"), "{hint}");
+        assert!(!hint.contains("东家"), "{hint}");
+        assert!(spoken_hint(None).starts_with("（owner 开着喇叭在听："));
+        assert_eq!(spoken_hint(Some("  ")), spoken_hint(None));
+        assert_eq!(spoken_words(&json!("今天几号"), true, Some("峻哥")), json!(format!("今天几号\n{hint}")));
+        assert_eq!(spoken_words(&json!("今天几号"), false, Some("峻哥")), json!("今天几号"));
+        for none in [json!(""), json!("  "), Value::Null] {
+            assert_eq!(spoken_words(&none, true, None), none);
+        }
+        // The source still goes at the very end, where the chat finds it.
+        let line = crate::host::send::line(spoken_words(&json!("今天几号"), true, None).as_str().unwrap(), &crate::host::send::From::Desk { device: "Brece M4".into() }, None).unwrap();
+        assert_eq!(turns::split_source(&line), (format!("今天几号\n{}", spoken_hint(None)).as_str(), Some(Who::Me)));
+    }
+
+    /// spoken-say: what the Host's terminal is given, through `chat_say` as the round table says it, for a Host in agy,
+    /// Claude Code or Codex alike: the hint at the end with `spoken`, the words to the letter without; the answer says so.
+    #[tokio::test]
+    async fn the_host_gets_the_hint_whatever_its_program() {
+        const HOST: &str = "term:pty:00000000000000bb";
+        for app in ["agy", "claude", "codex"] {
+            let d = crate::term_cmd::tests::dev(move |_| {
+                Some(json!({"ok": true, "busy": false, "terms": [{"id": HOST, "name": "老布", "host_agent": true, "ps": {"state": "idle", "app": app, "seq": 1}}]}))
+            })
+            .await;
+            let state = d.svc.state.clone();
+            state.own_name.name.set("Brece M4");
+            let id = crate::term_cmd::tests::ID;
+            let owner = Some(crate::host::send::Owner::Desk);
+            let mut got = vec![];
+            for spoken in [true, false] {
+                let r = say(&state, &json!({"device": id, "text": "今天几号", "spoken": spoken}), None, None, owner, std::future::pending::<()>()).await;
+                assert_eq!(r.get("spoken"), spoken.then_some(&json!(true)), "{app}: {r}");
+                let all = rapp_net::audit::read(d.dir.path(), 1, chrono::Local::now().date_naive());
+                got.push(all.last().and_then(|l| l.text.clone()).unwrap_or_default());
+            }
+            let hint = spoken_hint(None);
+            assert_eq!(got, [format!("今天几号\n{hint}（东家在 Brece M4 的圆桌说）"), "今天几号（东家在 Brece M4 的圆桌说）".to_string()], "{app}");
+        }
+    }
+
+    /// spoken-say from the phone's round table (the rt bridge's `say`, by the hub as `chat say`): the same line, made in
+    /// the same place, at the end of the owner's words, which have no source.
+    #[tokio::test]
+    async fn a_phone_says_spoken_and_the_host_gets_the_same_hint() {
+        const HOST: &str = "term:pty:00000000000000bb";
+        let d = crate::term_cmd::tests::dev(|_| {
+            Some(json!({"ok": true, "busy": false, "terms": [{"id": HOST, "name": "老布", "host_agent": true, "ps": {"state": "idle", "app": "claude", "seq": 1}}]}))
+        })
+        .await;
+        let state = d.svc.state.clone();
+        let id = crate::term_cmd::tests::ID;
+        let r = answer(&state, "say", &json!({"device": id, "text": "几点了", "spoken": true}), "iPhone").await;
+        assert_eq!(r["spoken"], true, "{r}");
+        let all = rapp_net::audit::read(d.dir.path(), 1, chrono::Local::now().date_naive());
+        assert_eq!(all.last().and_then(|l| l.text.clone()), Some(format!("几点了\n{}", spoken_hint(None))));
+        let r = answer(&state, "say", &json!({"device": id, "text": "几点了"}), "iPhone").await;
+        assert!(r.get("spoken").is_none(), "{r}");
+        let all = rapp_net::audit::read(d.dir.path(), 1, chrono::Local::now().date_naive());
+        assert_eq!(all.last().and_then(|l| l.text.as_deref()), Some("几点了"));
     }
 
     /// From a phone by the hub (spec §7, §10): the metrics as `rapp metric ls` has them here, and a held line taken back

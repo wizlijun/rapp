@@ -246,7 +246,7 @@ rapp sec note <发现编号> <说明> [--push]                      （小弟用
 
 - **谁开**：东家对某台电脑的 Host 说「开一个安全巡检小弟」。或者在「安全巡检」页点「交给 Host」(Hand to Host)，就会给本机 Host 发一句话。
 - **开在哪台**：只开在汇总的那台。那台上没有 Host，就提示「换到有 Host 的那台」。
-- **怎么开**：rapp term open --sandbox --keep 开一个常驻小弟。常驻的不算进 8 个的上限，常驻最多 4 个。然后 rapp who duty add sec-patrol 「安全巡检：看本家设备的登录和不常规访问，只报不动手」 --approved <日期>。
+- **怎么开**：rapp term open --sandbox --keep 开一个常驻小弟。常驻的不算进 8 个的上限，常驻不限个数（2026-12-31 前最多 4 个）。然后 rapp who duty add sec-patrol 「安全巡检：看本家设备的登录和不常规访问，只报不动手」 --approved <日期>。
 - **技能**：新增 integrations/host/rapp-host-sec.md，随版本发（加进 rust/patrol/src/install.rs 的 SKILLS 和 SHIPPED）。技能里写清楚：
   - 材料怎么读；
   - 什么时候建议马上推；
@@ -686,7 +686,7 @@ flowchart TD
 - 本机 IPC：OWNER_ONLY 的几条要 owner.token，Host 的沙箱读不到这个文件。service/src/ipc.rs:6-10
 - 中继的设备记录里没有设备名。relay/src/store.rs:28-40
 - 中心服务现有的几块：devices、prefs、pins、who、pos、rules、gather、inputs、state，没有通用的文档存储。services/center/src/
-- rapp term open --sandbox --keep：常驻、沙箱，常驻最多 4 个。cli/src/term.rs:149、219-226；term/src/serve/commands.rs:82-84
+- rapp term open --sandbox --keep：常驻、沙箱，常驻不限个数（2026-12-31 前最多 4 个）。cli/src/term.rs:149、219-226；term/src/serve/commands.rs:82-84
 - 外部风险：被标上的卡片只放行 host_send，服务会在句尾加上标签。rust/term/src/serve/risk.rs；service/src/host/send.rs:120
 - rapp host emit：同一个键、同样的内容、上次也送到了，就不再发；记录在各自的 Host 目录里，跨机器不去重。patrol/src/sent.rs:24-25。普通的 rapp emit 没有去重，cli/src/emit.rs**emit 不推锁屏**：推送第一期只推「会话在等你」（push 设计 2026-12-27）
 - 现成的日报：巡检的 report.daily，键 daily。patrol/src/config.rs:18、159；round.rs:286-292、540

@@ -185,13 +185,14 @@ async fn the_ninth() {
         last = r.open(Some(&a), &["--name", "w"]).await;
     }
     let said = r.refused(Some(&a), &["open", "--name", "ninth"], 3).await;
-    assert!(said.contains("同时在干活的不超过 8 个，常驻的不算（常驻最多 4 个）"), "{said}");
+    assert!(said.contains("同时在干活的不超过 8 个，常驻的不算，常驻不限个数"), "{said}");
     assert_eq!((r.ls().await.len(), r.lines("launches").len()), (9, 9), "no window was opened for it");
     r.ok(Some(&a), &["end", &last]).await;
     r.open(Some(&a), &["--name", "ninth"]).await;
 }
 
-/// SF-261213-28: one opened to stay (`--keep`) is not among the 8, `ls` says so, and `keep` marks one afterwards.
+/// SF-261213-28: one opened to stay (`--keep`) is not among the 8, `ls` says so, and `keep` marks one afterwards; as many
+/// as wanted (slots-unlimited).
 #[tokio::test]
 async fn kept_ones_are_not_among_the_eight() {
     let r = Rig::start().await;
@@ -202,13 +203,10 @@ async fn kept_ones_are_not_among_the_eight() {
     }
     r.refused(Some(&a), &["open", "--name", "ninth"], 3).await;
     let mut kept = Vec::new();
-    for _ in 0..4 {
+    // A 5th opened to stay, and one more marked afterwards: no cap.
+    for _ in 0..5 {
         kept.push(r.open(Some(&a), &["--name", "stay", "--keep"]).await);
     }
-    let said = r.refused(Some(&a), &["open", "--name", "stay", "--keep"], 3).await;
-    assert!(said.contains("常驻最多 4 个"), "{said}");
-    let said = r.refused(Some(&a), &["keep", &work[0]], 3).await;
-    assert!(said.contains("常驻最多 4 个，没有标"), "{said}");
     let said = r.refused(None, &["keep", &kept[0], "--off"], 5).await;
     assert!(said.contains("标常驻"), "{said}");
     // What the report shows (SF-261213-28 acceptance): `cargo test --test term_cmds kept_ones -- --nocapture`.
@@ -226,6 +224,7 @@ async fn kept_ones_are_not_among_the_eight() {
     assert_eq!(r.ok(Some(&a), &["keep", &kept[0], "--off"]).await, format!("{ID}/{}\n", kept[0]));
     assert_eq!(r.row(&kept[0]).await.keep, "-");
     r.refused(Some(&a), &["open", "--name", "ninth"], 3).await;
+    // With 4 still kept, a 5th mark: no cap.
     r.ok(Some(&a), &["keep", &work[0]]).await;
     assert_eq!(r.row(&work[0]).await.keep, "常驻");
     r.refused(Some(&a), &["open", "--name", "ninth"], 3).await;

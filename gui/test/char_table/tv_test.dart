@@ -314,7 +314,7 @@ void main() {
     test('tv is listed only while it can be used; its arguments are checked before anything is asked', () async {
       CharTableBridge b(CharTableTv? t) => CharTableBridge(
             log: (_, _) async => {},
-            say: (_, _, {required queue, trace}) async => {},
+            say: (_, _, {required queue, trace, required spoken}) async => {},
             lead: () async => null,
             stop: (_) async => {},
             tv: t,

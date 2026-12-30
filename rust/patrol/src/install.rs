@@ -24,7 +24,7 @@ pub const SKILLS: [&str; 9] = [
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 79] = [
+const SHIPPED: [&str; 82] = [
     "dfe5331a0875b983",
     "b95be32fb11e9b09",
     "5a9e88a2c8694a98",
@@ -131,6 +131,10 @@ const SHIPPED: [&str; 79] = [
     "181fed44fc006362",
     // model-defaults: the dispatch skill names Opus 5.6 as the default.
     "546521d613ae55bd",
+    // slots-unlimited: the dispatch, who and sec skills say there is no cap on the kept ones.
+    "c8e22bfa8703f3c8",
+    "ab038f2f20edc4b3",
+    "453b52aa608c5fd8",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
@@ -841,8 +845,12 @@ mod tests {
     #[test]
     fn who_skill_says_the_rules() {
         let who = SKILLS.iter().filter_map(|s| skill(s)).find(|s| s.name == "rapp-host-who").expect("rapp-host-who in SKILLS");
-        for must in ["rapp who ls", "rapp host send --on", "不直接动别人电脑上的服务", "ask_owner", "## 范围", "rapp who scan", "每天", "--id who-inventory", "不加第二条", "常驻最多 4 个"] {
+        for must in ["rapp who ls", "rapp host send --on", "不直接动别人电脑上的服务", "ask_owner", "## 范围", "rapp who scan", "每天", "--id who-inventory", "不加第二条", "常驻终端不限个数"] {
             assert!(who.body.contains(must), "{must}");
+        }
+        // slots-unlimited: no skill says there is a cap on the kept ones any more.
+        for s in SKILLS.iter().filter_map(|s| skill(s)) {
+            assert!(!s.body.contains("常驻最多"), "{}", s.name);
         }
         let dispatch = skill(SKILLS[1]).unwrap().body;
         assert!(dispatch.contains("rapp-host-who"), "dispatch points to the directory first");

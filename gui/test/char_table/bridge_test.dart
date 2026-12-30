@@ -35,6 +35,8 @@ class _Asked {
   Map<String, dynamic> logReply = {'ok': true, 'device': 'd1', 'rows': <Object?>[]};
   Object? sayThrows, logThrows;
   String? leadIs = 'd2';
+  /// [spoken] of each say, in order.
+  final spoken = <bool>[];
 }
 
 CharTableBridge _bridge(_Asked a,
@@ -49,8 +51,9 @@ CharTableBridge _bridge(_Asked a,
         if (a.logThrows case final e?) throw e;
         return a.logReply;
       },
-      say: (device, text, {required queue, trace}) async {
+      say: (device, text, {required queue, trace, required spoken}) async {
         a.calls.add(('say', (device, text, queue, trace)));
+        a.spoken.add(spoken);
         if (a.sayThrows case final e?) throw e;
         return a.sayReply;
       },
@@ -149,6 +152,15 @@ void main() {
       a.sayThrows = HubException('offline');
       final off = await _bridge(a).call('say', {'device': 'd1', 'text': '好'});
       expect(off, {'ok': false, 'error': 'offline', 'message': _zh.chatWhyOffline('Mac d1')});
+    });
+
+    test('spoken-say: spoken: true goes on with the words untouched; anything else is not spoken', () async {
+      final b = _bridge(a);
+      await b.call('say', {'device': 'd1', 'text': '几点了', 'trace': 'rt-1', 'spoken': true});
+      await b.call('say', {'device': 'd1', 'text': '几点了'});
+      await b.call('say', {'device': 'd1', 'text': '几点了', 'spoken': 'yes'});
+      expect(a.calls, [('say', ('d1', '几点了', false, 'rt-1')), ('say', ('d1', '几点了', false, null)), ('say', ('d1', '几点了', false, null))]);
+      expect(a.spoken, [true, false, false]);
     });
 
     test('refused: no words, a device that is no id, a number that is not one is dropped', () async {
