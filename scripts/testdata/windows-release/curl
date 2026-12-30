@@ -1,0 +1,29 @@
+#!/bin/bash
+# Fake curl for scripts/windows-release.test.mjs: curl -sSL --max-time N -o <out> -w '%{http_code}' <url>.
+# Serves $FAKE/store/<tag>/<name> for $FAKE_BASE/<tag>/<name>; $FAKE/http-<tag> forces that status for a tag;
+# $FAKE/corrupt-<name> serves other bytes for that asset. Every call is appended to $FAKE/calls.
+echo "curl $*" >>"$FAKE/calls"
+out=''
+url=''
+while [ $# -gt 0 ]; do
+    case "$1" in
+    -o) out=$2; shift 2 ;;
+    -w | --max-time) shift 2 ;;
+    -*) shift ;;
+    *) url=$1; shift ;;
+    esac
+done
+rest=${url#"$FAKE_BASE"/}
+tag=${rest%%/*}
+name=${rest#*/}
+if [ -e "$FAKE/http-$tag" ]; then
+    printf '%s' "$(cat "$FAKE/http-$tag")"
+    exit 0
+fi
+if [ -f "$FAKE/store/$tag/$name" ]; then
+    if [ -e "$FAKE/corrupt-$name" ]; then echo corrupt >"$out"; else cp "$FAKE/store/$tag/$name" "$out"; fi
+    printf 200
+else
+    echo 'Not Found' >"$out"
+    printf 404
+fi

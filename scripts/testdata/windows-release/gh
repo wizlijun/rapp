@@ -1,0 +1,38 @@
+#!/bin/bash
+# Fake gh for scripts/windows-release.test.mjs: release view/upload/create and api releases/latest over
+# $FAKE/store/<tag>/ (.draft holds true/false); $FAKE/latest holds Latest's tag; $FAKE/upload-fails makes uploads fail.
+# Every call is appended to $FAKE/calls.
+echo "gh $*" >>"$FAKE/calls"
+store=$FAKE/store
+case "$1 $2" in
+"release view")
+    tag=$3
+    [ -d "$store/$tag" ] || { echo "release not found" >&2; exit 1; }
+    case "$*" in
+    *isDraft*) cat "$store/$tag/.draft" 2>/dev/null || echo false ;;
+    *) echo "$tag" ;;
+    esac
+    ;;
+"release upload")
+    tag=$3
+    shift 3
+    [ -d "$store/$tag" ] || { echo "release not found" >&2; exit 1; }
+    [ -e "$FAKE/upload-fails" ] && { echo "HTTP 502" >&2; exit 1; }
+    for f in "$@"; do
+        case "$f" in
+        --*) break ;;
+        *) cp "$f" "$store/$tag/$(basename "$f")" ;;
+        esac
+    done
+    ;;
+"release create")
+    mkdir -p "$store/$3" && echo false >"$store/$3/.draft"
+    ;;
+"api repos/"*)
+    cat "$FAKE/latest"
+    ;;
+*)
+    echo "fake gh: no $*" >&2
+    exit 2
+    ;;
+esac

@@ -7,6 +7,8 @@
 #
 # Never tags, pushes, or uploads.
 # Usage: scripts\package-windows.ps1 -Version <v> [-Notes <text>] [-HostNote <text>] [-Out .build\windows-dist]
+# -Notes (default: env RAPP_RELEASE_NOTES, as package-macos.sh): written into latest.json as "notes". The release
+# workflow sets it through the environment, which keeps quotes and line breaks that a powershell.exe argument loses.
 # -HostNote (default: env RAPP_HOST_NOTE): one line for the Host once its device is on this version, written into
 # latest.json as "host" (reliability step 1 section 5.2); empty, latest.json has no "host".
 # Windows PowerShell 5.1; ASCII only.
@@ -14,7 +16,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
-    [string]$Notes = '',
+    [string]$Notes = $env:RAPP_RELEASE_NOTES,
     [string]$HostNote = $env:RAPP_HOST_NOTE,
     [string]$Out = ''
 )
