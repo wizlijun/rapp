@@ -28,6 +28,7 @@ pub mod summary;
 pub mod store;
 pub mod terms;
 pub mod time;
+pub mod pic;
 pub mod tools;
 pub mod wear;
 

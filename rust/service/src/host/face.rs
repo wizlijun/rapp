@@ -107,11 +107,6 @@ fn ext_of(mime: &str) -> &'static str {
     }
 }
 
-/// A PNG's width and height (its IHDR), for the card; none for another kind.
-fn png_size(b: &[u8]) -> Option<(u32, u32)> {
-    (b.len() >= 24 && &b[12..16] == b"IHDR").then(|| (u32::from_be_bytes([b[16], b[17], b[18], b[19]]), u32::from_be_bytes([b[20], b[21], b[22], b[23]])))
-}
-
 pub(super) fn sha_of(b: &[u8]) -> String {
     Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -260,7 +255,7 @@ async fn pictures<D: Dial>(d: Option<&D>, at: &Place, op: &str, device: &str, cm
     let shas: Vec<String> = pics.iter().map(|p| p.1.sha.clone()).collect();
     let sheets = json!(pics.iter().map(|(n, p)| {
         let mut s = json!({"sha256": p.sha});
-        if let Some((w, h)) = png_size(&p.bytes) {
+        if let Some(rapp_patrol::pic::Size { w, h, .. }) = rapp_patrol::pic::size(&p.bytes) {
             (s["w"], s["h"]) = (json!(w), json!(h));
         }
         (n.clone(), s)

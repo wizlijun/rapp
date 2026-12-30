@@ -158,6 +158,9 @@ pub fn line_of(r: &Value) -> String {
 
 fn read_pic(p: &Path) -> Result<Value, String> {
     let b = std::fs::read(p).map_err(|e| format!("读不了 {}：{e}", p.display()))?;
+    // A PNG goes up as WebP (round-table data spec 2026-12-31 §4); another kind, or one that does not open, as it is.
+    #[cfg(feature = "full")]
+    let b = if b.starts_with(&[0x89, b'P', b'N', b'G']) { crate::webp::to_webp(&b, false).unwrap_or(b) } else { b };
     Ok(json!({"data": data_encoding::BASE64.encode(&b)}))
 }
 
@@ -228,7 +231,7 @@ pub fn card_lines(card: &Value) -> Vec<String> {
     out
 }
 
-fn put(json_out: bool, r: &Value, lines: &[String]) -> ! {
+pub(crate) fn put(json_out: bool, r: &Value, lines: &[String]) -> ! {
     if json_out {
         let mut v = r.clone();
         if let Some(o) = v.as_object_mut() {
@@ -241,7 +244,7 @@ fn put(json_out: bool, r: &Value, lines: &[String]) -> ! {
     std::process::exit(0)
 }
 
-fn refused(json_out: bool, code: &str, line: &str, r: &Value) -> ! {
+pub(crate) fn refused(json_out: bool, code: &str, line: &str, r: &Value) -> ! {
     if json_out {
         let mut v = r.clone();
         (v["ok"], v["error"], v["message"]) = (json!(false), json!(code), json!(line));

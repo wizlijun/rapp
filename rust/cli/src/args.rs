@@ -190,6 +190,13 @@ rapp host face review <设备> pass|fail [--note 话]   第三位 Host 把关定
 rapp host face pick <设备> <第几个> [--words 话]     东家挑一个候选（东家自己运行；Host 和它开的程序用不了，退出 5）
 rapp host face seal <设备>             东家定下来（东家自己运行；退出 5 同上）
 rapp host face get <设备> [--to 目录]  取那位的候选和定妆稿到本机
+rapp host wear ls [--on 设备] [--json]  看这台（或那台）Host 的衣橱：每一身、现穿的那身
+rapp host wear get [哪一身] [--on 设备] [--to 目录]   取一身到本机；不写是现穿的
+rapp host wear add <角色包目录> [--wear]   放进一身（PNG 会转成 WebP，一身最多 2 MB）；--wear 放好就换上
+rapp host wear use <哪一身> | back | off | rm <哪一身>   换上；换回上一身；脱下来；删掉一身
+rapp host wear hold | unhold           先别换；可以换了
+rapp host wear import [--from 目录]    把圆桌在这台存的衣橱搬进中心服务
+                                     （--on 设备 改别的 Host 的，只有东家能用，退出 5 同上；--by owner 是东家要换的，不受一天一次的限制）
 rapp host cron list [--all] [--json]   Host 的定时任务：时刻、做什么、谁加的、上次和下次
 rapp host cron add --name <名字> (--at <时刻> | --every 10m|1h|1d | --cron '<分 时 日 月 星期>' [--tz +09:00]) (--message '<话>' | --command '<命令>' | --command-argv '<JSON>') [--id <id>] [--active-hours-start 09:00 --active-hours-end 22:00] [--timeout-seconds N] [--delete-after-run | --keep-after-run]   加一条（命令任务要东家批准）
 rapp host cron edit <id> [同上的选项]|rm <id>|enable <id>|disable <id>|run <id>   改、删、开关、马上跑一次

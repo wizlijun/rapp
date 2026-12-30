@@ -21,6 +21,8 @@ full = [
     "dep:rapp-canvas",
     "dep:rapp-update",
     "dep:rapp-who",
+    "dep:webp",
+    "dep:png",
 ]
 # The JetKVM build (rapp-edge design §3). Only scripts/package-edge.sh turns it on, always without `full`.
 edge = []
@@ -42,6 +44,9 @@ rapp-ctx = { workspace = true, optional = true }
 rapp-canvas = { workspace = true, optional = true }
 rapp-update = { workspace = true, optional = true }
 rapp-who = { workspace = true, optional = true }
+# The round table's pictures go to the center service as WebP (round-table data spec 2026-12-31 §4).
+webp = { version = "0.3", default-features = false, optional = true }
+png = { version = "0.17", optional = true }
 rpassword = "7"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 

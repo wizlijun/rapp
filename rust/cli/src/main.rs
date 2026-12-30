@@ -29,6 +29,12 @@ mod host;
 #[cfg(feature = "full")]
 mod host_cron;
 #[cfg(feature = "full")]
+mod pack;
+#[cfg(feature = "full")]
+mod wear;
+#[cfg(feature = "full")]
+mod webp;
+#[cfg(feature = "full")]
 mod mcp;
 #[cfg(feature = "full")]
 mod mcp_check;
