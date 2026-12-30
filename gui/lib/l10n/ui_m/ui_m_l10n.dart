@@ -1108,7 +1108,7 @@ abstract class UiML10n {
   /// No description provided for @msAdoptFull.
   ///
   /// In en, this message translates to:
-  /// **'Host already looks after 8 handed-over terminals. Take one back first.'**
+  /// **'That device runs an older rApp: its Host looks after 8 handed-over terminals at most. Update that device, or take one back.'**
   String get msAdoptFull;
 
   /// No description provided for @msAdoptCrew.

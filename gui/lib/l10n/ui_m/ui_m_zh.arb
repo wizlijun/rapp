@@ -168,7 +168,7 @@
   "msTakenBack": "已从 Host 收回",
   "msAdoptTooOld": "这台要先升级",
   "msAdoptNoHost": "这台的 Host 没在岗",
-  "msAdoptFull": "Host 已经管着 8 个交过来的终端，先收回一个",
+  "msAdoptFull": "那台的 rApp 是旧版：Host 最多管 8 个交过来的终端。先升级那台，或者收回一个",
   "msAdoptCrew": "这个终端归 Host 管，从它自己里收不回",
   "msAdoptGone": "这个终端已经没了",
   "msAdoptFailed": "没交给 Host：{why}",

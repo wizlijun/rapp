@@ -68,7 +68,6 @@ const KNOWN: &[&str] = &[
     code::NO_CALLER,
     code::NOT_OWN,
     code::TOO_MANY,
-    code::KEEP_FULL,
     code::INVALID_NAME,
     code::NO_DIR,
     code::NO_PROMPT,

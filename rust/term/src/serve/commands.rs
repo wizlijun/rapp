@@ -52,8 +52,6 @@ pub mod code {
     pub const PARENT: &str = "parent?";
     /// The caller has [`MAX_CHILDREN`](super::MAX_CHILDREN) terminals open, not counting those opened to stay.
     pub const TOO_MANY: &str = "too many";
-    /// The caller has [`MAX_KEPT`](super::MAX_KEPT) terminals open to stay.
-    pub const KEEP_FULL: &str = "keep full";
     pub const INVALID_NAME: &str = "invalid name";
     pub const NO_DIR: &str = "no such directory";
     /// The new terminal's shell never came to a prompt; the terminal was ended again.
@@ -80,9 +78,9 @@ pub mod code {
     pub const NOT_CLEANED: &str = "not cleaned";
 }
 
-/// The most terminals one caller has open at a time, not counting those opened to stay ([`MAX_KEPT`]).
+/// The most terminals one caller has open at a time, not counting those opened to stay ([`kept`](super::kept)), of which
+/// it may have as many as it likes (slots-unlimited).
 pub const MAX_CHILDREN: usize = 8;
-pub use super::kept::MAX_KEPT;
 
 /// How [`Worker::open_cmd`] opens a terminal.
 #[derive(Clone, Copy, Debug, Default)]
@@ -1314,8 +1312,9 @@ impl Worker {
         super::risk::in_round(&self.rounds, term)
     }
 
-    /// Mark the terminal `term`, which the caller opened, as one opened to stay, or with `off` as one that is not
-    /// ([`MAX_KEPT`]). Taking the mark off never ends a terminal: only the next open finds the caller has too many.
+    /// Mark the terminal `term`, which the caller opened, as one opened to stay, or with `off` as one that is not; there is no
+    /// cap on how many stay (slots-unlimited). Taking the mark off never ends a terminal: only the next open finds the caller
+    /// has too many at work.
     pub(super) async fn keep_cmd(&self, who: Option<Asker<'_>>, term: &str, off: bool) -> Value {
         let st = match self.resolve(term).await {
             Ok(st) => st,
@@ -1330,14 +1329,6 @@ impl Worker {
         let id = pty_id(&st);
         // Not while an open counts.
         let _one = self.opening.lock().await;
-        if !off && !self.is_kept(&id) {
-            let (live, _) = self.sure_statuses().await;
-            let by = st.by();
-            let same = |s: &&Status| s.by().is_some_and(|b| by.is_some_and(|o| b.dev == o.dev && b.term == o.term));
-            if live.iter().filter(same).filter(|s| self.is_kept(&pty_id(s))).count() >= MAX_KEPT {
-                return refused(code::KEEP_FULL, &st);
-            }
-        }
         if !off {
             self.restart.marked(&id, self.asked_by_host(who));
         }
@@ -1679,18 +1670,19 @@ impl Worker {
     }
 
     /// The terminal `who` is, when it may open one more, and its status when it is here and answers; none when it is gone. A
-    /// silent holder may be one more of the caller's, and counts as one. One opened to stay (`keep`) counts among the
-    /// caller's [`MAX_KEPT`] only, any other among its [`MAX_CHILDREN`].
+    /// silent holder may be one more of the caller's, and counts as one. One opened to stay (`keep`) is not counted: there is
+    /// no cap on those (slots-unlimited); any other counts among the caller's [`MAX_CHILDREN`].
     async fn opener(&self, Asker { caller, far }: Asker<'_>, keep: bool) -> Result<Option<(By, Option<Status>)>, &'static str> {
         let scan = self.patient_scan().await;
         let opened = |s: &&Status| s.by().is_some_and(|b| b.dev == caller.dev && b.term == caller.term);
-        let (max, full) = if keep { (MAX_KEPT, code::KEEP_FULL) } else { (MAX_CHILDREN, code::TOO_MANY) };
-        let open = scan.live.iter().filter(opened).filter(|s| self.is_kept(&pty_id(s)) == keep).count();
-        if open >= max {
-            return Err(full);
-        }
-        if open + scan.silent >= max {
-            return Err(code::BUSY);
+        if !keep {
+            let open = scan.live.iter().filter(opened).filter(|s| !self.is_kept(&pty_id(s))).count();
+            if open >= MAX_CHILDREN {
+                return Err(code::TOO_MANY);
+            }
+            if open + scan.silent >= MAX_CHILDREN {
+                return Err(code::BUSY);
+            }
         }
         let by = |name: &str| by_of(caller, name);
         // Not looked for among the terminals here: one of them may have its id.
@@ -1860,7 +1852,7 @@ mod adopt;
 mod gated;
 mod restart;
 pub(super) use restart::{Tries as RestartTries, EVERY as RESTART_EVERY};
-pub use adopt::{AdoptReq, CANNOT as ADOPT_CANNOT, CREW as ADOPT_CREW, FULL as ADOPT_FULL, NO_HOST as ADOPT_NO_HOST};
+pub use adopt::{AdoptReq, CANNOT as ADOPT_CANNOT, CREW as ADOPT_CREW, NO_HOST as ADOPT_NO_HOST};
 pub(crate) use gated::{allow_keys, answers_permission, AskReq};
 
 #[cfg(test)]

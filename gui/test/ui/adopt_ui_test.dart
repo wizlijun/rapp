@@ -374,7 +374,8 @@ void main() {
       expect(await s.setTermAdopt('m1', 'term:pty:o', on: true), isFalse);
       expect(s.hint, '这台要先升级');
       expect(s.toast, isNull);
-      expect(MainState.adoptFailWords('adopt full', on: true), 'Host 已经管着 8 个交过来的终端，先收回一个');
+      // Only an older device still says adopt full (slots-unlimited).
+      expect(MainState.adoptFailWords('adopt full', on: true), '那台的 rApp 是旧版：Host 最多管 8 个交过来的终端。先升级那台，或者收回一个');
       expect(MainState.adoptFailWords('no host', on: true), '这台的 Host 没在岗');
     });
 

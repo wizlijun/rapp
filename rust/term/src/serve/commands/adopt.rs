@@ -7,7 +7,7 @@
 //! the Host and by any terminal that is not one of the Host's (§2.3).
 
 use super::*;
-use crate::serve::adopt::{self, Entry, MAX_ADOPTED};
+use crate::serve::adopt::{self, Entry};
 #[cfg(feature = "full")]
 use rapp_patrol::people::{self, Node, Whose};
 /// Without `full` (the JetKVM build) there is no Host, so nobody is one of its people.
@@ -21,8 +21,6 @@ use std::collections::BTreeMap;
 
 /// Why a terminal may not be handed to the Host: `{"error": CANNOT, "why": …, "msg": …}`.
 pub const CANNOT: &str = "cannot adopt";
-/// The Host already has [`MAX_ADOPTED`] terminals handed to it.
-pub const FULL: &str = "adopt full";
 /// There is no Host at work on this device (no Host Agent terminal marked).
 pub const NO_HOST: &str = "no host";
 /// A terminal of the Host's (one handed to it, its crew, those they opened) may not take one back itself.
@@ -125,20 +123,7 @@ impl Worker {
         people::host_people(here.as_deref(), &nodes, &[])
     }
 
-    /// How many handed over count against [`MAX_ADOPTED`] (§2.1.2): alive, or taken away and to be opened again (not stopped);
-    /// not those put away.
-    fn adopted_count(&self, live: &[Status]) -> usize {
-        let ids: Vec<String> = super::super::lock(&self.adopted).keys().cloned().collect();
-        ids.iter()
-            .filter(|id| {
-                live.iter().any(|s| pty_id(s) == **id)
-                    || key::named(id).and_then(|k| saved::read(&self.opts.pty_dir, &k)).is_some_and(|s| s.restorable())
-                        && self.restart.entry(id).stopped.is_none()
-            })
-            .count()
-    }
-
-    /// Hands `id` to the Host, counted and written under the open lock (§2.1.2 C6): two at once never make one too many.
+    /// Hands `id` to the Host, written under the open lock (§2.1.2 C6). There is no cap on how many (slots-unlimited).
     pub(super) async fn adopt_now(&self, id: &str) -> Value {
         let _one = self.opening.lock().await;
         if self.is_adopted(id) {
@@ -146,15 +131,12 @@ impl Worker {
         }
         let (live, _) = self.sure_statuses().await;
         self.prune_adopted(&live);
-        if self.adopted_count(&live) >= MAX_ADOPTED {
-            return json!({ "error": FULL, "term": id });
-        }
         self.set_adopted(id, true);
         json!({ "ok": true, "term": id, "adopted": true, "changed": true })
     }
 
     /// `adopt` (spec §2.3): hands `req.term` to this device's Host, or with `off` takes it back. The answer: `adopted` as it is
-    /// now, with `changed`; else why not (`no host`, `cannot adopt`, `adopt full`, `crew`), or `waiting` / `denied` for a card.
+    /// now, with `changed`; else why not (`no host`, `cannot adopt`, `crew`), or `waiting` / `denied` for a card.
     pub(crate) async fn adopt_cmd(&self, req: &AdoptReq, gone: impl Future<Output = ()>) -> Value {
         if let Some(h) = req.here.as_deref() {
             self.heard_here(h);
@@ -205,9 +187,6 @@ impl Worker {
             return self.adopt_now(&id).await;
         }
         // From a terminal of rApp's: a person says.
-        if self.adopted_count(&live) >= MAX_ADOPTED {
-            return json!({ "error": FULL, "term": id });
-        }
         let caller = from.as_ref().map(|f| Caller { dev: here.clone(), term: pty_id(f) });
         let host = super::super::lock(&self.host).clone();
         let hosts = caller.as_ref().is_some_and(|c| host.as_deref() == Some(c.term.as_str()) || self.people_of(&live).contains_key(&c.term));

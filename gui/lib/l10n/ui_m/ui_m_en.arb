@@ -831,7 +831,7 @@
   "msTakenBack": "Taken back from Host",
   "msAdoptTooOld": "Update this device first",
   "msAdoptNoHost": "This device's Host isn't on duty",
-  "msAdoptFull": "Host already looks after 8 handed-over terminals. Take one back first.",
+  "msAdoptFull": "That device runs an older rApp: its Host looks after 8 handed-over terminals at most. Update that device, or take one back.",
   "msAdoptCrew": "Host runs this terminal, so it can't be taken back from inside itself",
   "msAdoptGone": "This terminal is gone",
   "msAdoptFailed": "Couldn't hand it to Host: {why}",

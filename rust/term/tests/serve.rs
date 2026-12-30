@@ -5681,7 +5681,7 @@ fn opened(v: &Value) -> String {
     v["term"].as_str().unwrap().to_string()
 }
 
-/// SF-261213-28: those opened to stay do not count among the 8; up to 4 of them.
+/// SF-261213-28: those opened to stay do not count among the 8; as many of them as the caller likes (slots-unlimited).
 #[tokio::test]
 async fn kept_terminals_do_not_count_among_the_eight() {
     let w = homed_worker().await;
@@ -5692,12 +5692,12 @@ async fn kept_terminals_do_not_count_among_the_eight() {
     }
     assert_eq!(one(&w, open_cmd(Some(&boss), None, "/tmp", &[])).await, json!({"error": "too many"}));
     let mut kept = Vec::new();
-    for n in 1..=4 {
+    // The 5th and 6th as well: no cap on those opened to stay.
+    for n in 1..=6 {
         let id = opened(&one(&w, open_kept(&boss, &format!("stay{n}"))).await);
         assert!(told_keep(&w, &id).await, "{id}");
         kept.push(id);
     }
-    assert_eq!(one(&w, open_kept(&boss, "stay5")).await, json!({"error": "keep full"}));
     // Still none for work.
     assert_eq!(one(&w, open_cmd(Some(&boss), None, "/tmp", &[])).await, json!({"error": "too many"}));
     // The work ones are not marked.
@@ -5741,27 +5741,15 @@ async fn keep_and_keep_off_change_the_count() {
     }
     opened(&one(&w, work()).await);
     assert_eq!(one(&w, work()).await, json!({"error": "too many"}));
-    // A kept one ended: its place comes back.
-    let mut kept = Vec::new();
-    for n in 1..=4 {
-        kept.push(opened(&one(&w, open_kept(&boss, &format!("stay{n}"))).await));
+    // No cap on the kept ones (slots-unlimited): a 5th opened to stay, and one more marked afterwards, are no error.
+    for n in 1..=5 {
+        opened(&one(&w, open_kept(&boss, &format!("stay{n}"))).await);
     }
-    assert_eq!(one(&w, open_kept(&boss, "stay5")).await, json!({"error": "keep full"}));
     let kid3 = kids[0].1.clone();
-    assert_eq!(one(&w, keep_cmd(&boss, &kid3, false)).await, json!({"error": "keep full", "term": kid3}));
-    let gone = kept.pop().unwrap();
-    assert_eq!(one(&w, end_own(Some(&boss), &gone)).await, json!({"ok": true, "term": gone}));
-    let end = Instant::now() + WAIT;
-    loop {
-        let v = one(&w, open_kept(&boss, "stay6")).await;
-        if v["ok"] == true {
-            break;
-        }
-        assert_eq!(v, json!({"error": "keep full"}));
-        assert!(Instant::now() < end, "its place never came back");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert_eq!(one(&w, open_kept(&boss, "stay7")).await, json!({"error": "keep full"}));
+    assert_eq!(one(&w, keep_cmd(&boss, &kid3, false)).await, json!({"ok": true, "term": kid3, "keep": true}));
+    // Marked afterwards, it gives its place among the 8 back.
+    opened(&one(&w, work()).await);
+    assert_eq!(one(&w, work()).await, json!({"error": "too many"}));
     stop_all(w).await;
 }
 
@@ -6643,10 +6631,10 @@ async fn who_takes_back_and_what_the_host_may_not_do() {
     w.stop().await;
 }
 
-/// Spec §2.1.2, §2.1.1 (M3): at most 8; one ended goes from the list and makes room; one put away stays on it and does not
-/// count; two at once at the edge make one.
+/// Spec §2.1.2, §2.1.1 (M3), slots-unlimited: no cap on how many are handed over (a 9th, a 10th…); one ended goes from the
+/// list; one put away stays on it; two at once both go.
 #[tokio::test]
-async fn eight_at_most_and_what_counts() {
+async fn as_many_as_wanted_and_what_stays() {
     let w = Worker::start(None).await;
     let (_h, _host) = host_on(&w).await;
     let mut wins = Vec::new();
@@ -6661,13 +6649,10 @@ async fn eight_at_most_and_what_counts() {
     }
     let ninth = one(&w, adopt_req(&ids[8], false, true, None)).await;
     eprintln!("adopt: the ninth: {ninth}");
-    assert_eq!(ninth, json!({"error": "adopt full", "term": ids[8]}));
-    // Ended: off the list, and the ninth fits.
+    assert_eq!(ninth["adopted"], true, "{ninth}");
+    // Ended: off the list.
     assert_eq!(one(&w, json!({"op": "end", "term": ids[0]})).await["ok"], true);
     wait_gone(&w, &ids[0]).await;
-    let ninth = one(&w, adopt_req(&ids[8], false, true, None)).await;
-    eprintln!("adopt: the ninth after one ended: {ninth}");
-    assert_eq!(ninth["adopted"], true, "{ninth}");
     assert!(!adopted_ids(&w).await.contains(&ids[0]), "the one ended is gone from the list");
     // Put away: on the list, not counted.
     assert_eq!(one(&w, park(&ids[1], true)).await["ok"], true);
@@ -6676,15 +6661,13 @@ async fn eight_at_most_and_what_counts() {
     let parked = list["adopted"].as_array().unwrap().iter().find(|a| a["id"] == ids[1].as_str()).cloned().unwrap_or_default();
     eprintln!("adopt: put away, still on the list: {parked}");
     assert_eq!((&parked["alive"], &parked["parked"]), (&json!(false), &json!(true)), "{list}");
-    // 7 count now: two at once, one fits.
+    // 8 alive and one put away: two more at once, both go.
     let a = held(&w, adopt_req(&ids[9], false, true, None));
     let b = held(&w, adopt_req(&ids[10], false, true, None));
     let (a, b) = (a.await.unwrap(), b.await.unwrap());
-    eprintln!("adopt: two at once at the edge: {a} {b}");
-    let ok = [&a, &b].iter().filter(|v| v["adopted"] == true).count();
-    let full = [&a, &b].iter().filter(|v| v["error"] == "adopt full").count();
-    assert_eq!((ok, full), (1, 1), "{a} {b}");
-    assert_eq!(adopted_ids(&w).await.len(), 9, "8 counted and the one put away");
+    eprintln!("adopt: two at once past 8: {a} {b}");
+    assert_eq!((a["adopted"].clone(), b["adopted"].clone()), (json!(true), json!(true)), "{a} {b}");
+    assert_eq!(adopted_ids(&w).await.len(), 10, "9 alive and the one put away; the one ended gone");
     w.stop().await;
 }
 
