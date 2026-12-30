@@ -583,8 +583,8 @@ async fn ls(state: &Arc<State>) -> Value {
 }
 
 /// Puts each Host's `face` (`rapp_patrol::face::ls_face`) in its entry, with how far its voice is (`voice`) and, once
-/// it was started, its onboarding (`onboard`, onboard spec R7.1). One with no card has only those two, when it has a
-/// voice or an onboarding; else none.
+/// it was started, its onboarding (`onboard`, onboard spec R7.1). One with no card (so no voice either) has only those
+/// two, when its onboarding was started; else none.
 fn with_faces(hosts: &mut [Value], cards: &Value, tasks: &Value) {
     use rapp_patrol::face::{self, voice};
     for v in hosts {
@@ -593,7 +593,7 @@ fn with_faces(hosts: &mut [Value], cards: &Value, tasks: &Value) {
         let rec = tasks["tasks"].get(&d).filter(|r| r.is_object());
         let mut f = match &card {
             Some(c) => face::ls_face(c),
-            None if rec.is_some() || sound.is_some() => json!({}),
+            None if rec.is_some() => json!({}),
             None => continue,
         };
         f["voice"] = json!(voice::status(sound.as_ref()));
@@ -1160,14 +1160,17 @@ mod tests {
         with_faces(&mut hosts, &Value::Null, &Value::Null);
     }
 
-    /// onboard spec §7 (T11): each face says how far its voice is, and its onboarding only once it was started; with no
-    /// card, only those two, and none with neither.
+    /// onboard spec §7 (T11): each face says how far its voice (on its card) is, and its onboarding only once it was
+    /// started; with no card, only the two once started, and none otherwise.
     #[test]
     fn chat_ls_voice_and_onboard() {
         let card = |id: &str, device: &str, status: &str| json!({"v": 1, "id": id, "device": device, "status": status, "version": 1, "color": "#7B4FB0", "names": [{"name": "x"}]});
         let cards = json!({"v": 1,
-            "cards": {"hf-aaaaaaaa": card("hf-aaaaaaaa", "111111111", "candidates"), "hf-bbbbbbbb": card("hf-bbbbbbbb", "222222222", "sealed")},
-            "voices": {"222222222": {"status": "picked", "version": 1, "picked": {"n": 1}}, "333333333": {"status": "candidates", "version": 1}}});
+            "cards": {"hf-aaaaaaaa": card("hf-aaaaaaaa", "111111111", "candidates"), "hf-bbbbbbbb": card("hf-bbbbbbbb", "222222222", "sealed"), "hf-cccccccc": card("hf-cccccccc", "333333333", "draft")}});
+        let mut cards = cards;
+        cards["cards"]["hf-bbbbbbbb"]["voice"] = json!({"sha256": "s", "mime": "audio/wav", "size": 9, "at": "2026-12-31T10:00:00+09:00", "by": "owner"});
+        cards["cards"]["hf-bbbbbbbb"]["voice_round"] = json!({"version": 1, "candidates": [{"n": 1, "sha256": "s"}], "picked": {"n": 1, "sha256": "s", "at": "2026-12-31T10:00:00+09:00"}});
+        cards["cards"]["hf-cccccccc"]["voice_round"] = json!({"version": 1, "candidates": [{"n": 1, "sha256": "t"}], "picked": null});
         let tasks = json!({"v": 1, "tasks": {
             "111111111": {"state": "sent", "want": ["face", "voice"]},
             "222222222": {"state": "sent", "want": ["voice"]},
@@ -1176,7 +1179,7 @@ mod tests {
         with_faces(&mut hosts, &cards, &tasks);
         assert_eq!((hosts[0]["face"]["voice"].clone(), hosts[0]["face"]["onboard"].clone()), (json!("none"), json!("waiting_owner")), "{}", hosts[0]);
         assert_eq!((hosts[1]["face"]["voice"].clone(), hosts[1]["face"]["onboard"].clone(), hosts[1]["face"]["status"].clone()), (json!("picked"), json!("done"), json!("sealed")));
-        assert_eq!(hosts[2]["face"], json!({"voice": "candidates"}), "a voice, no card, never started");
+        assert_eq!((hosts[2]["face"]["voice"].clone(), hosts[2]["face"].get("onboard")), (json!("candidates"), None), "a voice, never started");
         assert_eq!(hosts[3]["face"], json!({"voice": "none", "onboard": "queued"}), "started, nothing come yet");
         assert!(hosts[4].get("face").is_none(), "neither");
         let mut hosts = vec![json!({"device": "111111111"})];

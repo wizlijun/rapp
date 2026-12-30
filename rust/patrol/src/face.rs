@@ -399,14 +399,16 @@ pub fn draft_into(doc: &Value, mut card: Value, me: &str, avoid: &[(String, Stri
     if opts > OPTIONS_MAX {
         return Err(Fail::Usage(format!("候选最多 {OPTIONS_MAX} 个")));
     }
-    for k in ["candidates", "picked", "sheets", "sheets_by", "review", "sealed", "history", "candidates_by", "voice"] {
+    for k in ["candidates", "picked", "sheets", "sheets_by", "review", "sealed", "history", "candidates_by", "voice", "voice_round"] {
         if let Some(o) = card.as_object_mut() {
             o.remove(k);
         }
     }
-    // The voice stored is not of the looks: drafted again it stays.
-    if let Some(v) = before.as_ref().map(|b| &b["voice"]).filter(|v| v.is_object()) {
-        card["voice"] = v.clone();
+    // The voice stored, and its round (onboard spec §3), are not of the looks: drafted again they stay.
+    for k in ["voice", "voice_round"] {
+        if let Some(v) = before.as_ref().map(|b| &b[k]).filter(|v| v.is_object()) {
+            card[k] = v.clone();
+        }
     }
     card["v"] = json!(1);
     card["id"] = json!(id);
@@ -452,7 +454,7 @@ pub fn draft_into(doc: &Value, mut card: Value, me: &str, avoid: &[(String, Stri
         card["brief"] = brief(&card);
     }
     card["drafted"] = json!({"by": me, "at": now});
-    // The document as it was but this card: the other cards and the voices are kept.
+    // The document as it was but this card: the other cards are kept.
     let mut doc = cards_doc(doc);
     doc["cards"][&id] = card.clone();
     Ok((doc, card))
@@ -558,10 +560,14 @@ fn cards_doc(doc: &Value) -> Value {
 
 /// The voice sample (round-table data spec 2026-12-31 §3.1): `voice` is its `{"sha256", "mime", "size"}`. This device's
 /// Host (`me`) stores its own until the card is sealed; from then on, and any other's, only the owner does. Of a sealed
-/// card the history says which sample was put aside.
+/// card the history says which sample was put aside. One the owner put there (picked, onboard spec §3) is not the Host's
+/// to replace (`voice_picked`).
 pub fn voice_into(mut card: Value, voice: Value, me: &str, owner: bool, now: &str) -> Result<Value, Fail> {
     if !owner && (card["device"] != me || card["status"] == "sealed") {
         return Err(Fail::Code("owner only"));
+    }
+    if !owner && card["voice"]["by"] == "owner" {
+        return Err(Fail::Code("voice_picked"));
     }
     let before = card["voice"]["sha256"].clone();
     if card["status"] == "sealed" && before.is_string() && before != voice["sha256"] {

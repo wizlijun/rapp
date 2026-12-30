@@ -144,15 +144,27 @@ async fn card_on(d: &To, device: &str, name: &str, status: &str) {
     .unwrap();
 }
 
-/// The voice of `device` put straight in, at `status`.
+/// The voice of `device` put straight on its card (`card_on` first), at `status`.
 async fn voice_on(d: &To, device: &str, status: &str) {
-    let mut v = json!({"status": status, "version": 1, "candidates_at": "2026-12-31T11:30:00+09:00",
-        "candidates": [{"n": 1, "sha256": "aa", "seconds": 8.4, "by": "537063009", "too_close": false, "closest": {"device": XIAOBU, "similarity": 0.41}}]});
+    let mut v = json!({"version": 1, "candidates_at": "2026-12-31T11:30:00+09:00", "picked": null, "history": [],
+        "candidates": [{"n": 1, "sha256": "aa", "size": 9, "seconds": 8.4, "by": "537063009", "too_close": false, "closest": {"device": XIAOBU, "similarity": 0.41}}]});
+    let at = "2026-12-31T12:00:00+09:00";
     if status == "picked" {
-        v["picked"] = json!({"n": 1, "sha256": "aa", "at": "2026-12-31T12:00:00+09:00", "by": "owner"});
+        v["picked"] = json!({"n": 1, "sha256": "aa", "at": at, "by": "owner"});
     }
     let mut c = open(d).await.unwrap();
-    try_edit_with(&mut c, FACE_DOC, 1, &|doc| Ok::<_, ()>(voice::put_voice(&doc, device, &v))).await.unwrap().unwrap();
+    try_edit_with(&mut c, FACE_DOC, 1, &|mut doc: Value| {
+        for card in doc["cards"].as_object_mut().ok_or(())?.values_mut().filter(|c| c["device"] == device) {
+            card["voice_round"] = v.clone();
+            if status == "picked" {
+                card["voice"] = json!({"sha256": "aa", "mime": "audio/wav", "size": 9, "at": at, "by": "owner"});
+            }
+        }
+        Ok::<_, ()>(doc)
+    })
+    .await
+    .unwrap()
+    .unwrap();
 }
 
 async fn doc_of(d: &To, name: &str) -> Value {

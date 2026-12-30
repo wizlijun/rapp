@@ -322,17 +322,33 @@ fn review_pass_seals_after_pick() {
 }
 
 #[test]
-fn draft_keeps_the_voices() {
-    let voices = json!({"591813612": {"status": "picked", "version": 1}, "183996212": {"status": "candidates"}});
-    let doc = json!({"v": 1, "cards": {"hf-xiaobu22": xiaobu()}, "voices": voices});
+fn draft_keeps_the_voice() {
+    let round = json!({"version": 2, "candidates": [{"n": 1, "sha256": "v1"}], "picked": null, "history": [{"version": 1, "sha256": "a"}]});
+    let sample = json!({"sha256": "a", "mime": "audio/wav", "size": 9, "at": NOW, "by": "owner"});
+    let doc = json!({"v": 1, "cards": {"hf-xiaobu22": xiaobu()}});
     let (doc, card) = draft_into(&doc, draft_of(three()), "591813612", &[], NOW, b"seed").unwrap();
-    assert_eq!(doc["voices"], voices, "a new draft takes the card's place, not the voices'");
-    let (doc, _) = draft_into(&doc, draft_of(three()), "591813612", &[], NOW, b"other").unwrap();
-    assert_eq!(doc["voices"], voices, "twice");
-    assert_eq!(put(&doc, &card)["voices"], voices);
-    // Voices but no card yet (a backfill before any draft).
-    let only = json!({"v": 1, "voices": voices});
-    let (doc, _) = draft_into(&only, draft_of(three()), "591813612", &[], NOW, b"seed").unwrap();
-    assert_eq!((doc["voices"].clone(), doc["cards"].as_object().unwrap().len()), (voices.clone(), 1));
-    assert_eq!(put(&only, &card)["voices"], voices);
+    let mut card = card;
+    (card["voice_round"], card["voice"]) = (round.clone(), sample.clone());
+    let doc = put(&doc, &card);
+    let (doc, again) = draft_into(&doc, draft_of(three()), "591813612", &[], NOW, b"other").unwrap();
+    assert_eq!((again["voice_round"].clone(), again["voice"].clone()), (round.clone(), sample.clone()), "a new draft is of the looks: the voice stays");
+    let (_, twice) = draft_into(&doc, draft_of(three()), "591813612", &[], NOW, b"third").unwrap();
+    assert_eq!(twice["voice_round"], round, "twice");
+    // A draft that says something of a voice of its own: not taken.
+    let mut d = draft_of(three());
+    d["voice_round"] = json!({"version": 9});
+    let (_, mine) = draft_into(&doc, d, "591813612", &[], NOW, b"fourth").unwrap();
+    assert_eq!(mine["voice_round"], round);
+}
+
+#[test]
+fn the_hosts_own_sample_never_replaces_the_owners() {
+    let (_, card) = draft_into(&json!(null), draft_of(three()), "591813612", &[], NOW, b"s").unwrap();
+    let mine = json!({"sha256": "m", "mime": "audio/wav", "size": 9});
+    let card = voice_into(card, mine.clone(), "591813612", false, NOW).unwrap();
+    let card = voice_into(card, json!({"sha256": "m2", "mime": "audio/wav", "size": 9}), "591813612", false, NOW).unwrap();
+    assert_eq!(card["voice"]["by"], "591813612", "its own, before the seal");
+    let card = voice_into(card, json!({"sha256": "o", "mime": "audio/wav", "size": 9}), "591813612", true, NOW).unwrap();
+    assert_eq!(voice_into(card.clone(), mine, "591813612", false, NOW).unwrap_err(), Fail::Code("voice_picked"), "the owner's stays");
+    assert_eq!(voice_into(card, json!({"sha256": "o3", "mime": "audio/wav", "size": 9}), "250068177", true, NOW).unwrap()["voice"]["sha256"], "o3", "the owner may");
 }

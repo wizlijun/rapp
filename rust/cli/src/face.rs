@@ -201,7 +201,6 @@ pub fn line_of(r: &Value) -> String {
         "self_review" => "把关要第三位：不是这位 Host，也不是画定妆稿的那位".into(),
         "no_sheets" => "还没交定妆稿".into(),
         "no card" => "这位 Host 还没有身份卡（它自己先 rapp host face draft）".into(),
-        "no voice" => "这位还没有声音候选".into(),
         "voice_picked" => "没交 · 这位的声音东家已经挑定了；东家说「再来三个」以后才收新的一轮".into(),
         "no_recording" if r["picked"] == true => "东家挑的记下了，但中心服务里找不到这一段录音：东家说「再来三个」重出一轮".into(),
         "no_recording" => "没挑 · 中心服务里找不到这一段录音：让管念字的那台重交这一轮".into(),
@@ -223,10 +222,12 @@ pub fn line_of(r: &Value) -> String {
     }
 }
 
-/// [`line_of`] for the answer to `cmd`: a voice that is too big is not a picture.
+/// [`line_of`] for the answer to `cmd`: a voice that is too big is not a picture; a voice with no round to pick from is
+/// not a card's step.
 pub fn line_for(cmd: &Cmd, r: &Value) -> String {
     match (cmd, r["error"].as_str()) {
-        (Cmd::Voices { .. }, Some("too_big")) => "没交 · 声音太大：每段不超过 2 MB".into(),
+        (Cmd::Voices { .. }, Some("too_big")) => "没交 · 声音太大：每段不超过 1 MB，一轮加起来不超过 5 MB".into(),
+        (Cmd::Pick { voice: true, .. }, Some("state")) => "这位还没有声音候选".into(),
         _ => line_of(r),
     }
 }
@@ -432,18 +433,11 @@ pub async fn run(cmd: Cmd, json_out: bool) -> ! {
             }
             put(json_out, &r, &lines)
         }
-        Cmd::Show(_) if r["card"].is_null() => {
-            let mut lines = vec!["这位还没有身份卡".to_string()];
-            lines.extend(voice_lines(&r["voice"]));
-            if center {
-                lines.push(copy());
-            }
-            put(json_out, &r, &lines)
-        }
         Cmd::Show(_) => {
             let mut lines = card_lines(&r["card"]);
-            if r["card"]["voice"].is_object() {
-                lines.extend(voice_lines(&r["card"]["voice"]));
+            // The voice in the onboard spec's shape, beside the card (the card's own `voice` is the sample).
+            if r["voice"].is_object() {
+                lines.extend(voice_lines(&r["voice"]));
             }
             if center {
                 lines.push(copy());
@@ -456,7 +450,6 @@ pub async fn run(cmd: Cmd, json_out: bool) -> ! {
             put(json_out, &r, &lines)
         }
         Cmd::Get { on: _, to } => {
-            // Only a voice and no card yet: no id.
             let dir = to.unwrap_or_else(|| PathBuf::from(r["id"].as_str().or(r["device"].as_str()).unwrap_or("face")));
             let written = match write_pictures(&r, &dir) {
                 Ok(w) => w,
@@ -690,9 +683,11 @@ mod tests {
         assert_eq!(line(json!({"error": "backfill_device"})), "没补 · 这个设备号不在补录的七位里");
         assert_eq!(line(json!({"error": "backfill_done"})), "没补 · 这位的声音已经定了，补录每位只能一次");
         assert_eq!(line(json!({"error": "backfill_closed"})), "没补 · 补录 2027-01-15 起关了");
-        assert_eq!(line(json!({"error": "no voice"})), "这位还没有声音候选");
-        assert_eq!(line(json!({"error": "too_big"})), "没交 · 声音太大：每段不超过 2 MB");
-        assert_eq!(line_for(&Cmd::Candidates { on: "x".into(), files: vec![] }, &json!({"error": "too_big"})), "没交 · 图太大：一位的图加起来不超过 3 MB");
+        let pick = Cmd::Pick { on: "x".into(), n: 1, words: None, voice: true };
+        assert_eq!(line_for(&pick, &json!({"error": "state"})), "这位还没有声音候选");
+        assert!(line_for(&Cmd::Pick { on: "x".into(), n: 1, words: None, voice: false }, &json!({"error": "state"})).contains("卡还没到这一步"));
+        assert_eq!(line(json!({"error": "too_big"})), "没交 · 声音太大：每段不超过 1 MB，一轮加起来不超过 5 MB");
+        assert_eq!(line_for(&Cmd::Candidates { on: "x".into(), files: vec![] }, &json!({"error": "too_big"})), "没交 · 太大了：一位的图和声音加起来不超过 3 MB");
         assert_eq!(line(json!({"error": "center_down"})), "中心服务连不上，什么也没写；过一会再来");
         assert_eq!((exit_of("not_voice_maker"), exit_of("backfill_done"), exit_of("not_wav")), (1, 1, 1));
         assert_eq!(voice_head(&v, &json!({"voice": {}})), "声音候选交上去了，等东家在圆桌里挑");

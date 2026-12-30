@@ -136,7 +136,8 @@ description: 收到以「捏脸：」「入职：」「定声请求：」开头�
    rapp host face voices <请求里的设备号> c1.wav c2.wav c3.wav --text '<参考句>' --desc '<描述>' --meta meta.json
    ```
 
-   - 每段要是 WAV、单声道、16 位、3 到 15 秒、不超过 2 MB。
+   - 每段要是 WAV、单声道、16 位、3 到 15 秒、不超过 1 MB；一轮加起来不超过 5 MB。出 24 kHz 的：15 秒是 720 KB，放得下；44.1 kHz 的 15 秒有 1.3 MB，放不下。
+   - 说 `no card`：这位还没有身份卡，请他先起草（`rapp host face draft`），再交。
    - 说 `not_voice_maker`：你这台在名录里没有 `tts` 服务，先登记。
    - 说 `voice_picked`：这位的声音东家已经挑定了，不收新的一轮；等东家说「再来三个」以后再交。
 3. 有一段被标了「太像某位」：不交，回请求的人，请他换一句描述。
@@ -149,7 +150,7 @@ rapp host face show --json
 ```
 
 - `status`：`draft` 在起草，`candidates` 等东家挑，`picked` 在画定妆稿，`sheets` 等东家定下来（以前的卡），`sealed` 定下来了。
-- `voice.status`：没有这一项是还没有声音，`candidates` 等东家挑，`picked` 定了。
+- `voice_round`：声音候选这一轮；`voice`：定下的声音样本，`by` 是 `owner` 就是东家挑定的。入职走到哪一步看 `rapp host onboard show <设备> --json` 的 `voice.status`：`none` 还没有，`candidates` 等东家挑，`picked` 定了。
 - 连不上中心服务时读的是本机的副本，只能看，不能改。
 
 ## 规矩

@@ -20,8 +20,9 @@
 //! `ipc::OWNER_ONLY`). The voice is this device's Host's to store until the card is sealed, then the owner's
 //! (`host_face_voice`, owner only too).
 //!
-//! A Host's voice (onboard spec §3) is kept beside the cards, by device, with its recordings: [`face_voice`]. `show` and
-//! `get` give it with the card, or alone when there is no card.
+//! A Host's voice (onboard spec §3) is on its card: the round as `voice_round`, the one the owner picked as the voice
+//! sample, the round's recordings in `host-voice-<card id>` ([`face_voice`]). `show` and `get` give it as `voice`, in the
+//! spec's shape.
 
 use crate::center_doc::{get_with, open, try_edit_with};
 use crate::host::face_voice;
@@ -168,15 +169,9 @@ pub(crate) async fn run<D: Dial>(d: Option<&D>, at: &Place, cmd: &Value, now_ms:
         }
         "show" => {
             let (doc, center) = read_cards(d, at).await;
-            let v = voice::voice_of(&doc, &device);
+            // The card as it is (its `voice` is the sample), and the voice in the onboard spec's shape beside it.
             match face::card_of(&doc, &device) {
-                Some(mut card) => {
-                    if let Some(v) = &v {
-                        card["voice"] = v.clone();
-                    }
-                    json!({"ok": true, "card": card, "voice": v, "center": center})
-                }
-                None if v.is_some() => json!({"ok": true, "card": null, "voice": v, "center": center}),
+                Some(card) => json!({"ok": true, "voice": voice::section(&card), "card": card, "center": center}),
                 None => json!({"ok": false, "error": "no card", "device": device, "center": center}),
             }
         }
@@ -344,11 +339,11 @@ async fn pictures<D: Dial>(d: Option<&D>, at: &Place, op: &str, device: &str, cm
 }
 
 /// The voice sample in a card's list of files, and the one it took the place of.
-const VOICE: &str = "voice";
+pub(super) const VOICE: &str = "voice";
 const VOICE_OLD: &str = "voice-old";
 
 /// What counts against [`FILES_MAX`].
-fn size_of(files: &serde_json::Map<String, Value>) -> usize {
+pub(super) fn size_of(files: &serde_json::Map<String, Value>) -> usize {
     files.iter().filter(|(k, _)| *k != VOICE_OLD).map(|(_, f)| f["size"].as_u64().unwrap_or(0) as usize).sum()
 }
 
@@ -360,16 +355,41 @@ async fn put_pieces(c: &mut Conn, p: &Pic, now_ms: u64) -> Result<(), Value> {
     Ok(())
 }
 
-/// Whether any card's list of files in the center service names `sha`; not known, it is taken to.
-async fn is_named(c: &mut Conn, sha: &str) -> bool {
+/// Whether any card's list of files, or of its voice's round (`face_voice`), in the center service names `sha`; not
+/// known, it is taken to.
+pub(super) async fn is_named(c: &mut Conn, sha: &str) -> bool {
     let Ok((_, doc)) = get_with(c, DOC).await else { return true };
     for card in face::cards(&doc) {
-        match get_with(c, &files_doc(card["id"].as_str().unwrap_or_default())).await {
-            Ok((_, list)) if !list["files"].as_object().is_some_and(|f| f.values().any(|f| f["sha256"] == sha)) => {}
-            _ => return true,
+        let id = card["id"].as_str().unwrap_or_default();
+        for list in [files_doc(id), face_voice::voice_files_doc(id)] {
+            match get_with(c, &list).await {
+                Ok((_, list)) if !list["files"].as_object().is_some_and(|f| f.values().any(|f| f["sha256"] == sha)) => {}
+                _ => return true,
+            }
         }
     }
     false
+}
+
+/// The files of the card's list `list` with `entry` as the voice, the one before (another) as `voice-old`.
+pub(super) fn with_voice(list: &Value, entry: &Value) -> serde_json::Map<String, Value> {
+    let mut files = list["files"].as_object().cloned().unwrap_or_default();
+    if let Some(old) = files.insert(VOICE.into(), entry.clone()).filter(|f| f["sha256"] != entry["sha256"]) {
+        files.insert(VOICE_OLD.into(), old);
+    }
+    files
+}
+
+/// The list of card `id` written with `entry` as its voice, from the list as it is then; the one put aside in `before`
+/// (the list as read first) cleared after, unless a list still names it: two Hosts may have been given the same sample.
+pub(super) async fn list_voice(c: &mut Conn, id: &str, entry: &Value, before: &Value, now_ms: u64) -> Result<(), Value> {
+    try_edit_with(c, &files_doc(id), now_ms, &|list: Value| Ok::<_, ()>(json!({"v": 1, "id": id, "files": with_voice(&list, entry)}))).await.map_err(fail)?.ok();
+    if let Some(sha) = before["files"][VOICE_OLD]["sha256"].as_str().filter(|s| *s != entry["sha256"]) {
+        if !is_named(c, sha).await {
+            clear_pieces(c, sha, FILES_MAX.div_ceil(CHUNK), now_ms).await;
+        }
+    }
+    Ok(())
 }
 
 /// The voice sample `file` (`{"data": base64}`) for the card of the Host on `device`, asked by the owner or by this
@@ -400,15 +420,8 @@ async fn put_voice<D: Dial>(d: Option<&D>, at: &Place, device: &str, file: &Valu
     change(card.clone()).map_err(fail_of)?;
     let id = card["id"].as_str().unwrap_or_default().to_string();
     let entry = json!({"mime": p.mime, "sha256": p.sha, "size": p.bytes.len(), "parts": p.bytes.len().div_ceil(CHUNK)});
-    let with_voice = |list: &Value| {
-        let mut files = list["files"].as_object().cloned().unwrap_or_default();
-        if let Some(old) = files.insert(VOICE.into(), entry.clone()).filter(|f| f["sha256"] != entry["sha256"]) {
-            files.insert(VOICE_OLD.into(), old);
-        }
-        files
-    };
     let (_, list) = get_with(&mut c, &files_doc(&id)).await.map_err(fail)?;
-    let total = size_of(&with_voice(&list));
+    let total = size_of(&with_voice(&list, &entry));
     if total > FILES_MAX {
         return Err(json!({"ok": false, "error": "too_big", "size": total, "max": FILES_MAX}));
     }
@@ -417,18 +430,12 @@ async fn put_voice<D: Dial>(d: Option<&D>, at: &Place, device: &str, file: &Valu
     if r["ok"] != true {
         return Err(r);
     }
-    try_edit_with(&mut c, &files_doc(&id), now_ms, &|list: Value| Ok::<_, ()>(json!({"v": 1, "id": id, "files": with_voice(&list)}))).await.map_err(fail)?.ok();
-    // The one kept until now, unless a card still has it: two Hosts may have been given the same sample.
-    if let Some(sha) = list["files"][VOICE_OLD]["sha256"].as_str() {
-        if !is_named(&mut c, sha).await {
-            clear_pieces(&mut c, sha, FILES_MAX.div_ceil(CHUNK), now_ms).await;
-        }
-    }
+    list_voice(&mut c, &id, &entry, &list, now_ms).await?;
     keep_pic(at, &id, VOICE, p.mime, &p.bytes, &card);
     Ok(r)
 }
 
-async fn step_on(c: &mut Conn, at: &Place, device: &str, now_ms: u64, change: &(dyn Fn(Value) -> Result<Value, Fail> + Sync)) -> Value {
+pub(super) async fn step_on(c: &mut Conn, at: &Place, device: &str, now_ms: u64, change: &(dyn Fn(Value) -> Result<Value, Fail> + Sync)) -> Value {
     let r = try_edit_with(c, DOC, now_ms, &|doc: Value| {
         let card = face::card_of(&doc, device).ok_or(Fail::Code("no card"))?;
         Ok(face::put(&doc, &change(card)?))
@@ -474,30 +481,23 @@ pub(super) fn keep_pic(at: &Place, id: &str, name: &str, mime: &str, bytes: &[u8
     }
 }
 
-/// The pictures of the card of the Host on `device` and the recordings of its voice (`rapp host face get`): from the center
-/// service, each checked by its sum, and kept here; not reached, the copy kept here. A voice with no card has no `id`.
+/// The pictures of the card of the Host on `device`, its voice sample and the recordings of its voice's round (`rapp host
+/// face get`): from the center service, each checked by its sum, and kept here; not reached, the copy kept here.
 async fn get<D: Dial>(d: Option<&D>, at: &Place, device: &str) -> Value {
     let (doc, center) = read_cards(d, at).await;
-    let card = face::card_of(&doc, device);
-    let v = voice::voice_of(&doc, device);
-    if card.is_none() && v.is_none() {
-        return json!({"ok": false, "error": "no card", "device": device, "center": center});
-    }
-    let id = card.as_ref().and_then(|c| c["id"].as_str()).map(String::from);
-    let owner = card.clone().unwrap_or_else(|| json!({"device": device}));
+    let Some(card) = face::card_of(&doc, device) else { return json!({"ok": false, "error": "no card", "device": device, "center": center}) };
+    let id = card["id"].as_str().unwrap_or_default().to_string();
     let mut c = match (center, d) {
         (true, Some(d)) => open(d).await.ok(),
         _ => None,
     };
     let mut out = serde_json::Map::new();
     let mut from_center = c.is_some();
-    if let Some(id) = &id {
-        from_center &= files_into(c.as_mut(), at, &files_doc(id), id, &owner, &mut out).await;
+    from_center &= files_into(c.as_mut(), at, &files_doc(&id), &id, &card, &mut out).await;
+    if voice::round_of(&card).is_some() {
+        from_center &= files_into(c.as_mut(), at, &face_voice::voice_files_doc(&id), &face_voice::voice_dir(&id), &card, &mut out).await;
     }
-    if v.is_some() {
-        from_center &= files_into(c.as_mut(), at, &face_voice::voice_files_doc(device), &face_voice::voice_dir(device), &owner, &mut out).await;
-    }
-    json!({"ok": true, "id": id, "device": device, "files": out, "voice": v, "center": from_center})
+    json!({"ok": true, "id": id, "device": device, "files": out, "voice": voice::section(&card), "center": from_center})
 }
 
 /// The files of the list `list` into `out`: from the center service by `c`, each checked by its sum and kept here in

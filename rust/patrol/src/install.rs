@@ -126,8 +126,9 @@ const SHIPPED: [&str; 79] = [
     "08a003bdea3dc574",
     // rapp-tv: the dispatch skill tells of the round table's TV.
     "d25236ec21e70872",
-    // The face skill with the onboard task and the voice requests (host-onboard spec §6), the sheets sealed on a pass (§8).
-    "c14459af8cfa7b3a",
+    // The face skill with the onboard task and the voice requests (host-onboard spec §6), the sheets sealed on a pass (§8);
+    // the voice on the card, 1 MB a recording (after rt-data).
+    "181fed44fc006362",
     // model-defaults: the dispatch skill names Opus 5.6 as the default.
     "546521d613ae55bd",
 ];

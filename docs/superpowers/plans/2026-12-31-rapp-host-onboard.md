@@ -15,7 +15,7 @@
 - 只有东家：`host_onboard_start`、`host_onboard_again`、`host_face_pick`（含 `voice: true`）进 `ipc::OWNER_ONLY`；Host 终端里退出 5，外部风险卡片里退出 6（现成的 `risk_card`）。命令行的 `pick`/`seal` 不放宽。
 - 退出码照 `rapp host face` 现成的：0；1 没做成；2 用法不对；4 中心服务连不上/没接；5 不是东家；6 外部风险卡片。
 - 中心服务连不上：`start`、`again`、`voices`、`pick` 什么都不写、什么都不送（T13）。
-- 声音候选（R3.3）：WAV、PCM、单声道、16 位、3–15 秒、不超过 2 MB；一轮 1 到 5 段。
+- 声音候选（R3.3）：WAV、PCM、单声道、16 位、3–15 秒、不超过 1 MB（照 rt-data 的 `VOICE_MAX`，不是规格的 2 MB）；一轮 1 到 5 段，合计不超过 5 MB。
 - 只收名录里登记了 `svc:<交的那台>:tts` 的那台交的声音（R3.4），否则 `not_voice_maker`。
 - 参考句：`你好，我是<名字>。今天的活我接了，做完第一时间告诉你。有拿不准的地方，我会先来问。`
 - 送给 Host 的话：`入职：东家给你发了入职任务单。运行 rapp host onboard task 读它，照 rapp-host-face 技能做。`；再来三个：`入职：东家要<长相|声音>再来三个：<话>`（没写话就到「再来三个」为止）。
@@ -26,8 +26,8 @@
 
 ## 定下的存法（报告里写了为什么）
 
-- **声音一节按设备号存，不挂在卡上**：`host-face` 文档多一个键 `voices: {"<设备号>": voice}`；录音的文件表是 `host-voice-<设备号>`（`{"v":1,"device","files":{"v1".."v5","voice","vh<版本>": {"mime":"audio/wav","sha256","size","parts"}}}`），切块照旧是 `hfb-<sha 前 16>-<k>`。`show`、`get` 把它并进卡（`card.voice`）给出去。原因：七位补录时不一定有卡；`--only voice` 可以没有卡；Host 重新起草（`draft_into` 拿新卡整个替掉）不会把声音冲掉。
-- 声音的文件总量另算：`VOICE_FILES_MAX = 12 MB`（5 段候选 + 挑定的 1 段），`vh*` 不算；图的 `FILES_MAX` 3 MB 不动（V4）。
+- **声音挂在卡上，照 rt-data 的存法**（太一 12-31 定，换到 rt-data 进 main 之后）：候选这一轮是卡的 `voice_round` = `{version, description, text, candidates, candidates_at, candidates_by, picked, history}`，录音的文件表是 `host-voice-<卡号>`（`{"v":1,"id","files":{"v1".."v5"}}`）；东家挑定的那一段就是 rt-data 的 `card.voice = {sha256, mime, size, at, by: "owner"}`，卡的文件表 `host-face-<卡号>` 里的 `voice` 指向候选同样的切块（不重传），换下来的进 `voice-old`。切块照旧是 `hfb-<sha 前 16>-<k>`，没有任何文件表再提到的才清掉。要先有卡（补录也是）。`show`、`get` 另给顶层 `voice`（规格 §3 的形状），不并进 `card.voice`。
+- 上限：一段 1 MB；一轮 5 MB（`voice::ROUND_MAX`），不算进卡的 3 MB；挑定的那一段算进卡的 `FILES_MAX`（3 MB，`voice-old` 不算），超了回 `too_big`。
 - 入职记录：中心服务文档 `host-onboard`：`{"v":1,"tasks":{"<设备号>": rec}}`，`rec = {"state":"queued|sent","want":["face","voice"],"note","task","at","by","pending":[{"line","claimed_at_ms"?}…],"sent_at","reminded","again":{"face":at,"voice":at}}`。`waiting_owner`、`done` 不存，读的时候推算。
 - 送话：`start`/`again` 先读中心服务（连不上就停），再当场送一次（本机走 `send::here_unless`，别的设备走 `rapp chat say --owner` 那条路，`From::Desk`），送到（或「可能送到了」）记 `sent`，没送到把那一句放进 `pending`、记 `queued`。Host 那台的组件每分钟看一次自己的记录，有 `pending` 就 `deliver`，送到一条删一条（T3：只送一次）。
 
