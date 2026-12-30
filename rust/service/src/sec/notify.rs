@@ -4,13 +4,17 @@
 //! this device has a Host that sends one, else on its own (`sec-daily`).
 //!
 //! What is said never carries an IP address, a device name, a fingerprint or a finding's id: only counts and the
-//! level (spec §6.6). A finding's id is in its emit's key only. When each was told is kept in `local/sec/sent.json`
-//! (`{"<finding id>": <unix seconds>, "sec-down": …, "sec-daily": …}`).
+//! level (spec §6.6). Not even a finding's id: its emit's key is `sec-<alias>`, a random alias kept per finding (an id is
+//! a hash of the rule, the address range and the day, which the center service could guess back). When each was told
+//! and the aliases are kept in `local/sec/sent.json` (`{"<finding id>": <unix seconds>, "sec-down": …, "sec-daily": …,
+//! "alias": {"<finding id>": "<12 hex digits>"}}`).
 
 use crate::sec::ledger;
 use crate::state::State;
 use rapp_sec::finding::HIGH;
+use rand::Rng;
 use rapp_sec::{time, Allow, Book, Merged};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -32,15 +36,56 @@ pub const DOWN_TEXT: &str = "安全巡检停了";
 /// What is told is forgotten after this long (the book keeps a finding 90 days).
 const KEEP_SECS: u64 = 90 * DAY;
 
-/// When each was told.
-type Sent = BTreeMap<String, u64>;
+/// `sent.json`: when each was told, and the alias each finding is told by.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Sent {
+    #[serde(default)]
+    alias: BTreeMap<String, String>,
+    #[serde(flatten)]
+    at: BTreeMap<String, u64>,
+}
+
+impl Sent {
+    #[cfg(test)]
+    fn new() -> Sent {
+        Sent::default()
+    }
+
+    fn get(&self, key: &str) -> Option<&u64> {
+        self.at.get(key)
+    }
+
+    fn contains_key(&self, key: &str) -> bool {
+        self.at.contains_key(key)
+    }
+
+    fn insert(&mut self, key: String, at: u64) {
+        self.at.insert(key, at);
+    }
+
+    fn remove(&mut self, key: &str) {
+        self.at.remove(key);
+    }
+
+    /// The alias finding `id` is told by, if it was.
+    fn alias(&self, id: &str) -> Option<&str> {
+        self.alias.get(id).map(String::as_str)
+    }
+
+    /// The alias finding `id` is told by: a new random one the first time.
+    fn alias_of(&mut self, id: &str) -> String {
+        self.alias.entry(id.to_string()).or_insert_with(|| format!("{:012x}", rand::rng().random::<u64>() & 0xffff_ffff_ffff)).clone()
+    }
+}
 
 fn load_sent(dir: &Path) -> Sent {
     std::fs::read(dir.join(SENT)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 fn save_sent(dir: &Path, sent: &mut Sent, now: u64) {
-    sent.retain(|_, at| at.saturating_add(KEEP_SECS) > now);
+    sent.at.retain(|_, at| at.saturating_add(KEEP_SECS) > now);
+    let at = &sent.at;
+    sent.alias.retain(|id, _| at.contains_key(id));
     let Ok(text) = serde_json::to_vec(sent) else { return };
     let _ = std::fs::create_dir_all(dir);
     let tmp = dir.join("sent.json.tmp");
@@ -80,10 +125,15 @@ pub(crate) fn plan_after(sent: &mut Sent, m: &Merged, book: &Book, now: u64) -> 
             continue;
         }
         sent.insert(id.clone(), now);
-        out.push(body("ask", &format!("sec-{id}"), &ask_text(n)));
+        out.push(body("ask", &format!("sec-{}", sent.alias_of(id)), &ask_text(n)));
     }
     let push = (!out.is_empty() && n > 0).then_some(n);
     (out, push)
+}
+
+/// The clear of finding `id`'s emit, once the owner handled it (正常, 是我加的, 30 天别报); none when it was never told.
+pub(crate) fn plan_clear(sent: &Sent, id: &str) -> Option<Value> {
+    sent.alias(id).map(|a| body("clear", &format!("sec-{a}"), ""))
 }
 
 /// What to say of `fails` failed cycles in a row: 「安全巡检停了」 once at `DOWN_AT`, cleared at 0 after that; else
@@ -167,6 +217,13 @@ pub async fn after(state: &Arc<State>, m: &Merged, book: &Book) {
     }
     #[cfg(not(feature = "full"))]
     let _ = push;
+}
+
+/// Finding `id` was handled: its emit, if it was told, is cleared.
+pub async fn clear(state: &Arc<State>, id: &str) {
+    if let Some(said) = plan_clear(&load_sent(&ledger::dir(&state.home)), id) {
+        emit(state, said);
+    }
 }
 
 /// The engine failed `fails` cycles in a row: 「安全巡检停了」 once at 2, cleared when it works again.
@@ -280,7 +337,20 @@ mod tests {
         assert_eq!(push, Some(1));
         let e = &emits[0];
         assert_eq!((e["t"].as_str(), e["src"].as_str(), e["level"].as_str()), (Some("emit"), Some("sec"), Some("ask")));
-        assert_eq!(e["key"], json!(format!("sec-{}", one.id)));
+        let key = e["key"].as_str().unwrap();
+        assert!(!key.contains(&one.id), "the key is not the finding's id: {key}");
+        let alias = key.strip_prefix("sec-").unwrap();
+        assert!(alias.len() == 12 && alias.bytes().all(|b| b.is_ascii_hexdigit()), "{key}");
+        // The same finding is told by the same key; another by another.
+        let again = Merged { new: vec![], raised: vec![one.id.clone()] };
+        assert_eq!(plan_after(&mut sent, &again, &book, D1 + 26 * H).0[0]["key"], key);
+        let two = f("L5", HIGH, D1 + 2 * H);
+        let m = merged(&mut book, vec![two], D1 + 2 * H);
+        assert_ne!(plan_after(&mut sent, &m, &book, D1 + 2 * H).0[0]["key"], key);
+        // Kept in sent.json.
+        let t = tempfile::tempdir().unwrap();
+        save_sent(t.path(), &mut sent, D1 + 3 * H);
+        assert_eq!(load_sent(t.path()).alias(&one.id), Some(alias));
         let text = e["text"].as_str().unwrap();
         assert_eq!(text, "安全巡检：有 1 件要你看（高）");
         let ip = regex_lite_ip(text);
@@ -343,6 +413,17 @@ mod tests {
         let mid = f("L7", MEDIUM, D1 + H);
         book.merge(vec![mid.clone()], D1 + H);
         assert!(plan_after(&mut Sent::new(), &Merged { new: vec![mid.id], raised: vec![] }, &book, D1 + 2 * H).0.is_empty());
+    }
+
+    #[test]
+    fn a_handled_finding_is_cleared_by_its_key() {
+        let mut book = Book::default();
+        let one = f("L4", HIGH, D1 + H);
+        let m = merged(&mut book, vec![one.clone()], D1 + H);
+        let mut sent = Sent::new();
+        assert_eq!(plan_clear(&sent, &one.id), None, "never told: nothing to clear");
+        let key = plan_after(&mut sent, &m, &book, D1 + H).0[0]["key"].clone();
+        assert_eq!(plan_clear(&sent, &one.id), Some(json!({"t": "emit", "src": "sec", "level": "clear", "key": key, "text": ""})));
     }
 
     #[test]
@@ -419,8 +500,11 @@ mod tests {
         sent.insert("old".into(), 1);
         sent.insert("new".into(), D1);
         save_sent(&dir, &mut sent, D1 + H);
-        assert_eq!(load_sent(&dir).keys().collect::<Vec<_>>(), ["new"]);
+        assert_eq!(load_sent(&dir).at.keys().collect::<Vec<_>>(), ["new"]);
+        // Old files (only times) still read.
+        std::fs::write(dir.join(SENT), r#"{"abc": 5, "sec-down": 6}"#).unwrap();
+        assert_eq!(load_sent(&dir).get("sec-down"), Some(&6));
         std::fs::write(dir.join(SENT), "junk").unwrap();
-        assert!(load_sent(&dir).is_empty());
+        assert_eq!(load_sent(&dir), Sent::default());
     }
 }

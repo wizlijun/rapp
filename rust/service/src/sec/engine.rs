@@ -618,6 +618,10 @@ pub async fn act(state: &Arc<State>, id: &str, what: &str, days: Option<u32>) ->
     match r {
         Ok(f) => {
             write_status(state, load_saved(&dir));
+            // Handled: its 「有 N 件要你看」 goes.
+            if matches!(what, "ok" | "mine" | "quiet") {
+                notify::clear(state, id).await;
+            }
             ok(json!({"finding": f}))
         }
         Err(e) => err(&e),
