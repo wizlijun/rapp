@@ -33,20 +33,22 @@ import WebKit
 //
 // <cache> is Application Support/rapp/char-table: `page-index.json` (served as packs/index.json), `routes.json`
 // (`{"packs/<device>/<rel>": "files/<sha>.<ext>", "theme/table-bg.png": "files/…"}`; a theme from the center service has
-// its `theme/theme.json` there too), `files/`, and `tv/`: the file on the
-// TV now (`tv/<32 hex>.<ext>`, served as itself, in ranges for a video). Dart writes them.
+// its `theme/theme.json` there too; one without both backdrop and foreground is not used at all, the bundle's is),
+// `files/`, and `tv/`: the file on the TV now (`tv/<32 hex>.<ext>`, served as itself, in ranges for a video). Dart writes
+// them.
 
 /// Answers `rapp-chars://table/<path>` by the path (a query, such as a picture's `?v=<version>`, changes nothing):
-/// the page's own files from the bundle, `packs/index.json` and the pictures from the cache, the TV's file from the
-/// cache's `tv/` (with a `Range`, the part asked for: a video is played in ranges), and nothing else.
+/// the page's own files from the bundle (the Recruit it falls back to, `default/`, among them), `packs/index.json` and the
+/// packs' pictures from the cache, the theme from the cache or the bundle ([theme]), the TV's file from the cache's `tv/`
+/// (with a `Range`, the part asked for: a video is played in ranges), and nothing else.
 final class CharTableFiles: NSObject, WKURLSchemeHandler {
   static let scheme = "rapp-chars"
   private static let host = "table"
   /// The bundle's files the page may have: these, and whatever is under [bundleFolders].
-  private static let bundleFiles: Set<String> = ["index.html", "probe.html", "theme/theme.json", "theme/outfits.json"]
-  private static let bundleFolders = ["assets/", "p2l/", "probe/"]
-  /// Whether [path] is a picture of the theme, which comes from the cache like the packs'. It is typed by the file its
-  /// route leads to: `theme/table-bg.png` may be a WebP.
+  private static let bundleFiles: Set<String> = ["index.html", "probe.html", "theme/outfits.json"]
+  private static let bundleFolders = ["assets/", "p2l/", "probe/", "default/"]
+  /// Whether [path] is a picture of the theme ([theme]). It is typed by the file it leads to: `theme/table-bg.png` may be
+  /// a WebP.
   static func isThemePicture(_ path: String) -> Bool {
     path.wholeMatch(of: #/theme\/[a-z0-9-]{1,32}\.(png|webp)/#) != nil
   }
@@ -173,17 +175,34 @@ final class CharTableFiles: NSObject, WKURLSchemeHandler {
       guard Self.isTvName(parts[1]) else { return nil }
       return cache.flatMap { Self.file(parts[1], in: $0.appendingPathComponent("tv")) }
     }
-    if parts[0] == "packs" || Self.isThemePicture(path) { return routed(path) }
-    // The config of the theme in use, when it came with one; else the app's own.
-    if path == "theme/theme.json", let own = routed(path) { return own }
+    if parts[0] == "packs" { return routed(path, in: routes()) }
+    if path == "theme/theme.json" || Self.isThemePicture(path) { return theme(path) }
     guard Self.bundleFiles.contains(path) || Self.bundleFolders.contains(where: { path.hasPrefix($0) }) else { return nil }
     return bundle.flatMap { Self.file(path, in: $0) }
   }
 
-  /// A picture through routes.json: only to a file right in `<cache>/files/` that stays there once links are resolved.
-  private func routed(_ path: String) -> URL? {
-    guard let cache, let data = try? Data(contentsOf: cache.appendingPathComponent("routes.json")),
-      let routes = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let to = routes[path] as? String,
+  /// A file of the theme, all of it from one place (data spec §1, §6): the owner's when the cache has both its backdrop
+  /// and its foreground, else the bundle's. A picture the owner's has not is not there, never the bundle's; its config is
+  /// the bundle's only when it came with none (a computer's export).
+  private func theme(_ path: String) -> URL? {
+    let routes = routes()
+    let own = ["webp", "png"].contains { ext in
+      ["table-bg", "table-fg"].allSatisfy { routed("theme/\($0).\(ext)", in: routes) != nil }
+    }
+    if own, let file = routed(path, in: routes) { return file }
+    if own, path != "theme/theme.json" { return nil }
+    return bundle.flatMap { Self.file(path, in: $0) }
+  }
+
+  /// routes.json; empty when there is none.
+  private func routes() -> [String: Any] {
+    guard let data = cache.flatMap({ try? Data(contentsOf: $0.appendingPathComponent("routes.json")) }) else { return [:] }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+  }
+
+  /// A picture by [routes]: only to a file right in `<cache>/files/` that stays there once links are resolved.
+  private func routed(_ path: String, in routes: [String: Any]) -> URL? {
+    guard let cache, let to = routes[path] as? String,
       let name = to.wholeMatch(of: #/files\/([A-Za-z0-9_-]+\.[A-Za-z0-9]+)/#)?.1
     else { return nil }
     return Self.file(String(name), in: cache.appendingPathComponent("files"))

@@ -20,7 +20,7 @@ final class CharTableTests: XCTestCase {
     bundle = top.appendingPathComponent("char-table")
     cache = top.appendingPathComponent("cache")
     outside = top.appendingPathComponent("secret.png")
-    for dir in ["assets", "p2l", "theme", "probe"] {
+    for dir in ["assets", "p2l", "theme", "probe", "default/tint"] {
       try fm.createDirectory(at: bundle.appendingPathComponent(dir), withIntermediateDirectories: true)
     }
     try fm.createDirectory(at: cache.appendingPathComponent("files"), withIntermediateDirectories: true)
@@ -28,6 +28,9 @@ final class CharTableTests: XCTestCase {
       "index.html": Self.page, "probe.html": "<!doctype html><title>probe</title>", "assets/main.js": "1",
       "assets/main.css": "a{}", "p2l/p2l_runtime.wasm": "\0asm", "theme/theme.json": "{}", "theme/outfits.json": "[]",
       "theme/secret.txt": "no", "LICENSE": "MIT", "probe/model.p2lrt": "m",
+      "theme/table-bg.webp": "app bg", "theme/table-fg.webp": "app fg", "theme/table-chair.webp": "app chair",
+      "theme/docs-1.webp": "app docs", "default/character.json": #"{"name":"app"}"#, "default/idle.webp": "app idle",
+      "default/tint/idle.webp": "app mask",
     ]
     for (name, text) in files { try Data(text.utf8).write(to: bundle.appendingPathComponent(name)) }
     try Data("outside".utf8).write(to: outside)
@@ -39,7 +42,7 @@ final class CharTableTests: XCTestCase {
       atPath: cache.appendingPathComponent("files/dd44.png").path, withDestinationPath: "../../secret.png")
     let routes = [
       "packs/d1/work.png": "files/aa11.png", "packs/d1/tint/work.webp": "files/bb22.webp",
-      "theme/table-bg.png": "files/cc33.png", "packs/d1/out.png": "files/dd44.png", "packs/d1/up.png": "../secret.png",
+      "theme/table-bg.png": "files/cc33.png", "theme/table-fg.png": "files/aa11.png", "packs/d1/out.png": "files/dd44.png", "packs/d1/up.png": "../secret.png",
       "packs/d1/abs.png": outside.path, "packs/d1/none.png": "files/ee55.png", "theme/secret.txt": "files/cc33.png",
     ]
     try JSONSerialization.data(withJSONObject: routes).write(to: cache.appendingPathComponent("routes.json"))
@@ -69,6 +72,7 @@ final class CharTableTests: XCTestCase {
       "assets/main.js": "text/javascript; charset=utf-8", "assets/main.css": "text/css; charset=utf-8",
       "p2l/p2l_runtime.wasm": "application/wasm", "theme/theme.json": "application/json",
       "theme/outfits.json": "application/json", "probe/model.p2lrt": "application/octet-stream",
+      "default/character.json": "application/json", "default/idle.webp": "image/webp", "default/tint/idle.webp": "image/webp",
     ]
     for (name, type) in types {
       let got = answer("rapp-chars://table/\(name)")
@@ -90,10 +94,11 @@ final class CharTableTests: XCTestCase {
     try Data(#"{"v":1}"#.utf8).write(to: cache.appendingPathComponent("files/ff66.json"))
     let routes = [
       "theme/table-bg.png": "files/bb22.webp", "theme/table-bg.webp": "files/bb22.webp", "theme/docs-1.webp": "files/bb22.webp",
+      "theme/table-fg.png": "files/bb22.webp", "theme/table-fg.webp": "files/bb22.webp",
       "theme/theme.json": "files/ff66.json", "theme/outfits.json": "files/ff66.json", "theme/secret.txt": "files/ff66.json",
     ]
     try JSONSerialization.data(withJSONObject: routes).write(to: cache.appendingPathComponent("routes.json"))
-    for name in ["table-bg.png", "table-bg.webp", "docs-1.webp"] {
+    for name in ["table-bg.png", "table-bg.webp", "table-fg.webp", "docs-1.webp"] {
       let got = answer("rapp-chars://table/theme/\(name)")
       XCTAssertEqual(got.status, 200, name)
       XCTAssertEqual(got.type, "image/webp", name)
@@ -104,8 +109,69 @@ final class CharTableTests: XCTestCase {
     XCTAssertEqual(config.data, Data(#"{"v":1}"#.utf8))
     // The rest of the theme folder stays the app's, or nothing.
     XCTAssertEqual(answer("rapp-chars://table/theme/outfits.json").data, Data("[]".utf8))
-    for name in ["secret.txt", "table-fg.webp", "sub/table-bg.webp"] {
+    // A part this theme has not is not there: never the app's (table-chair.webp is in the bundle).
+    for name in ["secret.txt", "table-chair.webp", "sub/table-bg.webp"] {
       XCTAssertEqual(answer("rapp-chars://table/theme/\(name)").status, 404, name)
+    }
+  }
+
+  /// Puts [routes] in the cache's routes.json, with a config of the owner's theme in files/.
+  private func route(_ routes: [String: String]) throws {
+    try Data(#"{"v":1}"#.utf8).write(to: cache.appendingPathComponent("files/ff66.json"))
+    try JSONSerialization.data(withJSONObject: routes).write(to: cache.appendingPathComponent("routes.json"))
+  }
+
+  /// Without a whole theme of the owner's, all of it is the app's: its pictures and its config, nothing of the cache's.
+  func testTheAppsThemeIsUsedWholeWithoutAWholeOne() throws {
+    let halves: [(String, [String: String])] = [
+      ("no theme", [:]),
+      ("no foreground", ["theme/table-bg.webp": "files/bb22.webp", "theme/table-bg.png": "files/bb22.webp"]),
+      ("no backdrop", ["theme/table-fg.webp": "files/bb22.webp", "theme/docs-1.webp": "files/bb22.webp"]),
+      ("a file that is gone", ["theme/table-bg.webp": "files/bb22.webp", "theme/table-fg.webp": "files/ee55.webp"]),
+      ("one of each kind", ["theme/table-bg.webp": "files/bb22.webp", "theme/table-fg.png": "files/bb22.webp"]),
+    ]
+    let app = [
+      "table-bg.webp": "app bg", "table-fg.webp": "app fg", "table-chair.webp": "app chair", "docs-1.webp": "app docs",
+      "theme.json": "{}",
+    ]
+    func isTheApps(_ why: String) {
+      for (name, text) in app {
+        let got = answer("rapp-chars://table/theme/\(name)?v=3")
+        XCTAssertEqual(got.status, 200, "\(why): \(name)")
+        XCTAssertEqual(got.data, Data(text.utf8), "\(why): \(name)")
+      }
+      // The old names, which the bundle has not, lead nowhere: not to half a theme either.
+      for name in ["table-bg.png", "table-fg.png", "docs-9.webp"] {
+        XCTAssertEqual(answer("rapp-chars://table/theme/\(name)").status, 404, "\(why): \(name)")
+      }
+    }
+    for (why, routes) in halves {
+      try route(routes.merging(["theme/theme.json": "files/ff66.json"]) { a, _ in a })
+      isTheApps(why)
+    }
+    try fm.removeItem(at: cache)
+    isTheApps("no cache")
+  }
+
+  /// A computer's export has the old names and no config: its pictures, laid out by the app's theme.json.
+  func testAThemeFromAComputersExport() throws {
+    try route(["theme/table-bg.png": "files/cc33.png", "theme/table-fg.png": "files/aa11.png"])
+    XCTAssertEqual(answer("rapp-chars://table/theme/table-bg.png").data, Data("bg".utf8))
+    XCTAssertEqual(answer("rapp-chars://table/theme/theme.json").data, Data("{}".utf8))
+    // The page asks for the standard names first: the app's would win over the owner's.
+    for name in ["table-bg.webp", "table-fg.webp", "docs-1.webp"] {
+      XCTAssertEqual(answer("rapp-chars://table/theme/\(name)").status, 404, name)
+    }
+  }
+
+  /// The Recruit: the owner's comes as a pack (@default, in packs/index.json), the app's own is under default/.
+  func testTheRecruitOfTheOwnerAndTheApps() throws {
+    try route(["packs/@default/idle.webp": "files/bb22.webp"])
+    XCTAssertEqual(answer("rapp-chars://table/packs/@default/idle.webp?v=1").data, Data("webp".utf8))
+    XCTAssertEqual(answer("rapp-chars://table/default/character.json").data, Data(#"{"name":"app"}"#.utf8))
+    XCTAssertEqual(answer("rapp-chars://table/default/idle.webp").data, Data("app idle".utf8))
+    for name in ["default", "default/none.webp", "default/../LICENSE", "default/%2e%2e/LICENSE"] {
+      XCTAssertEqual(answer("rapp-chars://table/\(name)").status, 404, name)
     }
   }
 
@@ -125,7 +191,7 @@ final class CharTableTests: XCTestCase {
     XCTAssertEqual(index.type, "application/json")
     XCTAssertEqual(index.data, Data(#"{"recruit":null,"packs":[]}"#.utf8))
     for path in [
-      "packs/d/x.png", "packs/d1/none.png", "theme/table-fg.png", "files/aa11.png", "routes.json", "page-index.json",
+      "packs/d/x.png", "packs/d1/none.png", "theme/table-chair.png", "files/aa11.png", "routes.json", "page-index.json",
       "packs/index.json/x",
     ] {
       XCTAssertEqual(answer("rapp-chars://table/\(path)").status, 404, path)
