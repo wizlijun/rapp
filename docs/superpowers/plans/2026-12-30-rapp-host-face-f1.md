@@ -27,6 +27,7 @@
   - `host-face-<id>`：这位的图的清单 `{"v":1,"id","files":{"c1".."c3","face","turn","full": {"mime","sha256","size","parts"}}}`。
   - `hfb-<sha256 前 16 位>-<k>`：图按 180 KB 切块，base64 存在 `{"data": "…"}` 里。换掉的图的块写成 null。
   - 每位的图合计不超过 3 MB（规格 2.3）。文档名最长 32 个字符，`id` 用小写：`hf-` + 8 个小写 base32。
+  - 森·太一 12-30 定：中心服务 `GET /prefs/v1/all` 和 watch 不带 `hfb-*`（`prefs::BY_NAME_ONLY`），按名字单取照常；路由表 `prefs` 多一个 `"by_name": "hfb-"`。界面同步不拉图；rApp 只按名字取，老中心服务也能用（只是界面多拉）。
 - 规格 F1 只列了 ls/show/draft/get/pick/seal；要走完「起草 → 候选 → 挑 → 定妆稿 → 把关 → 定下来」，F1 一并做 `candidates`、`sheets`、`review`（规格 8.1 列了前两个，`review` 是新加的：第三位把关过了才进 `sheets`）。
 - 三个候选存在同一张卡的 `options`（1–3 份，每份是 `body`、`slow` 里要改的项）；`pick n` 把第 n 份合进卡。
 

@@ -5,7 +5,7 @@
 200:
 
 ```
-{"routes":[{"name":"state","kind":"builtin","v":1},{"name":"prefs","kind":"builtin","v":1,"open":true,"projects":true},
+{"routes":[{"name":"state","kind":"builtin","v":1},{"name":"prefs","kind":"builtin","v":1,"open":true,"projects":true,"by_name":"hfb-"},
   {"name":"devices","kind":"builtin","v":1},{"name":"inputs","kind":"builtin","v":1},
   {"name":"gather","kind":"builtin","v":1},{"name":"pins","kind":"builtin","v":1},
   {"name":"rules","kind":"builtin","v":1},{"name":"pos","kind":"builtin","v":1},
@@ -23,7 +23,7 @@
 - `v`: the version of that builtin's API.
 - A builtin may add fields of its own, which apps that do not know them ignore: `prefs` has
   `"open": true` (any document name is taken, `api/prefs.md`) and `"projects": true` (`projects` and
-  `workspace` are one document, same file).
+  `workspace` are one document, same file) and `"by_name": "hfb-"` (`all` leaves out the documents whose names start with it, since 2026-12-30).
 
 Another method: 405 `{"error":"method not allowed"}`.
 
