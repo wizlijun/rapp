@@ -13,8 +13,12 @@ use sha2::{Digest, Sha256};
 pub const STATUSES: [&str; 6] = ["draft", "candidates", "picked", "sheets", "sealed", "retired"];
 /// The style every card is drawn in until the owner says otherwise (spec §2.1: the squad's 3D style).
 pub const STYLE: &str = "squad-3d-v1";
-/// Two main colours at least this far apart in hue (the round table's `placeholder.ts` `AWAY`).
+/// Two main colours at least this far apart in hue (the round table's `placeholder.ts` `AWAY`), or else [`LIGHT_AWAY`]
+/// apart in lightness (spec §2.4, 12-30 revision).
 pub const AWAY: f64 = 30.0;
+/// Two main colours this far apart in lightness (HSL L, 0..1) are told apart even when their hues are near (峻哥 12-30, F0:
+/// 老布's brown and 高桥's orange are one hue, one dark and one light).
+pub const LIGHT_AWAY: f64 = 0.12;
 /// Below this saturation a colour is grey: no colour to keep away from (`placeholder.ts`), and none to give.
 pub const GREY: f64 = 0.15;
 /// How many candidates at most (spec §3.2).
@@ -113,6 +117,10 @@ fn hex_of(h: f64, s: f64, l: f64) -> String {
 
 /// A main colour for a new card (spec §2.4): the hue furthest from every colour `taken` (greys do not count), at least
 /// [`AWAY`] from each; none when there is no room. With nothing taken, a purple.
+///
+/// The rule two colours are checked by ([`color_clash`]) is「色相差 ≥[`AWAY`] 或明度差 ≥[`LIGHT_AWAY`]」(12-30). This picks
+/// by hue alone, at one lightness: a colour it gives is clear by hue, so it passes that check whatever the others'
+/// lightness. With no hue room left it gives none, even where a darker or lighter colour would pass; the Host writes one.
 pub fn pick_color(taken: &[String]) -> Option<String> {
     let hues: Vec<f64> = taken.iter().filter_map(|c| hue_of(c)).collect();
     let best = (0..360)
@@ -226,20 +234,25 @@ pub fn check(card: &Value) -> Result<(), String> {
     check_color(color)
 }
 
+/// Why main colour `a` is too near `name`'s `b` (spec §2.4, §3.3): hues less than [`AWAY`] apart and lightness less than
+/// [`LIGHT_AWAY`] apart. None: told apart (a grey counts as no colour, as on the round table). The one place this rule
+/// lives; the service and `rapp host face` get it through [`clashes`].
+pub fn color_clash(name: &str, a: &str, b: &str) -> Option<String> {
+    let (ha, _, la) = hue_sat(a).filter(|x| x.1 >= GREY)?;
+    let (hb, _, lb) = hue_sat(b).filter(|x| x.1 >= GREY)?;
+    let (gap, light) = (hue_gap(ha, hb), (la - lb).abs());
+    (gap < AWAY && light < LIGHT_AWAY).then(|| {
+        format!("主色和{name}太近：色相只差 {gap:.0}°，明度只差 {light:.2}；要色相差 {AWAY:.0}° 以上，或者明度差 {LIGHT_AWAY:.2} 以上")
+    })
+}
+
 /// How `card` clashes with each of `others` (name, card) and with the colours `avoid` (name, colour; a character pack's
-/// colour, say) (spec §3.3): the main colour within [`AWAY`], the same hair outline, and both the marks and the height and
+/// colour, say) (spec §3.3): the main colour too near ([`color_clash`]), the same hair outline, and both the marks and the height and
 /// build the same. Empty: told apart from all.
 pub fn clashes(card: &Value, others: &[(String, Value)], avoid: &[(String, String)]) -> Vec<String> {
     let me = points(card);
     let mut out = Vec::new();
-    let near = |name: &str, color: &str, out: &mut Vec<String>| {
-        if let (Some(a), Some(b)) = (hue_of(&me.color), hue_of(color)) {
-            let gap = hue_gap(a, b);
-            if gap < AWAY {
-                out.push(format!("主色和{name}太近：色相只差 {gap:.0}°，要差 {AWAY:.0}° 以上"));
-            }
-        }
-    };
+    let near = |name: &str, color: &str, out: &mut Vec<String>| out.extend(color_clash(name, &me.color, color));
     for (name, other) in others {
         let o = points(other);
         near(name, &o.color, &mut out);

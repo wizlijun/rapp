@@ -423,7 +423,7 @@ mod tests {
         assert_eq!(line_of(&json!({"error": "owner only"})), OWNER_LINE);
         assert_eq!((exit_of("center_down"), exit_of("no_center"), exit_of("clash")), (4, 4, 1));
         assert_eq!(line_of(&json!({"error": "center_down"})), "中心服务连不上，什么也没写；过一会再来");
-        assert_eq!(line_of(&json!({"error": "clash", "reasons": ["主色和小布太近：色相只差 8°，要差 30° 以上"]})), "没交 · 和在座的分不开：\n- 主色和小布太近：色相只差 8°，要差 30° 以上");
+        assert_eq!(line_of(&json!({"error": "clash", "reasons": ["主色和小布太近：色相只差 8°，明度只差 0.03；要色相差 30° 以上，或者明度差 0.12 以上"]})), "没交 · 和在座的分不开：\n- 主色和小布太近：色相只差 8°，明度只差 0.03；要色相差 30° 以上，或者明度差 0.12 以上");
     }
 
     /// The owner's token there: the owner's command. None to be had: this device's Host's, for the service to look at.

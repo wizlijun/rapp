@@ -80,6 +80,41 @@ fn a_main_colour_keeps_away_from_the_seven() {
     assert_eq!(pick_color(&full), None, "every 30°: no room");
 }
 
+/// 峻哥 12-30 (F0): two main colours are told apart when their hues are 30° apart or their lightness 0.12 apart.
+#[test]
+fn near_in_hue_but_apart_in_lightness() {
+    let base = hex_of(200.0, 0.5, 0.40);
+    let (h0, _, l0) = hue_sat(&base).unwrap();
+    let near = |c: &str| clashes(&json!({"color": c}), &[], &[("小布".into(), base.clone())]);
+    // 20° and 0.15 lighter: told apart.
+    let light = hex_of(220.0, 0.5, 0.55);
+    let (h, _, l) = hue_sat(&light).unwrap();
+    assert!(hue_gap(h, h0) < AWAY && (l - l0).abs() >= LIGHT_AWAY, "{light}");
+    assert!(near(&light).is_empty(), "{:?}", near(&light));
+    // 20° and only 0.05 lighter: too near, and it says both and what is wanted.
+    let close = hex_of(220.0, 0.5, 0.45);
+    let why = near(&close);
+    assert_eq!(why, ["主色和小布太近：色相只差 20°，明度只差 0.05；要色相差 30° 以上，或者明度差 0.12 以上"], "{close}");
+    // 40° apart in hue, the same lightness: told apart.
+    assert!(near(&hex_of(240.0, 0.5, 0.40)).is_empty());
+    assert_eq!(color_clash("小布", &base, &base).map(|_| ()), Some(()), "the same colour");
+}
+
+/// The seven cards of F0 (sotvault `2026-12-30-host-face/cards/`): by hue alone six pairs were too near; with lightness three.
+#[test]
+fn the_seven_by_hue_or_lightness() {
+    let seven = [("小布", "#2F6FB5"), ("森·太一", "#2F5D3A"), ("老布", "#7A5230"), ("小红B", "#C0392B"), ("老庇", "#1F9AA0"), ("高桥·健二", "#D9772B"), ("小三", "#D9A520")];
+    let mut near = Vec::new();
+    for (i, (a, ca)) in seven.iter().enumerate() {
+        for (b, cb) in &seven[i + 1..] {
+            if color_clash(b, ca, cb).is_some() {
+                near.push(format!("{a}×{b}"));
+            }
+        }
+    }
+    assert_eq!(near, ["小布×老庇", "小红B×高桥·健二", "高桥·健二×小三"]);
+}
+
 #[test]
 fn a_draft_like_xiaobu_is_told_what_clashes() {
     let others = vec![("小布".to_string(), xiaobu())];
