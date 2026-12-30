@@ -5,13 +5,15 @@
 //! connection to the relay is kept for the settings it was dialed with, and what the relay said
 //! about a device for `FOUND_KEEP`.
 //!
-//! A smaller sibling of the hub's `link.rs` (same hello, same path rule), without its host list,
-//! presence probes or LAN upgrades.
+//! A smaller sibling of the hub's `link.rs` (same hello, same path rule), without its host list or
+//! presence probes. Its LAN upgrade: while a device is reached on its channel, the LAN is tried again
+//! in the background (`LAN_EVERY`, or at once after a hello from it came in on the LAN), and the
+//! requests after one that welcomed us go there; the channel closes once what is on it has ended.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::Poll;
@@ -19,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use quinn::Connection;
-use rapp_net::addr::is_private;
+use rapp_net::addr::{is_private, DEFAULT_PEER_PORT};
 use rapp_net::line::{read_json, read_json_max, write_json, MAX_LINE};
 use rapp_net::msg::Op;
 use rapp_net::quic::bi;
@@ -71,6 +73,14 @@ pub const FOUND_KEEP: Duration = Duration::from_secs(30);
 /// How long a device that answered `mux` as an older version does is sent one relayed stream per
 /// request, without trying a channel again.
 pub const OLD_KEEP: Duration = Duration::from_secs(600);
+/// How often the LAN of a device reached on its channel is tried again, in the background. Without
+/// it a channel kept busy (forwards, the shares asked every minute) never idles out, and a device that
+/// missed the LAN once stays on the relay for good.
+pub const LAN_EVERY: Duration = Duration::from_secs(60);
+/// How long the address a hello came from on the LAN (`lan_seen`) is kept as a place to try.
+const SEEN_KEEP: Duration = Duration::from_secs(600);
+/// The same address seen again within this is no new reason to try the LAN at once.
+const SEEN_GAP: Duration = Duration::from_secs(10);
 
 /// Where to find the other device and how to trust it.
 pub struct Target<'a> {
@@ -121,6 +131,29 @@ impl std::fmt::Display for MaybeSent {
 }
 
 impl std::error::Error for MaybeSent {}
+
+/// The last background try of a device's LAN (`lan_later`).
+struct LanTry {
+    at: Instant,
+    running: bool,
+}
+
+/// Where a hello from a device came from on the LAN (`lan_seen`).
+struct Seen {
+    ip: IpAddr,
+    at: Instant,
+    /// Not yet the reason of a try.
+    fresh: bool,
+}
+
+/// What dials a device on its own, apart from the `Outbound` (the background LAN tries).
+#[derive(Clone)]
+struct Dialer {
+    ep: quinn::Endpoint,
+    identity: Arc<Identity>,
+    name: String,
+    id: String,
+}
 
 /// A direct connection kept for a device, with what it was trusted by.
 struct Link {
@@ -255,8 +288,17 @@ pub struct Outbound {
     name: Mutex<String>,
     /// This device's id, sent in the hello when not empty.
     id: String,
-    links: Mutex<HashMap<String, Link>>,
+    links: Arc<Mutex<HashMap<String, Link>>>,
     relay: tokio::sync::Mutex<Option<RelayCache>>,
+    /// By device ID: the background LAN tries while it is reached on its channel.
+    lan_tries: Arc<Mutex<HashMap<String, LanTry>>>,
+    /// By device ID: the LAN addresses the relay gave last, kept past `FOUND_KEEP` for those tries.
+    relay_lan: Mutex<HashMap<String, Vec<String>>>,
+    /// By device ID: where a hello from it came from on the LAN.
+    seen: Mutex<HashMap<String, Seen>>,
+    lan_every: Duration,
+    /// The port tried at an address learned from a hello, besides the ports of the device's known addresses.
+    peer_port: u16,
     /// By device ID. An entry is put by a relayed request that got through and dropped by one
     /// that failed.
     looked: Mutex<HashMap<String, Looked>>,
@@ -296,8 +338,13 @@ impl Outbound {
             identity,
             name: Mutex::new(name),
             id: String::new(),
-            links: Mutex::new(HashMap::new()),
+            links: Arc::new(Mutex::new(HashMap::new())),
             relay: tokio::sync::Mutex::new(None),
+            lan_tries: Arc::new(Mutex::new(HashMap::new())),
+            relay_lan: Mutex::new(HashMap::new()),
+            seen: Mutex::new(HashMap::new()),
+            lan_every: LAN_EVERY,
+            peer_port: DEFAULT_PEER_PORT,
             looked: Mutex::new(HashMap::new()),
             chans: Mutex::new(HashMap::new()),
             old: Mutex::new(HashMap::new()),
@@ -313,6 +360,33 @@ impl Outbound {
     pub fn with_rebind(mut self) -> Outbound {
         self.rebind = true;
         self
+    }
+
+    /// The LAN of a device reached on its channel is tried again every `every` (`LAN_EVERY` by default).
+    pub fn with_lan_every(mut self, every: Duration) -> Outbound {
+        self.lan_every = every;
+        self
+    }
+
+    /// The port tried at an address learned from a hello (`lan_seen`), besides the ports of the device's known
+    /// addresses (`DEFAULT_PEER_PORT` by default).
+    pub fn with_peer_port(mut self, port: u16) -> Outbound {
+        self.peer_port = port;
+        self
+    }
+
+    /// A hello from the device `id` came in on the LAN from `ip`: the device is there. If it is reached on its
+    /// channel, its next request has the LAN tried at once, at `ip` too (with the ports of its known addresses
+    /// and `peer_port`). The id is the one the hello gave: an address that does not welcome us as `id` is not
+    /// taken, so a wrong one costs a dial and nothing else.
+    pub fn lan_seen(&self, id: &str, ip: IpAddr) {
+        let now = Instant::now();
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.retain(|_, s| now.saturating_duration_since(s.at) < SEEN_KEEP);
+        if seen.get(id).is_some_and(|s| s.ip == ip && now.saturating_duration_since(s.at) < SEEN_GAP) {
+            return;
+        }
+        seen.insert(id.to_string(), Seen { ip, at: now, fresh: true });
     }
 
     /// `f` hears every change of the relay's state (`relay_health`).
@@ -443,7 +517,10 @@ impl Outbound {
         loop {
             let mut held = slot.chan.lock().await;
             let (mux, fp, refused, kept) = match held.as_ref().filter(|c| c.holds(addr, key_text, to.known)) {
-                Some(c) => (c.mux.clone(), c.fp.clone(), None, true),
+                Some(c) => {
+                    self.lan_later(via, to, &c.mux);
+                    (c.mux.clone(), c.fp.clone(), None, true)
+                }
                 None => {
                     // An opening that failed since this one began waiting is its answer too.
                     if let Some(e) = slot.failed_since(waited) {
@@ -467,6 +544,8 @@ impl Outbound {
                     match self.reach(via, to, op, Some(&slot.failed)).await {
                         Ok(Reached::Sent(sent)) => return Ok(sent),
                         Ok(Reached::Chan(c, refused)) => {
+                            // The LAN was tried just now: the next try is `lan_every` away (or a hello from it).
+                            self.lan_tries.lock().unwrap().insert(to.id.to_string(), LanTry { at: Instant::now(), running: false });
                             let got = (c.mux.clone(), c.fp.clone(), refused, false);
                             *held = Some(c);
                             got
@@ -700,6 +779,7 @@ impl Outbound {
                 Looked { at: Instant::now(), relay: addr.to_string(), key_text: via.key.to_string(), found, dead: Vec::new() }
             }
         };
+        self.relay_lan.lock().unwrap().insert(to.id.to_string(), looked.found.lan.clone());
         let extra: Vec<String> = dial_order(&looked.found.lan)
             .into_iter()
             .filter(|a| !tried.contains(a) && !looked.dead.contains(a))
@@ -820,9 +900,81 @@ impl Outbound {
         Ok(Chan { mux, relay: addr.to_string(), key_text: key.to_string(), fp, known: to.known })
     }
 
+    /// While `to` is reached on its channel `mux`: its LAN tried in the background, when the last try is
+    /// `lan_every` ago or a hello from it came in on the LAN since (`lan_seen`), one try at a time. The
+    /// addresses: where that hello came from, the known ones (`to.lan`) and those the relay gave last, as
+    /// `reach` takes them. The first that welcomes us as `to` becomes the device's link, so the requests
+    /// that follow go there (`on_held`), and `mux` is retired: the streams on it run to their end, then it
+    /// closes. A link held already (another request found the LAN meanwhile) is left as it is.
+    fn lan_later(&self, via: &Via<'_>, to: &Target<'_>, mux: &Mux) {
+        let now = Instant::now();
+        let seen = {
+            let mut seen = self.seen.lock().unwrap();
+            seen.get_mut(to.id).filter(|s| now.saturating_duration_since(s.at) < SEEN_KEEP).map(|s| (s.ip, std::mem::take(&mut s.fresh)))
+        };
+        let fresh = seen.is_some_and(|(_, fresh)| fresh);
+        {
+            let mut tries = self.lan_tries.lock().unwrap();
+            let due = match tries.get(to.id) {
+                Some(t) => !t.running && (fresh || now.saturating_duration_since(t.at) >= self.lan_every),
+                None => true,
+            };
+            if !due {
+                if fresh {
+                    // A try is under way: this hello is the reason of the next one.
+                    if let Some(s) = self.seen.lock().unwrap().get_mut(to.id) {
+                        s.fresh = true;
+                    }
+                }
+                return;
+            }
+            tries.insert(to.id.to_string(), LanTry { at: now, running: true });
+        }
+        let relay = self.relay_lan.lock().unwrap().get(to.id).cloned().unwrap_or_default();
+        let addrs = lan_candidates(to.lan, &relay, seen.map(|(ip, _)| ip), self.peer_port);
+        let socks: Vec<SocketAddr> = addrs.iter().filter_map(|a| a.parse().ok()).collect();
+        let (dialer, links, tries, mux) = (self.dialer(), self.links.clone(), self.lan_tries.clone(), mux.clone());
+        let (id, known, key_text) = (to.id.to_string(), to.known, via.key.to_string());
+        // `Key` is not `Clone`; the copy lives in the task only (in memory, never logged).
+        let key = Key { relay: via.key.relay, root: via.key.root };
+        tokio::spawn(async move {
+            let dials = socks.iter().map(|&sock| {
+                let (dialer, key, id) = (&dialer, &key, &id);
+                async move {
+                    let (conn, accepted) = dialer.dial(sock, key, id, known.as_ref()).await?;
+                    anyhow::Ok((sock, conn, accepted))
+                }
+            });
+            if let Ok((sock, conn, accepted)) = first_ok(dials).await {
+                let mut links = links.lock().unwrap();
+                if links.get(&id).is_some_and(|l| l.conn.close_reason().is_none()) {
+                    conn.close(0u32.into(), b"held");
+                } else {
+                    links.insert(id.clone(), Link { conn, path: direct_path(&sock), fp: accepted.fp, key_text });
+                    mux.retire();
+                }
+            }
+            if let Some(t) = tries.lock().unwrap().get_mut(&id) {
+                t.running = false;
+            }
+        });
+    }
+
+    /// What dials a device the way `dial` does, on its own.
+    fn dialer(&self) -> Dialer {
+        Dialer { ep: self.ep.clone(), identity: self.identity.clone(), name: self.name(), id: self.id.clone() }
+    }
+
     /// Connects over `rapp/2` and says hello, with a `ping` in the same flight (as the hub's
     /// `Dialer::dial`); all of it within `DIRECT_WAIT`.
     async fn dial(&self, addr: SocketAddr, key: &Key, to: &Target<'_>) -> Result<(Connection, Accepted)> {
+        self.dialer().dial(addr, key, to.id, to.known.as_ref()).await
+    }
+}
+
+impl Dialer {
+    /// `Outbound::dial` to the device `id`, known by `known`.
+    async fn dial(&self, addr: SocketAddr, key: &Key, id: &str, known: Option<&Fp>) -> Result<(Connection, Accepted)> {
         let cfg = device_client_config(&self.identity, ALPN_DEVICE)?;
         let connecting = self.ep.connect_with(cfg, addr, SNI)?;
         let deadline = tokio::time::Instant::now() + DIRECT_WAIT;
@@ -830,7 +982,7 @@ impl Outbound {
             Err(_) => bail!("timed out"),
             Ok(r) => r?,
         };
-        let hello = tokio::time::timeout_at(deadline, self.hello(&conn, key, to)).await;
+        let hello = tokio::time::timeout_at(deadline, self.hello(&conn, key, id, known)).await;
         match hello.unwrap_or_else(|_| Err(anyhow!("timed out"))) {
             Ok(accepted) => Ok((conn, accepted)),
             Err(e) => {
@@ -841,14 +993,13 @@ impl Outbound {
     }
 
     /// The hello and a `ping` on a new stream of `conn`; the caller bounds the wait.
-    async fn hello(&self, conn: &Connection, key: &Key, to: &Target<'_>) -> Result<Accepted> {
+    async fn hello(&self, conn: &Connection, key: &Key, id: &str, known: Option<&Fp>) -> Result<Accepted> {
         let facts = quic_facts(conn, &self.identity.fp, Role::Client)?;
         let mut pipe: Pipe = Box::new(bi(conn.open_bi().await?));
-        let name = self.name();
         // A device's own service: where it has not logged in, the center service still lets it in (center spec §11).
-        send_hello_guest(&mut pipe, &facts, &Me { id: &self.id, name: &name, key: Some(key) }).await?;
+        send_hello_guest(&mut pipe, &facts, &Me { id: &self.id, name: &self.name, key: Some(key) }).await?;
         write_json(&mut pipe, &Op::Ping).await?;
-        let accepted = read_welcome(&mut pipe, &facts, Some(key), to.id, to.known.as_ref()).await?;
+        let accepted = read_welcome(&mut pipe, &facts, Some(key), id, known).await?;
         let r = read_json(&mut pipe).await?;
         if r["ok"] != true {
             bail!(r["error"].as_str().unwrap_or("bad reply").to_string());
@@ -864,7 +1015,7 @@ impl Drop for Outbound {
         if let Some(c) = self.relay.get_mut().take() {
             c.conn.close();
         }
-        for (_, l) in self.links.get_mut().unwrap().drain() {
+        for (_, l) in self.links.lock().unwrap_or_else(|e| e.into_inner()).drain() {
             l.conn.close(0u32.into(), b"bye");
         }
         self.close_chans();
@@ -1063,6 +1214,31 @@ fn direct_path(addr: &SocketAddr) -> &'static str {
     } else {
         "direct"
     }
+}
+
+/// Where `lan_later` tries a device: `seen` (where a hello from it came from) at the ports of the other
+/// addresses and `peer_port`, first; then the known addresses (`lan`) and the relay's, at most `MAX_LAN` of
+/// each, in `dial_order`. No address twice.
+fn lan_candidates(lan: &[String], relay: &[String], seen: Option<IpAddr>, peer_port: u16) -> Vec<String> {
+    let mut known: Vec<String> = Vec::new();
+    for a in dial_order(lan).into_iter().take(MAX_LAN).chain(dial_order(relay).into_iter().take(MAX_LAN)) {
+        if !known.contains(a) {
+            known.push(a.clone());
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    if let Some(ip) = seen {
+        let mut ports: Vec<u16> = known.iter().filter_map(|a| a.parse::<SocketAddr>().ok()).map(|s| s.port()).collect();
+        ports.push(peer_port);
+        for p in ports {
+            let a = SocketAddr::new(ip, p).to_string();
+            if !out.contains(&a) && !known.contains(&a) && out.len() < MAX_LAN {
+                out.push(a);
+            }
+        }
+    }
+    out.extend(known);
+    out
 }
 
 /// The addresses to try, in order (the hub's `dial_order`): loopback, which on this device is its
@@ -1507,6 +1683,37 @@ mod tests {
             assert_eq!(told.len(), 1, "{told:?}");
             assert!(told[0].as_deref().is_some_and(|e| e.starts_with("relay unreachable")));
         }
+    }
+
+    #[test]
+    fn the_lan_is_tried_where_the_hello_came_from_first_then_where_it_is_known() {
+        let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let ip: IpAddr = "192.168.9.241".parse().unwrap();
+        // Known only by an old address: the new one, at that port and the default one, comes first.
+        assert_eq!(
+            lan_candidates(&s(&["192.168.9.50:22028"]), &[], Some(ip), DEFAULT_PEER_PORT),
+            s(&["192.168.9.241:22028", "192.168.9.50:22028"])
+        );
+        // An address known already is not tried twice; the relay's come after the known ones.
+        assert_eq!(
+            lan_candidates(&s(&["192.168.9.241:22028"]), &s(&["10.0.0.7:4000", "192.168.9.241:22028"]), Some(ip), 22028),
+            s(&["192.168.9.241:4000", "192.168.9.241:22028", "10.0.0.7:4000"])
+        );
+        // No hello: what `reach` tries, loopback left out as there.
+        assert_eq!(lan_candidates(&s(&["127.0.0.1:1", "192.168.1.2:3"]), &s(&["192.168.1.2:3"]), None, 22028), s(&["192.168.1.2:3"]));
+        assert!(lan_candidates(&[], &[], None, 22028).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_same_hello_again_soon_is_no_new_reason() {
+        let out = outbound();
+        let ip: IpAddr = "192.168.9.241".parse().unwrap();
+        out.lan_seen(A_ID, ip);
+        out.seen.lock().unwrap().get_mut(A_ID).unwrap().fresh = false;
+        out.lan_seen(A_ID, ip);
+        assert!(!out.seen.lock().unwrap()[A_ID].fresh, "the same address within SEEN_GAP");
+        out.lan_seen(A_ID, "192.168.9.242".parse().unwrap());
+        assert!(out.seen.lock().unwrap()[A_ID].fresh, "another address");
     }
 
     /// `Key` is not `Clone` (on purpose); a copy for the fake device.

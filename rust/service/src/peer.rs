@@ -126,6 +126,11 @@ async fn serve_device(state: Arc<State>, conn: Connection, mut peer: Peer) {
             }
         });
     };
+    // A device that reaches this one on the LAN is there: when this one reaches it through the relay, its LAN is
+    // tried again at once (`Outbound::lan_seen`; the id is checked by that device's welcome before anything goes there).
+    if let (true, Some(id)) = (peer.path == "lan", peer.id.as_deref()) {
+        state.outbound.lan_seen(id, remote.ip());
+    }
     serve(pipe, state.clone(), peer.clone(), conn.clone());
     while let Ok(pair) = conn.accept_bi().await {
         serve(Box::new(bi(pair)), state.clone(), peer.clone(), conn.clone());

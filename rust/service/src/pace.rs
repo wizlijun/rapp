@@ -502,6 +502,39 @@ mod tests {
         assert!(e >= ms(950) && e <= ms(1050), "{e:?}");
     }
 
+    /// The rate is for the whole relay link, not per forward: one forward at the floor moves 211,550 bytes (4.4 s of
+    /// 24 kHz speech) in about 6.1 s; two at once are both done only after about twice that (forward-lan report §4).
+    #[tokio::test(start_paused = true)]
+    async fn every_paced_pipe_shares_the_one_rate() {
+        const SPEECH: usize = 211_550;
+        let p = Pacer::new(true);
+        let _g = p.session();
+        p.force_rate(FLOOR_BPS);
+        let mut w = pipe(&p);
+        let t = TInstant::now();
+        w.write_all(&vec![0u8; SPEECH]).await.unwrap();
+        let one = t.elapsed();
+        let want = Duration::from_secs_f64((SPEECH as f64 - depth(FLOOR_BPS)) * 8.0 / FLOOR_BPS as f64);
+        assert!(one >= want - ms(50) && one <= want + ms(200), "{one:?} for {want:?}");
+
+        p.force_rate(FLOOR_BPS);
+        let t = TInstant::now();
+        let two: Vec<_> = (0..2)
+            .map(|_| {
+                let mut w = pipe(&p);
+                tokio::spawn(async move {
+                    w.write_all(&vec![0u8; SPEECH]).await.unwrap();
+                    TInstant::now()
+                })
+            })
+            .collect();
+        let mut last = Duration::ZERO;
+        for done in two {
+            last = last.max(done.await.unwrap().duration_since(t));
+        }
+        assert!(last >= want * 2 - ms(700) && last <= want * 2 + ms(700), "{last:?}: the two did not share one rate");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn dropping_the_last_guard_wakes_a_waiting_write() {
         let p = Pacer::new(true);
