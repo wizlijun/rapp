@@ -1422,7 +1422,10 @@ impl Host {
             Action::Type { term } => {
                 let asked = now();
                 let (start, convo) = self.start_words();
-                let r = self.reply(ctx, json!({"term": term, "text": self.cfg.line_of(&start), "when": "prompt"})).await?;
+                // The shell in front (`plan::at_shell` types only then): on Windows its words are written for it.
+                let shell = self.seen.iter().find(|t| t.id == term).and_then(|t| t.fg.clone());
+                let text = self.cfg.line_of(&start, shell.as_deref());
+                let r = self.reply(ctx, json!({"term": term, "text": text, "when": "prompt"})).await?;
                 self.ended("host_type", &r);
                 let sent = plan::maybe_sent(&r);
                 self.mem.typed(r, asked, now());
@@ -1445,7 +1448,11 @@ impl Host {
                     true => Some(self.reply(ctx, json!({"term": term})).await?),
                     false => None,
                 };
-                self.mem.nudged(sent.as_ref().filter(|r| plan::maybe_sent(r)).map(|_| (asked, now())));
+                match empty {
+                    true => self.mem.nudged(sent.as_ref().filter(|r| plan::maybe_sent(r)).map(|_| (asked, now()))),
+                    // A shell still starting: again at the next look.
+                    false => self.mem.nudge_missed(asked),
+                }
                 self.state.log.event(Lvl::Info, "host_nudge", json!({"empty": empty, "ok": sent.as_ref().map(Result::is_ok)}));
                 if sent.as_ref().is_some_and(Result::is_ok) {
                     // The new prompt is there in a moment: the start command goes then, not at the next tick.

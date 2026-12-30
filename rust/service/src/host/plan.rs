@@ -164,23 +164,24 @@ impl HostCfg {
 
     /// The command line that starts the Host, in its directory wherever the shell is by now.
     pub fn line(&self) -> String {
-        self.line_of(&self.start)
+        self.line_of(&self.start, None)
     }
 
-    /// `line` with `start` in place of the settings' own: theirs with the conversation pinned or taken up.
-    pub fn line_of(&self, start: &[String]) -> String {
+    /// `line` with `start` in place of the settings' own: theirs with the conversation pinned or taken up. `shell`: the
+    /// program name of the shell it is typed into, as the terminal's row has it in front (`fg`); on Windows the words are
+    /// written for that one (`rapp_term::pty::win_words`), either PowerShell when it is none.
+    pub fn line_of(&self, start: &[String], shell: Option<&str>) -> String {
         // An AI CLI that names no model starts on the table's default (model tier spec §3), also when the shell has no hook
         // or the program is given by its path; not when the service's environment or codex's config picks the provider
         // or model (a variable set only in the shell's startup files is the hook's to see).
         let start = rapp_term::ai_start::with_default_here(start).unwrap_or_else(|| start.to_vec());
         #[cfg(windows)]
         {
-            let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
-            let start: Vec<String> = start.iter().map(|w| quote(w)).collect();
-            format!("Set-Location -LiteralPath {}; if ($?) {{ & {} }}", quote(&self.dir.to_string_lossy()), start.join(" "))
+            rapp_term::pty::win_words::cd_and_run(&self.dir.to_string_lossy(), &start, shell)
         }
         #[cfg(not(windows))]
         {
+            let _ = shell;
             // As rapp-term's `launch::quote`, which is there on unix only.
             let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
             let start: Vec<String> = start.iter().map(|w| quote(w)).collect();
@@ -655,13 +656,14 @@ impl Mem {
 
     /// Whether `Action::Nudge` is due for the terminal `id` at its shell: the one opened last (first seen after the open),
     /// nothing typed into it after its first seconds (what its window sends by itself comes then), no start command sent
-    /// to it, its line not empty since `Waits::settle`, and none sent for this open yet.
+    /// to it, past [`NUDGE_AFTER`] since the open with its line not empty for [`NUDGE_FIRST`], and none sent for this open
+    /// yet ([`Mem::nudge_missed`] leaves it due).
     fn may_nudge(&self, id: &str, now: u64) -> bool {
         let Some(opened) = self.opened else { return false };
         self.nudged != Some(opened)
             && self.dir_ok
-            && !settling(self, now)
-            && past(self.line, self.waits.settle, now)
+            && past(Some(opened), NUDGE_AFTER, now)
+            && past(self.line, NUDGE_FIRST, now)
             && self.typed.is_none_or(|t| t < opened)
             && self.input.is_none_or(|t| t <= opened.saturating_add(NUDGE_FIRST))
             && self.term.as_ref().is_some_and(|(t, first)| t == id && *first >= opened)
@@ -673,6 +675,14 @@ impl Mem {
         self.nudged = self.opened;
         if sent.is_some() {
             self.sent = sent;
+        }
+    }
+
+    /// `Action::Nudge` found no empty prompt on the screen at `now`, and sent nothing: a shell still starting draws one
+    /// later, so it is due again, until the shell had `Waits::settle` to start.
+    pub fn nudge_missed(&mut self, now: u64) {
+        if !within(self.opened, self.waits.settle, now) {
+            self.nudged(None);
         }
     }
 
@@ -876,6 +886,9 @@ pub fn empty_box(page: &Value) -> Option<u64> {
 /// How long after an open input still counts as what the new window sent by itself, for `Action::Nudge` (rapp-term's
 /// `first_in::WINDOW_MS`, with a second for the clocks).
 const NUDGE_FIRST: u64 = 3;
+/// How long after an open `Action::Nudge` may come: after the window's first seconds, and two for what came last in them
+/// to keep the line from being empty (win-host-launch: it was a whole `Waits::settle`, and the Host came up 31 s late).
+const NUDGE_AFTER: u64 = NUDGE_FIRST + 2;
 
 /// The last characters of the prompts a shell draws (PowerShell's `PS C:\x> `, zsh's `%`, bash's `$` and `#`, and the
 /// like).
@@ -1519,10 +1532,11 @@ mod tests {
         assert_eq!(s.at(0, &[]), [Action::Open]);
         s.open_ok(0);
         assert_eq!(s.at(2, &[half_typed()]), []);
-        assert_eq!(s.at(31, &[half_typed()]), [], "not empty for less than the settle yet");
-        assert_eq!(s.at(32, &[half_typed()]), [nudge()]);
+        // win-host-launch: not a whole settle (WinMan waited 31 s for it), only past the window's first seconds.
+        assert_eq!(s.at(4, &[half_typed()]), [], "the window may still send something");
+        assert_eq!(s.at(5, &[half_typed()]), [nudge()]);
         s.mem.nudged(None);
-        assert_eq!(s.at(34, &[prompt()]), [type_it()]);
+        assert_eq!(s.at(7, &[prompt()]), [type_it()]);
         // The Return brought no new prompt: once only, then the line is told as before.
         let mut s = Sim::new(cfg_of(json!({"say": null})));
         s.at(0, &[]);
@@ -1532,6 +1546,23 @@ mod tests {
         s.mem.nudged(None);
         assert_eq!(s.at(41, &[half_typed()]), []);
         assert_eq!(s.at(62, &[half_typed()]), [degraded(LINE_NOT_EMPTY)]);
+    }
+
+    /// win-host-launch: the screen showed no empty prompt yet (a shell still starting): tried again at the next look, and
+    /// given up once the shell had `Waits::settle` to start.
+    #[test]
+    fn a_return_not_sent_for_a_screen_without_a_prompt_is_tried_again() {
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        s.at(0, &[]);
+        s.open_ok(0);
+        s.at(2, &[half_typed()]);
+        assert_eq!(s.at(5, &[half_typed()]), [nudge()]);
+        s.mem.nudge_missed(T0 + 5);
+        assert_eq!(s.at(10, &[half_typed()]), [nudge()]);
+        s.mem.nudge_missed(T0 + 10);
+        assert_eq!(s.at(30, &[half_typed()]), [nudge()]);
+        s.mem.nudge_missed(T0 + 30);
+        assert!(!s.at(40, &[half_typed()]).contains(&nudge()));
     }
 
     /// Somebody typed into the new terminal after its first seconds (from the phone, say): no Return over it. One opened
@@ -1646,8 +1677,8 @@ mod tests {
     #[test]
     fn the_line_takes_another_start() {
         let c = cfg_of(json!({"start": ["claude", "--model", "x"]}));
-        assert_eq!(c.line(), c.line_of(&c.start));
-        let pinned = c.line_of(&["claude".into(), "--resume".into(), "id".into()]);
+        assert_eq!(c.line(), c.line_of(&c.start, None));
+        let pinned = c.line_of(&["claude".into(), "--resume".into(), "id".into()], None);
         assert!(pinned.ends_with("'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '--resume' 'id'") || cfg!(windows), "{pinned}");
     }
 
@@ -1670,7 +1701,7 @@ mod tests {
         let c = cfg_of(json!({"dir": "/h", "start": ["claude"]}));
         let convo = rapp_term::pty::saved::Convo { prog: "claude".into(), how: "id".into(), value: "u-1".into() };
         let back = rapp_term::pty::resume::back_argv(&c.start, &convo).unwrap();
-        assert_eq!(c.line_of(&back), "cd '/h' && 'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '--resume' 'u-1'");
+        assert_eq!(c.line_of(&back, None), "cd '/h' && 'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '--resume' 'u-1'");
     }
 
     /// A Host seen at `t0`, then woken at `t`.
@@ -2538,11 +2569,28 @@ mod tests {
     #[test]
     fn the_start_line_is_quoted() {
         let c = HostCfg { dir: "/a b/it's".into(), start: vec!["claude".into(), "$(x) 'y'".into(), String::new()], ..cfg() };
+        // An empty word is `""` on the command line: PowerShell would drop it (win-host-launch).
         #[cfg(windows)]
-        assert_eq!(c.line(), r"Set-Location -LiteralPath '/a b/it''s'; if ($?) { & 'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '$(x) ''y''' '' }");
+        assert_eq!(
+            c.line(),
+            r#"Set-Location -LiteralPath '/a b/it''s'; if ($?) { & { $PSNativeCommandArgumentPassing = 'Legacy'; & 'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '"$(x) ''y''"' '""' } }"#
+        );
         #[cfg(not(windows))]
         assert_eq!(c.line(), r"cd '/a b/it'\''s' && 'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '$(x) '\''y'\''' ''");
     }
+    /// win-host-launch: agy's `--settings` JSON as the settings page writes it, for the shell in front.
+    #[cfg(windows)]
+    #[test]
+    fn agys_settings_keep_their_quotes_in_each_powershell() {
+        let json = r#"{"agentMode":"accept-edits","enableTerminalSandbox":false}"#;
+        let c = HostCfg { dir: r"C:\h".into(), start: vec!["agy".into(), "--settings".into(), json.into()], ..cfg() };
+        let esc = json.replace('"', r#"\""#);
+        let start = ["agy", "--model", "gemini-4-neon-high", "--settings", json].map(String::from);
+        assert_eq!(c.line_of(&start, Some("powershell")), format!(r"Set-Location -LiteralPath 'C:\h'; if ($?) {{ & 'agy' '--model' 'gemini-4-neon-high' '--settings' '{esc}' }}"));
+        assert!(c.line_of(&start, Some("pwsh")).contains("$PSNativeCommandArgumentPassing = 'Legacy'"));
+        assert_eq!(c.line_of(&start, None), c.line_of(&start, Some("pwsh")));
+    }
+
     /// What the component did before its look, for `can_send_at` (times in seconds since it started).
     #[derive(Clone, Copy)]
     enum Before {
