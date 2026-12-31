@@ -50,6 +50,7 @@ fn sample_status(name: &str, pid: u32) -> Status {
         ai: None,
         need: None,
         first_in: None,
+        ps_lost: None,
     }
 }
 

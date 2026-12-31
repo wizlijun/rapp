@@ -359,6 +359,9 @@ pub fn parse(body: &str) -> Option<Message> {
     parse_why(body).ok().map(|(m, _)| m)
 }
 
+/// What [`parse_why`] gives: the message and the fields of it that were dropped, or why all of it was and the state it gave.
+pub type Parsed = Result<(Message, Vec<&'static str>), (&'static str, Option<&'static str>)>;
+
 /// [`parse`], and why: the message and the fields of it that were dropped (`title`, `msg`), or why all of it was, with
 /// the state it gave when that was read (`clear` for a clear).
 ///
@@ -366,7 +369,7 @@ pub fn parse(body: &str) -> Option<Message> {
 /// not with the report: gascity and zellij drop the report, and with it the state, which is what the person needs. agy
 /// puts the whole pending command in `msg`, also one of several lines, and its conversation's title in every report. A
 /// question with no message is never answered from afar: nothing says what it is.
-pub fn parse_why(body: &str) -> Result<(Message, Vec<&'static str>), (&'static str, Option<&'static str>)> {
+pub fn parse_why(body: &str) -> Parsed {
     let mut pairs: BTreeMap<&str, &str> = BTreeMap::new();
     let mut long_key = false;
     for pair in body.split(':') {
