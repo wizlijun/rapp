@@ -1,12 +1,13 @@
 # Test image for the headless Linux code (scripts/test-linux-rust.sh): the build tools of Dockerfile plus what the tests
-# run (tmux, zsh, util-linux's script, nc -U, procps' kill), as a user with zsh for a login shell, as on a Mac.
+# run (tmux, zsh, util-linux's script, nc -U, procps' kill, and bubblewrap and socat for Claude Code's sandbox, as
+# install.sh installs them), as a user with zsh for a login shell, as on a Mac.
 ARG BASE=ubuntu:22.04
 FROM ${BASE}
 ARG RUST_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential pkg-config ca-certificates curl git file binutils \
-    tmux zsh bsdutils util-linux procps netcat-openbsd \
+    tmux zsh bsdutils util-linux procps netcat-openbsd bubblewrap socat \
  && rm -rf /var/lib/apt/lists/*
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION" -c clippy \

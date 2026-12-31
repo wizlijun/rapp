@@ -30,7 +30,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 rust=${RAPP_RUST_VERSION:-$( (rustc --version 2>/dev/null || true) | awk '{print $2}')}
 rust=${rust:-1.99.1}
 base=${RAPP_LINUX_TEST_BASE:-ubuntu:22.04}
-image="rapp-linux-test:${base#*:}-$rust"
+# The tag carries the Dockerfile's hash: a changed Dockerfile builds a new image instead of reusing the old one.
+image="rapp-linux-test:${base#*:}-$rust-$(git hash-object scripts/linux-headless/Dockerfile.test | cut -c1-8)"
 if ! docker image inspect "$image" >/dev/null 2>&1; then
     echo "== build image $image"
     nice -n 19 docker build --platform linux/arm64 --build-arg "BASE=$base" --build-arg "RUST_VERSION=$rust" \
