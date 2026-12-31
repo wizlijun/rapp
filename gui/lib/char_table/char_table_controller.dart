@@ -61,7 +61,6 @@ class CharTableController extends ChangeNotifier {
   Timer? _timer, _syncTimer, _layTimer;
   bool _opened = false, _disposed = false, _ready = false, _shown = true, _inRound = false, _failed = false;
   bool _laid = false;
-  (double, double)? _bar;
   ChatBoard? _board;
   MetricBoard? _metric;
   CharTableError? _error;
@@ -91,12 +90,6 @@ class CharTableController extends ChangeNotifier {
   /// Until then the page shows a stand-in table, not a black screen. The probe page counts as laid.
   bool get laid => _laid;
 
-  /// The title's corner reaches [right], [bottom] in the view: told to the page now and each time it is ready.
-  void bar(double right, double bottom) {
-    if (_disposed || _bar == (right, bottom)) return;
-    _bar = (right, bottom);
-    if (_ready) _call(() => pane.bar(right, bottom));
-  }
 
   /// Starts: the pictures asked for once, one round now, then every [poll] while shown.
   Future<void> open() async {
@@ -236,7 +229,6 @@ class CharTableController extends ChangeNotifier {
         _failed = false;
         _unlay();
         _layTimer = Timer(layWait, _lay);
-        if (_bar case (final r, final b)) _call(() => pane.bar(r, b));
         unawaited(_feed());
         _pushPower();
         _call(() => pane.visible(_shown));

@@ -85,30 +85,21 @@ void main() {
     });
   });
 
-  test('laid once the first feed has gone; the corner goes to the page each time it is ready', () {
+  test('laid once the first feed has gone, and again after it is made again', () {
     fakeAsync((async) {
       final c = make();
-      c.bar(140, 54);
-      expect(pane.callsOf('bar'), isEmpty, reason: 'not loaded yet');
       unawaited(c.open());
       async.flushMicrotasks();
       expect(c.laid, isFalse);
       pane.say(const CharTableReady());
       async.flushMicrotasks();
       expect(c.laid, isTrue, reason: 'fed');
-      expect(pane.callsOf('bar'), [(140.0, 54.0)]);
-      c.bar(140, 54);
-      expect(pane.callsOf('bar'), hasLength(1), reason: 'the same corner is not told again');
-      c.bar(200, 54);
-      expect(pane.callsOf('bar').last, (200.0, 54.0));
-      // Made again: the stand-in until it is ready and fed, and the corner told again.
+      // Made again: the stand-in until it is ready and fed.
       c.reopen();
       expect(c.laid, isFalse);
       pane.say(const CharTableReady());
       async.flushMicrotasks();
       expect(c.laid, isTrue);
-      expect(pane.callsOf('bar').last, (200.0, 54.0));
-      expect(pane.callsOf('bar'), hasLength(3));
       c.dispose();
     });
   });

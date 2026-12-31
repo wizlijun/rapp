@@ -63,9 +63,6 @@ class FakeCharTablePane implements CharTablePane {
   Future<void> visible(bool on) async => calls.add(('visible', on));
 
   @override
-  Future<void> bar(double right, double bottom) async => calls.add(('bar', (right, bottom)));
-
-  @override
   Future<void> probe(String query) async => calls.add(('probe', query));
 
   @override
