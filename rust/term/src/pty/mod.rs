@@ -40,6 +40,7 @@ pub mod title;
 pub mod view;
 pub mod window_card;
 pub mod wintitle;
+pub mod win_words;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};

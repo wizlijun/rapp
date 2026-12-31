@@ -39,7 +39,7 @@ impl FirstIn {
         }
         let into = if prompted { &mut self.told.after } else { &mut self.told.before };
         for k in kinds(b) {
-            *into.entry(k.into()).or_default() += 1;
+            *into.entry(k).or_default() += 1;
         }
     }
 
@@ -50,14 +50,17 @@ impl FirstIn {
 }
 
 /// The kinds of what `b` holds, one for each sequence or run of characters: `report` (what [`only_reports`] takes),
-/// `cursor_1_1` (`ESC[1;1R`), `w32_up`, `w32_mod`, `w32_key` (win32-input-mode), `csi` (another `ESC [`), `esc` (another
-/// escape), `cut` (one the read cut off), `enter`, `ctrl` and `text`.
-pub fn kinds(b: &[u8]) -> Vec<&'static str> {
+/// `cursor_1_1` (`ESC[1;1R`), `w32_up`, `w32_mod`, `w32_key` (win32-input-mode), `csi …` (another `ESC [`, by its
+/// shape: [`csi_shape`]), `esc` (another escape), `cut` (one the read cut off), `enter`, `ctrl` and `text`.
+pub fn kinds(b: &[u8]) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = b;
     while !rest.is_empty() {
         let (n, k) = token(rest);
-        out.push(k);
+        out.push(match k {
+            "csi" => csi_shape(&rest[..n]),
+            k => k.to_string(),
+        });
         rest = &rest[n.clamp(1, rest.len())..];
     }
     out
@@ -71,6 +74,34 @@ fn token(b: &[u8]) -> (usize, &'static str) {
         0..=0x1f | 0x7f => (1, "ctrl"),
         _ => (b.iter().take_while(|c| **c >= 0x20 && **c != 0x7f).count(), "text"),
     }
+}
+
+/// `csi` with the shape of the whole `ESC [ … X` `seq`, never its numbers (win-host-launch: WinMan's new window sent one
+/// after the first prompt, and nobody could tell which): its private mark, an `n` for each number (a `1` for a first
+/// one of 1 before `R`, the first row, which F3 with Shift and the like has too), what comes between and the letter.
+/// `ESC[1;43R` is `csi 1;nR`, `ESC[?1;2c` is `csi ?n;nc`.
+fn csi_shape(seq: &[u8]) -> String {
+    let body = &seq[2..];
+    let (last, body) = body.split_last().map_or((b'?', body), |(l, b)| (*l, b));
+    let private: String = body.iter().take_while(|c| (b'<'..=b'?').contains(*c)).map(|c| *c as char).collect();
+    let body = &body[private.len()..];
+    let params = body.iter().take_while(|c| c.is_ascii_digit() || **c == b';' || **c == b':').count();
+    let between: String = body[params..].iter().map(|c| if c.is_ascii_graphic() { *c as char } else { '.' }).collect();
+    let mut shape = String::new();
+    if params > 0 {
+        let marks: Vec<String> = body[..params]
+            .split(|c| *c == b';')
+            .enumerate()
+            .map(|(i, p)| match p {
+                b"1" if i == 0 && last == b'R' => "1".to_string(),
+                // Sub-parameters (`38:2:255:0:0`): each its own mark.
+                p => p.split(|c| *c == b':').map(|s| if s.is_empty() { "" } else { "n" }).collect::<Vec<_>>().join(":"),
+            })
+            .collect();
+        shape = marks.join(";");
+    }
+    let last = if last.is_ascii_graphic() { last as char } else { '.' };
+    format!("csi {private}{shape}{between}{last}")
 }
 
 fn escape(b: &[u8]) -> (usize, &'static str) {
@@ -112,7 +143,10 @@ mod tests {
     #[test]
     fn the_kinds_of_a_read_and_never_its_bytes() {
         let b = b"\x1b[I\x1b[1;1R\x1b[13;28;13;0;0;1_\x1b[16;42;0;1;16;1_\x1b[65;30;97;1;0;1_abc\r\x03\x1b[A\x1bO\x1b]11;rgb:0/0/0\x07\x1b[12";
-        assert_eq!(kinds(b), ["report", "cursor_1_1", "w32_up", "w32_mod", "w32_key", "text", "enter", "ctrl", "csi", "esc", "report", "cut"]);
+        assert_eq!(kinds(b), ["report", "cursor_1_1", "w32_up", "w32_mod", "w32_key", "text", "enter", "ctrl", "csi A", "esc", "report", "cut"]);
+        // Never the numbers: only their shape.
+        assert_eq!(kinds(b"\x1b[1;43R\x1b[24;2R\x1b[;5H\x1b[?25h\x1b[0;0;0;1;0_"), ["csi 1;nR", "report", "csi ;nH", "csi ?nh", "csi n;n;n;n;n_"]);
+        assert_eq!(kinds(b"\x1b[38:2:255:0:0m"), ["csi n:n:n:n:nm"]);
         assert_eq!(kinds(b"\x1b"), ["cut"]);
         assert!(kinds(b"").is_empty());
     }

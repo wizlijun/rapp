@@ -254,34 +254,17 @@ pub fn quote_words_for(argv: &[String], shell_path: &str) -> Option<String> {
         || base.eq_ignore_ascii_case("powershell")
         || base.eq_ignore_ascii_case("pwsh")
     {
-        let plain = |i: usize, c: char| c.is_ascii_alphanumeric() || "_+:,./\\-".contains(c) || (c == '=' && i > 0);
-        let mut out = Vec::with_capacity(argv.len());
-        for (idx, w) in argv.iter().enumerate() {
-            if w.chars().any(|c| c.is_control() && c != '\n') {
-                return None;
-            }
-            if !w.is_empty() && w.char_indices().all(|(i, c)| plain(i, c)) {
-                out.push(w.clone());
-            } else {
-                let q = format!("'{}'", w.replace('\'', "''"));
-                if idx == 0 {
-                    out.push(format!("& {q}"));
-                } else {
-                    out.push(q);
-                }
-            }
+        if argv.iter().flat_map(|w| w.chars()).any(|c| c.is_control() && c != '\n') {
+            return None;
         }
-        return Some(out.join(" "));
+        // Each word as it is, `"` too, and a bare name as its .exe or .cmd, not npm's .ps1 (win-host-launch).
+        return crate::pty::win_words::ps_call(argv, crate::pty::win_words::WinShell::of(base)).map(|c| c.text);
     }
     if base.eq_ignore_ascii_case("cmd.exe") || base.eq_ignore_ascii_case("cmd") {
-        let mut out = Vec::with_capacity(argv.len());
-        for w in argv {
-            if w.chars().any(char::is_control) {
-                return None;
-            }
-            out.push(crate::pty::launch_win::quote_arg(w));
+        if argv.iter().flat_map(|w| w.chars()).any(char::is_control) {
+            return None;
         }
-        return Some(out.join(" "));
+        return crate::pty::win_words::cmd_line(argv);
     }
     quote_words(argv, base.eq_ignore_ascii_case("fish"))
 }
@@ -1875,16 +1858,42 @@ mod tests {
         }
         assert_eq!(
             quote_words_for(&words(&["claude", "it's $x", "a b"]), r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe").unwrap(),
-            "claude 'it''s $x' 'a b'"
+            format!("& {} 'it''s $x' 'a b'", crate::pty::win_words::ps_prog("claude"))
         );
         assert_eq!(
             quote_words_for(&words(&[r"C:\Program Files\tool.exe", "arg"]), "pwsh.exe").unwrap(),
-            r"& 'C:\Program Files\tool.exe' arg"
+            r"& 'C:\Program Files\tool.exe' 'arg'"
         );
         assert_eq!(
             quote_words_for(&words(&["echo", "hello world"]), "cmd.exe").unwrap(),
             r#"echo "hello world""#
         );
+    }
+
+    /// win-host-launch: a word with `"` (agy's `--settings` JSON) reaches the program as it is, in each Windows shell.
+    #[test]
+    fn windows_shells_hand_on_quotes() {
+        use crate::pty::win_words::sim::{cmd_argv, ps_argv};
+        let argv = words(&["agy", "--settings", r#"{"agentMode":"accept-edits","x":"b c"}"#, ""]);
+        for (shell, pwsh) in [(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", false), ("pwsh.exe", true)] {
+            let line = quote_words_for(&argv, shell).unwrap();
+            for cmd_file in [false, true] {
+                assert_eq!(ps_argv(&line, pwsh, cmd_file), ("agy".into(), argv[1..].to_vec()), "{shell}: {line}");
+            }
+        }
+        let line = quote_words_for(&argv, "cmd.exe").unwrap();
+        assert_eq!(cmd_argv(&line), &argv[1..], "{line}");
+        // npm's claude.ps1 comes first by name, and a Restricted policy refuses it: the .exe or .cmd is looked up.
+        for shell in ["powershell.exe", "pwsh.exe"] {
+            for argv in [words(&["claude"]), words(&["claude", "--resume", "u-1"])] {
+                let line = quote_words_for(&argv, shell).unwrap();
+                let call = crate::pty::win_words::sim::ps_parse(&line);
+                assert_eq!((call.prog.as_str(), call.found), ("claude", true), "{shell}: {line}");
+            }
+        }
+        // PowerShell takes `’` for a single quote too.
+        let typo = words(&["claude", "it\u{2019}s"]);
+        assert_eq!(ps_argv(&quote_words_for(&typo, "powershell.exe").unwrap(), false, false), ("claude".into(), typo[1..].to_vec()));
     }
 
     /// A record as another device sees it: never where it ran or what, nor how to take it up again.
