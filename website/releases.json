@@ -1,5 +1,60 @@
 [
   {
+    "tag_name": "v0.15.305",
+    "name": "rApp 0.15.305",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-31T05:04:04Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.305",
+    "body": "rApp 0.15.305\n\n- Relay port forwarding and channels are no longer throttled by the session rate limiter, and remaining paced file transfers now share bandwidth fairly in turns.\n- Android parity: Round table knights is now available on Android phones and tablets (with voice playback and TV), alongside in-app video playback, camera permission prompts when taking photos, improved voice startup, automatic background alerts after reboot, and tablet keyboard shortcut hints.\n- Round table v0.3.25 (Mac and iOS synced): iPad portrait TV stays cleanly within the screen at 2.5:1, mobile onboarding page and draft improvements, and Linux desktop support.\n- Linux desktop parity improvements and full Linux container gate fixes (all checks passing).\n\nCompatible with 0.15.35 and later.\n\nrApp 0.15.305\n\n- 经中继的端口转发与通道不再受会话限速影响，其余限速文件传输改为按轮公平分配带宽。\n- Android 手机与平板对齐：现已支持圆桌骑士（含出声与电视），并补齐应用内视频播放、拍照权限询问、语音晚到接续、重启后后台提醒自动恢复、平板外接键盘快捷键提示。\n- 圆桌骑士更新到 v0.3.25（Mac 与 iOS 双端同步）：iPad 竖屏电视 2.5:1 完整留在屏内、手机入职定制网页与草稿支持、Linux 桌面支持。\n- Linux 桌面能力对齐及 Linux 容器门禁全部修复通过。\n\n和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "rApp 0.15.305\n\n- Relay port forwarding and channels are no longer throttled by the session rate limiter, and remaining paced file transfers now share bandwidth fairly in turns.\n- Android parity: Round table knights is now available on Android phones and tablets (with voice playback and TV), alongside in-app video playback, camera permission prompts when taking photos, improved voice startup, automatic background alerts after reboot, and tablet keyboard shortcut hints.\n- Round table v0.3.25 (Mac and iOS synced): iPad portrait TV stays cleanly within the screen at 2.5:1, mobile onboarding page and draft improvements, and Linux desktop support.\n- Linux desktop parity improvements and full Linux container gate fixes (all checks passing).\n\nCompatible with 0.15.35 and later.\n\nrApp 0.15.305",
+      "zh": "- 经中继的端口转发与通道不再受会话限速影响，其余限速文件传输改为按轮公平分配带宽。\n- Android 手机与平板对齐：现已支持圆桌骑士（含出声与电视），并补齐应用内视频播放、拍照权限询问、语音晚到接续、重启后后台提醒自动恢复、平板外接键盘快捷键提示。\n- 圆桌骑士更新到 v0.3.25（Mac 与 iOS 双端同步）：iPad 竖屏电视 2.5:1 完整留在屏内、手机入职定制网页与草稿支持、Linux 桌面支持。\n- Linux 桌面能力对齐及 Linux 容器门禁全部修复通过。\n\n和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2546,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.305/latest.json"
+      },
+      {
+        "name": "rapp-0.15.305-android-arm64.apk",
+        "size": 93107478,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.305/rapp-0.15.305-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.305-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.305/rapp-0.15.305-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.305-linux-arm64-headless.tar.gz",
+        "size": 22715478,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.305/rapp-0.15.305-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.305-macos-arm64.pkg",
+        "size": 72116978,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.305/rapp-0.15.305-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.305-macos-arm64.zip",
+        "size": 72202429,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.305/rapp-0.15.305-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.305-macos-x86_64.pkg",
+        "size": 69025585,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.305/rapp-0.15.305-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.305-macos-x86_64.zip",
+        "size": 69111051,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.305/rapp-0.15.305-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.304",
     "name": "rApp 0.15.304",
     "draft": false,
