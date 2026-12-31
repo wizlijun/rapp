@@ -1,5 +1,60 @@
 [
   {
+    "tag_name": "v0.15.306",
+    "name": "rApp 0.15.306",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-31T08:20:56Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.306",
+    "body": "rApp 0.15.306\n\n- Host onboarding on iPhone, iPad, and Android: long-press a Host in the round table to enter the reception room, start or retry onboarding, preview appearance and voice candidates, and pick the final look and voice.\n- Round table v0.3.26 (Mac and iOS synced): three fixes for smoother voice playback.\n- Windows Host launching and packaging: fixed argument quoting so agy and other tools launch reliably across PowerShell and cmd, and fixed Windows package version self-check.\n- Reliability fixes: improved terminal startup diagnostics, fixed concurrent wardrobe sync race, and agy terminal status handling.\n\nCompatible with 0.15.35 and later.\n\nrApp 0.15.306\n\n- 手机与平板（iPhone、iPad、Android）圆桌入职定制：长按一位 Host 进入接待室，支持发起/重试入职、预览候选形象与试听声音，并直接挑定最终形象和声音。\n- 圆桌骑士更新到 v0.3.26（Mac 与 iOS 双端同步）：三处出声小修。\n- Windows Host 启动与打包修复：修好 PowerShell / cmd 下带引号参数启动 agy 等工具的问题，并修好 Windows 包版本自检。\n- 稳定性改进：补齐开终端卡住耗时日志、修复衣橱并发读写偶发错误，以及 agy 终端状态识别改进。\n\n和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "rApp 0.15.306\n\n- Host onboarding on iPhone, iPad, and Android: long-press a Host in the round table to enter the reception room, start or retry onboarding, preview appearance and voice candidates, and pick the final look and voice.\n- Round table v0.3.26 (Mac and iOS synced): three fixes for smoother voice playback.\n- Windows Host launching and packaging: fixed argument quoting so agy and other tools launch reliably across PowerShell and cmd, and fixed Windows package version self-check.\n- Reliability fixes: improved terminal startup diagnostics, fixed concurrent wardrobe sync race, and agy terminal status handling.\n\nCompatible with 0.15.35 and later.\n\nrApp 0.15.306",
+      "zh": "- 手机与平板（iPhone、iPad、Android）圆桌入职定制：长按一位 Host 进入接待室，支持发起/重试入职、预览候选形象与试听声音，并直接挑定最终形象和声音。\n- 圆桌骑士更新到 v0.3.26（Mac 与 iOS 双端同步）：三处出声小修。\n- Windows Host 启动与打包修复：修好 PowerShell / cmd 下带引号参数启动 agy 等工具的问题，并修好 Windows 包版本自检。\n- 稳定性改进：补齐开终端卡住耗时日志、修复衣橱并发读写偶发错误，以及 agy 终端状态识别改进。\n\n和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2403,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.306/latest.json"
+      },
+      {
+        "name": "rapp-0.15.306-android-arm64.apk",
+        "size": 93107510,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.306/rapp-0.15.306-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.306-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.306/rapp-0.15.306-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.306-linux-arm64-headless.tar.gz",
+        "size": 23019502,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.306/rapp-0.15.306-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.306-macos-arm64.pkg",
+        "size": 72421789,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.306/rapp-0.15.306-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.306-macos-arm64.zip",
+        "size": 72506577,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.306/rapp-0.15.306-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.306-macos-x86_64.pkg",
+        "size": 69335606,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.306/rapp-0.15.306-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.306-macos-x86_64.zip",
+        "size": 69419960,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.306/rapp-0.15.306-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.305",
     "name": "rApp 0.15.305",
     "draft": false,
