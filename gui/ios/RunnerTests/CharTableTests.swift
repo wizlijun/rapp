@@ -386,7 +386,11 @@ final class CharTableTests: XCTestCase {
     XCTAssertEqual(b.asked.map(\.0), ["hello"])
     XCTAssertEqual(b.lastReply?["v"] as? Int, 1)
     XCTAssertEqual(b.lastReply?["ops"] as? [String], ["log", "say", "stop", "view", "voice"])
-    XCTAssertEqual(CharTableRt.ops, ["log", "say", "stop", "view", "voice", "tv", "speak"])
+    XCTAssertEqual(CharTableRt.ops, ["log", "say", "stop", "view", "voice", "tv", "speak", "onboard"])
+    // onboard only with a center service (rt-ios-onboard): Dart lists it then, and so does the page.
+    b.answer = ["v": 1, "ops": ["log", "say", "stop", "onboard"]]
+    b.send(["op": "hello"])
+    XCTAssertEqual(b.lastReply?["ops"] as? [String], ["log", "say", "stop", "onboard"])
     // tv only with a center service, speak only with a gateway: Dart lists them then, and so does the page.
     b.answer = ["v": 1, "ops": ["log", "say", "stop", "tv", "speak"]]
     b.send(["op": "hello"])
@@ -594,6 +598,80 @@ final class CharTableTests: XCTestCase {
     }
     XCTAssertEqual(b.asked.count, asked, "nothing refused reached Dart")
     XCTAssertEqual(CharTableRt.channel(String(repeating: "字", count: 20)), String(repeating: "字", count: 20))
+  }
+
+  /// rt-ios-onboard: the page's onboarding as the round-table window's `rapp host onboard` / `face pick` take it.
+  func testOnboardArgumentsAreCheckedHere() throws {
+    let b = Bridge()
+    let d = "278612169"
+    b.send(["op": "onboard", "action": "show", "device": d])
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["action": "show", "device": d])
+    b.send(["op": "onboard", "action": "files", "device": d])
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["action": "files", "device": d])
+    b.send(["op": "onboard", "action": "start", "device": d, "note": "话少，声音低一点", "only": "voice"])
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["action": "start", "device": d, "note": "话少，声音低一点", "only": "voice"])
+    b.send(["op": "onboard", "action": "start", "device": d, "note": NSNull()])
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["action": "start", "device": d])
+    b.send(["op": "onboard", "action": "again", "device": d, "which": "voice", "words": "再沉一点"])
+    XCTAssertEqual(b.asked.last?.1 as? [String: String], ["action": "again", "device": d, "which": "voice", "words": "再沉一点"])
+    b.send(["op": "onboard", "action": "pick", "device": d, "which": "face", "n": 2])
+    XCTAssertEqual(b.asked.last?.1["n"] as? Int, 2)
+    XCTAssertEqual(b.asked.last?.1["which"] as? String, "face")
+    b.send(["op": "onboard", "action": "start", "device": d, "note": String(repeating: "字", count: CharTableRt.noteMax)])
+    let asked = b.asked.count
+    let long = String(repeating: "字", count: CharTableRt.noteMax + 1)
+    let wrong: [([String: Any], String)] = [
+      (["op": "onboard"], "action"), (["op": "onboard", "action": "seal", "device": d], "action"),
+      (["op": "onboard", "action": "show"], "device"), (["op": "onboard", "action": "show", "device": "a b"], "device"),
+      (["op": "onboard", "action": "start", "device": d, "only": "face"], "only"),
+      (["op": "onboard", "action": "start", "device": d, "note": 3], "note"),
+      (["op": "onboard", "action": "start", "device": d, "note": long], "note"),
+      (["op": "onboard", "action": "again", "device": d], "which"),
+      (["op": "onboard", "action": "again", "device": d, "which": "hair"], "which"),
+      (["op": "onboard", "action": "again", "device": d, "which": "face", "words": long], "words"),
+      (["op": "onboard", "action": "pick", "device": d, "n": 1], "which"),
+      (["op": "onboard", "action": "pick", "device": d, "which": "face"], "n"),
+      (["op": "onboard", "action": "pick", "device": d, "which": "face", "n": 0], "n"),
+      (["op": "onboard", "action": "pick", "device": d, "which": "face", "n": 10], "n"),
+      (["op": "onboard", "action": "pick", "device": d, "which": "face", "n": 1.5], "n"),
+      (["op": "onboard", "action": "pick", "device": d, "which": "face", "n": "1"], "n"),
+      (["op": "onboard", "action": "pick", "device": d, "which": "face", "n": true], "n"),
+    ]
+    for (body, why) in wrong {
+      b.send(body)
+      XCTAssertEqual(b.lastError, why, "\(body)")
+    }
+    XCTAssertEqual(b.asked.count, asked, "nothing refused reached Dart")
+  }
+
+  /// rt-ios-onboard: the candidates Dart put in the cache's `onboard/<device>/`, by their names only; a recording as WAV, so
+  /// the page can fetch it.
+  func testTheOnboardingsCandidatesAreServedFromTheCache() throws {
+    let dir = cache.appendingPathComponent("onboard/278612169")
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    let wav = Data("RIFF....WAVE".utf8), png = Data([0x89, 0x50, 0x4e, 0x47])
+    try wav.write(to: dir.appendingPathComponent("v1-0123456789ab.wav"))
+    try png.write(to: dir.appendingPathComponent("c2-0123456789ab.png"))
+    try png.write(to: dir.appendingPathComponent("face.png"))
+    try fm.createSymbolicLink(atPath: dir.appendingPathComponent("c3-0123456789ab.png").path, withDestinationPath: outside.path)
+    let files = CharTableFiles(bundle: bundle, cache: cache)
+    func answer(_ s: String) -> CharTableFiles.Answer { files.answer(URL(string: s)!) }
+    let v = answer("rapp-chars://table/onboard/278612169/v1-0123456789ab.wav")
+    XCTAssertEqual(v.status, 200)
+    XCTAssertEqual(v.type, "audio/wav")
+    XCTAssertEqual(v.data, wav)
+    let c = answer("rapp-chars://table/onboard/278612169/c2-0123456789ab.png")
+    XCTAssertEqual(c.status, 200)
+    XCTAssertEqual(c.type, "image/png")
+    XCTAssertEqual(c.data, png)
+    for path in [
+      "onboard/278612169/face.png", "onboard/278612169/c3-0123456789ab.png", "onboard/278612169/c2-0123456789AB.png",
+      "onboard/278612169/c0-0123456789ab.png", "onboard/278612169/c2-0123456789ab.html", "onboard/278612169",
+      "onboard/2786.12169/c2-0123456789ab.png", "onboard/../onboard/278612169/c2-0123456789ab.png",
+      "onboard/278612169/x/c2-0123456789ab.png", "onboard/c2-0123456789ab.png",
+    ] {
+      XCTAssertEqual(answer("rapp-chars://table/\(path)").status, 404, path)
+    }
   }
 
   /// phone-speak-stutter: the app plays a line itself (`play: native`) where Dart says so, and only then.
