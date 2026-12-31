@@ -102,6 +102,10 @@ struct State {
 
     sources: Vec<InputSource>,
     source: usize,
+    /// `select_english` fails, and `last_failure` says this (`set_select_english_fails`).
+    english_fails: Option<String>,
+    /// `select_english` says yes and nothing changes (`set_select_english_ignored`).
+    english_ignored: bool,
 
     data_root: PathBuf,
     log: Vec<String>,
@@ -261,6 +265,8 @@ impl FakePlatform {
                 InputSource { id: CHINESE_SOURCE.to_string(), name: "中文".to_string(), english: false },
             ],
             source: 0,
+            english_fails: None,
+            english_ignored: false,
             data_root,
             log: Vec::new(),
         };
@@ -502,6 +508,17 @@ impl FakePlatform {
         if let Some(i) = s.sources.iter().position(|x| x.id == id) {
             s.source = i;
         }
+    }
+
+    /// `select_english` fails with this reason, as Windows' IME fallback can (`None`: it works).
+    pub fn set_select_english_fails(&self, reason: Option<&str>) {
+        self.st().english_fails = reason.map(str::to_string);
+    }
+
+    /// `select_english` reports success but the source stays as it is, as an input method that
+    /// ignores the request would.
+    pub fn set_select_english_ignored(&self, on: bool) {
+        self.st().english_ignored = on;
     }
 
     pub fn input_source(&self) -> String {
@@ -852,6 +869,12 @@ impl InputSourceOps for FakeSources {
     fn select_english(&mut self) -> bool {
         let mut s = lock_state(&self.0);
         s.log.push("select_english".to_string());
+        if s.english_fails.is_some() {
+            return false;
+        }
+        if s.english_ignored {
+            return true;
+        }
         match s.sources.iter().position(|x| x.english) {
             Some(i) => {
                 s.source = i;
@@ -859,6 +882,9 @@ impl InputSourceOps for FakeSources {
             }
             None => false,
         }
+    }
+    fn last_failure(&mut self) -> Option<String> {
+        lock_state(&self.0).english_fails.clone()
     }
 }
 

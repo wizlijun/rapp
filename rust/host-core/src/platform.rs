@@ -232,6 +232,12 @@ pub trait InputSourceOps: Send {
     fn list(&mut self) -> Vec<InputSource>;
     fn select(&mut self, id: &str) -> bool;
     fn select_english(&mut self) -> bool;
+    /// Why the last `select` or `select_english` that returned false failed, for the log: a
+    /// short state (which call failed, an error code, a window class), never text or titles.
+    /// `None` when the platform does not say.
+    fn last_failure(&mut self) -> Option<String> {
+        None
+    }
 }
 
 pub trait ClipboardOps: Send {

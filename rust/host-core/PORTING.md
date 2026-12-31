@@ -119,7 +119,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `Sources/rapp-host/Server.swift:1143-1202` | `frameArrived`, `quantizeAndSubmit`, `submit`: frames into tiles. | `session::capture` `frame_arrived`, `quantize_frame`; `tile`; `quantize` | `host_session::scroll_arrives_as_copy_tiles`, `tile::frames_match_swift` |
 | `Sources/rapp-host/Server.swift:1203-1250` | `makePacedSender`, `applyLevel`, `syncFocus`, `levelChanged`: pacing and saving levels. | `session::session` `make_paced_sender`, `apply_level`, `level_changed`; `pacing` | `host_session::unacknowledged_controller_gets_bounded_frames`, `pacing::paced_sender_matches_swift` |
 | `Sources/rapp-host/Server.swift:1251-1278` | `tick`: stats, liveness of the target. | `session::session` `tick` | `host_session::stats_event_every_second`, `host_session::target_exit_ends_the_session` |
-| `Sources/rapp-host/Server.swift:1279-1315` | `startInputSource`, `sendInputSource`, `selectInput`. | `session::session` `start_input_source`, `send_input_source`; `session::input` `select_input` | `host_session::input_source_is_reported_and_selected` |
+| `Sources/rapp-host/Server.swift:1279-1315` | `startInputSource`, `sendInputSource`, `selectInput`. | `session::session` `start_input_source`, `send_input_source`; `session::input` `select_input` | `host_session::input_source_is_reported_and_selected`, `host_session::a_failed_english_switch_says_why`, `host_session::an_english_switch_that_does_not_take_is_logged_once` |
 | `Sources/rapp-host/Server.swift:1316-1351` | `streamDescription` and `setStream`. | `session::session` `stream_description`; `session::capture` `set_stream`, `set_stream_request` | `host_session::set_stream_changes_mode`, `host_session::pause_mode_change_resumes_full` |
 | `Sources/rapp-host/Server.swift:1352-1363` | `resize`: content size plus the title row, kept on the display. | `session::input` `resize_window`; `geometry` (platform: `WindowOps::resize`) | `host_session::window_commands_reach_the_platform` |
 | `Sources/rapp-host/Server.swift:1364-1404` | `setPaused`, `updateCapture`, `send`, `transmit`. | `session::capture` `set_paused`; `session::session` `send`, `transmit`, `write`; `pause` | `host_session::pause_and_resume`, `pacing::pause_outbox_matches_swift` |
@@ -342,6 +342,13 @@ Each entry: what differs from Swift, why, and the weaker check that stands in.
   are not one of the fixture's cases. The pane rules themselves are held to Swift value for
   value by `rules_focus::focus_pane_matches_swift` and `rules_focus::focus_tracker_matches_swift`;
   the session test checks the wiring (click, query, rounding into canvas points, send).
+- **Why an input source switch failed (fb-win-ime).** Swift writes only "could not select input
+  source <name>". host-core adds the platform's reason after a colon when it gives one
+  (`InputSourceOps::last_failure`; Windows names the failed step, the error code and the front
+  window's class), and writes "input source still <id> 0.3 s after selecting <name>" when the
+  platform said yes but A never got there, once while the same miss repeats. Log lines only:
+  what B is sent is unchanged. Check: `host_session::a_failed_english_switch_says_why`,
+  `host_session::an_english_switch_that_does_not_take_is_logged_once`.
 - **Typing after the session ended.** Swift's typing loop asks only the screen's lock state;
   host-core's also stops once the session is gone (plan B Review Focus 2). Check:
   `host_session::disconnect_while_typing_frees_the_lock`.

@@ -68,6 +68,7 @@
 | Mac 主控按 ⌘Space / ⌃Space | 正常情况被 macOS 自己拿走（聚焦搜索 / 切输入法），不转发 | 关掉了 macOS 的这两个快捷键的话，被控端会收到 Ctrl+Space，输入法开关一次 | 代码；少见 |
 | Windows / Linux 主控按 Win+Space | 收不到 | 主控这头切不了被控端的输入法 | 探针 |
 | rApp 打开写作面板、发送、或者远端不是英文时打第一个键 | rApp 让被控端切英文：装了英文布局就切过去（`WM_INPUTLANGCHANGEREQUEST`），没装就把中文输入法设成英文模式 | 坐在被控端前的人发现输入法被切成英文；在被控端用 Shift 切了中文，打一个字就又变回英文（开「用远端输入法」才不切） | 代码（`rust/host-windows/src/win/ime.rs` `select_english`、`rust/host-core/src/session/input.rs` `select_input`、`worker_session_port.dart` `_englishFirst`） |
+| **只装了微软拼音、没有英文布局**（WinMan 就是这样，老庇第 0 步） | 「切英文」走兜底：给前台窗口的输入法窗口发 `WM_IME_CONTROL`，把输入法关上、清掉中文模式位 | 兜底失败时 rApp 照样把触发它的那个键发过去，按代码看会进拼音组字。远端报的还是中文，下一个键前再试一次 | **实例**：WinMan 的 service.log 有 2 行 `could not select input source (ASCII layout)`：2026-12-30T13:19:48.291Z（用户的服务，`desktop:` 会话）和 2026-12-27T07:43:09.582Z（登录前，SYSTEM）。只有 2 行，说明兜底多数时候能发出去；失败在哪一步日志里没写。`fix/win-ime-keys` 加了诊断（§7）。失败以后的表现等 Mac 第 9 步 |
 | 文本终端开在这台 Windows 上 | 按键按名字发过来，直接写进 ConPTY | 不经过被控端的输入法，不撞 | 代码 |
 
 被控端每 0.25 秒报一次当前输入法（`INPUT_SOURCE_EVERY`），主控据此决定要不要切英文。rApp **不记**成功的输入法切换，也不记按键。只有切失败时，会话日志里有一行 `could not select input source …`。所以日志里找不到这类实例，只能靠东家回忆加复现。
@@ -115,6 +116,38 @@ PROBE local: scope:Arrow Left:KeyDownEvent scope:Arrow Left:KeyUpEvent local:Met
 11. 主控是 Mac，打开「系统设置 › 键盘 › 输入法 › 用大写锁定键切换 ABC」，在画面上短按 Caps Lock：被控端的大写锁定灯亮了吗？打出的字母是大写吗？
 12. 主控打开写作面板，发一句话。之后走到被控端前面看：输入法变成英文了吗？
 13. 有被控端的会话日志的话，搜一下 `could not select input source`，有就原样贴回来。
+
+## 7. 第 13 条的实例和诊断（fix/win-ime-keys）
+
+**有的证据**：老庇第 0 步，WinMan 只有 zh-Hans-CN + 微软拼音，没有英文布局。第 13 条，两行 `could not select input source (ASCII layout)`。
+
+**代码里切英文是怎么走的**（`rust/host-windows/src/win/ime.rs` `select_english`）：
+- 装了英文布局：发 `WM_INPUTLANGCHANGEREQUEST`。
+- 没装：取前台窗口线程的焦点窗口，用 `ImmGetDefaultIMEWnd` 找到它的输入法窗口，发 `WM_IME_CONTROL`（`IMC_SETOPENSTATUS` 0，再读 `IMC_GETCONVERSIONMODE` 去掉 `IME_CMODE_NATIVE` 写回 `IMC_SETCONVERSIONMODE`）。焦点窗口不行，再试前台窗口。
+
+也就是说，「没有英文布局就把微软拼音切到英文模式」**本来就有**。rapp-host 和前台程序不是一个进程，`ImmGetContext` / `ImmSetConversionStatus` 拿不到别的进程窗口的输入上下文。从外面改只能发 `WM_IME_CONTROL`，现在的写法就是这么做的。
+
+**那两行说明什么**：两条路都返回了失败。可能是这几种之一：
+- 前台窗口为空（锁屏、登录界面）。
+- 拿不到输入法窗口。
+- `SendMessageTimeoutW` 超时（只等 50 ms）。
+- 被 UIPI 拒绝：前台是管理员程序。
+
+旧的日志分不出是哪一种。另外有一种情况旧日志根本看不见：消息发出去了，输入法没理。
+
+**失败以后会怎样**（按代码，没实测）：
+1. 主控在打第一个键前发 `select_input ""`（`worker_session_port.dart` `_englishFirst`）。
+2. 被控端切失败，报回「还是中文」。
+3. 这个键照样注进去，进了微软拼音的组字。
+4. 下一个键前再试一次。
+
+**改了什么**（只加诊断，没改切换的做法，也没改发给主控的内容）：
+- `InputSourceOps::last_failure`，新加的，默认 `None`。Windows 实现写明失败在哪一步：`no foreground window`、`no IME window`、`WM_IME_CONTROL error <码>`，再加前台窗口的类名。不记标题，也不记打的字。
+- 日志变成 `could not select input source (ASCII layout): no English layout; IME mode: open: …, conversion: …; front window Notepad`。
+- 平台说「切了」，但 0.3 秒后还不是英文时，记一行 `input source still <id> 0.3 s after selecting (ASCII layout)`。同样的情况一直重复时只记一次。
+- 测试：`host_session::a_failed_english_switch_says_why`、`host_session::an_english_switch_that_does_not_take_is_logged_once`，先红后绿。
+
+**为什么不改切换的做法**：现在的做法和建议的方向是同一个。没有证据说明换一种调用会更好。原因要等诊断，或者等 Mac 第 9 步的现场。
 
 ## 6. 还不知道的
 

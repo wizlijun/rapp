@@ -2078,6 +2078,49 @@ fn input_source_is_reported_and_selected() {
     let log = platform.log();
     assert!(log.iter().any(|l| *l == format!("select_input {CHINESE_SOURCE}")), "{log:?}");
     assert!(log.iter().any(|l| l == "select_english"), "{log:?}");
+    assert_eq!(count_text(&host, "could not select input source"), 0);
+    assert_eq!(count_text(&host, "input source still"), 0);
+}
+
+/// fb-win-ime: a Windows host with only 微软拼音 switches to English through the input method,
+/// and that can fail (WinMan's service.log, 2026-12-30). The log says why, not only that it failed.
+#[test]
+fn a_failed_english_switch_says_why() {
+    let (platform, host) = serve();
+    platform.set_input_source(CHINESE_SOURCE);
+    platform.set_select_english_fails(Some("no English layout; IME mode: open: no IME window"));
+    let mut c = ready(&host, 0);
+    c.wait_for(|m| matches!(m, Incoming::InputSource { ascii: false, .. }));
+    c.send(&client::select_input(""));
+    wait_text(&host, "could not select input source (ASCII layout): no English layout; IME mode: open: no IME window", 1);
+    // B hears that A is still on the input method.
+    c.wait_for(|m| matches!(m, Incoming::InputSource { id, ascii: false, .. } if id == CHINESE_SOURCE));
+}
+
+/// fb-win-ime: the platform says the switch went out but the source never changes (an input
+/// method that ignores the request). That is logged too, once while it keeps happening.
+#[test]
+fn an_english_switch_that_does_not_take_is_logged_once() {
+    let (platform, host) = serve();
+    platform.set_input_source(CHINESE_SOURCE);
+    platform.set_select_english_ignored(true);
+    let mut c = ready(&host, 0);
+    c.wait_for(|m| matches!(m, Incoming::InputSource { ascii: false, .. }));
+    let note = format!("input source still {CHINESE_SOURCE} 0.3 s after selecting (ASCII layout)");
+    c.send(&client::select_input(""));
+    wait_text(&host, &note, 1);
+    c.send(&client::select_input(""));
+    c.send(&client::ping(21));
+    c.wait_for(|m| matches!(m, Incoming::Pong(21)));
+    assert_eq!(count_text(&host, &note), 1, "{}", worker_text(&host));
+    // It took this time: the next miss is new and is written again.
+    platform.set_select_english_ignored(false);
+    c.send(&client::select_input(""));
+    c.wait_for(|m| matches!(m, Incoming::InputSource { ascii: true, .. }));
+    platform.set_input_source(CHINESE_SOURCE);
+    platform.set_select_english_ignored(true);
+    c.send(&client::select_input(""));
+    wait_text(&host, &note, 2);
 }
 
 /// `Server.swift:470-487` and `resize` (1189), `WindowResizer.swift`: focus raises, close
