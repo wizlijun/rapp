@@ -49,7 +49,6 @@ void main() {
         pad: pad,
         make: () => CharTableController(
             source: chat, metrics: () async => const MetricBoard(), pane: pane, sync: sync, pad: pad),
-        deviceName: (d) => 'Mac $d',
         chat: withChat
             ? (context, device, host, {required onClose, required over}) => Column(children: [
                   Text('chat $device', key: Key('chat-$device')),
@@ -255,34 +254,56 @@ void main() {
         isTrue);
   });
 
-  testWidgets("the title's corner goes to the page, so its banner keeps clear of it", (tester) async {
-    sync.fromIs = 'x';
+  for (final pad in [false, true]) {
+    testWidgets('${pad ? 'a pad' : 'a phone'}: nothing in the top left, where the TV is; a close in the top right, inside the '
+        'safe area, that leaves the table', (tester) async {
+      sync.fromIs = 'x';
+      final nav = await open(tester, pad: pad);
+      // A notch on the right of a phone on its side; a pad's status bar.
+      tester.view.padding = pad ? const FakeViewPadding(top: 24) : const FakeViewPadding(right: 47);
+      await tester.pump();
+      expect(find.byKey(const Key('char-table-back')), findsNothing);
+      expect(find.byKey(const Key('char-table-title')), findsNothing);
+      expect(find.byKey(const Key('char-table-from')), findsNothing);
+      expect(find.byIcon(Icons.chevron_left), findsNothing);
+      expect(find.text('圆桌骑士'), findsNothing);
+      expect(find.text('Round table knights'), findsNothing);
+      expect(find.textContaining('Mac x'), findsNothing);
+      final close = tester.getRect(find.byKey(const Key('char-table-close')));
+      final width = pad ? 1200.0 : 844.0;
+      expect(close.size, const Size.square(charTableCloseSize));
+      expect(close.right, width - (pad ? 0 : 47) - charTableCloseInset, reason: 'clear of the notch');
+      expect(close.top, (pad ? 24 : 0) + charTableCloseInset, reason: 'under the status bar');
+      // Inside the 60×60 the page keeps clear from the safe area's top right corner (round table v0.3.27).
+      expect(charTableCloseInset + charTableCloseSize, lessThanOrEqualTo(60));
+      expect(find.descendant(of: find.byKey(const Key('char-table-close')), matching: find.byIcon(Icons.close)),
+          findsOneWidget);
+      await tester.tap(find.byKey(const Key('char-table-close')));
+      await tester.pumpAndSettle();
+      expect(find.text('home'), findsOneWidget);
+      expect(find.byType(CharTablePage), findsNothing);
+      expect(nav.canPop(), isFalse);
+      expect(pane.closed, isTrue);
+    });
+  }
+
+  testWidgets("the system's back (iOS's swipe, Android's back key) still leaves the table", (tester) async {
     await open(tester, pad: false);
-    await tester.pump();
-    final told = pane.callsOf('bar');
-    expect(told, isNotEmpty);
-    final (right, bottom) = told.last as (double, double);
-    final from = tester.getRect(find.byKey(const Key('char-table-from')));
-    final back = tester.getRect(find.byKey(const Key('char-table-back')));
-    expect(bottom, back.bottom, reason: 'the corner is as tall as its back button');
-    expect(bottom, 54, reason: '6 px from the top, 48 px tall');
-    expect(right, greaterThan(from.right));
-    expect(right, lessThan(from.right + 20));
+    expect(find.byType(CharTablePage), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('home'), findsOneWidget);
+    expect(find.byType(CharTablePage), findsNothing);
+    expect(pane.closed, isTrue);
   });
 
-  testWidgets('who the characters come from is said once known', (tester) async {
-    sync.fromIs = 'x';
+  testWidgets('a debug build opens the probe page from a long press on the close', (tester) async {
     await open(tester, pad: true);
-    expect(find.byKey(const Key('char-table-title')), findsOneWidget);
-    expect(find.textContaining('Mac x'), findsOneWidget);
-  });
-
-  testWidgets('a debug build opens the probe page from a long press on the title', (tester) async {
-    await open(tester, pad: true);
-    await tester.longPress(find.byKey(const Key('char-table-title')));
+    await tester.longPress(find.byKey(const Key('char-table-close')));
     await tester.pumpAndSettle();
     expect(find.text('gl=32'), findsOneWidget);
     expect(find.text('live=3'), findsOneWidget);
+    expect(find.byType(CharTablePage), findsOneWidget, reason: 'a long press does not leave');
     await tester.tap(find.text('wasm=1'));
     await tester.pumpAndSettle();
     expect(pane.callsOf('probe'), ['wasm=1']);

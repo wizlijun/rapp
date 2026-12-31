@@ -1,5 +1,5 @@
 // The character table on a phone or tablet (iOS spec §10, §11, §14; plan Tasks 12 and 13): the page in its web view with
-// its title in a corner, a seat's chat over half the window on an iPad or pushed on an iPhone, and a way back when the
+// a close button in its top right corner, a seat's chat over half the window on an iPad or pushed on an iPhone, and a way back when the
 // page broke. On an iPhone it asks to be sideways while it is on top and lets go ([]) when it is covered or left.
 import 'dart:async';
 import 'dart:io' show Directory;
@@ -52,10 +52,13 @@ const charProbeQueries = ['gl=32', 'wasm=1', 'live=3'];
 
 const _sideways = [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight];
 
-String _same(String device) => device;
+/// The close button's tap area, inside the safe area [charTableCloseInset] from the top and the right (the round part is
+/// 36). The page keeps 60×60 from the safe area's top right corner clear for it (round table v0.3.27).
+const charTableCloseSize = 44.0;
+const charTableCloseInset = 8.0;
 
 class CharTablePage extends StatefulWidget {
-  const CharTablePage({super.key, required this.make, required this.pad, this.chat, this.deviceName = _same, this.bridge});
+  const CharTablePage({super.key, required this.make, required this.pad, this.chat, this.bridge});
 
   /// The controller, made once with the page and dropped with it (its pane closed).
   final CharTableController Function() make;
@@ -65,9 +68,6 @@ class CharTablePage extends StatefulWidget {
 
   /// A seat's chat; null: a tap on a seat opens nothing.
   final CharChatBuilder? chat;
-
-  /// A device's name, for 「角色来自 …」.
-  final String Function(String device) deviceName;
 
   /// The page's `rt` bridge, made once with the page over its context (`view` opens over it), with the controller's
   /// board; null: the page's calls are rejected, and it shows none of what they need.
@@ -90,18 +90,6 @@ class _CharTablePageState extends State<CharTablePage> {
 
   /// The chat over the table (an iPad).
   String? _chat;
-
-  final _stackKey = GlobalKey(), _barKey = GlobalKey();
-
-  /// Where the title's corner reaches in the table's view, told to the page so its banner keeps clear of it.
-  void _measure() {
-    if (!mounted) return;
-    final stack = _stackKey.currentContext?.findRenderObject() as RenderBox?;
-    final bar = _barKey.currentContext?.findRenderObject() as RenderBox?;
-    if (stack == null || bar == null || !stack.hasSize || !bar.hasSize) return;
-    final r = bar.localToGlobal(Offset.zero, ancestor: stack) & bar.size;
-    _c.bar(r.right.roundToDouble(), r.bottom.roundToDouble());
-  }
 
   @override
   void initState() {
@@ -188,8 +176,8 @@ class _CharTablePageState extends State<CharTablePage> {
     _c.focus(null);
   }
 
-  Future<void> _probeMenu(BuildContext title) async {
-    final box = title.findRenderObject() as RenderBox?;
+  Future<void> _probeMenu(BuildContext anchor) async {
+    final box = anchor.findRenderObject() as RenderBox?;
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
     if (box == null || overlay == null) return;
     final at = box.localToGlobal(Offset(0, box.size.height), ancestor: overlay);
@@ -231,8 +219,7 @@ class _CharTablePageState extends State<CharTablePage> {
       body: LayoutBuilder(builder: (context, box) {
         final width = box.maxWidth;
         final chatWidth = math.min(math.max(rtChatMinWidth, width / 2), math.max(rtChatMinWidth, width - 120));
-        WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
-        return Stack(key: _stackKey, children: [
+        return Stack(children: [
           Positioned.fill(child: _c.failed ? _failedView(context) : _c.pane.view()),
           // A table drawn here until the page has drawn its own: the page takes seconds the first time.
           if (!_c.failed)
@@ -246,7 +233,7 @@ class _CharTablePageState extends State<CharTablePage> {
                 ),
               ),
             ),
-          Positioned(top: 0, left: 0, child: SafeArea(right: false, bottom: false, child: _bar(context))),
+          Positioned(top: 0, right: 0, child: SafeArea(left: false, bottom: false, child: _close(context))),
           if (chat != null && build != null)
             Positioned(
               top: 0,
@@ -270,39 +257,36 @@ class _CharTablePageState extends State<CharTablePage> {
     );
   }
 
-  /// Back, the page's name, and where the characters came from: small, in the top left corner, off the table.
-  Widget _bar(BuildContext context) {
-    final t = RappTokens.of(context);
-    final w = context.chatWords;
-    final style = Theme.of(context).textTheme.bodyMedium!;
-    final from = _c.from;
+  /// Close, in the top right corner (峻哥 12-31: a back in the top left covered the TV): a round see-through ×, as the
+  /// page's own round buttons, which leaves the table as the system's back does. A long press in a debug build opens the
+  /// probe page.
+  Widget _close(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.all(6),
-      child: DecoratedBox(
-        key: _barKey,
-        decoration: BoxDecoration(color: t.bg.withValues(alpha: .72), borderRadius: BorderRadius.circular(10)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          IconButton(
-            key: const Key('char-table-back'),
-            tooltip: context.commonWords.back,
-            icon: Icon(Icons.chevron_left, color: t.text),
-            onPressed: () => Navigator.of(context).maybePop(),
-          ),
-          Builder(
-            builder: (title) => GestureDetector(
-              onLongPress: kDebugMode ? () => unawaited(_probeMenu(title)) : null,
-              child: Text(w.charTable,
-                  key: const Key('char-table-title'), style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+      padding: const EdgeInsets.all(charTableCloseInset),
+      child: Semantics(
+        button: true,
+        label: context.commonWords.close,
+        child: Builder(
+          builder: (anchor) => InkWell(
+            key: const Key('char-table-close'),
+            customBorder: const CircleBorder(),
+            onTap: () => Navigator.of(context).maybePop(),
+            onLongPress: kDebugMode ? () => unawaited(_probeMenu(anchor)) : null,
+            child: const SizedBox.square(
+              dimension: charTableCloseSize,
+              child: Center(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xB808090C),
+                    border: Border.fromBorderSide(BorderSide(color: Color(0x33FFFFFF))),
+                  ),
+                  child: SizedBox.square(dimension: 36, child: Icon(Icons.close, size: 20, color: Color(0xFFF0E6D8))),
+                ),
+              ),
             ),
           ),
-          if (from != null) ...[
-            const SizedBox(width: 10),
-            Text(w.charTableFrom(widget.deviceName(from)),
-                key: const Key('char-table-from'),
-                style: style.copyWith(color: t.muted, fontSize: (style.fontSize ?? t.textSize) * .85)),
-          ],
-          const SizedBox(width: 12),
-        ]),
+        ),
       ),
     );
   }
@@ -406,7 +390,6 @@ Widget charTablePageOf(MainState s, PhoneNav nav, {required bool pad, required C
   final source = hubChatSourceOf(s, via);
   return CharTablePage(
     pad: pad,
-    deviceName: s.deviceName,
     bridge: (context, board) => charTableBridgeOf(context, s, source, board: board, cache: sync.cache.root),
     make: () => CharTableController(
       source: source,
