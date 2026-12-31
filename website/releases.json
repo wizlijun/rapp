@@ -1,5 +1,60 @@
 [
   {
+    "tag_name": "v0.15.308",
+    "name": "rApp 0.15.308",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-31T17:32:56Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.308",
+    "body": "Cleaner kept-terminal restarts and cross-device seated Host status\n- Ending a terminal now waits for its foreground program to exit so reopening a kept terminal gets its port back without conflicts\n- Hosts seated from another device now show their real status in chat lists and the Round Table instead of appearing as unknown devices\n- Improved diagnostics when switching to English input method fails before sending keys to a Host\n- Compatible with 0.15.35 and later\n\n常驻终端重开不再撞端口，跨设备入座的 Host 状态正常显示\n- 结束终端时会等待前台程序退出，常驻终端重开时顺利拿回原端口，不再撞端口\n- 由其他设备安排入座的 Host 在聊天列表与圆桌中照实显示状态，不再误报未知设备\n- 补充向 Host 发键前切换英文输入法失败时的诊断日志\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Cleaner kept-terminal restarts and cross-device seated Host status\n- Ending a terminal now waits for its foreground program to exit so reopening a kept terminal gets its port back without conflicts\n- Hosts seated from another device now show their real status in chat lists and the Round Table instead of appearing as unknown devices\n- Improved diagnostics when switching to English input method fails before sending keys to a Host\n- Compatible with 0.15.35 and later",
+      "zh": "常驻终端重开不再撞端口，跨设备入座的 Host 状态正常显示\n- 结束终端时会等待前台程序退出，常驻终端重开时顺利拿回原端口，不再撞端口\n- 由其他设备安排入座的 Host 在聊天列表与圆桌中照实显示状态，不再误报未知设备\n- 补充向 Host 发键前切换英文输入法失败时的诊断日志\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1982,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.308/latest.json"
+      },
+      {
+        "name": "rapp-0.15.308-android-arm64.apk",
+        "size": 93124098,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.308/rapp-0.15.308-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.308-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.308/rapp-0.15.308-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.308-linux-arm64-headless.tar.gz",
+        "size": 23090845,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.308/rapp-0.15.308-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.308-macos-arm64.pkg",
+        "size": 72471031,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.308/rapp-0.15.308-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.308-macos-arm64.zip",
+        "size": 72556286,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.308/rapp-0.15.308-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.308-macos-x86_64.pkg",
+        "size": 69352705,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.308/rapp-0.15.308-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.308-macos-x86_64.zip",
+        "size": 69440806,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.308/rapp-0.15.308-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.307",
     "name": "rApp 0.15.307",
     "draft": false,
