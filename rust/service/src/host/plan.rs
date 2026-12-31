@@ -156,19 +156,22 @@ impl HostCfg {
         if session_name(&c.name).as_ref() != Some(&c.name) {
             return Err("name must not be empty or have a colon, a dot or control characters".into());
         }
-        if c.longest_line() > LINE_MAX {
+        if !c.fits(cfg!(windows)) {
             return Err("dir and start are too long".into());
         }
         Ok(c)
     }
 
-    /// The length of [`line`](Self::line) in the shell that makes it longest (on Windows each writes it its own way).
-    fn longest_line(&self) -> usize {
-        let shells: &[&str] = if cfg!(windows) { &["powershell", "pwsh", "cmd"] } else { &[] };
-        shells.iter().map(|s| self.line_of(&self.start, Some(s)).len()).fold(self.line().len(), usize::max)
+    /// Whether [`line`](Self::line) is at most [`LINE_MAX`] in every shell it may be typed into (`windows`: as Windows'
+    /// shells write it, each its own way).
+    fn fits(&self, windows: bool) -> bool {
+        let shells: &[&str] = if windows { &["powershell", "pwsh", "cmd"] } else { &[] };
+        let longest = shells.iter().map(|s| self.line_in(&self.start, Some(s), windows).len());
+        longest.fold(self.line_in(&self.start, None, windows).len(), usize::max) <= LINE_MAX
     }
 
     /// The command line that starts the Host, in its directory wherever the shell is by now.
+    #[cfg(test)]
     pub fn line(&self) -> String {
         self.line_of(&self.start, None)
     }
@@ -177,22 +180,23 @@ impl HostCfg {
     /// program name of the shell it is typed into, as the terminal's row has it in front (`fg`); on Windows the words are
     /// written for that one (`rapp_term::pty::win_words`), either PowerShell when it is none.
     pub fn line_of(&self, start: &[String], shell: Option<&str>) -> String {
+        self.line_in(start, shell, cfg!(windows))
+    }
+
+    /// [`line_of`](Self::line_of) as Windows' shells have it (`windows`) or as unix ones do, here or not: so that the
+    /// tests of either run everywhere.
+    fn line_in(&self, start: &[String], shell: Option<&str>, windows: bool) -> String {
         // An AI CLI that names no model starts on the table's default (model tier spec §3), also when the shell has no hook
         // or the program is given by its path; not when the service's environment or codex's config picks the provider
         // or model (a variable set only in the shell's startup files is the hook's to see).
         let start = rapp_term::ai_start::with_default_here(start).unwrap_or_else(|| start.to_vec());
-        #[cfg(windows)]
-        {
-            rapp_term::pty::win_words::cd_and_run(&self.dir.to_string_lossy(), &start, shell)
+        if windows {
+            return rapp_term::pty::win_words::cd_and_run(&self.dir.to_string_lossy(), &start, shell);
         }
-        #[cfg(not(windows))]
-        {
-            let _ = shell;
-            // As rapp-term's `launch::quote`, which is there on unix only.
-            let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
-            let start: Vec<String> = start.iter().map(|w| quote(w)).collect();
-            format!("cd {} && {}", quote(&self.dir.to_string_lossy()), start.join(" "))
-        }
+        // As rapp-term's `launch::quote`, which is there on unix only.
+        let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+        let start: Vec<String> = start.iter().map(|w| quote(w)).collect();
+        format!("cd {} && {}", quote(&self.dir.to_string_lossy()), start.join(" "))
     }
 }
 
@@ -2566,8 +2570,25 @@ mod tests {
 
     #[test]
     fn the_longest_start_line() {
-        let with = |n: usize| parse(json!({"start": ["x".repeat(n)]}));
-        let rest = cfg_of(json!({"start": ["x"]})).line().len() - 1;
+        for windows in [false, true] {
+            // A word after the program: one more byte of it is one more of the line, in every shell.
+            let with = |n: usize| HostCfg { start: vec!["x".into(), "y".repeat(n)], ..cfg() };
+            let longest = |c: &HostCfg| {
+                let shells: &[Option<&str>] = if windows { &[None, Some("powershell"), Some("pwsh"), Some("cmd")] } else { &[None] };
+                shells.iter().map(|s| c.line_in(&c.start, *s, windows).len()).max().unwrap()
+            };
+            let rest = longest(&with(1)) - 1;
+            // The shell's own line is the longest of them (PowerShell 7's, where none is known).
+            assert_eq!(longest(&with(5)), with(5).line_in(&with(5).start, None, windows).len(), "windows {windows}");
+            assert_eq!((longest(&with(2000 - rest)), with(2000 - rest).fits(windows)), (2000, true), "windows {windows}");
+            assert!(!with(2001 - rest).fits(windows), "windows {windows}");
+            // A bare name is in a PowerShell line twice (looked up, then itself when there is none): it counts twice.
+            let name = |n: usize| longest(&HostCfg { start: vec!["x".repeat(n)], ..cfg() });
+            assert_eq!(name(11) - name(10), if windows { 2 } else { 1 }, "windows {windows}");
+        }
+        // The settings as they are read here.
+        let rest = cfg_of(json!({"start": ["x", "y"]})).line().len() - 1;
+        let with = |n: usize| parse(json!({"start": ["x", "y".repeat(n)]}));
         assert_eq!(with(2000 - rest).map(|c| c.line().len()), Ok(2000));
         assert!(with(2001 - rest).is_err());
     }
@@ -2576,25 +2597,25 @@ mod tests {
     fn the_start_line_is_quoted() {
         let c = HostCfg { dir: "/a b/it's".into(), start: vec!["claude".into(), "$(x) 'y'".into(), String::new()], ..cfg() };
         // An empty word is `""` on the command line: PowerShell would drop it (win-host-launch).
-        #[cfg(windows)]
         assert_eq!(
-            c.line(),
-            r#"Set-Location -LiteralPath '/a b/it''s'; if ($?) { & { $PSNativeCommandArgumentPassing = 'Legacy'; & 'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '"$(x) ''y''"' '""' } }"#
+            c.line_in(&c.start, None, true),
+            format!(
+                r#"Set-Location -LiteralPath '/a b/it''s'; if ($?) {{ & {{ $PSNativeCommandArgumentPassing = 'Legacy'; & {} '--model' 'claude-opus-5-6' '--effort' 'high' '"$(x) ''y''"' '""' }} }}"#,
+                rapp_term::pty::win_words::ps_prog("claude")
+            )
         );
-        #[cfg(not(windows))]
-        assert_eq!(c.line(), r"cd '/a b/it'\''s' && 'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '$(x) '\''y'\''' ''");
+        assert_eq!(c.line_in(&c.start, None, false), r"cd '/a b/it'\''s' && 'claude' '--model' 'claude-opus-5-6' '--effort' 'high' '$(x) '\''y'\''' ''");
     }
     /// win-host-launch: agy's `--settings` JSON as the settings page writes it, for the shell in front.
-    #[cfg(windows)]
     #[test]
     fn agys_settings_keep_their_quotes_in_each_powershell() {
         let json = r#"{"agentMode":"accept-edits","enableTerminalSandbox":false}"#;
         let c = HostCfg { dir: r"C:\h".into(), start: vec!["agy".into(), "--settings".into(), json.into()], ..cfg() };
         let esc = json.replace('"', r#"\""#);
         let start = ["agy", "--model", "gemini-4-neon-high", "--settings", json].map(String::from);
-        assert_eq!(c.line_of(&start, Some("powershell")), format!(r"Set-Location -LiteralPath 'C:\h'; if ($?) {{ & {} '--model' 'gemini-4-neon-high' '--settings' '{esc}' }}", rapp_term::pty::win_words::ps_prog("agy")));
-        assert!(c.line_of(&start, Some("pwsh")).contains("$PSNativeCommandArgumentPassing = 'Legacy'"));
-        assert_eq!(c.line_of(&start, None), c.line_of(&start, Some("pwsh")));
+        assert_eq!(c.line_in(&start, Some("powershell"), true), format!(r"Set-Location -LiteralPath 'C:\h'; if ($?) {{ & {} '--model' 'gemini-4-neon-high' '--settings' '{esc}' }}", rapp_term::pty::win_words::ps_prog("agy")));
+        assert!(c.line_in(&start, Some("pwsh"), true).contains("$PSNativeCommandArgumentPassing = 'Legacy'"));
+        assert_eq!(c.line_in(&start, None, true), c.line_in(&start, Some("pwsh"), true));
     }
 
     /// What the component did before its look, for `can_send_at` (times in seconds since it started).
