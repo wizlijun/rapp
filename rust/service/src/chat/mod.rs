@@ -1160,6 +1160,11 @@ async fn answer(state: &Arc<State>, act: &str, args: &Value, by: &str) -> Value 
                 stop(state, &cmd, None, stay).await
             }
         }
+        // Host onboarding from the owner's phone or tablet (rt-ios-onboard): what the round-table window runs as `rapp host
+        // onboard show|start|again` and `rapp host face pick`, for a Host on any device. A paired device is the owner's, as
+        // for `say`; through the IPC these still want the owner's token (`ipc::OWNER_ONLY`), which no Host has.
+        // Boxed: its future is large (it gathers from other devices), and `answer` is awaited deep in a request's.
+        "onboard_show" | "onboard_start" | "onboard_again" | "onboard_pick" => Box::pin(crate::host::onboard::paired(state, act, args, by)).await,
         _ => err("unknown cmd"),
     }
 }

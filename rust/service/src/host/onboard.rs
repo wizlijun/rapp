@@ -629,6 +629,53 @@ pub(crate) async fn ipc(state: &Arc<State>, cmd: &Value) -> Value {
     r
 }
 
+/// The IPC command a `chat` act of the owner's paired phone or tablet is (rt-ios-onboard: the round table's `onboard` op
+/// there): `onboard_show {device}`, `onboard_start {device, note?, only?}`, `onboard_again {device, which, words?}`,
+/// `onboard_pick {device, n, voice?}`, as `rapp host onboard show|start|again` and `rapp host face pick` ask. Only the
+/// fields each takes go along (no `owner`, no `caller`); `Err`: the refusal, `usage`.
+pub(crate) fn paired_cmd(act: &str, args: &Value) -> Result<Value, Value> {
+    let Some(device) = args["device"].as_str().filter(|d| !d.trim().is_empty()) else { return Err(usage("要写设备")) };
+    let text = |k: &str| match &args[k] {
+        Value::Null => Ok(None),
+        Value::String(s) if s.trim().is_empty() => Ok(None),
+        Value::String(s) => Ok(Some(s.clone())),
+        _ => Err(usage(&format!("{k} 要是一句话"))),
+    };
+    let mut cmd = match act {
+        "onboard_show" => return Ok(json!({"cmd": "host_onboard", "op": "show", "device": device})),
+        "onboard_start" => json!({"cmd": "host_onboard_start", "device": device, "note": text("note")?, "only": text("only")?}),
+        "onboard_again" => {
+            let Some(which) = text("which")? else { return Err(usage("要说再来哪一项：face 或 voice")) };
+            json!({"cmd": "host_onboard_again", "device": device, "which": which, "words": text("words")?})
+        }
+        "onboard_pick" => {
+            let Some(n) = args["n"].as_u64().filter(|n| (1..=9).contains(n)) else { return Err(usage("要写挑第几个：1 到 9")) };
+            json!({"cmd": "host_face_pick", "device": device, "n": n, "voice": args["voice"] == true})
+        }
+        _ => return Err(usage("不认识的入职命令")),
+    };
+    // A field not given is not there, as the command line leaves it out.
+    if let Some(o) = cmd.as_object_mut() {
+        o.retain(|_, v| !v.is_null() && *v != Value::Bool(false));
+    }
+    Ok(cmd)
+}
+
+/// [`paired_cmd`]'s command run here for the owner's paired phone or tablet called `by` (`chat::request`): onboarding's
+/// own, or `host_face_pick`. A paired device is the owner's, as its `say` is; the IPC still takes these only with the
+/// owner's token (`ipc::OWNER_ONLY`), which no Host has. What it changes is logged with the device it came from.
+pub(crate) async fn paired(state: &Arc<State>, act: &str, args: &Value, by: &str) -> Value {
+    let cmd = match paired_cmd(act, args) {
+        Ok(c) => c,
+        Err(e) => return e,
+    };
+    let r = if cmd["cmd"] == "host_face_pick" { crate::host::face::ipc(state, &cmd).await } else { ipc(state, &cmd).await };
+    if act != "onboard_show" {
+        state.log.event(Lvl::Info, "onboard_paired", json!({"act": act, "device": cmd["device"], "by": by, "ok": r["ok"], "error": r["error"]}));
+    }
+    r
+}
+
 #[cfg(test)]
 #[path = "onboard_tests.rs"]
 mod tests;
