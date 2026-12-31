@@ -583,16 +583,23 @@ async fn run_unix(
     let by = shared.end_by.get().cloned().flatten();
     // For the same reason the timeline of a program that is stopped from here ends before that.
     let closing = end.stop_signal().is_some().then(|| close_timeline(&shared, &end, &by));
+    let mut front_left = false;
     let code = match (&end, end.stop_signal()) {
         (End::Exited { code, .. }, _) => *code,
         (_, stop) => {
             let sig = stop.unwrap_or(SIGHUP);
+            // The hangup stops the program in front too (the shell passes it on, or the pty's end does): it is waited for
+            // below, or a kept terminal opened again at once finds its port still taken (fb-ports).
+            let front = super::front::front(&shared);
             let _ = killer.kill();
             if tokio::time::timeout(KILL_WAIT, &mut exited).await.is_err() {
                 if let Some(p) = child_pid {
                     console::kill_tree(p, true);
                 }
                 let _ = tokio::time::timeout(KILL_WAIT, &mut exited).await;
+            }
+            if let Some(g) = front {
+                front_left = !super::front::gone(g, super::front::FRONT_WAIT).await;
             }
             128 + sig
         }
@@ -612,9 +619,9 @@ async fn run_unix(
     let cut_off = end.cut_off();
     if cut_off {
         let (end, sh, dir, by) = (end.clone(), shared.clone(), opts.dir.clone(), by.clone());
-        on_disk(move || finish_record(&end, &sh, &dir, by, state)).await;
+        on_disk(move || finish_record(&end, &sh, &dir, by, state, front_left)).await;
     } else {
-        finish_record(&end, &shared, &opts.dir, by.clone(), state);
+        finish_record(&end, &shared, &opts.dir, by.clone(), state, front_left);
     }
     // The last screen is in before anyone is told it was the last; each viewer sends it before saying so.
     let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
@@ -790,6 +797,9 @@ async fn run_win(
     let state = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.state.clone());
     let by = shared.end_by.get().cloned().flatten();
     let closing = end.stop_signal().is_some().then(|| close_timeline(&shared, &end, &by));
+    // What the close ends besides the shell is waited for below, as on unix (fb-ports): Windows gives it a few seconds after
+    // its close event, and until then it may hold its port.
+    let front = end.stop_signal().and_then(|_| super::front::front(child_pid));
     // Closing the pseudo console ends attached processes and tells OpenConsole.exe to flush remaining output to
     // `pump_output` and close its write pipe, so `drained` completes without stalling.
     let closer = pty.clone();
@@ -812,13 +822,17 @@ async fn run_win(
             128 + *sig
         }
     };
+    let front_left = match front {
+        Some(p) => !super::front::gone(p, super::front::FRONT_WAIT).await,
+        None => false,
+    };
     let end = Arc::new(end);
     let cut_off = end.cut_off();
     if cut_off {
         let (end, sh, dir, by) = (end.clone(), shared.clone(), opts.dir.clone(), by.clone());
-        on_disk(move || finish_record(&end, &sh, &dir, by, state)).await;
+        on_disk(move || finish_record(&end, &sh, &dir, by, state, front_left)).await;
     } else {
-        finish_record(&end, &shared, &opts.dir, by.clone(), state);
+        finish_record(&end, &shared, &opts.dir, by.clone(), state, front_left);
     }
     let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
     let closing = closing.unwrap_or_else(|| close_timeline(&shared, &end, &by));
@@ -1220,7 +1234,7 @@ fn how_ended(end: &End, shared: &Shared, by: Option<By>) -> (&'static str, Optio
 /// The snapshot after a run ended: the last one written, with how it ended, the program's `state` before, and for an `end`
 /// whose command it was. After a signal from outside (a closed window, a logout or shutdown, an upgrade, a program killed by
 /// a signal) the terminal is offered to be restored; one the user ended (the program exited by itself, or `end`) is not.
-fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: Option<String>) {
+fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: Option<String>, front_left: bool) {
     let (how, by) = how_ended(end, shared, by);
     let (meta, at) = (&shared.meta, now());
     let mut s = saved::read(dir, &meta.key).unwrap_or_else(|| snapshot_of(shared, &meta.shell, meta.started, at));
@@ -1235,7 +1249,7 @@ fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: 
         _ => s.convo.filter(|c| known.as_ref() == Some(c)),
     };
     s.saved = at;
-    s.end = Some(saved::End { how: how.into(), at, state, by });
+    s.end = Some(saved::End { how: how.into(), at, state, by, front_left });
     s.cleared = false;
     // One to restore is on the disk before it takes the place of the last one, which is: a power cut may come right after.
     let write = if end.cut_off() { saved::write } else { saved::write_unsynced };
@@ -2192,13 +2206,13 @@ mod tests {
             *sh.first.lock().unwrap() = Some("why".into());
             let before = now();
             let synced = saved::SYNCED.get();
-            finish_record(&end, &sh, d.path(), Some(by.clone()), Some("done".into()));
+            finish_record(&end, &sh, d.path(), Some(by.clone()), Some("done".into()), false);
             // One to restore must outlast a power cut that comes right after.
             assert_eq!(saved::SYNCED.get() - synced, usize::from(how == "signal"), "{end:?}");
             let got = saved::read(d.path(), &last.key).unwrap();
             let at = got.end.as_ref().unwrap().at;
             assert!((before..=now()).contains(&at), "{at}");
-            let ended = saved::End { how: how.into(), at, state: Some("done".into()), by: whose };
+            let ended = saved::End { how: how.into(), at, state: Some("done".into()), by: whose, front_left: false };
             assert_eq!(got, Snapshot { name: "mine".into(), named: true, first: Some("why".into()), cleared: false, saved: at, end: Some(ended), ..last });
         }
     }
@@ -2213,7 +2227,7 @@ mod tests {
             let sh = shared(30, 4);
             saved::write(d.path(), &Snapshot { convo: Some(id.clone()), ..snapshot_with(&sh, "/bin/zsh", 10, 20, no_info) }).unwrap();
             sh.convo.lock().unwrap().known = now;
-            finish_record(&End::Signal(SIGTERM), &sh, d.path(), None, None);
+            finish_record(&End::Signal(SIGTERM), &sh, d.path(), None, None, false);
             assert_eq!(saved::read(d.path(), &sh.meta.key).unwrap().convo, kept.then(|| id.clone()));
         }
     }
@@ -2230,7 +2244,7 @@ mod tests {
             sh.parked.store(true, Ordering::Relaxed);
             saved::write(d.path(), &snapshot_with(&sh, "/bin/zsh", 10, 20, no_info)).unwrap();
             sh.convo.lock().unwrap().known = Some(tag.clone());
-            finish_record(&end, &sh, d.path(), Some(by.clone()), None);
+            finish_record(&end, &sh, d.path(), Some(by.clone()), None, false);
             let got = saved::read(d.path(), &sh.meta.key).unwrap();
             assert_eq!((got.end.unwrap().how.as_str(), got.convo), (how, convo), "{end:?}");
         }
@@ -2256,7 +2270,7 @@ mod tests {
         assert!(rx.try_recv().is_err(), "nothing is typed behind the pre-typed command");
         // One at a time.
         assert_eq!(super::super::park::park(&sh, None, false).await["error"], "busy");
-        finish_record(&End::Ended, &sh, d.path(), None, None);
+        finish_record(&End::Ended, &sh, d.path(), None, None, false);
         let got = saved::read(d.path(), &sh.meta.key).unwrap();
         assert_eq!((got.end.unwrap().how.as_str(), got.convo), ("parked", Some(id)));
     }
@@ -2281,10 +2295,25 @@ mod tests {
                 std::fs::create_dir(d.path().join("saved")).unwrap();
                 std::fs::write(saved::path(d.path(), &sh.meta.key), text).unwrap();
             }
-            finish_record(&End::Ended, &sh, d.path(), None, None);
+            finish_record(&End::Ended, &sh, d.path(), None, None, false);
             let s = saved::read(d.path(), &sh.meta.key).unwrap();
             assert_eq!((s.name.as_str(), s.shell.as_str(), s.started), ("t", "/bin/zsh", 10));
             assert_eq!(s.end.map(|e| e.how).as_deref(), Some("ended"));
+        }
+    }
+
+    /// fb-ports: what stayed in front after the hangup is in the end record, for the serve that opens it again to say so.
+    #[cfg(unix)]
+    #[test]
+    fn the_end_says_whether_what_ran_in_front_stayed() {
+        for left in [false, true] {
+            let d = tempfile::tempdir().unwrap();
+            let sh = shared(30, 4);
+            finish_record(&End::Signal(SIGTERM), &sh, d.path(), None, Some("idle".into()), left);
+            let end = saved::read(d.path(), &sh.meta.key).unwrap().end.unwrap();
+            assert_eq!((end.how.as_str(), end.front_left), ("signal", left));
+            let text = std::fs::read_to_string(saved::path(d.path(), &sh.meta.key)).unwrap();
+            assert_eq!(text.contains("front_left"), left, "only one that stayed says so: {text}");
         }
     }
 
@@ -2306,7 +2335,7 @@ mod tests {
             save(d.path(), &sh.meta.key);
             // Where the next write begins.
             std::fs::create_dir(d.path().join(format!("saved/.{}.{}.tmp", sh.meta.key, std::process::id()))).unwrap();
-            finish_record(&end, &sh, d.path(), None, None);
+            finish_record(&end, &sh, d.path(), None, None, false);
             assert_eq!(saved::read(d.path(), &sh.meta.key).map(|s| s.end), stays.then_some(None), "{end:?}");
         }
     }

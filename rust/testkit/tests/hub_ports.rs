@@ -211,8 +211,15 @@ async fn a_hub_lease_of_a_listening_port_falls_back_and_carries() {
     let local = r["local"].as_u64().unwrap_or_else(|| panic!("{r}")) as u16;
     assert!((29480..29490).contains(&local), "{r}");
     assert_eq!(through(local, b"hi").await, b"hi");
+    // fb-ports: the hub's log says the lease yielded and what had the port, and that the lease map went.
+    let id = a.id.clone();
+    wait_log(home.path(), 1, |l| {
+        l["ev"] == "map_yielded" && l["id"] == id.as_str() && l["port"] == port && l["local"] == local && l["by"] == "program" && l["lease"] == true && l["at"] == "lease"
+    })
+    .await;
     let r = reply_to(&mut hub, json!({"cmd":"unlease","id":a.id,"port":port}), "unlease").await;
     assert_eq!(r, json!({"event":"unlease","id":a.id,"port":port,"was":true}));
+    wait_log(home.path(), 1, |l| l["ev"] == "lease_map_gone" && l["port"] == port && l["local"] == local && l["at"] == "unlease").await;
 }
 
 /// Without a lease map here, `unlease` sends nothing (an older sharer would end an ordinary

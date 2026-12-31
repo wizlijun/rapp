@@ -268,6 +268,11 @@ impl Worker {
                 self.boot_opened(&id);
                 self.rescan.send_modify(|g| *g += 1);
                 eprintln!("{{\"ev\":\"kept_restarted\"}}");
+                // fb-ports: what ran in front last time took no notice of the hangup and may hold its port; only its status
+                // and why, not the command.
+                if let Some(e) = snap.end.as_ref().filter(|e| e.front_left) {
+                    eprintln!("{{\"ev\":\"kept_front_left\",\"lvl\":\"warn\",\"state\":{},\"why\":\"in_front_after_hangup\"}}", json!(e.state));
+                }
                 Ok(Some((st, shell)))
             }
             // The key came alive between the look and the window: this one started as a new terminal, and goes again.

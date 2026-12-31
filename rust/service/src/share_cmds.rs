@@ -166,7 +166,9 @@ pub async fn shares(state: &Arc<State>, cmd: &Value) -> Value {
     let usable: Vec<(u16, Option<u16>)> =
         theirs.iter().filter(|(_, _, allow)| mine(&me, allow)).map(|(port, s, _)| (*port, number(s))).collect();
     let leases: Vec<u16> = theirs.iter().filter(|(_, s, allow)| mine(&me, allow) && s["lease"] == true).map(|(port, _, _)| *port).collect();
+    let before = state.maps.snapshot();
     state.maps.refresh(&id, &usable.iter().map(|(port, _)| *port).collect::<Vec<u16>>(), &leases, listed);
+    crate::maps::log_moves(state, &before, "refresh").await;
     let locals = crate::maps::ensure_all(state, &id, &usable).await;
     let local_of = |port: u16| usable.iter().zip(&locals).find(|((p, _), _)| *p == port).and_then(|(_, l)| *l);
     let shares: Vec<Value> = theirs
@@ -343,7 +345,9 @@ pub async fn unlease(state: &State, cmd: &Value) -> Value {
         return ok(json!({"was": false}));
     }
     let got = tokio::time::timeout(HOSTS_WAIT, pipe::unlease(state, &id, port)).await;
+    let before = state.maps.snapshot();
     state.maps.forget(&id, port);
+    crate::maps::log_moves(state, &before, "unlease").await;
     match got {
         Ok(Ok(was)) => ok(json!({"was": was})),
         Ok(Err(e)) => err(e.as_str()),

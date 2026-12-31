@@ -8,6 +8,7 @@ pub mod consent;
 pub mod console;
 pub mod convo;
 pub mod fg;
+mod front;
 #[cfg(windows)]
 mod fg_win;
 pub mod first_in;
