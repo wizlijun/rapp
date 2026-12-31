@@ -90,6 +90,10 @@ pub struct End {
     /// The terminal whose command ended it; none when a person did, or nobody.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<crate::by::By>,
+    /// The program in front when it was stopped was still there after the hangup and the wait for it
+    /// ([`super::front::FRONT_WAIT`]): it may still hold what it had, a port say. It was not killed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub front_left: bool,
 }
 
 impl Snapshot {
@@ -891,7 +895,7 @@ mod tests {
         assert_eq!(read(d.path(), &k(1)).as_ref(), Some(&cleared));
         assert!(!cleared.restorable());
         let by = crate::by::By { dev: "d1".into(), term: "term:pty:ab".into(), name: "boss".into() };
-        let end = End { how: "ended".into(), at: 9, state: Some("done".into()), by: Some(by) };
+        let end = End { how: "ended".into(), at: 9, state: Some("done".into()), by: Some(by), front_left: false };
         let s = Snapshot { end: Some(end), first: Some("修崩溃".into()), ..snap(&k(2), 5, 9) };
         write(d.path(), &s).unwrap();
         assert_eq!(read(d.path(), &k(2)), Some(s));

@@ -3421,7 +3421,7 @@ mod tests {
 
     /// The record of one that ended `how` at `at`, with its directory and command.
     fn ended_snap(n: u64, how: &str, at: u64) -> crate::pty::saved::Snapshot {
-        let end = crate::pty::saved::End { how: how.into(), at, state: Some("idle".into()), by: None };
+        let end = crate::pty::saved::End { how: how.into(), at, state: Some("idle".into()), by: None, ..Default::default() };
         crate::pty::saved::Snapshot { end: Some(end), first: Some(format!("修 {n}")), ..snapshot(&key_of(n), Some("/secret/dir"), at) }
     }
 

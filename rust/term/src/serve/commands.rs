@@ -1902,7 +1902,7 @@ mod tests {
             resume: saved::Resume::of(&argv, Some("/secret/dir"), 5),
             convo: Some(saved::Convo { prog: "claude".into(), how: "id".into(), value: "0b5c1d2e".into() }),
             first: Some("API_KEY=abc".into()),
-            end: Some(saved::End { how: "parked".into(), at: 9, state: Some("idle".into()), by: None }),
+            end: Some(saved::End { how: "parked".into(), at: 9, state: Some("idle".into()), by: None, ..Default::default() }),
             started: 1,
             saved: 8,
             ..Default::default()
