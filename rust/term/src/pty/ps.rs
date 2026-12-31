@@ -231,6 +231,8 @@ const MAX_MSG_DECODED: usize = 2048;
 const MAX_TITLE_ENCODED: usize = 256;
 const MAX_TITLE_DECODED: usize = 192;
 const MAX_RECORDS: usize = 256;
+/// The key of the question a program's status line told of ([`Tracker::statusline_asks`]): no id a report can have.
+const SIDE: &str = "\u{0}statusline";
 
 const BASE64: GeneralPurpose = GeneralPurpose::new(
     &BASE64_STANDARD_ALPHABET,
@@ -506,7 +508,8 @@ impl Records {
             }
         }
         best.map(|mut r| {
-            if r.app.is_none() {
+            // What a status line told is not the program's report: no keys of the program's answer it from afar.
+            if r.app.is_none() && r.id.as_deref() != Some(SIDE) {
                 r.app = self.inherited_app(r.id.as_deref());
             }
             r
@@ -515,12 +518,12 @@ impl Records {
 
     /// Number of records with an id.
     pub fn children(&self) -> usize {
-        self.records.keys().filter(|k| !k.is_empty()).count()
+        self.records.keys().filter(|k| !k.is_empty() && *k != SIDE).count()
     }
 
     /// The first `CHILDREN` records that have an id, by id, and how many more there are.
     pub fn listed(&self) -> (Vec<Child>, u32) {
-        let mut all = self.records.iter().filter(|(k, _)| !k.is_empty());
+        let mut all = self.records.iter().filter(|(k, _)| !k.is_empty() && *k != SIDE);
         let list = all
             .by_ref()
             .take(CHILDREN)
@@ -746,6 +749,8 @@ pub struct Tracker {
     ask_cols: u16,
     /// What was read last that is no scope, since `ps.ask` was none, and at which width.
     read: Option<(super::ask::Ask, u16)>,
+    /// The Unix second of the program's last report.
+    reported: u64,
     /// The last [`LOST_KEPT`] of what was lost, and how many in all.
     lost: Vec<PsLost>,
     lost_n: u64,
@@ -786,7 +791,10 @@ impl Tracker {
                             self.note_lost(now, why, Some(said));
                         }
                         let clear = matches!(m, Message::Clear { .. });
+                        // The program spoke last: what its status line told is over.
+                        self.records.records.remove(SIDE);
                         self.records.apply(m);
+                        self.reported = now;
                         if clear && prev == Some(State::Blocked) && self.asks() != Some(true) {
                             self.note_lost(now, "clear", Some("blocked"));
                         }
@@ -1006,6 +1014,27 @@ impl Tracker {
         self.ps.as_ref()
     }
 
+    /// The program's status line says an approval waits, as of the Unix second `at` (none: it does not), at `now`: agy's
+    /// `tool_confirmation_pending`, a subagent's approval too, which its OSC 7501 status may tell as `working`. A question
+    /// then, with no message, unless a report came in that second or later: the program spoke last, and decides. Whether the
+    /// snapshot changed.
+    pub fn statusline_asks(&mut self, at: Option<u64>, now: u64) -> bool {
+        let want = at.is_some_and(|a| a > self.reported);
+        if want == self.records.records.contains_key(SIDE) {
+            return false;
+        }
+        let prev = self.records.deciding().map(|r| r.state);
+        if want {
+            let r = Record { id: Some(SIDE.into()), state: State::Blocked, kind: Some(PERMISSION.into()), app: None, title: None, msg: None, progress: None };
+            self.records.apply(Message::Set(r));
+        } else {
+            self.records.records.remove(SIDE);
+        }
+        let cur = self.records.deciding().map(|r| r.state);
+        let stopped_changed = self.note_stop(prev, cur, now);
+        self.snapshot(now, stopped_changed, cur == Some(State::Blocked) && prev != cur)
+    }
+
     /// Whether the deciding record is a question; none when there is none.
     fn asks(&self) -> Option<bool> {
         self.records.deciding().map(|r| r.state == State::Blocked)
@@ -1193,6 +1222,40 @@ mod tests {
         }
         assert_eq!((t.lost().len(), t.lost_n()), (LOST_KEPT, 43));
         assert_eq!(t.lost().last().map(|l| (l.at, l.why.as_str())), Some((219, "id")));
+    }
+
+    #[test]
+    fn agy_waits_for_a_subagent_s_approval_its_status_line_tells() {
+        let mut t = Tracker::default();
+        t.feed(&agy("working", "x", None), 100);
+        // Its status line says an approval waits, after its last report: a question, of its own number.
+        let seq = t.ps().unwrap().seq;
+        assert!(t.statusline_asks(Some(103), 104));
+        let p = t.ps().unwrap().clone();
+        // Of no app: nothing answers it from afar, as what it asks and where on the screen are not known.
+        assert_eq!((p.state.as_str(), p.kind.as_deref(), p.app.as_deref(), p.msg.as_deref()), ("blocked", Some("permission"), None, None));
+        assert!(p.seq > seq);
+        assert!(p.children.is_empty(), "not a child of the program's own");
+        assert!(!t.statusline_asks(Some(103), 105), "the same again is no news");
+        // A report after it decides; so does one in the same second.
+        t.feed(&agy("working", "x", None), 106);
+        assert!(!t.statusline_asks(Some(103), 106));
+        assert_eq!(t.ps().map(|p| p.state.as_str()), Some("working"));
+        assert!(!t.statusline_asks(Some(106), 107));
+        assert_eq!(t.ps().map(|p| p.state.as_str()), Some("working"));
+        // Asked again later, and then not any more.
+        assert!(t.statusline_asks(Some(108), 108));
+        assert_eq!(t.ps().map(|p| p.state.as_str()), Some("blocked"));
+        assert!(t.statusline_asks(None, 109));
+        assert_eq!(t.ps().map(|p| p.state.as_str()), Some("working"));
+        // The program's own question stays the program's.
+        t.feed(&agy("blocked", "x", Some("Approve Bash: ls")), 110);
+        let own = t.ps().unwrap().clone();
+        t.statusline_asks(Some(111), 111);
+        assert_eq!((t.ps().unwrap().msg.as_deref(), t.ps().unwrap().seq), (Some("Approve Bash: ls"), own.seq));
+        // rApp's own mark of a new line: the program is gone.
+        t.feed(b"\x1b]133;A;rapp=1\x07", 112);
+        assert_eq!(t.ps(), None);
     }
 
     #[test]

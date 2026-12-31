@@ -555,6 +555,7 @@ async fn run_unix(
             _ = fg_tick.tick() => {
                 probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0));
                 follow_ai(&shared);
+                follow_asks(&shared);
                 forget_need(&shared);
                 super::autotag::tick(&shared);
                 clear_leftovers(&window, &shared, &mut leftover_probes);
@@ -940,6 +941,22 @@ fn follow_ai(shared: &Shared) {
         let get = |k: &str| env.as_ref()?.iter().find(|(n, _)| n.to_str() == Some(k)).map(|(_, v)| v.to_string_lossy().into_owned());
         super::ai::at_start(prog, &argv, &get, home_dir().as_deref())
     });
+}
+
+/// agy's status line says an approval waits, a subagent's too, which its OSC 7501 status may tell as `working` (fb-needs):
+/// a question while no report came after it ([`Tracker::statusline_asks`]).
+#[cfg(unix)]
+fn follow_asks(shared: &Shared) {
+    let (prog, pgrp) = {
+        let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+        (fg.prog.clone(), fg.pgrp)
+    };
+    let at = shared.ai.lock().unwrap_or_else(|e| e.into_inner()).asks(prog.as_deref(), pgrp);
+    let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
+    if tracker.is_some() {
+        retrack(shared, &mut ps, &mut tracker, |t| t.statusline_asks(at, now()));
+    }
 }
 
 /// [`probe_fg`] now. Nothing before the pty is there.
@@ -2708,6 +2725,30 @@ mod tests {
         let pty = Chunks(VecDeque::from([&b"\x1b]7501;?\x07\x1b[c"[..]]));
         pump_output(pty, &window, &sh, tx, Emu::feed, Some(Tracker::default()), |_: &Shared| {});
         assert_eq!(window.lock().unwrap().get_ref().log, ["reply:10", "window"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_s_status_line_saying_an_approval_waits_is_a_question() {
+        let sh = shared(80, 24);
+        let d = tempfile::tempdir().unwrap();
+        let path = super::super::ai::record_path(d.path(), "1796734500T0A");
+        *sh.ai.lock().unwrap() = super::super::ai::Watch::new(Some(path.clone()));
+        *sh.fg.lock().unwrap() = super::super::fg::Fg { prog: Some("agy".into()), probed: true, pgrp: Some(42), ..Default::default() };
+        *sh.tracker.lock().unwrap() = Some(Tracker::default());
+        let start = now();
+        sh.ai.lock().unwrap().follow(Some("agy"), Some(42), start, |_, _| super::super::ai::Said::default());
+        let state = |sh: &Shared| sh.ps.lock().unwrap().as_ref().map(|p| p.state.clone());
+        follow_asks(&sh);
+        assert_eq!(state(&sh), None, "no record yet");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!(r#"{{"at": {}, "prog": "agy", "model": "m", "asks": true}}"#, start + 1)).unwrap();
+        follow_asks(&sh);
+        assert_eq!(state(&sh).as_deref(), Some("blocked"));
+        // Another program in front: not its record.
+        *sh.fg.lock().unwrap() = super::super::fg::Fg { prog: Some("zsh".into()), probed: true, shell: true, pgrp: Some(5), ..Default::default() };
+        follow_asks(&sh);
+        assert_eq!(state(&sh), None);
     }
 
     #[test]
