@@ -1,5 +1,60 @@
 [
   {
+    "tag_name": "v0.15.304",
+    "name": "rApp 0.15.304",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-31T01:21:27Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.304",
+    "body": "rApp 0.15.304\n\n- Default AI models updated to Opus 5.6, Sonnet 5.6, and GPT-6 Luna.\n- Round table v0.3.24 (Mac and iOS): data syncs through the center service, with the default theme, reception room, and recruit built in.\n- Host onboarding in the round table: customize each Host's look and voice right from the reception room.\n- Talk to everyone in the round table: messages to everyone reach all seated Hosts.\n- Smoother voice playback on iPhone and iPad: buffered native audio playback, concise spoken replies when audio is on, and incomplete audio is no longer treated as success.\n- Port forwarding over a relay now checks and switches back to the local network automatically when reachable.\n- Removed the fixed cap on pinned and taken-over terminals.\n- Note: Linux container gate clippy and 3 host_component checks did not pass due to a Linux dead_code lint and missing bubblewrap/socat in the test image; tracked for the next release.\n\nCompatible with 0.15.35 and later.\n\nrApp 0.15.304\n\n- 默认模型更新为 Opus 5.6、Sonnet 5.6、GPT-6 Luna。\n- 圆桌骑士更新到 v0.3.24（Mac 与 iOS 同步）：圆桌数据经中心服务同步，内置默认主题、接待室底图与新人形象。\n- Host 入职定制：可在圆桌里长按挑选形象配色与声音。\n- 圆桌对大家说话：在座的 Host 都能收到。\n- 手机出声更稳：iOS 原生播放、攒块防卡顿、开着喇叭时先回适合朗读的短句，未拿到完整音频不再算成功。\n- 端口转发走中继时定期探测局域网，通了后新连接自动切回局域网。\n- 常驻与接管终端不再限制个数。\n- 说明：Linux 容器门禁 clippy 和 host_component 3 条没过，原因是 lint 和测试镜像，跟下一版修。\n\n和 0.15.35 以后的版本互通。",
+    "notes": {
+      "en": "rApp 0.15.304\n\n- Default AI models updated to Opus 5.6, Sonnet 5.6, and GPT-6 Luna.\n- Round table v0.3.24 (Mac and iOS): data syncs through the center service, with the default theme, reception room, and recruit built in.\n- Host onboarding in the round table: customize each Host's look and voice right from the reception room.\n- Talk to everyone in the round table: messages to everyone reach all seated Hosts.\n- Smoother voice playback on iPhone and iPad: buffered native audio playback, concise spoken replies when audio is on, and incomplete audio is no longer treated as success.\n- Port forwarding over a relay now checks and switches back to the local network automatically when reachable.\n- Removed the fixed cap on pinned and taken-over terminals.\n- Note: Linux container gate clippy and 3 host_component checks did not pass due to a Linux dead_code lint and missing bubblewrap/socat in the test image; tracked for the next release.\n\nCompatible with 0.15.35 and later.\n\nrApp 0.15.304",
+      "zh": "- 默认模型更新为 Opus 5.6、Sonnet 5.6、GPT-6 Luna。\n- 圆桌骑士更新到 v0.3.24（Mac 与 iOS 同步）：圆桌数据经中心服务同步，内置默认主题、接待室底图与新人形象。\n- Host 入职定制：可在圆桌里长按挑选形象配色与声音。\n- 圆桌对大家说话：在座的 Host 都能收到。\n- 手机出声更稳：iOS 原生播放、攒块防卡顿、开着喇叭时先回适合朗读的短句，未拿到完整音频不再算成功。\n- 端口转发走中继时定期探测局域网，通了后新连接自动切回局域网。\n- 常驻与接管终端不再限制个数。\n- 说明：Linux 容器门禁 clippy 和 host_component 3 条没过，原因是 lint 和测试镜像，跟下一版修。\n\n和 0.15.35 以后的版本互通。"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2899,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.304/latest.json"
+      },
+      {
+        "name": "rapp-0.15.304-android-arm64.apk",
+        "size": 92772948,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.304/rapp-0.15.304-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.304-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.304/rapp-0.15.304-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.304-linux-arm64-headless.tar.gz",
+        "size": 22739141,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.304/rapp-0.15.304-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.304-macos-arm64.pkg",
+        "size": 72083293,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.304/rapp-0.15.304-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.304-macos-arm64.zip",
+        "size": 72176516,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.304/rapp-0.15.304-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.304-macos-x86_64.pkg",
+        "size": 68968156,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.304/rapp-0.15.304-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.304-macos-x86_64.zip",
+        "size": 69057680,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.304/rapp-0.15.304-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.303",
     "name": "rApp 0.15.303",
     "draft": false,
