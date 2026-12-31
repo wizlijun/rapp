@@ -61,12 +61,12 @@ pub async fn place_lease(state: &Arc<State>, id: &str, leased: &Leased) -> Optio
 }
 
 /// Logs what a placement round changed since `before` (`rapp_ports::moved`, owner feedback 2026-12-31 problem 2): a
-/// map off its number and what holds that number (on macOS also the program listening there, by pid and name), one
+/// map off its number and what holds that number (on macOS, in the full build, also the program listening there, by pid and name; the edge build has no runner to ask `lsof`), one
 /// back on it, a map for a lease made or gone. `at` is the step (`ensure`, `lease`, `refresh`, `unlease`).
 pub async fn log_moves(state: &State, before: &[rapp_ports::Was], at: &str) {
     let (_, mine) = numbers(state);
     for (ev, v) in rapp_ports::moved(before, &state.maps, &mine, at) {
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "full"))]
         let v = with_listener(state, v).await;
         let lvl = if ev == "map_yielded" { Lvl::Warn } else { Lvl::Info };
         state.log.event(lvl, ev, v);
@@ -74,7 +74,7 @@ pub async fn log_moves(state: &State, before: &[rapp_ports::Was], at: &str) {
 }
 
 /// macOS: a `map_yielded` whose number a program has, with that program's pid and name when `lsof` finds it.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "full"))]
 async fn with_listener(state: &State, mut v: serde_json::Value) -> serde_json::Value {
     if v["by"] == "program" {
         let port = v["wanted"].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(0);
@@ -87,7 +87,7 @@ async fn with_listener(state: &State, mut v: serde_json::Value) -> serde_json::V
 }
 
 /// macOS: the process of this user that listens on TCP `port` (`lsof` sees no other account's), by pid and name.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "full"))]
 async fn listener_of(state: &State, port: u16) -> Option<(u32, String)> {
     if port == 0 {
         return None;
@@ -99,11 +99,11 @@ async fn listener_of(state: &State, port: u16) -> Option<(u32, String)> {
 }
 
 /// How long `lsof` gets to say who listens on a port.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "full"))]
 const LSOF_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The first process in `lsof -Fpc` output: its `p` (pid) line and the `c` (command name) line after it.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(all(target_os = "macos", feature = "full")), allow(dead_code))]
 fn lsof_listener(out: &str) -> Option<(u32, String)> {
     let mut lines = out.lines();
     let pid = lines.find_map(|l| l.strip_prefix('p')?.parse::<u32>().ok())?;
