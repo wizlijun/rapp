@@ -7371,3 +7371,74 @@ async fn the_floor_takes_no_tier() {
     assert_eq!(approve_rules(root.path()).len(), 1, "only the rule written by hand");
     w.stop().await;
 }
+
+
+// ---- fb-ports（东家 12-31 问题 2「抢端口」）：常驻终端重开时，上一个跑的服务还占着端口 ----
+
+/// A stand-in server `portd <port> <slow>` in `bin`: it listens on 127.0.0.1:<port> (with SO_REUSEADDR, as node does) and
+/// writes `bound` to `log`, or `in use` and exits 1 when it cannot; on a hangup or SIGTERM it writes `hup` and takes
+/// `<slow>` seconds to stop, as a server that closes its connections first. It never writes to the terminal.
+fn port_server(bin: &Path, log: &Path) {
+    let py = format!(
+        "#!/usr/bin/env python3\n\
+         import signal, socket, sys, time\n\
+         log = open({log:?}, 'a', buffering=1)\n\
+         port, slow = int(sys.argv[1]), float(sys.argv[2])\n\
+         s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n\
+         try:\n\
+         \x20   s.bind(('127.0.0.1', port)); s.listen(8)\n\
+         except OSError:\n\
+         \x20   log.write('in use\\n'); sys.exit(1)\n\
+         log.write('bound\\n')\n\
+         going = []\n\
+         def stop(*_):\n\
+         \x20   if going: return\n\
+         \x20   going.append(1); log.write('hup\\n'); time.sleep(slow); sys.exit(0)\n\
+         signal.signal(signal.SIGHUP, stop); signal.signal(signal.SIGTERM, stop)\n\
+         while True: time.sleep(1)\n",
+        log = log.display().to_string()
+    );
+    let path = bin.join("portd");
+    std::fs::write(&path, py).unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+/// A TCP port nothing listens on now.
+fn spare_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+/// fb-ports: a kept terminal taken away (a shutdown's SIGTERM to its holder) comes back and runs its command again (kept-
+/// restart spec §2). A server it ran that takes a few seconds to stop on the hangup must be gone by then, or the command
+/// run again finds its port taken (「端口已被占用」), and the kept server is down although its terminal came back.
+#[tokio::test]
+async fn a_kept_server_slow_to_stop_has_its_port_back_when_it_comes_again() {
+    let (w, logs) = restart_worker(&[], None).await;
+    if !hooked(&w).await {
+        return;
+    }
+    let log = logs.join("portd.log");
+    port_server(&logs.join("bin"), &log);
+    let port = spare_port().to_string();
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let kept = opened(&one(&w, open_keep(&boss, "srv", &cwd, &["portd", &port, "6"], true)).await);
+    wait_log(&log, |l| l.iter().any(|x| x == "bound")).await;
+    wait_snap(&w, &kept, |s| s.cmd.as_deref().is_some_and(|c| c.starts_with("portd"))).await;
+    let first = pid_of(&w, &kept).await;
+    take_away(&w, &kept).await;
+    let pid = back(&w, &kept, first, Duration::from_secs(30)).await;
+    // The command runs again: it binds, or it finds the port taken.
+    let end = Instant::now() + Duration::from_secs(25);
+    let lines = loop {
+        let l = log_lines(&log);
+        if l.iter().filter(|x| *x == "bound").count() >= 2 || l.iter().any(|x| x == "in use") {
+            break l;
+        }
+        assert!(Instant::now() < end, "the command did not run again: {l:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    eprintln!("fb-ports: {kept} back (holder {pid}), the server wrote {lines:?}");
+    assert!(!lines.iter().any(|x| x == "in use"), "the command run again found its port taken by the one before: {lines:?}");
+    stop_all(w).await;
+}
