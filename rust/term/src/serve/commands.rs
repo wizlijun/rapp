@@ -525,6 +525,8 @@ impl Worker {
                     ("external_round", super::risk::in_round(&self.rounds, &pty_id(s)).then_some(json!(true))),
                     ("ai", s.ai.as_ref().map(|x| json!(x))),
                     ("need", s.need.as_ref().map(|x| json!(x))),
+                    // What the program reported that was dropped, or questions ended otherwise: why, never what (fb-needs).
+                    ("ps_lost", s.ps_lost.as_ref().map(|x| json!(x))),
                 ] {
                     if let Some(x) = x {
                         v[k] = x;

@@ -174,6 +174,10 @@ pub struct Status {
     /// What the window sent by itself in its first seconds, by kind (`super::first_in`), once they are over; for a while.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_in: Option<super::first_in::Told>,
+    /// What the program reported that was dropped, and questions something other than the program ended (fb-needs,
+    /// 2026-12-31): why and the state, never what it said. None while there was none, or from a run without the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ps_lost: Option<super::ps::LostTold>,
 }
 
 impl Status {
@@ -798,6 +802,7 @@ mod tests {
                     ai: None,
                     need: None,
                     first_in: None,
+                    ps_lost: None,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }

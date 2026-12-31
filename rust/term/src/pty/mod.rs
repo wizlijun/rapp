@@ -534,6 +534,7 @@ impl Shared {
             ai,
             need,
             first_in: self.first_in.lock().unwrap_or_else(|e| e.into_inner()).told(first_in_now()),
+            ps_lost: self.tracker.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(ps::Tracker::lost_told),
         }
     }
 }

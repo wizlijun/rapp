@@ -252,6 +252,9 @@ pub struct Record {
     /// (SF-261213-07). A record of an older relay has none.
     #[serde(default)]
     pub session: Option<String>,
+    /// agy says an approval waits (its `tool_confirmation_pending`), a subagent's too. False in a record of an older relay.
+    #[serde(default)]
+    pub asks: bool,
 }
 
 /// Where `rapp statusline` writes the record of the terminal `key`.
@@ -323,6 +326,14 @@ impl Watch {
             None => (run.start.model, run.start.effort),
         };
         Some(Ai { prog: prog.into(), model, effort })
+    }
+
+    /// The Unix second of the status line's record of the program `prog` of the group `pgrp` in front, when it is of this run
+    /// and says that an approval waits; none otherwise. Only agy's say it.
+    pub fn asks(&mut self, prog: Option<&str>, pgrp: Option<i32>) -> Option<u64> {
+        let (prog, pgrp) = (prog?, pgrp?);
+        let run = self.run.clone().filter(|r| r.pgrp == pgrp && r.prog == prog)?;
+        self.record().filter(|r| r.asks && fresh(r, prog, run.since)).map(|r| r.at)
     }
 
     /// The record, read again only when its file changed; none when there is none or it does not parse.
@@ -477,7 +488,7 @@ mod tests {
 
     #[test]
     fn a_record_counts_only_for_its_own_program_run() {
-        let r = Record { at: 100, prog: "claude".into(), model: Some("m".into()), effort: None, session: None };
+        let r = Record { at: 100, prog: "claude".into(), model: Some("m".into()), effort: None, session: None, asks: false };
         assert!(fresh(&r, "claude", 100));
         assert!(fresh(&r, "claude", 100 + SLACK));
         assert!(!fresh(&r, "claude", 101 + SLACK));
@@ -532,6 +543,27 @@ mod tests {
         assert_eq!(reads.get(), 2);
         assert_eq!(w.now(Some("claude"), Some(42)), None);
         assert_eq!(w.now(Some("codex"), Some(51)).unwrap().prog, "codex");
+    }
+
+    #[test]
+    fn the_watch_tells_when_agy_s_record_says_it_waits() {
+        let d = tempfile::tempdir().unwrap();
+        let path = record_path(d.path(), "1796734500T0A");
+        let mut w = Watch::new(Some(path.clone()));
+        assert!(w.follow(Some("agy"), Some(42), 1000, |_, _| Said::default()));
+        assert_eq!(w.asks(Some("agy"), Some(42)), None);
+        put_record(&path, r#"{"at": 1005, "prog": "agy", "model": "m", "asks": true}"#, 0);
+        assert_eq!(w.asks(Some("agy"), Some(42)), Some(1005));
+        // Not any more; of another run; of another program; not what is in front.
+        put_record(&path, r#"{"at": 1006, "prog": "agy", "model": "m"}"#, 5);
+        assert_eq!(w.asks(Some("agy"), Some(42)), None);
+        put_record(&path, r#"{"at": 900, "prog": "agy", "model": "m", "asks": true}"#, 10);
+        assert_eq!(w.asks(Some("agy"), Some(42)), None);
+        put_record(&path, r#"{"at": 1007, "prog": "claude", "model": "m", "asks": true}"#, 15);
+        assert_eq!(w.asks(Some("agy"), Some(42)), None);
+        put_record(&path, r#"{"at": 1008, "prog": "agy", "model": "m", "asks": true}"#, 20);
+        assert_eq!(w.asks(Some("zsh"), Some(5)), None);
+        assert_eq!(w.asks(Some("agy"), Some(42)), Some(1008));
     }
 
     #[test]

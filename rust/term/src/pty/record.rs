@@ -64,6 +64,8 @@ pub enum What {
     /// A name rApp gave the conversation did not take (boot-resume spec §4.1): neither it nor the conversation is known, and one
     /// may be given again.
     Untag,
+    /// A report of the program was dropped, or a part of it, or its question ended otherwise ([`super::ps::PsLost`]).
+    PsLost { why: String, state: Option<String> },
 }
 
 /// What a stop needs of a [`Ps`].
@@ -200,6 +202,13 @@ impl Tap {
     pub fn convo(&self, c: saved::Convo) {
         if self.is_on() {
             self.put(What::Convo(c));
+        }
+    }
+
+    /// What the program reported was lost, or its question ended otherwise ([`What::PsLost`]).
+    pub fn ps_lost(&self, why: &str, state: Option<&str>) {
+        if self.is_on() {
+            self.put(What::PsLost { why: why.into(), state: state.map(Into::into) });
         }
     }
 
@@ -400,6 +409,15 @@ impl Recorder {
                 }
             }
             What::State(s) => self.state(at, s, now, &mut acts),
+            What::PsLost { why, state } => {
+                let l = Line::PsLost { at, why, state, prog: self.prog.clone() };
+                // Nothing about the screen either.
+                if self.stop.is_none() {
+                    self.next(l, &mut acts);
+                } else if self.has_place() {
+                    self.behind.push(l);
+                }
+            }
             What::Convo(_) | What::Untag => {}
         }
         self.write_held(now, &mut acts);
@@ -1066,6 +1084,14 @@ mod tests {
             Act::Write(Line::Stop { at: 1001, state, kind, seq: 2, prog, text: String::new(), cut: false })
         };
         assert_eq!((of(None), of(Some("claude"))), (want("zsh"), want("claude")));
+    }
+
+    #[test]
+    fn what_was_lost_is_a_line_of_its_own() {
+        let lost = Is(What::PsLost { why: "msg".into(), state: Some("blocked".into()) });
+        let acts = played([(0, prog("agy")), (1500, lost)]);
+        let want = Act::Write(Line::PsLost { at: 1001, why: "msg".into(), state: Some("blocked".into()), prog: Some("agy".into()) });
+        assert!(acts.iter().any(|(_, a)| *a == want), "{acts:?}");
     }
 
     #[test]

@@ -930,6 +930,8 @@ fn happened(l: &Value) -> String {
         "stop" => [&l["state"], &l["kind"], &l["prog"]].map(shown).join(" "),
         "end" => format!("{} {}", shown(&l["how"]), who(&l["by"], shown)),
         "lost" => cell(&l["n"]),
+        // What the program reported was dropped, or its question ended otherwise: why, and the state.
+        "ps_lost" => [&l["why"], &l["state"], &l["prog"]].map(shown).join(" "),
         // `full`, and what a later version has.
         _ => String::new(),
     };

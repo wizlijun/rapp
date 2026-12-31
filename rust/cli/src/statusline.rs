@@ -186,6 +186,10 @@ pub fn term_record(input: &Value, agy: bool, now: u64) -> Option<Value> {
     if let Some(s) = session {
         r["session"] = json!(s);
     }
+    // agy (1.5.28 on): an approval waits, a subagent's too, which its OSC 7501 status may tell as `working` (fb-needs).
+    if agy && input["tool_confirmation_pending"] == true {
+        r["asks"] = json!(true);
+    }
     Some(r)
 }
 
@@ -390,6 +394,20 @@ mod tests {
         assert_eq!(term_record(&json!({"model": {"display_name": "Gemini 4 Neon (High)"}}), true, 9).unwrap()["model"], "Gemini 4 Neon (High)");
         assert_eq!(term_record(&json!({"model": "gemini-4-neon-high", "effort": {"level": "high"}}), true, 9).unwrap()["effort"], "high");
         assert_eq!(term_record(&json!({"model": {"id": " "}}), true, 9), None);
+    }
+
+    #[test]
+    fn the_terminal_record_says_when_agy_waits_for_an_approval() {
+        // agy (1.5.28 on): `tool_confirmation_pending` is true while any approval waits, a subagent's too, which its OSC 7501
+        // status may tell as `working`.
+        let agy = json!({"model": {"id": "Gemini 4 Neon (High)"}, "tool_confirmation_pending": true});
+        assert_eq!(term_record(&agy, true, 9).unwrap()["asks"], true);
+        for no in [json!({"model": {"id": "m"}, "tool_confirmation_pending": false}), json!({"model": {"id": "m"}})] {
+            assert!(term_record(&no, true, 9).unwrap().get("asks").is_none(), "{no}");
+        }
+        // Claude Code says it in its own status.
+        let claude = json!({"model": {"id": "claude-opus-5-5"}, "tool_confirmation_pending": true});
+        assert!(term_record(&claude, false, 9).unwrap().get("asks").is_none());
     }
 
     #[test]

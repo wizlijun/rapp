@@ -224,6 +224,16 @@ void main() {
   test('empty msg shows go-look only', () {
     expect(_w('claude-code', '', kind: 'permission').kind, ReplyKind.none);
   });
+  test('agy waiting with no words to show is go-look only (fb-needs)', () {
+    // A message rapp-term could not keep (a command of two lines, too long) is dropped, the question stays.
+    expect(_w('antigravity', '', kind: 'permission').kind, ReplyKind.none);
+    // What only its status line told: of no app, agy in front.
+    final row = TermRow('d\nt', 'n', 'agy', null, 1, 0, 100, false, false,
+        ps: const TermPs('blocked', kind: 'permission', seq: 7), fg: 'agy', reply: true);
+    expect(replyOf(_item(HomeKind.waiting), row: row, deviceReply: true).kind, ReplyKind.none);
+    // What it says in words is answered as before.
+    expect(_w('antigravity', 'Approve Bash: cargo test', kind: 'permission').allow, ['1']);
+  });
   test('codex permission is go-look only', () {
     expect(_w('codex', 'approve Bash: cargo test', kind: 'permission').kind, ReplyKind.none);
   });

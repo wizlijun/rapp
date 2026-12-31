@@ -555,6 +555,7 @@ async fn run_unix(
             _ = fg_tick.tick() => {
                 probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0));
                 follow_ai(&shared);
+                follow_asks(&shared);
                 forget_need(&shared);
                 super::autotag::tick(&shared);
                 clear_leftovers(&window, &shared, &mut leftover_probes);
@@ -942,6 +943,22 @@ fn follow_ai(shared: &Shared) {
     });
 }
 
+/// agy's status line says an approval waits, a subagent's too, which its OSC 7501 status may tell as `working` (fb-needs):
+/// a question while no report came after it ([`Tracker::statusline_asks`]).
+#[cfg(unix)]
+fn follow_asks(shared: &Shared) {
+    let (prog, pgrp) = {
+        let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+        (fg.prog.clone(), fg.pgrp)
+    };
+    let at = shared.ai.lock().unwrap_or_else(|e| e.into_inner()).asks(prog.as_deref(), pgrp);
+    let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
+    if tracker.is_some() {
+        retrack(shared, &mut ps, &mut tracker, |t| t.statusline_asks(at, now()));
+    }
+}
+
 /// [`probe_fg`] now. Nothing before the pty is there.
 pub(super) fn fresh_fg(shared: &Shared) {
     #[cfg(unix)]
@@ -1041,7 +1058,32 @@ fn drop_stale(shared: &Shared, stale: &mut Stale) {
         return;
     }
     stale.probes = 0;
+    let pushed = tracker.as_ref().map(Tracker::pushed);
     retrack(shared, &mut ps, &mut tracker, |t| t.shell_is_back(now()));
+    let lost = lost_since(tracker.as_ref(), pushed);
+    drop((ps, tracker));
+    tell_lost(shared, &lost);
+}
+
+/// What the tracker began to note as lost since it said `pushed` ([`Tracker::pushed`]).
+fn lost_since(tracker: Option<&Tracker>, pushed: Option<u64>) -> Vec<super::ps::PsLost> {
+    match (tracker, pushed) {
+        (Some(t), Some(before)) => t.lost_after(before).to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// Puts what was lost into the timeline (why and the state, never what the program said), and has the status told again.
+fn tell_lost(shared: &Shared, lost: &[super::ps::PsLost]) {
+    if lost.is_empty() {
+        return;
+    }
+    if let Some(tap) = shared.tap.get() {
+        for l in lost {
+            tap.ps_lost(&l.why, l.state.as_deref());
+        }
+    }
+    shared.touch();
 }
 
 /// The OSC 7577 token of this terminal; none when that is off, and none for root.
@@ -1461,6 +1503,7 @@ pub(super) fn pump_output<W: Write>(
         let on = tracker.is_some();
         let at = now();
         let seq = ps.as_ref().map(|p| p.seq);
+        let pushed = tracker.as_ref().map(Tracker::pushed);
         let fed = track(&mut tracker, |t| t.feed(&b[..n], at));
         match (&fed, tracker.as_ref()) {
             (Some(fed), Some(t)) if fed.changed || fed.turned => shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last()),
@@ -1468,8 +1511,10 @@ pub(super) fn pump_output<W: Write>(
             (None, None) if on => shared.put_ps(&mut ps, None, false),
             _ => {}
         }
+        let lost = lost_since(tracker.as_ref(), pushed);
         // Not held while the answer takes `shell` and looks up who is in front, nor while the window is written.
         drop(tracker);
+        tell_lost(shared, &lost);
         if let Some(fed) = fed.filter(|f| f.probes > 0) {
             let answer = PROBE_REPLY.repeat(fed.probes.min(MAX_REPLIES));
             let _line = shared.fill_line(&answer);
@@ -2680,6 +2725,30 @@ mod tests {
         let pty = Chunks(VecDeque::from([&b"\x1b]7501;?\x07\x1b[c"[..]]));
         pump_output(pty, &window, &sh, tx, Emu::feed, Some(Tracker::default()), |_: &Shared| {});
         assert_eq!(window.lock().unwrap().get_ref().log, ["reply:10", "window"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_s_status_line_saying_an_approval_waits_is_a_question() {
+        let sh = shared(80, 24);
+        let d = tempfile::tempdir().unwrap();
+        let path = super::super::ai::record_path(d.path(), "1796734500T0A");
+        *sh.ai.lock().unwrap() = super::super::ai::Watch::new(Some(path.clone()));
+        *sh.fg.lock().unwrap() = super::super::fg::Fg { prog: Some("agy".into()), probed: true, pgrp: Some(42), ..Default::default() };
+        *sh.tracker.lock().unwrap() = Some(Tracker::default());
+        let start = now();
+        sh.ai.lock().unwrap().follow(Some("agy"), Some(42), start, |_, _| super::super::ai::Said::default());
+        let state = |sh: &Shared| sh.ps.lock().unwrap().as_ref().map(|p| p.state.clone());
+        follow_asks(&sh);
+        assert_eq!(state(&sh), None, "no record yet");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!(r#"{{"at": {}, "prog": "agy", "model": "m", "asks": true}}"#, start + 1)).unwrap();
+        follow_asks(&sh);
+        assert_eq!(state(&sh).as_deref(), Some("blocked"));
+        // Another program in front: not its record.
+        *sh.fg.lock().unwrap() = super::super::fg::Fg { prog: Some("zsh".into()), probed: true, shell: true, pgrp: Some(5), ..Default::default() };
+        follow_asks(&sh);
+        assert_eq!(state(&sh), None);
     }
 
     #[test]
