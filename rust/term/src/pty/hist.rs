@@ -80,6 +80,16 @@ pub enum Line {
     },
     /// So many were not written, as they came too fast or the file could not be written.
     Lost { at: u64, n: u64 },
+    /// A report of the program was dropped, or a part of it, or something other than the program ended its question
+    /// ([`PsLost`](super::ps::PsLost)): why, and the state; never what it said. One like the one before is not written again.
+    PsLost {
+        at: u64,
+        why: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        state: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        prog: Option<String>,
+    },
     /// The timeline is at [`MAX_LOG`].
     Full { at: u64 },
 }
@@ -106,6 +116,7 @@ impl Line {
             | Line::Stop { at, .. }
             | Line::End { at, .. }
             | Line::Lost { at, .. }
+            | Line::PsLost { at, .. }
             | Line::Full { at } => at,
         }
     }

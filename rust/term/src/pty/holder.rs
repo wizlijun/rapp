@@ -1041,7 +1041,32 @@ fn drop_stale(shared: &Shared, stale: &mut Stale) {
         return;
     }
     stale.probes = 0;
+    let pushed = tracker.as_ref().map(Tracker::pushed);
     retrack(shared, &mut ps, &mut tracker, |t| t.shell_is_back(now()));
+    let lost = lost_since(tracker.as_ref(), pushed);
+    drop((ps, tracker));
+    tell_lost(shared, &lost);
+}
+
+/// What the tracker began to note as lost since it said `pushed` ([`Tracker::pushed`]).
+fn lost_since(tracker: Option<&Tracker>, pushed: Option<u64>) -> Vec<super::ps::PsLost> {
+    match (tracker, pushed) {
+        (Some(t), Some(before)) => t.lost_after(before).to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// Puts what was lost into the timeline (why and the state, never what the program said), and has the status told again.
+fn tell_lost(shared: &Shared, lost: &[super::ps::PsLost]) {
+    if lost.is_empty() {
+        return;
+    }
+    if let Some(tap) = shared.tap.get() {
+        for l in lost {
+            tap.ps_lost(&l.why, l.state.as_deref());
+        }
+    }
+    shared.touch();
 }
 
 /// The OSC 7577 token of this terminal; none when that is off, and none for root.
@@ -1461,6 +1486,7 @@ pub(super) fn pump_output<W: Write>(
         let on = tracker.is_some();
         let at = now();
         let seq = ps.as_ref().map(|p| p.seq);
+        let pushed = tracker.as_ref().map(Tracker::pushed);
         let fed = track(&mut tracker, |t| t.feed(&b[..n], at));
         match (&fed, tracker.as_ref()) {
             (Some(fed), Some(t)) if fed.changed || fed.turned => shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last()),
@@ -1468,8 +1494,10 @@ pub(super) fn pump_output<W: Write>(
             (None, None) if on => shared.put_ps(&mut ps, None, false),
             _ => {}
         }
+        let lost = lost_since(tracker.as_ref(), pushed);
         // Not held while the answer takes `shell` and looks up who is in front, nor while the window is written.
         drop(tracker);
+        tell_lost(shared, &lost);
         if let Some(fed) = fed.filter(|f| f.probes > 0) {
             let answer = PROBE_REPLY.repeat(fed.probes.min(MAX_REPLIES));
             let _line = shared.fill_line(&answer);

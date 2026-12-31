@@ -2934,6 +2934,7 @@ mod tests {
             ai: None,
             need: None,
             first_in: None,
+            ps_lost: None,
         }
     }
 

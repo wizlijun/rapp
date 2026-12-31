@@ -20,11 +20,16 @@ use base64::engine::{DecodePaddingMode, Engine as _};
 
 /// Longest accepted sequence, `ESC ]` and terminator included.
 pub const MAX_SEQUENCE: usize = 4096;
+/// Longest accepted OSC 7501 report, `ESC ]` and terminator included. More than [`MAX_SEQUENCE`]: a report whose message is
+/// too long to keep still says the state (agy puts the whole pending command there), and what is too long is dropped by
+/// [`parse`] alone. One longer than this is dropped whole ([`Event::Overlong`]).
+pub const MAX_REPORT: usize = 16 << 10;
 
 const OSC_INTRO: usize = 2; // ESC ]
 const BEL_LEN: usize = 1;
 const ST_LEN: usize = 2; // ESC \
 const MAX_BUFFER: usize = MAX_SEQUENCE - OSC_INTRO - BEL_LEN;
+const MAX_REPORT_BUFFER: usize = MAX_REPORT - OSC_INTRO - BEL_LEN;
 const P7501: &[u8] = b"7501;";
 const P7502: &[u8] = b"7502;";
 const P133A: &[u8] = b"133;A";
@@ -38,6 +43,8 @@ pub enum Event {
     Probe,
     /// Text between `ESC ] 7501 ;` and the terminator.
     Report(String),
+    /// An OSC 7501 report longer than [`MAX_REPORT`]: dropped, and nothing of it is kept.
+    Overlong,
     /// `OSC 133;A`, a shell prompt start. `own`: rApp's hook sent it (`133;A;rapp=1`), which it does once for each
     /// new command line that starts empty; any other may be a prompt drawn again.
     Prompt { own: bool },
@@ -70,6 +77,8 @@ enum Kind {
     Prompt,
     Title(u8),
     Skip,
+    /// A 7501 report past [`MAX_REPORT`]: skipped, and said so at its end.
+    Overlong,
 }
 
 #[derive(Default)]
@@ -133,7 +142,7 @@ impl Scanner {
 
     fn osc_byte(&mut self, c: u8) {
         match self.kind {
-            Kind::Skip => return,
+            Kind::Skip | Kind::Overlong => return,
             Kind::Prompt => {
                 // Only as much as tells the own mark from another.
                 if self.buf.len() <= P133A_OWN.len() {
@@ -142,8 +151,9 @@ impl Scanner {
                 return;
             }
             Kind::Is7501 | Kind::Is7502 | Kind::Is99 | Kind::Title(_) => {
-                if self.buf.len() >= MAX_BUFFER {
-                    self.kind = Kind::Skip;
+                let max = if self.kind == Kind::Is7501 { MAX_REPORT_BUFFER } else { MAX_BUFFER };
+                if self.buf.len() >= max {
+                    self.kind = if self.kind == Kind::Is7501 { Kind::Overlong } else { Kind::Skip };
                     self.buf.clear();
                 } else {
                     self.buf.push(c);
@@ -181,9 +191,10 @@ impl Scanner {
         match self.kind {
             Kind::Prompt => emit(Event::Prompt { own: self.buf == P133A_OWN }),
             Kind::Pending if self.buf == P133A => emit(Event::Prompt { own: false }),
+            Kind::Overlong => emit(Event::Overlong),
             Kind::Is7501 => {
-                if OSC_INTRO + self.buf.len() + term_len > MAX_SEQUENCE {
-                    return;
+                if OSC_INTRO + self.buf.len() + term_len > MAX_REPORT {
+                    return emit(Event::Overlong);
                 }
                 let body = &self.buf[P7501.len()..];
                 if body == b"?" {
@@ -318,7 +329,7 @@ pub(crate) fn invisible(c: char) -> bool {
         || n == 0xfeff
 }
 
-/// Decode a base64 text field. `Err` drops the whole report.
+/// Decode a base64 text field. `Err`: the field cannot be kept ([`parse_why`] drops it, not the report).
 fn decode_text(value: &str, max_encoded: usize, max_decoded: usize) -> Result<Option<String>, ()> {
     if value.len() > max_encoded {
         return Err(());
@@ -343,7 +354,19 @@ fn decode_text(value: &str, max_encoded: usize, max_decoded: usize) -> Result<Op
 
 /// Parse one OSC 7501 report body (the text after `7501;`). `None` drops it.
 pub fn parse(body: &str) -> Option<Message> {
+    parse_why(body).ok().map(|(m, _)| m)
+}
+
+/// [`parse`], and why: the message and the fields of it that were dropped (`title`, `msg`), or why all of it was, with
+/// the state it gave when that was read (`clear` for a clear).
+///
+/// A title or message that cannot be kept (too long, not base64, not UTF-8, with control characters) is dropped alone,
+/// not with the report: gascity and zellij drop the report, and with it the state, which is what the person needs. agy
+/// puts the whole pending command in `msg`, also one of several lines, and its conversation's title in every report. A
+/// question with no message is never answered from afar: nothing says what it is.
+pub fn parse_why(body: &str) -> Result<(Message, Vec<&'static str>), (&'static str, Option<&'static str>)> {
     let mut pairs: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut long_key = false;
     for pair in body.split(':') {
         let Some((key, value)) = pair.split_once('=') else {
             continue;
@@ -353,35 +376,42 @@ pub fn parse(body: &str) -> Option<Message> {
             continue;
         }
         if key.len() > MAX_KEY {
-            return None;
+            long_key = true;
+            continue;
         }
         if !value.bytes().all(is_value_byte) {
             continue;
         }
         pairs.insert(key, value);
     }
-    let state_value = *pairs.get("state")?;
-    let state = if state_value == "clear" { None } else { Some(State::parse(state_value)?) };
+    let Some(&state_value) = pairs.get("state") else { return Err(("no_state", None)) };
+    let state = if state_value == "clear" { None } else { Some(State::parse(state_value).ok_or(("state", None))?) };
+    let said = Some(state.map_or("clear", State::as_str));
+    if long_key {
+        return Err(("key", said));
+    }
     let id = match pairs.get("id") {
         Some(id) if valid_id(id) => Some((*id).to_owned()),
-        Some(_) => return None,
+        Some(_) => return Err(("id", said)),
         None => None,
     };
     let app = match pairs.get("app") {
-        Some(app) if app.len() > MAX_APP => return None,
+        Some(app) if app.len() > MAX_APP => return Err(("app", said)),
         Some(app) if !app.is_empty() && app.bytes().all(is_app_byte) => Some((*app).to_owned()),
         _ => None,
     };
-    let title = match pairs.get("title") {
-        Some(t) => decode_text(t, MAX_TITLE_ENCODED, MAX_TITLE_DECODED).ok()?,
-        None => None,
+    let mut dropped = Vec::new();
+    let mut text = |key: &'static str, max_encoded: usize, max_decoded: usize| {
+        let v = pairs.get(key)?;
+        decode_text(v, max_encoded, max_decoded).unwrap_or_else(|()| {
+            dropped.push(key);
+            None
+        })
     };
-    let msg = match pairs.get("msg") {
-        Some(m) => decode_text(m, MAX_MSG_ENCODED, MAX_MSG_DECODED).ok()?,
-        None => None,
-    };
+    let title = text("title", MAX_TITLE_ENCODED, MAX_TITLE_DECODED);
+    let msg = text("msg", MAX_MSG_ENCODED, MAX_MSG_DECODED);
     let Some(state) = state else {
-        return Some(Message::Clear { id });
+        return Ok((Message::Clear { id }, dropped));
     };
     let kind = if state == State::Blocked {
         pairs
@@ -402,7 +432,7 @@ pub fn parse(body: &str) -> Option<Message> {
     } else {
         None
     };
-    Some(Message::Set(Record { id, state, kind, app, title, msg, progress }))
+    Ok((Message::Set(Record { id, state, kind, app, title, msg, progress }), dropped))
 }
 
 #[derive(Default)]
@@ -447,6 +477,14 @@ impl Records {
     pub fn drop_transient(&mut self) -> bool {
         let before = self.records.len();
         self.records.retain(|_, (_, r)| !r.state.is_transient());
+        before != self.records.len()
+    }
+
+    /// Drop idle and working records; a question, done and error stay. For a prompt mark that is not rApp's own: it may
+    /// be another shell integration's, or come from a program's own output, while the program still waits for the person.
+    pub fn drop_unasked(&mut self) -> bool {
+        let before = self.records.len();
+        self.records.retain(|_, (_, r)| !matches!(r.state, State::Idle | State::Working));
         before != self.records.len()
     }
 
@@ -662,6 +700,32 @@ pub fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Ps>, D::
     Ok(serde_json::from_value(v).ok().flatten())
 }
 
+/// How many of the last reports dropped, and questions ended, a [`Tracker`] keeps ([`Tracker::lost`]).
+pub const LOST_KEPT: usize = 8;
+
+/// A report of the program that was dropped, or a part of it, or a question that something other than the program ended:
+/// when, why, and the state it was about. Never what the program said.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PsLost {
+    /// The Unix second of the last of them.
+    pub at: u64,
+    /// `no_state`, `state`, `key`, `id`, `app`, `too_long`: the report was dropped. `title`, `msg`: only that part of
+    /// it. `prompt` (rApp's own mark of a new line), `shell_back` (the shell back in front), `clear` (the program's
+    /// clear): a question ended that way.
+    pub why: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// How many came one after the other, alike.
+    pub n: u64,
+}
+
+/// What a terminal's status says of what was lost: how many in all, and the last few.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct LostTold {
+    pub n: u64,
+    pub last: Vec<PsLost>,
+}
+
 /// What one `Tracker::feed` saw.
 pub struct Fed {
     pub probes: usize,
@@ -682,6 +746,11 @@ pub struct Tracker {
     ask_cols: u16,
     /// What was read last that is no scope, since `ps.ask` was none, and at which width.
     read: Option<(super::ask::Ask, u16)>,
+    /// The last [`LOST_KEPT`] of what was lost, and how many in all.
+    lost: Vec<PsLost>,
+    lost_n: u64,
+    /// How many entries of `lost` were begun in all (one like the one before only counts there).
+    pushed: u64,
 }
 
 fn cut(msg: String, chars: usize) -> String {
@@ -707,15 +776,34 @@ impl Tracker {
         for e in events {
             match e {
                 Event::Probe => probes += 1,
-                Event::Report(body) => {
-                    if let Some(m) = parse(&body) {
+                Event::Report(body) => match parse_why(&body) {
+                    Ok((m, dropped)) => {
+                        let said = match &m {
+                            Message::Set(r) => r.state.as_str(),
+                            Message::Clear { .. } => "clear",
+                        };
+                        for why in dropped {
+                            self.note_lost(now, why, Some(said));
+                        }
+                        let clear = matches!(m, Message::Clear { .. });
                         self.records.apply(m);
+                        if clear && prev == Some(State::Blocked) && self.asks() != Some(true) {
+                            self.note_lost(now, "clear", Some("blocked"));
+                        }
                         self.shell_last = false;
                     }
-                }
-                Event::Prompt { own } => {
+                    Err((why, said)) => self.note_lost(now, why, said),
+                },
+                Event::Overlong => self.note_lost(now, "too_long", None),
+                Event::Prompt { own: true } => {
                     self.records.drop_transient();
-                    self.shell_last |= own;
+                    if prev == Some(State::Blocked) && self.asks() != Some(true) {
+                        self.note_lost(now, "prompt", Some("blocked"));
+                    }
+                    self.shell_last = true;
+                }
+                Event::Prompt { own: false } => {
+                    self.records.drop_unasked();
                 }
                 Event::Shell(super::shell::Report::Run(_)) => self.shell_last = true,
                 // Gemini CLI's window title (OSC 0 or 2), as its report. Its empty one clears only its own.
@@ -747,6 +835,9 @@ impl Tracker {
     pub fn shell_is_back(&mut self, now: u64) -> bool {
         let prev = self.records.deciding().map(|r| r.state);
         self.records.drop_transient();
+        if prev == Some(State::Blocked) && self.asks() != Some(true) {
+            self.note_lost(now, "shell_back", Some("blocked"));
+        }
         let cur = self.records.deciding().map(|r| r.state);
         let stopped_changed = self.note_stop(prev, cur, now);
         self.snapshot(now, stopped_changed, false)
@@ -914,6 +1005,52 @@ impl Tracker {
     pub fn ps(&self) -> Option<&Ps> {
         self.ps.as_ref()
     }
+
+    /// Whether the deciding record is a question; none when there is none.
+    fn asks(&self) -> Option<bool> {
+        self.records.deciding().map(|r| r.state == State::Blocked)
+    }
+
+    /// Notes one lost: with the one before when it is alike.
+    fn note_lost(&mut self, at: u64, why: &str, state: Option<&str>) {
+        self.lost_n += 1;
+        if let Some(last) = self.lost.last_mut().filter(|l| l.why == why && l.state.as_deref() == state) {
+            last.at = at;
+            last.n += 1;
+            return;
+        }
+        if self.lost.len() >= LOST_KEPT {
+            self.lost.remove(0);
+        }
+        self.pushed += 1;
+        self.lost.push(PsLost { at, why: why.into(), state: state.map(Into::into), n: 1 });
+    }
+
+    /// The last of what was lost, oldest first.
+    pub fn lost(&self) -> &[PsLost] {
+        &self.lost
+    }
+
+    /// How many were lost since the terminal began.
+    pub fn lost_n(&self) -> u64 {
+        self.lost_n
+    }
+
+    /// How many entries of [`Tracker::lost`] were begun so far: [`Tracker::lost_after`] takes it.
+    pub fn pushed(&self) -> u64 {
+        self.pushed
+    }
+
+    /// The entries begun since [`Tracker::pushed`] said `before`, as far as they are kept.
+    pub fn lost_after(&self, before: u64) -> &[PsLost] {
+        let new = usize::try_from(self.pushed.saturating_sub(before)).unwrap_or(usize::MAX).min(self.lost.len());
+        &self.lost[self.lost.len() - new..]
+    }
+
+    /// What [`Status::ps_lost`](super::local::Status::ps_lost) says; none while nothing was lost.
+    pub fn lost_told(&self) -> Option<LostTold> {
+        (self.lost_n > 0).then(|| LostTold { n: self.lost_n, last: self.lost.clone() })
+    }
 }
 
 #[cfg(test)]
@@ -952,6 +1089,142 @@ mod tests {
 
     fn cmd(text: &str) -> crate::pty::ask::Ask {
         crate::pty::ask::Ask { kind: "command".into(), text: text.into(), options: vec![], whole: true, buttons: vec![], of: None }
+    }
+
+    /// agy 1.6.6's report: `app=antigravity`, the conversation's title on every state (its changelog, 1.6.1), what it waits
+    /// for in `msg` as `Approve <Tool>: …` (the messages `gate/prompt.rs` was measured with).
+    fn agy(state: &str, title: &str, msg: Option<&str>) -> Vec<u8> {
+        let mut body = format!("state={state}:app=antigravity:title={}", b64(title));
+        if state == "blocked" {
+            body.push_str(":kind=permission");
+        }
+        if let Some(m) = msg {
+            body.push_str(&format!(":msg={}", b64(m)));
+        }
+        rep(&body)
+    }
+
+    fn state_kind_msg(t: &Tracker) -> Option<(String, Option<String>, Option<String>)> {
+        t.ps().map(|p| (p.state.clone(), p.kind.clone(), p.msg.clone()))
+    }
+
+    fn blocked(msg: Option<&str>) -> Option<(String, Option<String>, Option<String>)> {
+        Some(("blocked".into(), Some("permission".into()), msg.map(Into::into)))
+    }
+
+    #[test]
+    fn agy_asks_about_a_command_of_two_lines() {
+        let mut t = Tracker::default();
+        t.feed(&agy("working", "修一下构建", None), 10);
+        t.feed(&agy("blocked", "修一下构建", Some("Approve Bash: printf 'x\\ny\\n' > b.txt\ncat b.txt")), 11);
+        // Its words cannot be shown as they are, nor answered from afar: it waits all the same.
+        assert_eq!(state_kind_msg(&t), blocked(None));
+        assert_eq!(t.lost().iter().map(|l| (l.why.as_str(), l.state.as_deref())).collect::<Vec<_>>(), [("msg", Some("blocked"))]);
+    }
+
+    #[test]
+    fn agy_asks_about_a_long_command() {
+        // Past what a message may be, the report itself still fits.
+        let mut t = Tracker::default();
+        t.feed(&agy("working", "写数据", None), 10);
+        t.feed(&agy("blocked", "写数据", Some(&format!("Approve Bash: echo {}", "a".repeat(2100)))), 11);
+        assert_eq!(state_kind_msg(&t), blocked(None));
+        // Longer than a sequence used to be.
+        let mut t = Tracker::default();
+        t.feed(&agy("working", "写数据", None), 10);
+        t.feed(&agy("blocked", "写数据", Some(&format!("Approve Bash: echo {}", "a".repeat(4000)))), 11);
+        assert_eq!(state_kind_msg(&t), blocked(None));
+        // One no terminal would keep: dropped, and said why.
+        let mut t = Tracker::default();
+        t.feed(&agy("working", "写数据", None), 10);
+        t.feed(&agy("blocked", "写数据", Some(&format!("Approve Bash: echo {}", "a".repeat(20_000)))), 11);
+        assert_eq!(t.ps().map(|p| p.state.as_str()), Some("working"));
+        assert_eq!(t.lost().last().map(|l| l.why.as_str()), Some("too_long"));
+    }
+
+    #[test]
+    fn agy_asks_in_a_conversation_with_a_long_title() {
+        let title = "把首页的中英文切换和移动端适配一起改掉".repeat(4);
+        assert!(title.len() > MAX_TITLE_DECODED);
+        let mut t = Tracker::default();
+        t.feed(&agy("working", &title, None), 10);
+        t.feed(&agy("blocked", &title, Some("Approve Bash: ls -la")), 11);
+        assert_eq!(state_kind_msg(&t), blocked(Some("Approve Bash: ls -la")));
+        assert_eq!(t.lost().last().map(|l| l.why.as_str()), Some("title"));
+    }
+
+    #[test]
+    fn a_prompt_mark_of_someone_else_leaves_a_question_alone() {
+        // Another shell integration, or a program's own output, marks a prompt while agy waits.
+        let mut t = Tracker::default();
+        t.feed(&agy("blocked", "x", Some("Approve Bash: ls")), 10);
+        t.feed(b"\x1b]133;A\x07", 11);
+        assert_eq!(state_kind_msg(&t), blocked(Some("Approve Bash: ls")));
+        // What was only idle or working goes as before.
+        let mut w = Tracker::default();
+        w.feed(&agy("working", "x", None), 10);
+        w.feed(b"\x1b]133;A\x07", 11);
+        assert_eq!(w.ps(), None);
+        // rApp's own hook marks a new line only once the program is gone: that ends the question, and says so.
+        t.feed(b"\x1b]133;A;rapp=1\x07", 12);
+        assert_eq!(t.ps(), None);
+        assert_eq!(t.lost().last().map(|l| (l.why.as_str(), l.state.as_deref())), Some(("prompt", Some("blocked"))));
+    }
+
+    #[test]
+    fn a_dropped_report_says_why_and_nothing_of_what_it_said() {
+        let mut t = Tracker::default();
+        t.feed(&rep(&format!("state=asking:app=antigravity:msg={}", b64("secret words"))), 10);
+        t.feed(&rep(&format!("state=blocked:id={}", "a".repeat(40))), 11);
+        t.feed(&rep(&format!("state=working:app={}", "a".repeat(40))), 12);
+        let lost: Vec<_> = t.lost().iter().map(|l| (l.at, l.why.as_str(), l.state.as_deref())).collect();
+        assert_eq!(lost, [(10, "state", None), (11, "id", Some("blocked")), (12, "app", Some("working"))]);
+        assert!(!format!("{:?}", t.lost()).contains("secret"));
+        // The same again and again is one, counted.
+        for i in 0..20 {
+            t.feed(&rep("state=nope"), 100 + i);
+        }
+        assert_eq!((t.lost().len(), t.lost_n()), (4, 23));
+        assert_eq!((t.lost()[3].at, t.lost()[3].n), (119, 20));
+        // The newest few.
+        for i in 0..10 {
+            t.feed(&rep("state=nope"), 200 + 2 * i);
+            t.feed(&rep(&format!("state=blocked:id={}", "a".repeat(40))), 201 + 2 * i);
+        }
+        assert_eq!((t.lost().len(), t.lost_n()), (LOST_KEPT, 43));
+        assert_eq!(t.lost().last().map(|l| (l.at, l.why.as_str())), Some((219, "id")));
+    }
+
+    #[test]
+    fn what_was_lost_since_is_what_was_begun_since() {
+        let mut t = Tracker::default();
+        let before = t.pushed();
+        t.feed(&rep("state=nope"), 1);
+        t.feed(&rep("state=nope"), 2);
+        assert_eq!(t.lost_after(before).iter().map(|l| (l.at, l.n)).collect::<Vec<_>>(), [(2, 2)]);
+        let before = t.pushed();
+        t.feed(&rep("state=nope"), 3);
+        assert!(t.lost_after(before).is_empty(), "the same again is not news");
+        for i in 0..12 {
+            t.feed(&rep("x=1"), 10 + i);
+            t.feed(&rep("state=nope"), 10 + i);
+        }
+        assert_eq!(t.lost_after(before).len(), LOST_KEPT);
+        assert_eq!(t.lost_told().map(|l| (l.n, l.last.len())), Some((t.lost_n(), LOST_KEPT)));
+        assert_eq!(Tracker::default().lost_told(), None);
+    }
+
+    #[test]
+    fn a_question_the_shell_coming_back_ends_says_so() {
+        let mut t = Tracker::default();
+        t.feed(&agy("blocked", "x", Some("Approve Bash: ls")), 10);
+        t.shell_is_back(12);
+        assert_eq!(t.lost().last().map(|l| (l.why.as_str(), l.state.as_deref())), Some(("shell_back", Some("blocked"))));
+        // A working one going that way is no news.
+        let mut w = Tracker::default();
+        w.feed(&agy("working", "x", None), 10);
+        w.shell_is_back(12);
+        assert!(w.lost().is_empty());
     }
 
     const OC_ASKS: &str = "state=blocked:kind=permission:app=opencode";
@@ -1208,7 +1481,10 @@ mod tests {
     fn tracker_prompt_drops_blocked() {
         let mut t = Tracker::default();
         t.feed(&rep("state=blocked:kind=question"), 1);
+        // Only rApp's own mark of a new line: another may come while the program still asks.
         t.feed(b"\x1b]133;A\x07", 2);
+        assert_eq!(t.ps().map(|p| p.state.as_str()), Some("blocked"));
+        t.feed(b"\x1b]133;A;rapp=1\x07", 3);
         assert!(t.ps().is_none());
     }
     #[test]
@@ -1252,6 +1528,7 @@ mod tests {
                     Event::Title { slot, text } => format!("title{slot}:{text}"),
                     Event::Shell(_) => "shell".to_string(),
                     Event::Cwd(d) => format!("cwd:{d}"),
+                    Event::Overlong => "overlong".to_string(),
                 })
             });
         }
@@ -1317,17 +1594,21 @@ mod tests {
     }
 
     #[test]
-    fn over_4096_bytes_is_dropped() {
-        let ok = format!("\x1b]7501;state=idle:x={}\x07", "a".repeat(4096 - 21));
-        assert_eq!(ok.len(), 4096);
+    fn a_report_over_max_report_is_dropped_and_said_so() {
+        let ok = format!("\x1b]7501;state=idle:x={}\x07", "a".repeat(MAX_REPORT - 21));
+        assert_eq!(ok.len(), MAX_REPORT);
         assert_eq!(events(&[ok.as_bytes()]).len(), 1);
-        let long = format!("\x1b]7501;state=idle:x={}\x07", "a".repeat(4096 - 20));
-        assert!(events(&[long.as_bytes()]).is_empty());
-        assert_eq!(events(&[long.as_bytes(), b"\x1b]7501;?\x07"]), ["probe"]);
-        // an ST terminator is one byte longer: the payload is the same 4075 chars as
-        // the accepted case, but the total sequence length 4097 is too long
-        let st = format!("\x1b]7501;state=idle:x={}\x1b\\", "a".repeat(4096 - 21));
-        assert!(events(&[st.as_bytes()]).is_empty());
+        assert!(events(&[ok.as_bytes()])[0].starts_with("report:"));
+        let long = format!("\x1b]7501;state=idle:x={}\x07", "a".repeat(MAX_REPORT - 20));
+        assert_eq!(events(&[long.as_bytes()]), ["overlong"]);
+        assert_eq!(events(&[long.as_bytes(), b"\x1b]7501;?\x07"]), ["overlong", "probe"]);
+        // an ST terminator is one byte longer: the payload is the same as the accepted case, but the total sequence is
+        // one byte too long
+        let st = format!("\x1b]7501;state=idle:x={}\x1b\\", "a".repeat(MAX_REPORT - 21));
+        assert_eq!(events(&[st.as_bytes()]), ["overlong"]);
+        // Other sequences keep their limit, and go without a word.
+        let title = format!("\x1b]0;{}\x07", "a".repeat(MAX_SEQUENCE));
+        assert!(events(&[title.as_bytes()]).is_empty());
     }
 
     #[test]
@@ -1410,13 +1691,31 @@ mod tests {
             &format!("state=idle:id={}", vec!["a".repeat(31); 5].join("/")),
             &format!("state=idle:app={}", "a".repeat(33)),
             &format!("state=idle:{}=1", "a".repeat(17)),
-            "state=done:msg=a",
-            "state=done:msg=Cg==",
-            "state=done:msg=wp8=",
-            "state=done:msg=/w==",
         ] {
             assert_eq!(parse(body), None, "{body}");
         }
+    }
+
+    #[test]
+    fn parse_drops_a_message_or_title_it_cannot_keep_and_keeps_the_rest() {
+        let long = |n: usize| b64(&"a".repeat(n));
+        for (field, value) in [
+            ("msg", "a".to_string()),
+            ("msg", "Cg==".to_string()),
+            ("msg", "wp8=".to_string()),
+            ("msg", "/w==".to_string()),
+            ("msg", long(MAX_MSG_DECODED + 1)),
+            ("title", long(MAX_TITLE_DECODED + 1)),
+            ("title", b64("a\tb")),
+        ] {
+            let body = format!("state=blocked:kind=question:app=x:{field}={value}");
+            let (m, dropped) = parse_why(&body).unwrap();
+            assert_eq!(dropped, [field], "{body}");
+            assert_eq!((st(Some(m.clone())), kind(Some(m.clone())), msg(Some(m))), (State::Blocked, Some("question".into()), None), "{body}");
+        }
+        let (_, dropped) = parse_why(&format!("state=clear:title={}", long(300))).unwrap();
+        assert_eq!(dropped, ["title"]);
+        assert_eq!(parse_why("state=done:msg=aGk").unwrap().1, Vec::<&str>::new());
     }
 
     #[test]
@@ -1463,7 +1762,7 @@ mod tests {
         for c in chunks(name) {
             sc.feed(&c, |e| match e {
                 Event::Probe => out.push("probe".to_string()),
-                Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
+                Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) | Event::Overlong => {}
                 Event::Prompt { .. } => {
                     recs.drop_transient();
                     out.push("prompt".to_string());
@@ -1500,7 +1799,7 @@ mod tests {
                     recs.apply(m.clone());
                     f(&m, &recs);
                 }
-                Event::Probe | Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
+                Event::Probe | Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) | Event::Overlong => {}
             });
         }
         recs
