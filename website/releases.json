@@ -1,5 +1,60 @@
 [
   {
+    "tag_name": "v0.15.307",
+    "name": "rApp 0.15.307",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-31T14:24:31Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.307",
+    "body": "Mobile Round Table close button and layout polish (Round Table v0.3.27)\n- Moved the mobile Round Table close button to the top-right corner inside the safe area\n- Round Table v0.3.27 adapts the phone TV layout to the safe area and leaves room in the top-right corner for the close button\n- Updated Host outfit skills to put on and switch outfits directly with rapp host wear\n- Compatible with 0.15.35 and later\n\n手机圆桌关闭按钮位置优化与圆桌 v0.3.27\n- 手机圆桌的返回按钮挪到右上角安全区内，改为关闭按钮\n- 圆桌升级到 v0.3.27，手机电视区域按安全区自适应，右上角给关闭按钮让位\n- 换装相关技能改用 rapp host wear 直接摆放与换装\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Mobile Round Table close button and layout polish (Round Table v0.3.27)\n- Moved the mobile Round Table close button to the top-right corner inside the safe area\n- Round Table v0.3.27 adapts the phone TV layout to the safe area and leaves room in the top-right corner for the close button\n- Updated Host outfit skills to put on and switch outfits directly with rapp host wear\n- Compatible with 0.15.35 and later",
+      "zh": "手机圆桌关闭按钮位置优化与圆桌 v0.3.27\n- 手机圆桌的返回按钮挪到右上角安全区内，改为关闭按钮\n- 圆桌升级到 v0.3.27，手机电视区域按安全区自适应，右上角给关闭按钮让位\n- 换装相关技能改用 rapp host wear 直接摆放与换装\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2048,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.307/latest.json"
+      },
+      {
+        "name": "rapp-0.15.307-android-arm64.apk",
+        "size": 93107714,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.307/rapp-0.15.307-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.307-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.307/rapp-0.15.307-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.307-linux-arm64-headless.tar.gz",
+        "size": 22992336,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.307/rapp-0.15.307-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.307-macos-arm64.pkg",
+        "size": 72420932,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.307/rapp-0.15.307-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.307-macos-arm64.zip",
+        "size": 72503741,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.307/rapp-0.15.307-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.307-macos-x86_64.pkg",
+        "size": 69343646,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.307/rapp-0.15.307-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.307-macos-x86_64.zip",
+        "size": 69430758,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.307/rapp-0.15.307-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.306",
     "name": "rApp 0.15.306",
     "draft": false,
