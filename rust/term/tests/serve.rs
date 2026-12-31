@@ -6104,9 +6104,15 @@ async fn pid_of(w: &Worker, id: &str) -> Option<u32> {
 
 /// Sends SIGTERM to the holder of `id`, as a shutdown does, and waits until it is gone.
 async fn take_away(w: &Worker, id: &str) {
+    take_away_within(w, id, Duration::from_secs(5)).await;
+}
+
+/// [`take_away`], the holder gone within `most`; its pid.
+async fn take_away_within(w: &Worker, id: &str, most: Duration) -> u32 {
     let pid = pid_of(w, id).await.unwrap_or_else(|| panic!("{id} is not alive"));
     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-    gone_within(pid, Duration::from_secs(5));
+    gone_within(pid, most);
+    pid
 }
 
 /// Waits until `id` is alive with a holder other than `not`; its pid.
@@ -7426,7 +7432,11 @@ async fn a_kept_server_slow_to_stop_has_its_port_back_when_it_comes_again() {
     wait_log(&log, |l| l.iter().any(|x| x == "bound")).await;
     wait_snap(&w, &kept, |s| s.cmd.as_deref().is_some_and(|c| c.starts_with("portd"))).await;
     let first = pid_of(&w, &kept).await;
-    take_away(&w, &kept).await;
+    // The holder waits for the server in front to stop (up to 8 s, fb-ports): this one takes 6.
+    let taken = Instant::now();
+    take_away_within(&w, &kept, Duration::from_secs(15)).await;
+    let took = taken.elapsed();
+    assert!(took >= Duration::from_secs(5), "the holder did not wait for the server in front: gone after {took:?}");
     let pid = back(&w, &kept, first, Duration::from_secs(30)).await;
     // The command runs again: it binds, or it finds the port taken.
     let end = Instant::now() + Duration::from_secs(25);
@@ -7438,7 +7448,7 @@ async fn a_kept_server_slow_to_stop_has_its_port_back_when_it_comes_again() {
         assert!(Instant::now() < end, "the command did not run again: {l:?}");
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
-    eprintln!("fb-ports: {kept} back (holder {pid}), the server wrote {lines:?}");
+    eprintln!("fb-ports: {kept} back (holder {pid}) after {took:?}, the server wrote {lines:?}");
     assert!(!lines.iter().any(|x| x == "in use"), "the command run again found its port taken by the one before: {lines:?}");
     stop_all(w).await;
 }

@@ -179,3 +179,49 @@ scripts/check-windows.ps1
 - Windows 门禁：等老庇。
 - 第 3、4 条里借端口占号的那一条，还在等第一份脚本（`fb-ports-zsh3.sh`）的输出，这一轮没碰。
 - **没合进 main**（任务单写了今天不合），没推送，没发版。
+
+## 第 3 轮（2026-12-31，zsh-3 跑了第三份脚本以后）
+
+zsh-3 替我提交了第 2 轮：代码 8f7de72a6，报告 66e03b588。第三份脚本的结果（全文 `fb-ports-zsh3-3.out`）：B 还是红的，但换了地方；C 3/0；E `--test serve` 全量 177 过 40 挂；F `--test pty` 66/0；G 单测 1038/0。
+
+### 1. B 挂在 `serve.rs:4640`：等的是 holder，是测试的时限跟不上修法，不是修法等错了
+
+- 4640 是 `gone_within`，由 `take_away` 调用。`take_away` 给常驻终端的 **holder** 发 SIGTERM（模拟关机），再等 **holder 的 pid** 没了，只给 5 秒。
+- 改了以后，holder 要等前台的服务退了才退。测试里的服务 `portd` 收到挂断以后要 6 秒才退，所以 holder 大约 6 秒以后才走，5 秒的时限先到了。修法之前 holder 1 秒内就退，所以这一步以前能过。
+- **等的是 `portd`，不是 `cat`。** `cat` 收到挂断马上就退，等它不会超过 5 秒；能超过 5 秒，说明等的正是那个要 6 秒才退的服务。失败信息里的「窗口标题 ~ · cat」是测试里另一个窗口 `boss`（它跑的是 `cat`），不是常驻终端。另外，holder 只记 pty 前台那个进程组，shell 自己在前台时不记（`front::other`），所以 shell 停在提示符时什么都不等。
+- **改测试，不改修法**（新的提交）：加了 `take_away_within(w, id, most)`，`take_away` 还是 5 秒，别的测试不变。复现测试给 15 秒（6 秒退出 + 最多 8 秒的等待 + 余量），**并且要求 holder 至少等了 5 秒**才退，证明它确实在等前台的服务；等不到就说「the holder did not wait for the server in front」。后面检查重开撞不撞端口的那一步照旧。
+- 沙箱里 `cargo clippy -p rapp-term --tests -- -D warnings` 干净。pty 测试还是要 zsh-3 跑。
+
+### 2. E 的 40 条：先比基线
+
+挂的地方大多是 `common/pty.rs:95`（`openpty().unwrap()`，打不开新的 pty）和 `common/pty.rs:256`（`wait_status`：终端没起来），其余是 `serve.rs:5680`（open 没成功）、`6119`（没回来）、`2134`、`1202`、`1271`、`4829`、`4888`、`5006`。打不开 pty，说明 pty 或文件描述符用光了。这和并发数、`ulimit -n` 有关，也可能是结束终端多等前台程序，让 pty 占得更久。
+
+这一轮还分不清是哪一种，所以写了第四份脚本：同样条件（`ulimit -n 4096`、`RUST_TEST_THREADS=4`），**先在本机 main（e5f5792bf，没有我的改动）跑一遍，再在分支跑一遍**，一个跑完再跑另一个。脚本列出两边各挂了哪些、挂在哪一行、开始和结束时 `/dev/ttys*` 有几个，再列出「只在分支上挂的」，把这几个用 `RUST_TEST_THREADS=1` 单跑一遍。
+
+我的判断，等对照来验：分支只在**前台的程序挂断以后还不退**时才多等。测试里前台跑的大多是 `cat`、`sh -c`、假的 AI 命令，收到挂断都会马上退，所以应当不会让 pty 占久。对照里两边挂的差不多，就是并发和 fd 的问题，和这次的改动无关；只在分支上挂、单跑也挂的，就是我的问题，我再看。
+
+### 给 zsh-3 的
+
+先提交（测试改动和这一节报告；报告在 worktree 里已经更新好了）：
+
+```
+cd /Users/bruce/git/rapp/.claude/worktrees/port-clash
+git add rust/term/tests/serve.rs tasks/port-clash-report-2026-12-31.md
+git commit -F /Users/bruce/rapp/agent/250068177/crew/port-clash-test-commit-msg.txt
+```
+
+再跑对照（main 那份要在 `/private/tmp/claude-501/pc-main` 临时建一个 detached worktree，用自己的 target 目录，所以要整编一遍；跑完脚本自己删掉那个 worktree）：
+
+`zsh /Users/bruce/rapp/agent/250068177/crew/fb-ports-zsh3-4.sh 2>&1 | tee /Users/bruce/rapp/agent/250068177/crew/fb-ports-zsh3-4.out`
+
+每一边的全文在 `/Users/bruce/rapp/agent/250068177/crew/fb-ports-zsh3-4/`。
+
+### 给老庇的
+
+**先不发**（森·太一说的）。等 B 绿了、E 的对照分清了，再重打 bundle：`git bundle create /Users/bruce/rapp/agent/250068177/crew/port-clash-2.bundle 5f461864a..fix/port-clash`。
+
+### 还没解决的
+
+- B 改了时限以后绿不绿、E 是不是我的改动造成的：等第四份脚本。
+- Windows 门禁：bundle 暂不发。
+- **没合进 main**，没推送，没发版。
