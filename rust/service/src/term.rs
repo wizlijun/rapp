@@ -359,6 +359,10 @@ fn timed(mut what: Value, ms: u64, reply: &Value) -> Value {
     if !steps.is_empty() {
         what["took"] = Value::Object(steps);
     }
+    // Opened in Terminal as macOS refused rApp control of the app asked for (an app name).
+    if let Some(app) = reply["instead_of"].as_str() {
+        what["instead_of"] = json!(app);
+    }
     what
 }
 
@@ -955,6 +959,9 @@ mod tests {
         for op in ["restore_terms", "resume_term", "clean_undo"] {
             assert_eq!(timed(json!({"op": op}), 7, &json!({"ok": true}))["ms"], 7, "{op}");
         }
+        // Opened in Terminal instead of Ghostty, which macOS refused.
+        let f = timed(json!({"op": "open_term", "app": "Ghostty"}), 900, &json!({"ok": true, "instead_of": "Ghostty"}));
+        assert_eq!(f, json!({"op": "open_term", "app": "Ghostty", "ms": 900, "instead_of": "Ghostty"}));
         // Not an open: as it was.
         assert_eq!(timed(json!({"op": "list_terms"}), 7, &json!({"ok": true})), json!({"op": "list_terms"}));
     }
