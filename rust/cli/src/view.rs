@@ -185,11 +185,37 @@ fn start_app() -> Result<(), String> {
             .map(|_| ())
             .map_err(|e| format!("rApp 的界面程序没有启动（{e}）"))
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Stdio;
+        let exe = linux_gui(&std::env::current_exe().unwrap_or_default());
+        if !exe.is_file() {
+            return Err(format!("找不到 rApp 的界面程序（{}）", exe.display()));
+        }
+        std::process::Command::new(&exe)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("rApp 的界面程序没有启动（{e}）"))
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         Err("这台电脑上要先自己打开 rApp".into())
     }
 }
+
+/// Linux: the GUI beside this program in its bundle (`/opt/rapp/rapp-gui` for `/opt/rapp/rapp-cli`, a portable bundle's).
+#[cfg(any(target_os = "linux", test))]
+fn linux_gui(own: &std::path::Path) -> std::path::PathBuf {
+    own.parent().unwrap_or(std::path::Path::new("")).join("rapp-gui")
+}
+
+/// Hyprland: focuses rApp's main window, by the class the GTK runner gives it (its GApplication id,
+/// gui/linux/CMakeLists.txt APPLICATION_ID). A Wayland window that presents itself is not let to the front.
+#[cfg(any(target_os = "linux", test))]
+const HYPR_FOCUS_RAPP: [&str; 3] = ["dispatch", "focuswindow", r"class:^(com\.rapp\.rapp)$"];
 
 /// Brings rApp's main window to the front: on a Mac what opening it again does (a window asking for itself is not let to the
 /// front by macOS). Elsewhere the window does it itself; on Windows it may, since [allow_front] said so.
@@ -197,6 +223,17 @@ fn front_app() {
     #[cfg(target_os = "macos")]
     {
         let _ = std::process::Command::new("/usr/bin/open").args(["-b", BUNDLE_ID]).status();
+    }
+    // Linux on Hyprland: the window shows itself, and Hyprland gives it the focus when asked (linux-parity #8).
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        use std::process::Stdio;
+        let _ = std::process::Command::new("hyprctl")
+            .args(HYPR_FOCUS_RAPP)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 
@@ -260,6 +297,19 @@ pub async fn run(a: Ask) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    /// Linux (linux-parity #8): rApp not open, `rapp view` starts the GUI beside this program; open, Hyprland is asked to
+    /// focus its window by the class the GTK runner gives it (its GApplication id), since a Wayland window asking for
+    /// itself is not let to the front.
+    #[test]
+    fn on_linux_the_gui_beside_is_started_and_hyprland_focuses_it_by_its_class() {
+        use std::path::Path;
+        assert_eq!(super::linux_gui(Path::new("/opt/rapp/rapp-cli")), Path::new("/opt/rapp/rapp-gui"));
+        assert_eq!(super::linux_gui(Path::new("/home/a/rapp 1/rapp-cli")), Path::new("/home/a/rapp 1/rapp-gui"));
+        let cmake = include_str!("../../../gui/linux/CMakeLists.txt");
+        let id = cmake.lines().find_map(|l| l.strip_prefix("set(APPLICATION_ID \"")).and_then(|r| r.strip_suffix("\")")).unwrap();
+        assert_eq!(super::HYPR_FOCUS_RAPP[2], format!("class:^({})$", id.replace('.', "\\.")));
+    }
+
     use super::*;
 
     fn p(s: &str) -> Result<Ask, String> {

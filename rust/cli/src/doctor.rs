@@ -124,6 +124,7 @@ pub const FIXES: &[(&str, &str)] = &[
     ("doc_skills_old", "重启 rApp 的服务就会换"),
     ("doc_system", "这台重启以后可能连不上：在 rApp 的「全局设置」里看「重启以后」那一节"),
     ("doc_system_linux", "在这台上看 systemctl status rapp.service 和 journalctl -u rapp；开机自启是 sudo systemctl enable rapp.service，装 tmux 是 sudo apt-get install -y tmux，对时间是 sudo timedatectl set-ntp true"),
+    ("doc_system_linux_desktop", "在这台上看 systemctl --user status rapp-service.service 和 journalctl --user -u rapp-service；开机自启在 rApp 的「本机」里点「启动」，装沙箱是 sudo pacman -S --needed bubblewrap socat，对时间是 sudo timedatectl set-ntp true"),
     ("doc_net_skew", "对方电脑的时间不对：把它改成自动设置"),
 ];
 
@@ -451,7 +452,7 @@ fn host_skills(r: Option<&Value>) -> Option<Check> {
     Some(Check::ok("host_skills", WHAT, format!("是这个版本的{gone}")))
 }
 
-/// macOS system mode and the headless Linux package only (`system_checks` in the status).
+/// macOS system mode, the headless Linux package and the Linux desktop only (`system_checks` in the status).
 fn system(st: &Value) -> Option<Check> {
     const WHAT: &str = "重启以后";
     let c = st["system_checks"].as_object()?;
@@ -473,10 +474,26 @@ fn system(st: &Value) -> Option<Check> {
     })
 }
 
-/// The headless Linux package's `system_checks` (Linux alignment check #6).
+/// The headless Linux package's `system_checks` (Linux alignment check #6), and the Linux desktop's (linux-parity #15).
 fn linux_system(c: &serde_json::Map<String, Value>) -> Check {
     const WHAT: &str = "系统";
     let is = |k: &str, v: bool| c.get(k) == Some(&json!(v));
+    if is("desktop", true) {
+        let bad: Vec<&str> = [
+            (is("unit_enabled", false), "rapp-service.service 登录后不会自己起"),
+            (is("unit_active", false), "rapp-service.service 没在跑"),
+            (is("bwrap", false), "没装 bubblewrap，Host 进不了沙箱"),
+            (is("socat", false), "没装 socat，Host 进不了沙箱"),
+            (is("ntp", false), "时间没跟网络对上"),
+        ]
+        .into_iter()
+        .filter_map(|(b, w)| b.then_some(w))
+        .collect();
+        return match bad.is_empty() {
+            true => Check::ok("system", WHAT, "rapp-service.service、沙箱、时间都正常"),
+            false => Check::bad("system", Level::Warn, WHAT, bad.join("；"), "doc_system_linux_desktop", json!({})),
+        };
+    }
     let bad: Vec<&str> = [
         (is("unit_enabled", false), "rapp.service 开机不会自己起"),
         (is("unit_active", false), "rapp.service 没在跑"),
@@ -962,6 +979,15 @@ mod tests {
         assert_eq!(s.level, Level::Warn);
         assert_eq!(s.why, "rapp.service 开机不会自己起；新版本起不来，自动退回了上一版；没装 tmux，开不了终端；时间没跟网络对上");
         assert!(s.fix().unwrap().contains("systemctl status rapp.service"), "{:?}", s.fix());
+        // The Linux desktop (linux-parity #15): the user service, the Host's sandbox, the clock.
+        let mut g = good();
+        g.status.as_mut().unwrap()["system_checks"] = json!({"os": "linux", "desktop": true, "unit_enabled": true, "unit_active": true, "bwrap": true, "socat": true, "ntp": true});
+        assert_eq!(line(&g, "system").level, Level::Ok);
+        g.status.as_mut().unwrap()["system_checks"] = json!({"os": "linux", "desktop": true, "unit_active": false, "bwrap": false, "socat": true, "ntp": true});
+        let s = line(&g, "system");
+        assert_eq!(s.level, Level::Warn);
+        assert_eq!(s.why, "rapp-service.service 没在跑；没装 bubblewrap，Host 进不了沙箱");
+        assert!(s.fix().unwrap().contains("systemctl --user status rapp-service.service") && s.fix().unwrap().contains("pacman"), "{:?}", s.fix());
         // Terminals off: good; term.json broken: not.
         let mut g = good();
         g.terms = Some(json!({"ok": false, "error": "terminal sessions are off"}));

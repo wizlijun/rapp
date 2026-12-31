@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/key_bar.dart';
@@ -72,7 +74,9 @@ void main() {
     expect(linux.relocateData, isTrue);
     expect(linux.ctrlIsAppModifier, isTrue);
     expect(linux.desktopChannel, 'rapp/linux');
-    expect(linux.trayIcon, 'assets/tray_icon.png');
+    // Not the Mac's black template picture: Omarchy's bar is dark, and Linux trays draw a picture as it is.
+    expect(linux.trayIcon, 'assets/tray_icon_linux.png');
+    expect(File(linux.trayIcon).existsSync(), isTrue);
 
     final win = PlatformCaps.forOs('windows');
     expect(win.workerSessions, isTrue);

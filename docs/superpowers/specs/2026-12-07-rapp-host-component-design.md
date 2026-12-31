@@ -15,7 +15,7 @@
    - **终端开在哪**：没有桌面的（无界面包、树莓派）开在 tmux 里（无界面规格 §3），要先装 tmux，`install.sh` 会查；ssh 上去 `tmux ls` 能看到，`tmux attach -t <名字>` 能一起看。有桌面的 Linux 开在它的终端软件里，不保证不抢到前台。tmux 没装、也没有桌面时，组件状态里是 rapp-term 打不开终端的原因。
    - **沙箱**：Claude Code 在 Linux 上的沙箱靠 bubblewrap 和 socat，要先装（`sudo apt-get install bubblewrap socat`）。没装时 Claude Code 照样起来，只是命令不进沙箱（官方文档：除非设了 `sandbox.failIfUnavailable`）；rApp 的检查只看设置里 `sandbox.enabled`，不看沙箱真起没起。
    - **沙箱里连不上 rApp**：Claude Code 在 Linux 上不认 `sandbox.network.allowUnixSockets`（只有全放的 `allowAllUnixSockets`）。所以 Host 和带 `--sandbox` 的小弟在沙箱里跑 `rapp …` 连不上 `local/ipc.sock`，Claude Code 会请东家点头，把这条命令放到沙箱外跑。**已知问题，不解决**（2026-12-29 定）：Linux 上先不支持 Claude Code 在沙箱里用 `rapp …`，也不放开全部 Unix 套接字（`allowAllUnixSockets`），这件事不再往下做。巡检、叫醒、送话由服务直接往终端里打字，不受影响。
-   - **定时任务里的命令**：macOS 上在 `sandbox-exec` 里跑；Linux 上没有这层隔离，照原样跑（`cron.rs` 的 `walled`）。
+   - **定时任务里的命令**：macOS 上在 `sandbox-exec` 里跑；Linux 上 2026-12-31 起在 bubblewrap 里跑（linux-parity）：`local/` 盖成空的，只放回 `ipc.token`、`ipc.sock`；没有 `bwrap` 就不跑，和 macOS 没有 `sandbox-exec` 一样（`cron.rs` 的 `walled`、`bwrap_wall`）。
    - **在线升级**：无界面包（`linux-arm64-headless`）有在线升级，「新版本叫醒 Host 升级」照样做；有桌面的 Linux 包没有在线升级，不叫。
    - `osascript` 的提醒只在 macOS 上说。
 

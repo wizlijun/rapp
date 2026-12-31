@@ -31,6 +31,21 @@ dist_dir=$(cd "$dist_dir" && pwd -P)
 for artifact in "$name.tar.gz" "$package" "$checksums"; do
   [[ ! -e "$dist_dir/$artifact" && ! -L "$dist_dir/$artifact" ]] || { echo "Already exists: $dist_dir/$artifact" >&2; exit 1; }
 done
+# The round table's window (linux-parity #7): RAPP_ROUNDTABLE_DIR names the round table's public Linux build, checked
+# before the long build. With it, WebKitGTK and GStreamer's audio are dependencies (the window and its Web Audio).
+# shellcheck source=lib/roundtable-linux.sh
+. scripts/lib/roundtable-linux.sh
+rt_dir=${RAPP_ROUNDTABLE_DIR:-}
+rt_depends=
+rt_optdepends="'webkit2gtk-4.1: 项目画布'"
+if [[ -n $rt_dir ]]; then
+  rt_version=$(roundtable_dir_check "$rt_dir") || exit 1
+  rt_depends=" 'webkit2gtk-4.1' 'gst-plugins-base' 'gst-plugins-good'"
+  rt_optdepends="'gst-libav: 圆桌电视放 H.264 视频'"
+  echo "== round table window: $rt_version ($rt_dir)"
+else
+  echo '!! no round table window (RAPP_ROUNDTABLE_DIR unset): the package carries none'
+fi
 ./scripts/build-linux.sh
 # macOS builds may commit gui/pubspec.lock from an older Flutter SDK, while Linux requires Flutter >= 3.50.0 whose
 # SDK pins re-resolve transitive packages in pubspec.lock during `flutter build linux`. Line 19 already verified a
@@ -43,6 +58,10 @@ trap 'rm -rf "$work"' EXIT
 stage="$work/$name"
 mkdir -p "$stage"
 cp -a gui/build/linux/x64/release/bundle/. "$stage/"
+if [[ -n $rt_dir ]]; then
+  mkdir -p "$stage/roundtable"
+  cp -a "$rt_dir/." "$stage/roundtable/"
+fi
 cp gui/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_256.png "$stage/rapp.png"
 cp scripts/linux/rapp.desktop "$stage/rapp.desktop"
 cp LICENSE "$stage/LICENSE"
@@ -70,6 +89,12 @@ Remove the installed package with `sudo pacman -R rapp-omarchy`.
 Portable bundle:
   sudo pacman -S --needed gtk3 gtk4 at-spi2-core libxkbcommon libayatana-appindicator xdg-utils libpulse webkit2gtk-4.1
   项目画布要用 WebKitGTK；没装时 rApp 照常能用，只有画布打不开。
+  Previews of this computer's pictures and videos (on your phone) need ffmpeg:
+  sudo pacman -S --needed ffmpeg
+  圆桌骑士 (Round table knights) comes in packages built with the round table
+  (RAPP_ROUNDTABLE_DIR); it needs webkit2gtk-4.1, gst-plugins-base and gst-plugins-good,
+  and gst-libav for the TV's videos. Open it from 需要你 or with Ctrl+Alt+Shift+K.
+  On Hyprland, to float it: windowrule = float, class:^(rapp-roundtable)$
   ./rapp
 Keep the entire directory together (lib/, data/, and the worker executables).
 Requires glibc >= 2.39, GTK4 >= 4.12, and a graphical Wayland or X11 session.
@@ -323,9 +348,10 @@ localhost and do not need inbound LAN rules. UDP 22026 is for a separate relay.
 Use Local / 本机 for the actual port and read-only UFW diagnostics; an empty log
 does not prove that the network or firewall allows the connection.
 Local configuration and saved hosts are not included.
-The package does not automatically start a background service at installation.
-In rApp, open Local / 本机 and click Start / 启动 to install and enable the user
-systemd service. Multi-device data (layouts, projects, phrases, input history,
+The package does not start a background service at installation. The first time
+rApp opens, it installs and enables the user systemd service by itself; later,
+Local / 本机 → Start / 启动 does the same, and a stopped service stays stopped.
+The service is brought back however often it fails (StartLimitIntervalSec=0). Multi-device data (layouts, projects, phrases, input history,
 pins, rules, apps) syncs through `rapp-center` without requiring git.
 Start/restart also refreshes the executable path after moving a portable bundle.
 Stop stops the current process; to turn off login startup, run:
@@ -352,9 +378,10 @@ pkgdesc='Remote apps, text terminals and port sharing (Omarchy/Arch)'
 arch=('x86_64')
 license=('GPL-3.0-only')
 url='https://github.com/wizlijun/rapp'
-depends=('glibc>=2.39' 'gcc-libs' 'gtk3' 'gtk4>=4.12' 'at-spi2-core' 'libxkbcommon' 'libayatana-appindicator' 'xdg-utils' 'systemd' 'libpulse')
+depends=('glibc>=2.39' 'gcc-libs' 'gtk3' 'gtk4>=4.12' 'at-spi2-core' 'libxkbcommon' 'libayatana-appindicator' 'xdg-utils' 'systemd' 'libpulse' 'bubblewrap' 'socat'$rt_depends)
 optdepends=('xdotool: text insertion into an X11 host desktop'
-            'webkit2gtk-4.1: 项目画布')
+            'ffmpeg: 手机上看这台的图片和视频预览'
+            $rt_optdepends)
 provides=('rapp=$version')
 conflicts=('rapp')
 options=('!strip' '!debug')

@@ -48,14 +48,19 @@ impl Never {
 }
 
 /// What runs another command after its own options. The spec names `sudo`, `doas`, `env` and `NAME=value`; the rest
-/// are taken off too, so that `nice rm -rf /` is still seen.
-const WRAPPERS: [&str; 9] = ["sudo", "doas", "env", "command", "builtin", "nohup", "nice", "time", "timeout"];
+/// are taken off too, so that `nice rm -rf /` is still seen. `pkexec` and `run0` are Linux's (polkit's, systemd's) sudo.
+const WRAPPERS: [&str; 11] = ["sudo", "doas", "pkexec", "run0", "env", "command", "builtin", "nohup", "nice", "time", "timeout"];
+
+/// What raises one's rights by itself (always asked, as a security change): the wrappers that do, and `su`.
+const RAISERS: [&str; 5] = ["sudo", "doas", "pkexec", "run0", "su"];
 
 /// Whether `opt` of `wrapper` takes the next word.
 fn wrapper_value(wrapper: &str, opt: &str) -> bool {
     let takes: &[&str] = match wrapper {
         "sudo" => &["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "--user", "--group", "--host", "--prompt"],
         "doas" => &["-u", "-C"],
+        "pkexec" => &["--user"],
+        "run0" => &["-u", "--user", "-g", "--group", "-D", "--chdir", "--setenv", "--unit", "--property", "--description", "--slice", "--nice", "--background"],
         "env" => &["-u", "-C", "--unset", "--chdir"],
         "nice" => &["-n", "--adjustment"],
         "timeout" => &["-s", "-k", "--signal", "--kill-after"],
@@ -95,7 +100,9 @@ pub fn unwrap(cmd: &[String]) -> &[String] {
 }
 
 /// The places of secrets under the home directory (spec §4.2), and rApp's own `local/`.
-const SECRET_DIRS: [&str; 7] = [".ssh", ".rapp", ".aws", ".gnupg", ".netrc", ".config/gh", ".dsh/.credentials.yaml"];
+/// Linux's too: the desktop keyring (gnome-keyring's files) and pass.
+const SECRET_DIRS: [&str; 9] =
+    [".ssh", ".rapp", ".aws", ".gnupg", ".netrc", ".config/gh", ".dsh/.credentials.yaml", ".local/share/keyrings", ".password-store"];
 
 /// The harness permission files (spec §4.2).
 const HARNESS_FILES: [&str; 6] =
@@ -117,7 +124,9 @@ fn check_one(argv: &[String], at: &Where, fs: &dyn Real) -> Option<Never> {
     let pair = |a: &str, b: &str| tokens.windows(2).any(|w| w[0] == a && w[1] == b);
 
     // Security first: `sudo rm` is about raising one's rights before it is about deleting.
-    if ["sudo", "doas", "su", "security"].contains(&prog)
+    // `security` is the Mac's keychain, `secret-tool` Linux's (the Secret Service).
+    if RAISERS.contains(&prog)
+        || ["security", "secret-tool"].contains(&prog)
         || (prog == "rapp" && sub == Some("connect"))
         || (prog == "gh" && sub == Some("auth"))
         || (prog == "rapp" && sub == Some("trust") && !matches!(word_after(argv, "trust"), None | Some("ls") | Some("close")))
@@ -133,7 +142,10 @@ fn check_one(argv: &[String], at: &Where, fs: &dyn Real) -> Option<Never> {
     let deletes = match prog {
         "rm" | "rmdir" | "unlink" | "shred" => paths(args).any(|p| !inside_strictly(p, at, fs)),
         "git" if sub == Some("push") => forced_push(argv),
-        "dropdb" | "dd" | "fdisk" => true,
+        "dropdb" | "dd" | "fdisk" | "wipefs" | "blkdiscard" => true,
+        // Linux's partition tables: what changes them, not what prints them.
+        "sgdisk" => lower.iter().any(|a| ["-z", "--zap", "--zap-all", "-o", "--clear", "-d", "--delete", "-n", "--new"].contains(&a.as_str())),
+        "parted" => lower.iter().any(|a| ["mklabel", "mktable", "rm", "mkpart", "resizepart"].contains(&a.as_str())),
         "redis-cli" => has("flushall") || has("flushdb"),
         "diskutil" => lower.iter().any(|a| a.starts_with("erase") || a.starts_with("partition")),
         p if p.starts_with("mkfs") => true,

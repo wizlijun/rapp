@@ -155,6 +155,24 @@ void main() {
       expect(unit, contains('WantedBy=default.target'));
     });
 
+    test('a service that keeps failing is always brought back (linux-parity #4), as launchd\'s KeepAlive does', () async {
+      expect(await controller().run(ServiceAction.start), isNull);
+      final unit = File(linuxServiceUnitPath(env)).readAsStringSync();
+      final unitPart = unit.substring(0, unit.indexOf('[Service]'));
+      // systemd gives up after 5 starts in 10 s unless told not to; the setting belongs in [Unit].
+      expect(unitPart, contains('StartLimitIntervalSec=0'));
+      expect(unit, contains('Restart=on-failure'));
+    });
+
+    test('the first open starts the service by itself (linux-parity #4), as the Mac package does on install', () async {
+      expect(await controller().firstStart(), isNull);
+      expect(calls, ['systemctl --user daemon-reload', 'systemctl --user enable --now rapp-service.service']);
+      // Once there is a unit, the owner's 启动 / 停止 decides: a stopped service stays stopped.
+      calls.clear();
+      expect(await controller().firstStart(), isNull);
+      expect(calls, isEmpty);
+    });
+
     test('restart creates a missing unit and follows a moved bundle', () async {
       expect(await controller().run(ServiceAction.restart), isNull);
       expect(calls.last, 'systemctl --user restart rapp-service.service');

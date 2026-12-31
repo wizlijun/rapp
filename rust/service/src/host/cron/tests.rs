@@ -503,3 +503,27 @@ fn a_command_that_ends_any_way_frees_its_place() {
     assert!(g.claim("zq-panic"));
     assert!(!Holding::new("zq-panic").finish());
 }
+
+/// Linux (linux-parity #14): a command job runs under bubblewrap with rApp's `local/` covered by an empty tmpfs, as
+/// sandbox-exec walls it off on a Mac; `ipc.token` and `ipc.sock` are put back so that `rapp` works. Each wall as written
+/// and as it is once its links are followed; the rest of the system is as it is, devices too.
+#[test]
+fn linux_walls_local_off_with_bubblewrap() {
+    let d = tempfile::tempdir().unwrap();
+    let local = d.path().join("local");
+    std::fs::create_dir(&local).unwrap();
+    let link = d.path().join("ln");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&local, &link).unwrap();
+    let real = std::fs::canonicalize(&local).unwrap();
+    let args: Vec<String> = bwrap_wall(std::slice::from_ref(&link), "sh", &["-lc".into(), "rapp ls".into()]).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    let mut want = vec!["--die-with-parent".to_string(), "--dev-bind".into(), "/".into(), "/".into()];
+    for w in [&link, &real] {
+        want.extend(["--tmpfs".into(), s(w)]);
+        want.extend(["--ro-bind-try".into(), s(&w.join("ipc.token")), s(&w.join("ipc.token"))]);
+        want.extend(["--bind-try".into(), s(&w.join("ipc.sock")), s(&w.join("ipc.sock"))]);
+    }
+    want.extend(["--".into(), "sh".into(), "-lc".into(), "rapp ls".into()]);
+    assert_eq!(args, want);
+}

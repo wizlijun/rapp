@@ -71,6 +71,8 @@ class _LinuxUpdateSectionState extends State<LinuxUpdateSection> {
                 ? w.linuxUpdateNoAsset(release.version)
                 : older
                 ? w.linuxUpdateOlder(release.version)
+                : order == 0 && release.newest != null
+                ? w.linuxUpdateBehind(release.version, release.newest!)
                 : order == 0
                 ? w.linuxUpdateLatest(release.version)
                 : w.linuxUpdateNewer(release.version),

@@ -70,6 +70,32 @@ pub fn compute_linux(runner: &dyn Runner, systemd: bool, rolled_back: Option<&st
 /// The headless package's unit (`scripts/linux-headless/rapp.service`).
 const UNIT: &str = "rapp.service";
 
+/// The Linux desktop's user unit (gui/lib/service_control.dart).
+const USER_UNIT: &str = "rapp-service.service";
+
+/// The Linux desktop (linux-parity #15): the user service enabled and running (said only when systemd started this one,
+/// `systemd`), bubblewrap and socat there (the Host's sandbox, host/check.rs), the clock set by the network. `true` is
+/// good for every key; one that cannot be told does not warn, a sandbox program that is not there does.
+pub fn compute_desktop(runner: &dyn Runner, systemd: bool) -> Value {
+    let said = |prog: &str, args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        runner.run(prog, &args).ok().map(|o| o.stdout.trim().to_string())
+    };
+    let here = |prog: &str, arg: &str| runner.run(prog, &[arg.to_string()]).is_ok_and(|o| o.code == 0);
+    let mut v = json!({
+        "os": "linux",
+        "desktop": true,
+        "bwrap": here("bwrap", "--version"),
+        "socat": here("socat", "-V"),
+        "ntp": said("timedatectl", &["show", "-p", "NTPSynchronized", "--value"]).as_deref() != Some("no"),
+    });
+    if systemd {
+        v["unit_enabled"] = json!(!matches!(said("systemctl", &["--user", "is-enabled", USER_UNIT]).as_deref(), Some("disabled" | "masked")));
+        v["unit_active"] = json!(!matches!(said("systemctl", &["--user", "is-active", USER_UNIT]).as_deref(), Some("inactive" | "failed")));
+    }
+    v
+}
+
 /// Adds the last result to a status reply: macOS system mode, or Linux (only the headless package makes them), and only
 /// once there is one.
 pub fn insert(out: &mut Value, resident: Option<Resident>, cached: Option<&Value>) {
@@ -94,6 +120,25 @@ pub fn spawn(state: std::sync::Arc<crate::state::State>) -> tokio::task::JoinHan
                 compute(runner.as_ref(), d.as_ref())
             })
             .await;
+            if let Ok(v) = got {
+                let changed = state.system_checks.lock().unwrap().replace(v.clone()) != Some(v);
+                if changed {
+                    state.notify();
+                }
+            }
+            tokio::time::sleep(EVERY).await;
+        }
+    })
+}
+
+/// The Linux desktop: refresh [`compute_desktop`] every [`EVERY`] (linux-parity #15).
+#[cfg(all(target_os = "linux", not(feature = "headless")))]
+pub fn spawn_desktop(state: std::sync::Arc<crate::state::State>) -> tokio::task::JoinHandle<()> {
+    let systemd = std::env::var_os("INVOCATION_ID").is_some_and(|v| !v.is_empty());
+    tokio::spawn(async move {
+        loop {
+            let runner = state.runner.clone();
+            let got = tokio::task::spawn_blocking(move || compute_desktop(runner.as_ref(), systemd)).await;
             if let Ok(v) = got {
                 let changed = state.system_checks.lock().unwrap().replace(v.clone()) != Some(v);
                 if changed {
@@ -234,5 +279,30 @@ mod tests {
         let none = FakeRunner::new().on("tmux", |_| Out::ok("tmux 3.0a\n"));
         assert_eq!(compute_linux(&none, false, None), json!({"os": "linux", "rolled_back": false, "tmux": true, "ntp": true}));
         assert_eq!(compute_linux(&none, true, None), all);
+    }
+
+    /// The Linux desktop (linux-parity #15): the user service enabled and running (said only when systemd started this
+    /// one), bubblewrap and socat there (the Host's sandbox), the clock set by the network. One that cannot be told does
+    /// not warn; a sandbox program that is not there does.
+    #[test]
+    fn linux_desktop_checks() {
+        let good = FakeRunner::new()
+            .on("systemctl", |a| {
+                assert_eq!((a[0].as_str(), a[2].as_str()), ("--user", "rapp-service.service"), "{a:?}");
+                Out::ok(if a[1] == "is-enabled" { "enabled\n" } else { "active\n" })
+            })
+            .on("bwrap", |_| Out::ok("bubblewrap 0.11.0\n"))
+            .on("socat", |_| Out::ok("socat version 1.8\n"))
+            .on("timedatectl", |_| Out::ok("yes\n"));
+        let all = json!({"os": "linux", "desktop": true, "unit_enabled": true, "unit_active": true, "bwrap": true, "socat": true, "ntp": true});
+        assert_eq!(compute_desktop(&good, true), all);
+        let bad = FakeRunner::new()
+            .on("systemctl", |a| Out { code: 3, stdout: if a[1] == "is-enabled" { "disabled\n" } else { "failed\n" }.into(), stderr: String::new() })
+            .on("timedatectl", |_| Out::ok("no\n"));
+        assert_eq!(
+            compute_desktop(&bad, true),
+            json!({"os": "linux", "desktop": true, "unit_enabled": false, "unit_active": false, "bwrap": false, "socat": false, "ntp": false})
+        );
+        assert_eq!(compute_desktop(&bad, false).get("unit_enabled"), None, "not started by systemd: the unit is not said");
     }
 }

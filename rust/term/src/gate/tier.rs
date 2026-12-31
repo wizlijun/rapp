@@ -41,7 +41,9 @@ const RIGHTS: [&str; 3] = ["chmod", "chown", "chgrp"];
 fn changes_rights(line: &str) -> bool {
     lex(line).cmds.iter().any(|c| {
         let first = |argv: &[String]| argv.first().map(|p| prog_name(p).to_string());
-        first(c).as_deref() == Some("sudo") || [first(c), first(unwrap(c))].iter().flatten().any(|p| RIGHTS.contains(&p.as_str()))
+        // sudo, and Linux's pkexec and run0 (linux-parity #11).
+        first(c).is_some_and(|p| ["sudo", "pkexec", "run0"].contains(&p.as_str()))
+            || [first(c), first(unwrap(c))].iter().flatten().any(|p| RIGHTS.contains(&p.as_str()))
     })
 }
 
@@ -156,6 +158,9 @@ mod tests {
             "approve Bash: cargo build && chmod +x target/x",
             "approve Bash: sudo ls",
             "approve Bash: sudo -u me cargo test",
+            // Linux (linux-parity #11): polkit's and systemd's sudo.
+            "approve Bash: pkexec ls",
+            "approve Bash: run0 -u me cargo test",
         ] {
             assert_eq!(k(msg), None, "{msg}");
         }

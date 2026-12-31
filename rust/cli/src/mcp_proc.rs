@@ -3,8 +3,9 @@
 
 use std::time::SystemTime;
 
-/// What is known of the Claude app.
+/// What is known of the Claude app. Only Unknown is made where there is no Claude app (Linux).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub enum Claude {
     /// Running; the earliest start of its main processes.
     Running(SystemTime),
@@ -25,6 +26,7 @@ pub fn is_claude_image(name: &str) -> bool {
 }
 
 /// The earliest of `starts`; `blind`: some process could not be looked at.
+#[cfg(any(target_os = "macos", windows, test))]
 pub fn judge(starts: &[SystemTime], blind: bool) -> Claude {
     match starts.iter().min() {
         Some(t) => Claude::Running(*t),

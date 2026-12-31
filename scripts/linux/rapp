@@ -1,13 +1,14 @@
 #!/bin/sh
-# One entry point: no arguments opens the GUI; documented CLI verbs use local IPC.
+# One entry point, as on macOS and Windows (rust/cli/src/gui.rs launch_args): no arguments, or a first word of
+# --cm or --background, opens the GUI; anything else is the command line, so new verbs work without editing this.
 # Resolve installed symlinks as well as portable paths, retaining spaces in either.
 self=$(readlink -f -- "$0") || exit 1
 bundle=${self%/*}
-case "${1-}" in
-  share|unshare|hosts|connect|pipe|term|app|update|password|relay|center|state|load|components|tokens|statusline|emit|res|ctx|gather|canvas|auth|host|who|trust|audit|lock|wipe|diag|screen|owner|-h|--help|--version)
-    exec "$bundle/rapp-cli" "$@"
+case "$#:${1-}" in
+  0:|*:--cm|*:--background)
+    exec "$bundle/rapp-gui" "$@"
     ;;
   *)
-    exec "$bundle/rapp-gui" "$@"
+    exec "$bundle/rapp-cli" "$@"
     ;;
 esac

@@ -173,8 +173,13 @@ class KnightsWindow {
     await Process.start(path, const [], mode: ProcessStartMode.detached, environment: env, includeParentEnvironment: false);
   }
 
-  /// Whether this computer can have the window at all (a phone or a tablet cannot).
-  bool get supported => _os == 'macos' || _os == 'windows' || _os == 'linux';
+  /// Whether this computer can have the window at all (a phone or a tablet cannot). On Linux only when the package
+  /// carries it (the desktop package has it only when built with the round table, linux-parity #7): otherwise the
+  /// entry would only say it is missing.
+  bool get supported =>
+      _os == 'macos' ||
+      _os == 'windows' ||
+      (_os == 'linux' && knightsCandidates(os: _os, exe: _exe, home: _env['HOME']).any(_exists));
 
   Future<KnightsResult> open() async {
     final home = _env['HOME'] ?? _env['USERPROFILE'];

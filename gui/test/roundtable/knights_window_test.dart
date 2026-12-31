@@ -302,6 +302,12 @@ void main() {
       expect(KnightsWindow(os: 'android').supported, isFalse);
       expect(KnightsWindow(os: 'macos').supported, isTrue);
     });
+
+    test('Linux offers 「圆桌骑士 ›」 only with the window in the package (linux-parity #7): no tap that only says 找不到', () {
+      const exe = '/opt/rapp/rapp-gui';
+      expect(KnightsWindow(os: 'linux', exe: exe, exists: (_) => false).supported, isFalse);
+      expect(KnightsWindow(os: 'linux', exe: exe, exists: (p) => p == '/opt/rapp/roundtable/rapp-roundtable').supported, isTrue);
+    });
   });
 }
 

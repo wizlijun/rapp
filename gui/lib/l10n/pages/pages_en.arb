@@ -1635,6 +1635,18 @@
       }
     }
   },
+  "linuxUpdateBehind": "The Linux package stops at {version}. The latest release, {newest}, has no Linux package yet",
+  "@linuxUpdateBehind": {
+    "description": "Status: on the newest Linux package, but a later release (Mac, phones, headless) has no Linux package yet",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "newest": {
+        "type": "String"
+      }
+    }
+  },
   "linuxUpdateNewer": "Latest Linux release {version} · install the package with your system package manager",
   "@linuxUpdateNewer": {
     "description": "Status",

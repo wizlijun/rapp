@@ -9,7 +9,7 @@ import tempfile
 
 launcher = Path(__file__).resolve().parent / 'linux' / 'rapp'
 with tempfile.TemporaryDirectory(prefix='rapp launcher ') as root:
-    root = Path(root)
+    root = Path(root).resolve()  # macOS: /tmp is a link to /private/tmp, and readlink -f resolves it
     bundle = root / "bundle ' with spaces"
     bundle.mkdir()
     shutil.copy2(launcher, bundle / 'rapp')
@@ -19,7 +19,18 @@ with tempfile.TemporaryDirectory(prefix='rapp launcher ') as root:
         target.chmod(0o755)
     entry = root / 'rapp'
     entry.symlink_to(bundle / 'rapp')
-    for args, binary in [([], 'rapp-gui'), (['--cm'], 'rapp-gui'), (['--help'], 'rapp-cli'), (['--version'], 'rapp-cli'),
+    for args, binary in [([], 'rapp-gui'), (['--cm'], 'rapp-gui'), (['--background'], 'rapp-gui'),
+                         (['--cm', '--background'], 'rapp-gui'),
+                         (['--help'], 'rapp-cli'), (['--version'], 'rapp-cli'),
+                         # Every other first word goes to rapp-cli, as on macOS and Windows (rust/cli/src/gui.rs
+                         # launch_args): Host skills run these, and new verbs must not open the window instead.
+                         (['chat', 'say', 'hi', '--json'], 'rapp-cli'), (['chat', 'ls'], 'rapp-cli'),
+                         (['doc', 'ls'], 'rapp-cli'), (['sec', 'ls', '--json'], 'rapp-cli'),
+                         (['tv', 'show', '/tmp/a.mp4'], 'rapp-cli'), (['speak', 'hello'], 'rapp-cli'),
+                         (['voice', 'start'], 'rapp-cli'), (['view', '/tmp/a.md'], 'rapp-cli'),
+                         (['rt', 'ls'], 'rapp-cli'), (['mcp'], 'rapp-cli'), (['mcp', 'config'], 'rapp-cli'),
+                         (['doctor'], 'rapp-cli'), (['metric', 'now'], 'rapp-cli'),
+                         (['a-verb-added-later', '--x'], 'rapp-cli'), (['-h'], 'rapp-cli'),
                          (['share', '8000', '--note', "a ' $HOME ; $(false)"], 'rapp-cli'),
                          (['unshare', '8000'], 'rapp-cli'), (['hosts'], 'rapp-cli'),
                          (['connect'], 'rapp-cli'),

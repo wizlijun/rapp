@@ -835,6 +835,9 @@ impl Service {
         if let Some(root) = std::env::current_exe().ok().and_then(|e| rapp_update::headless::root_of(&e)) {
             tasks.push(system_checks::spawn_linux(state.clone(), root));
         }
+        // The Linux desktop's own (linux-parity #15).
+        #[cfg(all(target_os = "linux", not(feature = "headless"), feature = "full"))]
+        tasks.push(system_checks::spawn_desktop(state.clone()));
         Ok(Service { port, ipc_port, shifted, state, tasks, stopped: Default::default() })
     }
 

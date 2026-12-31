@@ -127,14 +127,19 @@ String? findWipeCli(
   return rapp == null || rapp == self ? null : rapp;
 }
 
-/// A computer's window closed: a public one quits and wipes, otherwise it only hides (the tray keeps the app).
+/// A computer's window closed: a public one quits and wipes, otherwise it only hides (the tray keeps the app). With
+/// [quit] given (no tray and no Dock came up, as on a Linux bar without a tray) it quits instead: a hidden window would
+/// leave no way to quit.
 void closeWindow({
   required bool public,
   required VoidCallback hide,
   required Future<void> Function() wipe,
+  Future<void> Function()? quit,
 }) {
   if (public) {
     unawaited(wipe());
+  } else if (quit != null) {
+    unawaited(quit());
   } else {
     hide();
   }

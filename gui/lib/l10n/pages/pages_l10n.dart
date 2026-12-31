@@ -2941,6 +2941,12 @@ abstract class PagesL10n {
   /// **'Already on the latest Linux release {version}'**
   String linuxUpdateLatest(String version);
 
+  /// Status: on the newest Linux package, but a later release (Mac, phones, headless) has no Linux package yet
+  ///
+  /// In en, this message translates to:
+  /// **'The Linux package stops at {version}. The latest release, {newest}, has no Linux package yet'**
+  String linuxUpdateBehind(String version, String newest);
+
   /// Status
   ///
   /// In en, this message translates to:

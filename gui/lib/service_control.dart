@@ -88,7 +88,10 @@ String _unitQuote(String s) =>
 /// Both installed and portable bundles use the executable the GUI is running beside.
 /// Do not bake the resolved data root into the unit: a restart must reread data-root.
 String linuxServiceUnit(String serviceExe, Map<String, String> env) {
-  final b = StringBuffer('[Unit]\nDescription=rApp data and connection service\n\n[Service]\nType=simple\n')
+  // StartLimitIntervalSec=0: systemd stops bringing a service back after 5 starts in 10 s; launchd's KeepAlive never
+  // gives up, and neither does this (one that is already running exits 0, which on-failure leaves alone).
+  final b = StringBuffer('[Unit]\nDescription=rApp data and connection service\nStartLimitIntervalSec=0\n\n'
+      '[Service]\nType=simple\n')
     // ':' disables $ expansion. env execs the binary without a shell, allowing
     // characters systemd rejects in the executable field (e.g. quoted paths).
     ..writeln('ExecStart=:/usr/bin/env -- ${_unitQuote(serviceExe)}')
@@ -233,6 +236,14 @@ class ServiceController {
   final Future<void> Function(String, List<String>) startDetached;
   final Duration supervisorStartDelay;
   final bool Function(String path) exists;
+
+  /// Linux, the GUI opening: the first time (no unit written yet) starts the service, as the Mac package does when it
+  /// installs. Afterwards the owner's 启动 / 停止 in 本机 decides, and a stopped service stays stopped. Null when there
+  /// was nothing to do or it started, else the error [run] gives.
+  Future<String?> firstStart() async {
+    if (os != 'linux' || File(linuxServiceUnitPath(env)).existsSync()) return null;
+    return run(ServiceAction.start);
+  }
 
   /// Returns null on success, else a short error text.
   Future<String?> run(ServiceAction action) async {
