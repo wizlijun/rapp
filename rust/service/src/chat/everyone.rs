@@ -156,25 +156,30 @@ pub async fn log(state: &Arc<State>, cmd: &Value) -> Value {
         }
         _ => return err("usage"),
     };
-    let devs = fetch::devices(state);
-    let asks: Vec<_> = devs
-        .iter()
-        .cloned()
-        .map(|d| {
-            let state = state.clone();
-            tokio::spawn(async move { super::find(&state, d).await })
-        })
-        .collect();
+    let mut devs = fetch::devices(state);
+    let ask = |devs: &[fetch::Dev]| -> Vec<_> {
+        devs.iter()
+            .cloned()
+            .map(|d| {
+                let state = state.clone();
+                tokio::spawn(async move { super::find(&state, d).await })
+            })
+            .collect()
+    };
+    let mut asks = ask(&devs);
+    let (s, _) = super::load(state).await;
+    // A seat whose device is not in the list but can be asked (chat-unknown), as chat_ls has it.
+    let more = fetch::seated(state, &devs, &s.seats, |id| s.names.get(id).map(|n| n.1.clone()));
+    asks.extend(ask(&more));
+    devs.extend(more);
     let mut found = Vec::new();
     for a in asks {
         if let Ok(f) = a.await {
             found.push(f);
         }
     }
-    let (s, _) = super::load(state).await;
     // What each waits for the owner to decide (有话说, as chat_ls has it).
     let events = super::asks::events(state, super::now()).await.unwrap_or_default();
-    let devs = fetch::devices(state);
     // Seated first, nearest first; then the rest as found.
     found.sort_by_key(|f| s.seats.iter().position(|id| id == &f.dev.id).unwrap_or(usize::MAX));
     let (mut parts, mut hosts, mut offline) = (vec![], vec![], vec![]);
