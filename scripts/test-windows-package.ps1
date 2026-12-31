@@ -33,6 +33,17 @@ function Check([string]$name, [scriptblock]$body) {
     }
 }
 
+# Runs a program to the end; its non-empty output lines and exit code. Do not pipe a program into
+# Select-Object -First and then read $LASTEXITCODE: PowerShell stops the program once it has the
+# first line, and $LASTEXITCODE then tells how it was stopped. rapp-host.exe version --json writes
+# two lines (the version, then the exit event).
+function Invoke-Lines([string]$exe, [string[]]$arguments) {
+    $out = @(& $exe @arguments)
+    $code = $LASTEXITCODE
+    $lines = @($out | ForEach-Object { "$_" } | Where-Object { $_.Trim() -ne '' })
+    return @{ Code = $code; Lines = $lines }
+}
+
 function Get-Sha256([string]$path) {
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
@@ -241,19 +252,19 @@ try {
         if ($LASTEXITCODE -ne 0 -or $cliVer -ne "rapp $version") {
             throw "rapp-cli.exe --version = '$cliVer'"
         }
-        $termFirst = (& (Join-Path $unpackDir 'rapp-term.exe') version --json | Where-Object { "$_".Trim() -ne '' } | Select-Object -First 1)
-        if ($LASTEXITCODE -ne 0 -or -not $termFirst) {
-            throw 'rapp-term.exe version --json produced no output'
+        $term = Invoke-Lines (Join-Path $unpackDir 'rapp-term.exe') @('version', '--json')
+        if ($term.Code -ne 0 -or $term.Lines.Count -eq 0) {
+            throw "rapp-term.exe version --json exited $($term.Code) and said '$($term.Lines -join ' / ')'"
         }
-        $termJson = ConvertFrom-Json "$termFirst"
+        $termJson = ConvertFrom-Json $term.Lines[0]
         if ($termJson.version -ne $version) {
             throw "rapp-term.exe version mismatch: $($termJson.version)"
         }
-        $hostFirst = (& (Join-Path $unpackDir 'rapp-host.exe') version --json | Where-Object { "$_".Trim() -ne '' } | Select-Object -First 1)
-        if ($LASTEXITCODE -ne 0 -or -not $hostFirst) {
-            throw 'rapp-host.exe version --json produced no output'
+        $hostRun = Invoke-Lines (Join-Path $unpackDir 'rapp-host.exe') @('version', '--json')
+        if ($hostRun.Code -ne 0 -or $hostRun.Lines.Count -eq 0) {
+            throw "rapp-host.exe version --json exited $($hostRun.Code) and said '$($hostRun.Lines -join ' / ')'"
         }
-        $hostJson = ConvertFrom-Json "$hostFirst"
+        $hostJson = ConvertFrom-Json $hostRun.Lines[0]
         if ($hostJson.version -ne $version) {
             throw "rapp-host.exe version mismatch: $($hostJson.version)"
         }
