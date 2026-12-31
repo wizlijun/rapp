@@ -11,6 +11,9 @@ use std::future::Future;
 
 /// The most of a reply body read (and thrown away, except for the health check).
 const REPLY_MAX: usize = 64 * 1024;
+/// The most of a reply to a `PUT` read (and thrown away): a 409 from the center service brings the document there, and a
+/// picture's piece is far over [`REPLY_MAX`].
+const PUT_REPLY_MAX: usize = 4 << 20;
 /// The type of the event lines.
 const NDJSON: &str = "application/x-ndjson";
 
@@ -80,7 +83,7 @@ impl Conn {
 
     /// `PUT path` with `body` as JSON: the status of a 2xx or 4xx; a 5xx is an `Err`.
     pub async fn put_json(&mut self, path: &str, body: &Value) -> Result<u16, &'static str> {
-        let (status, _) = self.ask_up_to(Method::PUT, path, Bytes::from(body.to_string()), REPLY_MAX, "application/json").await?;
+        let (status, _) = self.ask_up_to(Method::PUT, path, Bytes::from(body.to_string()), PUT_REPLY_MAX, "application/json").await?;
         match status {
             200..=499 => Ok(status),
             _ => Err("status"),
