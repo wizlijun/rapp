@@ -415,21 +415,37 @@ impl Session {
         // Swift's `switched`: false when the source was already the current one (no wait then).
         let already = hold(&sources).current().is_some_and(|s| is_target(&s));
         let selected = if id.is_empty() { hold(&sources).select_english() } else { hold(&sources).select(id) };
+        let name = if id.is_empty() { "(ASCII layout)".to_string() } else { fitted(id, 200) };
         if selected && !already {
             let clock = self.inner.clock.clone();
             let deadline = clock.now() + SELECT_WAIT;
-            loop {
+            let arrived = loop {
                 let arrived = hold(&sources).current().is_some_and(|s| is_target(&s));
                 if arrived || clock.now() >= deadline {
-                    break;
+                    break arrived;
                 }
                 clock.sleep(SELECT_POLL);
-            }
+            };
             // The app hears of the switch on its own path; give it a moment before B's next input.
             clock.sleep(SELECT_SETTLE);
+            // fb-win-ime: the platform sent the switch but A never got there (an input method that
+            // ignores it). Written once while the same miss repeats: B asks again before each key.
+            if arrived {
+                self.select_miss = None;
+            } else {
+                let now = hold(&sources).current().map_or_else(|| "(none)".to_string(), |s| fitted(&s.id, 200));
+                let note = format!("input source still {now} {SELECT_WAIT} s after selecting {name}");
+                if self.select_miss.as_deref() != Some(note.as_str()) {
+                    self.inner.out.log(&note);
+                    self.select_miss = Some(note);
+                }
+            }
         } else if !selected {
-            let name = if id.is_empty() { "(ASCII layout)".to_string() } else { fitted(id, 200) };
-            self.inner.out.log(&format!("could not select input source {name}"));
+            // fb-win-ime: with the platform's reason when it has one (a state, never text).
+            match hold(&sources).last_failure() {
+                Some(why) => self.inner.out.log(&format!("could not select input source {name}: {}", fitted(&why, 200))),
+                None => self.inner.out.log(&format!("could not select input source {name}")),
+            }
         }
         self.send_input_source(true);
     }

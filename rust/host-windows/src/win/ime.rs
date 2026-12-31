@@ -5,11 +5,11 @@
 //! `IME_CMODE_NATIVE` bit via `WM_IME_CONTROL`.
 
 use rapp_host_core::platform::{InputSource, InputSourceOps};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::Ime::{ImmGetDefaultIMEWnd, IMC_SETOPENSTATUS};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW,
+    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW,
     SendMessageTimeoutW, GUITHREADINFO, SMTO_ABORTIFHUNG, WM_IME_CONTROL,
     WM_INPUTLANGCHANGEREQUEST,
 };
@@ -20,11 +20,25 @@ const IMC_SETCONVERSIONMODE: u32 = 0x0002;
 const IMC_GETOPENSTATUS: u32 = 0x0005;
 const IME_CMODE_NATIVE_BIT: usize = 0x0001;
 
-pub struct WinInputSourceOps;
+pub struct WinInputSourceOps {
+    /// Why the last `select` / `select_english` that returned false failed (fb-win-ime).
+    last_failure: Option<String>,
+}
 
 impl WinInputSourceOps {
     pub fn new() -> Self {
-        Self
+        Self { last_failure: None }
+    }
+
+    /// The window's class (`Notepad`, `Chrome_WidgetWin_1`…): which kind of window refused,
+    /// never its title.
+    fn class_of(hwnd: HWND) -> String {
+        let mut buf = [0u16; 128];
+        let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+        if len <= 0 {
+            return "?".to_string();
+        }
+        String::from_utf16_lossy(&buf[..len as usize])
     }
 
     fn hkl_id(hkl: HKL) -> String {
@@ -101,13 +115,15 @@ impl WinInputSourceOps {
         fg
     }
 
-    fn ime_control(target: HWND, cmd: u32, param: usize) -> Option<usize> {
+    /// `WM_IME_CONTROL` to [target]'s default IME window; the error says which step failed
+    /// (`SendMessageTimeoutW`'s last error: 1460 timed out, 5 access denied).
+    fn ime_control(target: HWND, cmd: u32, param: usize) -> Result<usize, String> {
         if target.0.is_null() {
-            return None;
+            return Err("no window".to_string());
         }
         let ime_wnd = unsafe { ImmGetDefaultIMEWnd(target) };
         if ime_wnd.0.is_null() {
-            return None;
+            return Err("no IME window".to_string());
         }
         let mut result: usize = 0;
         let ok = unsafe {
@@ -121,31 +137,49 @@ impl WinInputSourceOps {
                 Some(&mut result),
             )
         };
-        if ok.0 != 0 { Some(result) } else { None }
+        if ok.0 != 0 {
+            Ok(result)
+        } else {
+            Err(format!("WM_IME_CONTROL error {}", unsafe { GetLastError() }.0))
+        }
     }
 
     fn ime_open_status(target: HWND) -> Option<bool> {
-        Self::ime_control(target, IMC_GETOPENSTATUS, 0).map(|v| v != 0)
+        Self::ime_control(target, IMC_GETOPENSTATUS, 0).ok().map(|v| v != 0)
     }
 
     fn ime_conversion_mode(target: HWND) -> Option<usize> {
-        Self::ime_control(target, IMC_GETCONVERSIONMODE, 0)
+        Self::ime_control(target, IMC_GETCONVERSIONMODE, 0).ok()
     }
 
-    fn set_ime_mode(target: HWND, native_mode: bool) -> bool {
-        let open_ok =
-            Self::ime_control(target, IMC_SETOPENSTATUS, usize::from(native_mode)).is_some();
-        let conv_ok = if let Some(mut conv) = Self::ime_conversion_mode(target) {
+    /// Either half going out is enough, as before; when neither does, both reasons.
+    fn set_ime_mode(target: HWND, native_mode: bool) -> Result<(), String> {
+        let open = Self::ime_control(target, IMC_SETOPENSTATUS, usize::from(native_mode));
+        let conv = Self::ime_control(target, IMC_GETCONVERSIONMODE, 0).and_then(|mut conv| {
             if native_mode {
                 conv |= IME_CMODE_NATIVE_BIT;
             } else {
                 conv &= !IME_CMODE_NATIVE_BIT;
             }
-            Self::ime_control(target, IMC_SETCONVERSIONMODE, conv).is_some()
-        } else {
-            false
+            Self::ime_control(target, IMC_SETCONVERSIONMODE, conv)
+        });
+        match (open, conv) {
+            (Err(o), Err(c)) => Err(format!("open: {o}, conversion: {c}")),
+            _ => Ok(()),
+        }
+    }
+
+    /// [set_ime_mode] on the focused window, then on the front window when they differ; the
+    /// failure names both and the front window's class.
+    fn set_ime_mode_either(target: HWND, fg: HWND, native_mode: bool) -> Result<(), String> {
+        let first = Self::set_ime_mode(target, native_mode);
+        let res = match first {
+            Err(e) if target != fg => {
+                Self::set_ime_mode(fg, native_mode).map_err(|f| format!("focus {e}; front {f}"))
+            }
+            other => other,
         };
-        open_ok || conv_ok
+        res.map_err(|e| format!("{e}; front window {}", Self::class_of(fg)))
     }
 
     fn installed_hkls() -> Vec<HKL> {
@@ -216,11 +250,14 @@ impl InputSourceOps for WinInputSourceOps {
     }
 
     fn select(&mut self, id: &str) -> bool {
+        self.last_failure = None;
         let Some((hkl, want_english)) = Self::parse_source_id(id) else {
+            self.last_failure = Some("not a Windows input source id".to_string());
             return false;
         };
         let fg = unsafe { GetForegroundWindow() };
         if fg.0.is_null() {
+            self.last_failure = Some("no foreground window".to_string());
             return false;
         }
         let tid = unsafe { GetWindowThreadProcessId(fg, None) };
@@ -239,27 +276,34 @@ impl InputSourceOps for WinInputSourceOps {
         }
         if Self::primary_lang(hkl) != LANG_ENGLISH {
             let target = Self::target_ime_hwnd(fg, tid);
-            let native_mode = !want_english;
-            let mode_ok = Self::set_ime_mode(target, native_mode)
-                || (target != fg && Self::set_ime_mode(fg, native_mode));
+            let mode = Self::set_ime_mode_either(target, fg, !want_english);
+            let mode_ok = mode.is_ok();
+            if let Err(e) = mode {
+                self.last_failure = Some(format!("IME mode: {e}"));
+            }
             if cur_hkl == hkl {
                 return mode_ok;
             }
             return ok || mode_ok;
         }
+        if !ok {
+            self.last_failure = Some(format!("WM_INPUTLANGCHANGEREQUEST error {}", unsafe { GetLastError() }.0));
+        }
         ok
     }
 
     fn select_english(&mut self) -> bool {
+        self.last_failure = None;
         let fg = unsafe { GetForegroundWindow() };
         if fg.0.is_null() {
+            self.last_failure = Some("no foreground window".to_string());
             return false;
         }
         if let Some(en_hkl) = Self::installed_hkls()
             .into_iter()
             .find(|&h| Self::primary_lang(h) == LANG_ENGLISH)
         {
-            return unsafe {
+            let ok = unsafe {
                 PostMessageW(
                     Some(fg),
                     WM_INPUTLANGCHANGEREQUEST,
@@ -268,11 +312,29 @@ impl InputSourceOps for WinInputSourceOps {
                 )
                 .is_ok()
             };
+            if !ok {
+                self.last_failure = Some(format!(
+                    "WM_INPUTLANGCHANGEREQUEST error {}; front window {}",
+                    unsafe { GetLastError() }.0,
+                    Self::class_of(fg)
+                ));
+            }
+            return ok;
         }
         // No English layout installed: switch active IME to ASCII mode without installing a layout.
         let tid = unsafe { GetWindowThreadProcessId(fg, None) };
         let target = Self::target_ime_hwnd(fg, tid);
-        Self::set_ime_mode(target, false) || (target != fg && Self::set_ime_mode(fg, false))
+        match Self::set_ime_mode_either(target, fg, false) {
+            Ok(()) => true,
+            Err(e) => {
+                self.last_failure = Some(format!("no English layout; IME mode: {e}"));
+                false
+            }
+        }
+    }
+
+    fn last_failure(&mut self) -> Option<String> {
+        self.last_failure.clone()
     }
 }
 

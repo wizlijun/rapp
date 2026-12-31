@@ -148,6 +148,8 @@ pub struct Session {
     pub(crate) unlocking: bool,
     pub(crate) input_source_on: bool,
     pub(crate) sent_input_source: Option<InputSource>,
+    /// The last "input source still …" line written: the same miss is not written again.
+    pub(crate) select_miss: Option<String>,
 
     pub(crate) timers: BTreeMap<Timer, f64>,
 
@@ -262,6 +264,7 @@ impl Session {
             unlocking: false,
             input_source_on: false,
             sent_input_source: None,
+            select_miss: None,
             timers: BTreeMap::new(),
             input_on: false,
             held: HeldInput::new(),
