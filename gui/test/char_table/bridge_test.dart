@@ -1,6 +1,7 @@
 // The character table's `rt` bridge (rt-ios-parity §2): what each op the page asks for does, what it answers, and what
 // it refuses; the channel's `rt` from the native side; the page wiring it to its pane.
 import 'dart:async';
+import 'dart:io' show Directory;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,7 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/char_table/bridge.dart';
 import 'package:rapp/char_table/char_table_controller.dart';
 import 'package:rapp/char_table/char_table_page.dart';
+import 'package:rapp/char_table/center.dart' show RtCenter;
 import 'package:rapp/char_table/char_table_pane.dart';
+import 'package:rapp/char_table/onboard.dart';
 import 'package:rapp/char_table/speak.dart';
 import 'package:rapp/char_table/tv.dart';
 import 'package:rapp/chat/chat_model.dart' show ChatBoard;
@@ -48,6 +51,7 @@ CharTableBridge _bridge(_Asked a,
         CharTableVoice? voice,
         CharTableTv? tv,
         CharTableSpeak? speak,
+        CharTableOnboard? onboard,
         Future<CharRtAnswer> Function(String, String?, {String? addr})? viewWith}) =>
     CharTableBridge(
       log: (device, limit) async {
@@ -85,9 +89,35 @@ CharTableBridge _bridge(_Asked a,
       voice: voice,
       tv: tv,
       speak: speak,
+      onboard: onboard,
       deviceName: (d) => 'Mac $d',
       words: () => _zh,
     );
+
+/// A computer that does whatever it is asked.
+class _OnboardAsk implements OnboardAsk {
+  final acts = <String>[];
+  final args = <Map<String, Object?>>[];
+
+  @override
+  List<String> online() => ['d1'];
+
+  @override
+  Future<Map<String, dynamic>> ask(String via, String act, Map<String, Object?> a) async {
+    acts.add(act);
+    args.add(a);
+    return {'ok': true, 'act': act};
+  }
+}
+
+/// A center service with nothing in it.
+class _NoDocs implements RtCenter {
+  @override
+  Future<Map<String, Object?>> all() async => {};
+
+  @override
+  Future<Object?> doc(String name) async => null;
+}
 
 /// Nowhere to play from: for the page's wiring only.
 class _NoHere implements TvHere {
@@ -117,7 +147,7 @@ void main() {
         'v': 1,
         'ops': ['log', 'say', 'stop']
       });
-      expect(charRtOps, ['log', 'say', 'stop', 'view', 'voice', 'tv', 'speak']);
+      expect(charRtOps, ['log', 'say', 'stop', 'view', 'voice', 'tv', 'speak', 'onboard']);
     });
 
     test('an op it does not know, or the voice it does not have, is refused', () async {
@@ -125,6 +155,63 @@ void main() {
       await expectLater(b.call('wardrobe', {}), throwsA(isA<CharRtRefused>()));
       await expectLater(b.call('voice', {'action': 'start'}), throwsA(isA<CharRtRefused>()));
       expect(a.calls, isEmpty);
+    });
+  });
+
+  group('onboard', () {
+    late _OnboardAsk ask;
+    late CharTableOnboard o;
+    setUp(() {
+      ask = _OnboardAsk();
+      o = CharTableOnboard(ask: ask, center: () => _NoDocs(), cache: Directory.systemTemp, words: () => _zh);
+    });
+
+    test('listed only with a center service', () async {
+      expect((await _bridge(a, onboard: o).call('hello', {}) as Map)['ops'], contains('onboard'));
+      final none = CharTableOnboard(ask: ask, center: () => null, cache: Directory.systemTemp);
+      expect((await _bridge(a, onboard: none).call('hello', {}) as Map)['ops'], isNot(contains('onboard')));
+      await expectLater(_bridge(a).call('onboard', {'action': 'show', 'device': 'd1'}), throwsA(isA<CharRtRefused>()));
+    });
+
+    test("each action goes to a computer's service as the window's command", () async {
+      final b = _bridge(a, onboard: o);
+      await b.call('onboard', {'action': 'show', 'device': 'd1'});
+      await b.call('onboard', {'action': 'start', 'device': 'd1', 'note': '先画脸'});
+      await b.call('onboard', {'action': 'start', 'device': 'd1', 'note': '', 'only': 'voice'});
+      await b.call('onboard', {'action': 'again', 'device': 'd1', 'which': 'voice', 'words': '再沉一点'});
+      await b.call('onboard', {'action': 'pick', 'device': 'd1', 'which': 'voice', 'n': 2.0});
+      expect(ask.acts, ['onboard_show', 'onboard_start', 'onboard_start', 'onboard_again', 'onboard_pick']);
+      expect(ask.args, [
+        {'device': 'd1'},
+        {'device': 'd1', 'note': '先画脸'},
+        {'device': 'd1', 'only': 'voice'},
+        {'device': 'd1', 'which': 'voice', 'words': '再沉一点'},
+        {'device': 'd1', 'n': 2, 'voice': true},
+      ]);
+      expect(await b.call('onboard', {'action': 'files', 'device': 'd1'}), {'faces': [], 'voices': []});
+    });
+
+    test('what the page should not have sent is refused, and nothing is asked', () async {
+      final b = _bridge(a, onboard: o);
+      for (final args in [
+        {'action': 'seal', 'device': 'd1'},
+        {'action': 'show', 'device': 'a b'},
+        {'action': 'show'},
+        {'action': 'start', 'device': 'd1', 'only': 'face'},
+        {'action': 'start', 'device': 'd1', 'note': 3},
+        {'action': 'start', 'device': 'd1', 'note': '字' * (charRtNoteMax + 1)},
+        {'action': 'again', 'device': 'd1', 'which': 'hair'},
+        {'action': 'again', 'device': 'd1', 'which': 'face', 'words': '字' * (charRtNoteMax + 1)},
+        {'action': 'pick', 'device': 'd1', 'which': 'face', 'n': 0},
+        {'action': 'pick', 'device': 'd1', 'which': 'face', 'n': 10},
+        {'action': 'pick', 'device': 'd1', 'which': 'face', 'n': 1.5},
+        {'action': 'pick', 'device': 'd1', 'which': 'face', 'n': '1'},
+        {'action': 'pick', 'device': 'd1', 'n': 1},
+      ]) {
+        await expectLater(b.call('onboard', args), throwsA(isA<CharRtRefused>()), reason: '$args');
+      }
+      await b.call('onboard', {'action': 'start', 'device': 'd1', 'note': '字' * charRtNoteMax});
+      expect(ask.acts, ['onboard_start']);
     });
   });
 

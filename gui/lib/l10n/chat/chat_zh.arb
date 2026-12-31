@@ -186,5 +186,14 @@
   "rtSpeakStatus": "大模型网关回了 HTTP {status}",
   "rtSpeakGatewaySays": "大模型网关说：{message}",
   "rtSpeakServiceFailed": "合成服务没有说成（{code}）",
-  "rtSpeakStopped": "停了"
+  "rtSpeakStopped": "停了",
+  "rtOnboardNoCenter": "没做 · 那台电脑没有接中心服务：入职记录放在中心服务里",
+  "rtOnboardCenterDown": "中心服务连不上，什么也没写、什么也没送；过一会再来",
+  "rtOnboardNoTask": "还没有给这位发过入职任务单",
+  "rtOnboardNotWanted": "这次入职没要这一项",
+  "rtOnboardFacePicked": "长相已经挑定了，不能再来三个",
+  "rtOnboardVoicePicked": "声音已经定了，要先说再来三个",
+  "rtOnboardNoCard": "这位还没有身份卡",
+  "rtOnboardNoComputer": "没有在线的电脑能做这件事",
+  "rtOnboardFailed": "没做成：{code}"
 }

@@ -38,6 +38,7 @@ import 'center.dart';
 import 'char_chat.dart';
 import 'char_table_controller.dart';
 import 'char_table_pane.dart';
+import 'onboard.dart';
 import 'speak.dart';
 import 'sync.dart';
 import 'tv.dart';
@@ -430,7 +431,7 @@ Widget charTablePageOf(MainState s, PhoneNav nav, {required bool pad, required C
 /// The page's `rt` bridge on a phone or tablet (bridge.dart has each op's way): the chat by this one's hub, a line to the
 /// Host's own device as the chat page sends it, `view` over [context], `voice` with hold to talk's recogniser when there is one,
 /// `tv` with the center service this app uses and the hub (files played from [cache], the page's own), `speak` with the
-/// gateway in this app's settings.
+/// gateway in this app's settings, `onboard` by the computers online and the center service (its candidates into [cache]).
 CharTableBridge charTableBridgeOf(BuildContext context, MainState s, HubChatSource source,
     {required ChatBoard? Function() board, Directory? cache}) {
   final hub = s.hub!;
@@ -465,6 +466,15 @@ CharTableBridge charTableBridgeOf(BuildContext context, MainState s, HubChatSour
           ),
     // Each line's timings beside the held ones in rt-say.log (phone-speak-stutter): no words, no key.
     speak: CharTableSpeak(() => s.llm)..onStats = s.rtSayLog.speak,
+    onboard: cache == null
+        ? null
+        : CharTableOnboard(
+            ask: HubOnboardAsk(hub, devices: () => charTableOnline(s)),
+            center: () => switch (s.stateSync?.link) { final l? => LinkRtCenter(l), null => null },
+            cache: cache,
+            base: charTableBase,
+            deviceName: s.deviceName,
+          ),
     deviceName: s.deviceName,
   );
 }

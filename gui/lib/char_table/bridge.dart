@@ -26,6 +26,12 @@
 //   speak  {action: start, device, text, token}  `rapp speak <device> --json -- <text>`, by this phone's own gateway
 //          {action: stop, token?}     (speak.dart, [CharTableSpeak]); the sound is pushed as rt.speak({token, …})
 //          {…, play: native}          where `hello` lists `speakPlay: [native]` (iOS): the app plays it, the page gets no PCM
+//   onboard {action: show, device}     `rapp host onboard show <device> --json`, by a computer's service (onboard.dart,
+//          {action: start, device, note, only?}  [CharTableOnboard]); `… start [--note] [--only voice]`, `… again <face|voice>
+//          {action: again, device, which, words}  [--words]`, `rapp host face pick <device> <n> [--voice]`: the owner's,
+//          {action: pick, device, which, n}       the phone being theirs; only with a center service (it is kept there)
+//          {action: files, device}    `{faces: [{n, url}], voices: [{n, url}]}`: the candidates, from the center service,
+//                                     at addresses under the page's own
 // Replies are `rapp chat … --json`'s: the service's answer as it came; one that did not go through is
 // `{ok: false, error, message}` with the answer's other fields, [message] in the app's words.
 import 'dart:async';
@@ -40,6 +46,7 @@ import '../l10n/chat/chat_l10n.dart';
 import '../l10n/embed/embed_words.dart';
 import '../l10n/language.dart';
 import '../l10n/phone/phone_now.dart';
+import 'onboard.dart';
 import 'speak.dart';
 import 'tv.dart';
 
@@ -47,7 +54,10 @@ import 'tv.dart';
 const charRtLimitMax = 50;
 
 /// Every op the bridge may have, as `hello` lists them.
-const charRtOps = ['log', 'say', 'stop', 'view', 'voice', 'tv', 'speak'];
+const charRtOps = ['log', 'say', 'stop', 'view', 'voice', 'tv', 'speak', 'onboard'];
+
+/// The most characters of the owner's words for an onboarding (`--note`, `--words`: `rapp_patrol::onboard::NOTE_MAX`).
+const charRtNoteMax = 500;
 
 typedef CharRtAnswer = Map<String, Object?>;
 
@@ -92,6 +102,27 @@ String charRtSpoken(Object? v) {
   final t = v is String ? v.trim() : '';
   if (t.isEmpty || t.runes.length > speakMaxChars) throw CharRtRefused('text');
   return t;
+}
+
+/// The owner's words for an onboarding, as [name]: none, or at most [charRtNoteMax] characters.
+String? charRtNote(Object? v, String name) {
+  if (v == null) return null;
+  if (v is String && v.runes.length <= charRtNoteMax) return v;
+  throw CharRtRefused(name);
+}
+
+/// Which half of an onboarding: `face` or `voice`.
+String charRtHalf(Object? v) => v == 'face' || v == 'voice' ? v as String : throw CharRtRefused('which');
+
+/// Which candidate to pick: 1 to 9, a whole JavaScript number.
+int charRtPickN(Object? v) {
+  final n = switch (v) {
+    final int i => i,
+    final double d when d == d.truncateToDouble() && d.abs() < 100 => d.toInt(),
+    _ => 0,
+  };
+  if (n < 1 || n > 9) throw CharRtRefused('n');
+  return n;
 }
 
 /// The device, session and path of `rapp://device/session/path` (the service's `res_addr`); null for anything else.
@@ -155,6 +186,7 @@ class CharTableBridge {
     this.voice,
     this.tv,
     this.speak,
+    this.onboard,
     String Function(String device)? deviceName,
     ChatL10n Function()? words,
   })  : _name = deviceName ?? ((d) => d),
@@ -193,6 +225,9 @@ class CharTableBridge {
   /// The Hosts' voices; listed only while a gateway is set up here ([CharTableSpeak.usable]).
   final CharTableSpeak? speak;
 
+  /// Host onboarding; listed only while there is a center service ([CharTableOnboard.usable]).
+  final CharTableOnboard? onboard;
+
   final String Function(String device) _name;
   final ChatL10n Function() _words;
 
@@ -205,6 +240,7 @@ class CharTableBridge {
         if (voice != null) 'voice',
         if (tv?.usable ?? false) 'tv',
         if (speak?.usable ?? false) 'speak',
+        if (onboard?.usable ?? false) 'onboard',
       ];
 
   /// The page's [op] with [args]: its reply. Throws [CharRtRefused] for an op not here or arguments that are wrong.
@@ -269,6 +305,27 @@ class CharTableBridge {
             return sp.stop(t == null ? null : charRtToken(t));
         }
         throw CharRtRefused('action');
+      case 'onboard':
+        final o = onboard;
+        if (o == null) throw CharRtRefused('onboard');
+        final action = args['action'];
+        if (!const ['show', 'start', 'again', 'pick', 'files'].contains(action)) throw CharRtRefused('action');
+        final device = _device(args['device']);
+        switch (action) {
+          case 'show':
+            return o.show(device);
+          case 'start':
+            final note = charRtNote(args['note'], 'note');
+            // As the round-table window: one half by itself is only ever the voice.
+            final only = args['only'];
+            if (only != null && only != 'voice') throw CharRtRefused('only');
+            return o.start(device, note, only as String?);
+          case 'again':
+            return o.again(device, charRtHalf(args['which']), charRtNote(args['words'], 'words'));
+          case 'pick':
+            return o.pick(device, charRtHalf(args['which']), charRtPickN(args['n']));
+        }
+        return o.files(device);
     }
     throw CharRtRefused('op');
   }
