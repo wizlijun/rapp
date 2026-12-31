@@ -571,7 +571,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                                 req[k] = json!(v);
                             }
                         }
-                        crate::term::local(state, &req, Duration::from_secs(30)).await
+                        crate::term::local_logged(state, &req, Duration::from_secs(30)).await
                     }
                     // The app's 「清理」 of this computer's terminals (term-clean spec §7): a person here. Never a command run in a
                     // terminal of rApp's, which would be a crew passing for the app (§5).
@@ -584,7 +584,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                                 true => crate::term::restore_wait(&strings(&cmd["keys"])).max(Duration::from_secs(45)),
                                 false => Duration::from_secs(30),
                             };
-                            crate::term::local(state, &req, wait).await
+                            crate::term::local_logged(state, &req, wait).await
                         }
                     },
                     // A new terminal that came after its 新建 was given up in the app (SF-261213-33): ended, as `end_term` ends one.
@@ -608,7 +608,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
                             .map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect())
                             .unwrap_or_default();
                         let wait = crate::term::restore_wait(&keys);
-                        crate::term::local(state, &json!({"op": "restore", "keys": keys}), wait).await
+                        crate::term::local_logged(state, &json!({"op": "restore", "keys": keys}), wait).await
                     }
                     "term_forget" => crate::term::local(state, &json!({"op": "forget", "keys": []}), Duration::from_secs(30)).await,
                     // Only here: no other device can have a record deleted. Never without keys: a mistake must not become all of them.

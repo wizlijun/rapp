@@ -94,6 +94,43 @@ pub(crate) async fn local(state: &Arc<State>, req: &Value, wait: Duration) -> Va
     whole_answer(ask_for(state, req, wait).await)
 }
 
+/// [`local`] for the app's own opens on this computer (`open`, `restore`, `clean_undo`), with an `app_request` line in the
+/// log as a device's `request` has: before, a 新建 or ⌘T here that failed or took long left nothing (fb-term-stuck).
+pub(crate) async fn local_logged(state: &Arc<State>, req: &Value, wait: Duration) -> Value {
+    let began = Instant::now();
+    let r = local(state, req, wait).await;
+    let fields = local_fields(req, began.elapsed().as_millis() as u64, &r);
+    if !fields.is_null() {
+        let lvl = if fields["result"] == "ok" { Lvl::Info } else { Lvl::Warn };
+        state.log.event(lvl, "app_request", fields);
+    }
+    r
+}
+
+/// The `app_request` line of [`local_logged`]: the op as a device's `request` names it, what [`log_fields`] keeps of it,
+/// [`timed`], and the result. Null for any other request.
+fn local_fields(req: &Value, ms: u64, reply: &Value) -> Value {
+    let keys = || req["keys"].as_array().map_or(0, Vec::len);
+    let what = match req["op"].as_str() {
+        Some("open") => {
+            let mut v = json!({"op": "open_term", "app": req["app"].as_str().unwrap_or("")});
+            // `from` is a term id unless it is serve's "last": only its kind, as in [`log_fields`].
+            match req["from"].as_str() {
+                Some("last") => v["from"] = json!("last"),
+                Some(_) => v["from"] = json!("term"),
+                None => {}
+            }
+            v
+        }
+        Some("restore") => json!({"op": "restore_terms", "keys": keys()}),
+        Some("clean_undo") => json!({"op": "clean_undo", "keys": keys()}),
+        _ => return Value::Null,
+    };
+    let mut v = timed(what, ms, reply);
+    v["result"] = json!(reply["error"].as_str().unwrap_or("ok"));
+    v
+}
+
 /// How long serve has to answer.
 #[derive(Clone, Copy)]
 pub(crate) enum Within {
@@ -218,6 +255,7 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
     op: Op,
 ) -> Result<()> {
     let what = log_fields(&op);
+    let began = Instant::now();
     let r = match allowed(state) {
         Err(e) => err(&e),
         Ok(_) => match op {
@@ -299,8 +337,29 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
             _ => err("unknown op"),
         },
     };
-    log_request(state, peer, what, &r);
+    log_request(state, peer, timed(what, began.elapsed().as_millis() as u64, &r), &r);
     finish(s, &r).await
+}
+
+/// `what` of a request that opens windows (`open_term`, `restore_terms`, `resume_term`, `clean_undo`), with how long it
+/// took (`ms`) and, for an open, the worker's steps (`took`: numbers only). A slow open that ended well left only `ok` in
+/// the log, so «等了很久» could not be found afterwards (fb-term-stuck). Any other request as it is.
+fn timed(mut what: Value, ms: u64, reply: &Value) -> Value {
+    if !matches!(what["op"].as_str(), Some("open_term" | "restore_terms" | "resume_term" | "clean_undo")) {
+        return what;
+    }
+    what["ms"] = json!(ms);
+    let steps: serde_json::Map<String, Value> = reply["took"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, v)| v.is_u64())
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if !steps.is_empty() {
+        what["took"] = Value::Object(steps);
+    }
+    what
 }
 
 /// What serve is asked for a person's `clean_terms`, done at `by` (the device they are at): always with what they picked.
@@ -881,6 +940,39 @@ mod tests {
         let f = log_fields(&op);
         assert_eq!(f, json!({"op":"open_term","app":"iTerm","from":"term"}));
         assert!(!f.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn an_open_logs_how_long_it_took_in_numbers_only() {
+        let open = json!({"op": "open_term", "app": "Terminal"});
+        let reply = json!({"ok": true, "id": "term:pty:secret", "took": {"look": 3, "launch": 9200, "run": 400, "all": 9603, "x": "secret"}});
+        let f = timed(open, 9610, &reply);
+        assert_eq!(f, json!({"op": "open_term", "app": "Terminal", "ms": 9610, "took": {"look": 3, "launch": 9200, "run": 400, "all": 9603}}));
+        assert!(!f.to_string().contains("secret"));
+        // A failed one: how long, no steps.
+        let f = timed(json!({"op": "open_term", "app": "Ghostty"}), 10_020, &json!({"ok": false, "error": "e"}));
+        assert_eq!(f, json!({"op": "open_term", "app": "Ghostty", "ms": 10_020}));
+        for op in ["restore_terms", "resume_term", "clean_undo"] {
+            assert_eq!(timed(json!({"op": op}), 7, &json!({"ok": true}))["ms"], 7, "{op}");
+        }
+        // Not an open: as it was.
+        assert_eq!(timed(json!({"op": "list_terms"}), 7, &json!({"ok": true})), json!({"op": "list_terms"}));
+    }
+
+    #[test]
+    fn the_apps_own_opens_are_logged_as_a_devices_are() {
+        let took = json!({"look": 1, "launch": 30, "run": 9000, "all": 9031});
+        let v = local_fields(&json!({"op": "open", "app": "Terminal", "from": "term:pty:secret"}), 9040, &json!({"ok": true, "id": "term:pty:n", "took": took}));
+        assert_eq!(v, json!({"op": "open_term", "app": "Terminal", "from": "term", "ms": 9040, "took": took, "result": "ok"}));
+        assert!(!v.to_string().contains("secret"));
+        let e = "a system dialog is up on that Mac (UserNotificationCenter)";
+        let v = local_fields(&json!({"op": "open", "app": "Ghostty", "shell": "/bin/zsh"}), 2100, &json!({"ok": false, "error": e}));
+        assert_eq!(v, json!({"op": "open_term", "app": "Ghostty", "ms": 2100, "result": e}));
+        let v = local_fields(&json!({"op": "restore", "keys": ["k-secret", "j"]}), 5, &json!({"ok": true, "ids": ["term:pty:a"]}));
+        assert_eq!(v, json!({"op": "restore_terms", "keys": 2, "ms": 5, "result": "ok"}));
+        let v = local_fields(&json!({"op": "clean_undo", "keys": ["k-secret"], "person": true}), 5, &json!({"ok": true}));
+        assert_eq!(v, json!({"op": "clean_undo", "keys": 1, "ms": 5, "result": "ok"}));
+        assert!(local_fields(&json!({"op": "front", "term": "term:pty:a"}), 5, &json!({"ok": true})).is_null());
     }
 
     #[test]

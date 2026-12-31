@@ -190,7 +190,9 @@ async fn open_term_passes_the_shell() {
     let sent = term_requests(a.bins.path(), "open");
     assert_eq!(sent[0], json!({"op":"open","shell":"zsh","from":null,"app":"Terminal"}));
     assert_eq!(sent[1], json!({"op":"open","shell":null,"from":null,"app":"iTerm"}));
-    wait_log(a.home.path(), "request", |v| v["op"] == "open_term" && v["app"] == "Terminal" && v["result"] == "ok").await;
+    let logged = wait_log(a.home.path(), "request", |v| v["op"] == "open_term" && v["app"] == "Terminal" && v["result"] == "ok").await;
+    // How long it took, so a slow open can be found afterwards (fb-term-stuck).
+    assert!(logged["ms"].is_u64(), "{logged}");
 }
 
 #[tokio::test]
@@ -268,7 +270,9 @@ async fn restore_and_forget_terms_reach_the_worker() {
     assert_eq!(term_requests(a.bins.path(), "forget"), [json!({"op":"forget","keys":["k-secret","j-secret"]})]);
     let logged = wait_log(a.home.path(), "request", |v| v["op"] == "restore_terms" && v["result"] == "ok").await;
     assert_eq!(logged["keys"], 1, "{logged}");
-    wait_log(a.home.path(), "request", |v| v["op"] == "forget_terms" && v["keys"] == 2).await;
+    assert!(logged["ms"].is_u64(), "{logged}");
+    let forgot = wait_log(a.home.path(), "request", |v| v["op"] == "forget_terms" && v["keys"] == 2).await;
+    assert!(forgot.get("ms").is_none(), "{forgot}");
     assert!(!service_log_text(a.home.path()).contains("-secret"));
 }
 
@@ -568,6 +572,9 @@ async fn local_term_open_reaches_the_worker() {
     let r = ipc_once(&a.svc, a.home.path(), json!({"cmd":"term_open","app":"Terminal","shell":"/bin/zsh"})).await;
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(term_requests(a.bins.path(), "open")[1], json!({"op":"open","app":"Terminal","shell":"/bin/zsh"}));
+    // The app's own opens are in the log too, with how long they took (fb-term-stuck).
+    let logged = wait_log(a.home.path(), "app_request", |v| v["op"] == "open_term" && v["from"] == "last").await;
+    assert!(logged["result"] == "ok" && logged["app"] == "Terminal" && logged["ms"].is_u64(), "{logged}");
 }
 
 #[tokio::test]
