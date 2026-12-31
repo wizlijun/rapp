@@ -148,4 +148,20 @@ mod tests {
         assert_eq!((at, data), (5_001, json!({"v": 1, "by": {"a": 1, "b": 2}})));
         server.abort();
     }
+
+    /// A 409 comes with the document there. A picture's piece is far bigger than the rest of a reply: it is a 409 all the
+    /// same (read again, change again), not a broken connection, and the connection goes on.
+    #[tokio::test]
+    async fn a_conflict_over_a_big_document_is_a_conflict() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let server = tokio::spawn(rapp_center::serve_with_log(rapp_center::Config::default(), l, rapp_center::Log::new(|_| {})));
+        let mut c = open(&To(addr)).await.unwrap();
+        let big = json!({"data": "A".repeat(240 * 1024)});
+        let put = |at: u64, base: u64| json!({"at": at, "base": base, "data": big});
+        assert_eq!(c.put_json("/prefs/v1/hfb-abcd2345-0123456789abcdef-0", &put(1, 0)).await, Ok(204));
+        assert_eq!(c.put_json("/prefs/v1/hfb-abcd2345-0123456789abcdef-0", &put(2, 0)).await, Ok(409), "written since");
+        assert_eq!(get_with(&mut c, "hfb-abcd2345-0123456789abcdef-0").await, Ok((1, big.clone())));
+        server.abort();
+    }
 }
