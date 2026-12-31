@@ -416,6 +416,24 @@ fn list_apps_check_version_lock_json() {
     assert_eq!(again, json!({ "ok": true, "already": true }));
 }
 
+/// `version --json` is two lines, the version and then the exit event: whoever reads it reads to the
+/// end before looking at the exit code (scripts/test-windows-package.ps1, win-host-version).
+#[test]
+fn version_json_is_the_version_then_the_exit_event() {
+    let (code, stdout, stderr) = Host::run_once(FakePlatform::new(), &["version", "--json"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert_eq!(stderr, "");
+    let lines: Vec<Value> = stdout.lines().map(|l| serde_json::from_str(l).expect("JSON line")).collect();
+    assert_eq!(
+        lines,
+        vec![
+            json!({"version": env!("CARGO_PKG_VERSION"), "protocol": rapp_host_core::protocol::PROTOCOL_VERSION, "platform": "fake"}),
+            json!({"event": "exit", "code": 0, "reason": "done"}),
+        ],
+        "{stdout}"
+    );
+}
+
 /// That this host answers `args` with not supported, exit 1.
 fn is_not_supported(args: &[&str]) {
     let (code, stdout, stderr) = Host::run_once(FakePlatform::new(), args);
