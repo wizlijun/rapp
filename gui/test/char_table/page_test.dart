@@ -272,8 +272,10 @@ void main() {
       final close = tester.getRect(find.byKey(const Key('char-table-close')));
       final width = pad ? 1200.0 : 844.0;
       expect(close.size, const Size.square(charTableCloseSize));
-      expect(close.right, width - (pad ? 0 : 47) - 4, reason: 'clear of the notch');
-      expect(close.top, (pad ? 24 : 0) + 4, reason: 'under the status bar');
+      expect(close.right, width - (pad ? 0 : 47) - charTableCloseInset, reason: 'clear of the notch');
+      expect(close.top, (pad ? 24 : 0) + charTableCloseInset, reason: 'under the status bar');
+      // Inside the 60×60 the page keeps clear from the safe area's top right corner (round table v0.3.27).
+      expect(charTableCloseInset + charTableCloseSize, lessThanOrEqualTo(60));
       expect(find.descendant(of: find.byKey(const Key('char-table-close')), matching: find.byIcon(Icons.close)),
           findsOneWidget);
       await tester.tap(find.byKey(const Key('char-table-close')));

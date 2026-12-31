@@ -52,8 +52,10 @@ const charProbeQueries = ['gl=32', 'wasm=1', 'live=3'];
 
 const _sideways = [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight];
 
-/// The close button's tap area, inside the safe area 4 px from the top and the right (the round part is 36).
+/// The close button's tap area, inside the safe area [charTableCloseInset] from the top and the right (the round part is
+/// 36). The page keeps 60×60 from the safe area's top right corner clear for it (round table v0.3.27).
 const charTableCloseSize = 44.0;
+const charTableCloseInset = 8.0;
 
 class CharTablePage extends StatefulWidget {
   const CharTablePage({super.key, required this.make, required this.pad, this.chat, this.bridge});
@@ -260,7 +262,7 @@ class _CharTablePageState extends State<CharTablePage> {
   /// probe page.
   Widget _close(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(charTableCloseInset),
       child: Semantics(
         button: true,
         label: context.commonWords.close,
