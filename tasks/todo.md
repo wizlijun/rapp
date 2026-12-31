@@ -4410,6 +4410,14 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 实机 2 打开以后再新建：开在 Ghostty 里，没有这条提示
 - 没做：「恢复」改开在「终端」里时没有说明
 
+## 开终端卡住留得下证据（分支 `fix/term-stuck`，2026-12-31，东家口述问题 4）
+
+东家：「偶尔因权限问题卡住」（文本终端）。查日志时发现两处缺口，先补诊断，行为不变：别的设备开终端的 `request` 行没有耗时，开成了但等了很久的只记 `ok`；本机 app 自己的 `term_open` / `term_restore` / `term_clean_undo_app` 走 IPC，service.log 里一行都没有。现在 `open_term` / `restore_terms` / `resume_term` / `clean_undo` 的 `request` 行带 `ms`，开终端还带 `took`（只要数字）和 `instead_of`；本机 app 的三种写 `app_request`，字段相同。报告 `~/rapp/agent/250068177/crew/fb-term-stuck-report.md`。
+
+- [x] `rapp-service` 单测 2 条（先红后绿）、testkit `term` 加了 3 处断言；clippy（Mac workspace、windows-gnu workspace）、flutter analyze 通过
+- [ ] 1 装上以后在本机 ⌘T 一次、从另一台设备新建一次：service.log 里各有一行，`app_request` 和 `request`，都有 `ms`；没有终端 id、名字、目录
+- [ ] 2 下次再卡住：照报告里的 zsh-3 脚本查，按 `result` 原文对上是哪一种
+
 ## 鉴权中心：rapp auth（feat/auth，2026-12-09）
 
 规格 `docs/superpowers/specs/2026-12-08-rapp-auth-design.md`；计划 `docs/superpowers/plans/2026-12-08-rapp-auth.md`；操作说明 `docs/auth-vault.md`
