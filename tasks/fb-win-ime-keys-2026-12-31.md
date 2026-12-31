@@ -64,7 +64,7 @@
 | Windows / Linux 主控按 Alt+Shift+← / →（有项目，画面有焦点） | 左 Alt、左 Shift 按下和松开，中间没有别的键 | 被控端装了两种语言时，切输入语言 | 探针；SendInput 注入的键触不触发语言热键待实测 |
 | Windows / Linux 主控按 Ctrl+Alt+Shift+1–4 / ⏎（载入布局，画面有焦点） | Ctrl、Alt、Shift 按下和松开，中间没有数字 | 被控端可能切布局 / 语言 | 代码；待实测 |
 | 任何主控单按 Shift（比如 Mac 上搜狗 / 微信用 Shift 切本机） | Shift 按下、松开 | 被控端微软拼音切中 / 英；下一个键前 rApp 又把它切回英文 | 探针（Windows / Linux 主控）、代码（Mac：`Sources/RappSession/KeyRouting.swift` 修饰键单独也转发）；待实测 |
-| Mac 主控按 Caps Lock（macOS「用大写锁定键切换 ABC」） | Caps Lock | 被控端大写锁定被打开，之后打出大写字母 | 代码（`KeyRouting.swift` 转发 Caps Lock，`keymap.rs` 0x39 → 扫描码 0x3A）；Mac 开了这个选项时 app 还收不收得到这个键，待实测 |
+| Mac 主控按 Caps Lock（macOS「用大写锁定键切换 ABC」） | Caps Lock | 被控端大写锁定被打开，之后打出大写字母 | 代码（`KeyRouting.swift` 转发 Caps Lock，`keymap.rs` 0x39 → 扫描码 0x3A）。Brece M4 现在用 ABC，启用了 ABC 和系统简体拼音，`AppleCapsLockPressAndHoldToggleOff=0`（老布查的，表示用 Caps Lock 切 ABC 开着）。所以这台 Mac 上 Caps Lock 是用来切 ABC 的，按下时会不会转发到远端，待实测 |
 | Mac 主控按 ⌘Space / ⌃Space | 正常情况被 macOS 自己拿走（聚焦搜索 / 切输入法），不转发 | 关掉了 macOS 的这两个快捷键的话，被控端会收到 Ctrl+Space，输入法开关一次 | 代码；少见 |
 | Windows / Linux 主控按 Win+Space | 收不到 | 主控这头切不了被控端的输入法 | 探针 |
 | rApp 打开写作面板、发送、或者远端不是英文时打第一个键 | rApp 让被控端切英文：装了英文布局就切过去（`WM_INPUTLANGCHANGEREQUEST`），没装就把中文输入法设成英文模式 | 坐在被控端前的人发现输入法被切成英文；在被控端用 Shift 切了中文，打一个字就又变回英文（开「用远端输入法」才不切） | 代码（`rust/host-windows/src/win/ime.rs` `select_english`、`rust/host-core/src/session/input.rs` `select_input`、`worker_session_port.dart` `_englishFirst`） |
