@@ -27,12 +27,20 @@ internal object CharTablePage {
     private val bundleFolders = listOf("assets/", "p2l/", "probe/", "default/")
     private val themePicture = Regex("theme/[a-z0-9-]{1,32}\\.(png|webp)")
     private val tvName = Regex("[0-9a-f]{32}\\.(png|jpg|jpeg|webp|gif|heic|bmp|mp4|mov|m4v)")
+    private val onboardDevice = Regex("[A-Za-z0-9_-]{1,64}")
+    private val onboardName = Regex("[cv][1-9]-[0-9a-f]{12}\\.(png|jpg|webp|wav)")
     private val routed = Regex("files/([A-Za-z0-9_-]+\\.[A-Za-z0-9]+)")
     private val lang = Regex("[A-Za-z]{2,3}([-_][A-Za-z0-9]{1,8})?")
 
     fun isThemePicture(path: String) = themePicture.matches(path)
 
     fun isTvName(name: String) = tvName.matches(name)
+
+    /**
+     * A candidate of a Host's onboarding Dart put in the cache (onboard.dart): `onboard/<device>/<c|v><n>-<12 hex>.<kind>`, a
+     * picture or a recording (rt-ios-onboard). The device as a folder's name: letters, digits, `_` and `-`.
+     */
+    fun isOnboard(device: String, name: String) = onboardDevice.matches(device) && onboardName.matches(name)
 
     /** The page, in [lang] (letters, and a region after a `-` or `_`; anything else is `en`). */
     fun page(lang: String): String = "$ORIGIN/index.html?lang=" + (if (this.lang.matches(lang)) lang else "en")
@@ -101,6 +109,7 @@ internal object CharTablePage {
         "bmp" -> "image/bmp"
         "mp4", "m4v" -> "video/mp4"
         "mov" -> "video/quicktime"
+        "wav" -> "audio/wav"
         else -> "application/octet-stream"
     }
 
@@ -135,8 +144,9 @@ internal object CharTablePage {
 
     /**
      * What [url] means, or null (404): the page's own files from the bundle ([inBundle]: whether it has one), `packs/index.json`
-     * and the packs' pictures from [cache], the theme from the cache or the bundle, the TV's file from the cache's `tv/`, and
-     * nothing else. [cache]: `<files>/rapp/char-table`, where Dart writes `page-index.json`, `routes.json`, `files/`, `tv/`.
+     * and the packs' pictures from [cache], the theme from the cache or the bundle, the TV's file from the cache's `tv/`, the
+     * candidates of an onboarding from its `onboard/`, and nothing else. [cache]: `<files>/rapp/char-table`, where Dart writes
+     * `page-index.json`, `routes.json`, `files/`, `tv/`, `onboard/`.
      */
     fun source(url: String, cache: File?, inBundle: (String) -> Boolean): Source? {
         val parts = parts(url) ?: return null
@@ -146,6 +156,11 @@ internal object CharTablePage {
             if (!isTvName(parts[1])) return null
             val dir = cache?.let { File(it, "tv") } ?: return null
             return fileIn(dir, File(dir, parts[1]).path)?.let { Source.Cached(it, tv = true) }
+        }
+        if (parts.size == 3 && parts[0] == "onboard") {
+            if (!isOnboard(parts[1], parts[2])) return null
+            val dir = cache?.let { File(File(it, "onboard"), parts[1]) } ?: return null
+            return fileIn(dir, File(dir, parts[2]).path)?.let { Source.Cached(it) }
         }
         if (parts[0] == "packs") return routedFile(path, cache, routes(cache))?.let { Source.Cached(it) }
         if (path == "theme/theme.json" || isThemePicture(path)) return theme(path, cache, inBundle)
@@ -240,8 +255,11 @@ internal object CharTableTv {
  * here; Dart does the op (gui/lib/char_table/bridge.dart) and its answer is the reply.
  */
 internal object CharTableRt {
-    val ops = listOf("log", "say", "stop", "view", "voice", "tv", "speak")
+    val ops = listOf("log", "say", "stop", "view", "voice", "tv", "speak", "onboard")
     const val LIMIT_MAX = 50
+
+    /** The most characters of the owner's words for an onboarding (`rapp host onboard … --note`, `--words`). */
+    const val NOTE_MAX = 500
 
     /** The most characters a line to say may have (rapp speak R3.2). */
     const val SPEAK_MAX = 2000
@@ -267,6 +285,12 @@ internal object CharTableRt {
 
     /** Characters as Swift counts them (one each, whatever the UTF-16): what the limits are in. */
     private fun count(s: String) = s.codePointCount(0, s.length)
+
+    /** Which half of an onboarding: `face` or `voice`. */
+    fun half(v: Any?): String? = (v as? String)?.takeIf { it == "face" || it == "voice" }
+
+    /** The owner's words for an onboarding: a string of at most [NOTE_MAX] characters. */
+    fun note(v: Any?): String? = (v as? String)?.takeIf { count(it) <= NOTE_MAX }
 
     /** A channel's name, as `rapp tv` takes them: 1 to 20 characters, no control character. */
     fun channel(v: Any?): String? {
@@ -383,6 +407,33 @@ internal object CharTableRt {
                     ok(mapOf("action" to "stop", "token" to (token(m["token"]) ?: return no("token"))))
                 }
                 else -> no("action")
+            }
+            "onboard" -> {
+                val action = m["action"] as? String
+                if (action !in setOf("show", "start", "again", "pick", "files")) return no("action")
+                val d = device(m["device"]) ?: return no("device")
+                val args = mutableMapOf<String, Any?>("action" to action, "device" to d)
+                when (action) {
+                    "start" -> {
+                        if (!none(m["note"])) args["note"] = note(m["note"]) ?: return no("note")
+                        // As the round-table window: one half by itself is only ever the voice.
+                        if (!none(m["only"])) {
+                            if (m["only"] != "voice") return no("only")
+                            args["only"] = "voice"
+                        }
+                    }
+                    "again" -> {
+                        args["which"] = half(m["which"]) ?: return no("which")
+                        if (!none(m["words"])) args["words"] = note(m["words"]) ?: return no("words")
+                    }
+                    "pick" -> {
+                        args["which"] = half(m["which"]) ?: return no("which")
+                        val n = number(m["n"])
+                        if (n == null || n < 1 || n > 9 || n != Math.floor(n)) return no("n")
+                        args["n"] = n.toInt()
+                    }
+                }
+                ok(args)
             }
             else -> no("op")
         }

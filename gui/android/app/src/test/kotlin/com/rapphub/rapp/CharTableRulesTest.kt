@@ -239,6 +239,68 @@ class CharTableRulesTest {
         assertEquals("action", no("{\"op\":\"tv\",\"action\":\"off\"}"))
     }
 
+    /** rt-ios-onboard: the candidates Dart put in the cache's `onboard/<device>/`, by their names only; a recording as WAV. */
+    @Test fun theOnboardingsCandidatesByTheirNamesOnly() {
+        val c = cache()
+        val dir = File(c, "onboard/278612169").also { it.mkdirs() }
+        File(dir, "v1-0123456789ab.wav").writeText("RIFF....WAVE")
+        File(dir, "c2-0123456789ab.png").writeText("png")
+        File(dir, "face.png").writeText("png")
+        java.nio.file.Files.createSymbolicLink(File(dir, "c3-0123456789ab.png").toPath(), File(c, "files/aa11.png").toPath())
+        assertEquals(CharTablePage.Source.Cached(File(dir, "v1-0123456789ab.wav").canonicalFile), src("$o/onboard/278612169/v1-0123456789ab.wav", c))
+        assertEquals(CharTablePage.Source.Cached(File(dir, "c2-0123456789ab.png").canonicalFile), src("$o/onboard/278612169/c2-0123456789ab.png", c))
+        assertEquals("audio/wav", CharTablePage.type("v1-0123456789ab.wav"))
+        for (bad in listOf(
+            "onboard/278612169/face.png", "onboard/278612169/c3-0123456789ab.png", "onboard/278612169/c2-0123456789AB.png",
+            "onboard/278612169/c0-0123456789ab.png", "onboard/278612169/c2-0123456789ab.html", "onboard/278612169",
+            "onboard/2786.12169/c2-0123456789ab.png", "onboard/../onboard/278612169/c2-0123456789ab.png",
+            "onboard/278612169/x/c2-0123456789ab.png", "onboard/c2-0123456789ab.png",
+        )) {
+            assertNull(bad, src("$o/$bad", c))
+        }
+        assertNull(src("$o/onboard/278612169/v1-0123456789ab.wav", null))
+    }
+
+    /** rt-ios-onboard: the page's onboarding as the round-table window's `rapp host onboard` / `face pick` take it. */
+    @Test fun onboardArgumentsAreCheckedHere() {
+        val d = "\"device\":\"278612169\""
+        assertTrue(CharTableRt.ops.contains("onboard"))
+        assertEquals(mapOf("v" to 1, "ops" to listOf("log", "onboard")), CharTableRt.hello(mapOf("ops" to listOf("onboard", "log"))))
+        assertEquals(mapOf("action" to "show", "device" to "278612169"), ok("{\"op\":\"onboard\",\"action\":\"show\",$d}").args)
+        assertEquals(mapOf("action" to "files", "device" to "278612169"), ok("{\"op\":\"onboard\",\"action\":\"files\",$d}").args)
+        assertEquals(mapOf("action" to "start", "device" to "278612169", "note" to "话少", "only" to "voice"),
+            ok("{\"op\":\"onboard\",\"action\":\"start\",$d,\"note\":\"话少\",\"only\":\"voice\"}").args)
+        assertEquals(mapOf("action" to "start", "device" to "278612169"), ok("{\"op\":\"onboard\",\"action\":\"start\",$d,\"note\":null}").args)
+        assertEquals(mapOf("action" to "again", "device" to "278612169", "which" to "voice", "words" to "再沉一点"),
+            ok("{\"op\":\"onboard\",\"action\":\"again\",$d,\"which\":\"voice\",\"words\":\"再沉一点\"}").args)
+        assertEquals(mapOf("action" to "pick", "device" to "278612169", "which" to "face", "n" to 2),
+            ok("{\"op\":\"onboard\",\"action\":\"pick\",$d,\"which\":\"face\",\"n\":2}").args)
+        assertEquals(9, ok("{\"op\":\"onboard\",\"action\":\"pick\",$d,\"which\":\"voice\",\"n\":9.0}").args["n"])
+        ok("{\"op\":\"onboard\",\"action\":\"start\",$d,\"note\":\"" + "字".repeat(CharTableRt.NOTE_MAX) + "\"}")
+        val long = "字".repeat(CharTableRt.NOTE_MAX + 1)
+        for ((body, why) in listOf(
+            "{\"op\":\"onboard\"}" to "action",
+            "{\"op\":\"onboard\",\"action\":\"seal\",$d}" to "action",
+            "{\"op\":\"onboard\",\"action\":\"show\"}" to "device",
+            "{\"op\":\"onboard\",\"action\":\"show\",\"device\":\"a b\"}" to "device",
+            "{\"op\":\"onboard\",\"action\":\"start\",$d,\"only\":\"face\"}" to "only",
+            "{\"op\":\"onboard\",\"action\":\"start\",$d,\"note\":3}" to "note",
+            "{\"op\":\"onboard\",\"action\":\"start\",$d,\"note\":\"$long\"}" to "note",
+            "{\"op\":\"onboard\",\"action\":\"again\",$d}" to "which",
+            "{\"op\":\"onboard\",\"action\":\"again\",$d,\"which\":\"hair\"}" to "which",
+            "{\"op\":\"onboard\",\"action\":\"again\",$d,\"which\":\"face\",\"words\":\"$long\"}" to "words",
+            "{\"op\":\"onboard\",\"action\":\"pick\",$d,\"n\":1}" to "which",
+            "{\"op\":\"onboard\",\"action\":\"pick\",$d,\"which\":\"face\"}" to "n",
+            "{\"op\":\"onboard\",\"action\":\"pick\",$d,\"which\":\"face\",\"n\":0}" to "n",
+            "{\"op\":\"onboard\",\"action\":\"pick\",$d,\"which\":\"face\",\"n\":10}" to "n",
+            "{\"op\":\"onboard\",\"action\":\"pick\",$d,\"which\":\"face\",\"n\":1.5}" to "n",
+            "{\"op\":\"onboard\",\"action\":\"pick\",$d,\"which\":\"face\",\"n\":\"1\"}" to "n",
+            "{\"op\":\"onboard\",\"action\":\"pick\",$d,\"which\":\"face\",\"n\":true}" to "n",
+        )) {
+            assertEquals(body, why, no(body))
+        }
+    }
+
     @Test fun speakArgumentsAreCheckedHere() {
         assertEquals(mapOf("action" to "start", "device" to "d1", "text" to "你好", "token" to "a-1"), ok("{\"op\":\"speak\",\"action\":\"start\",\"device\":\"d1\",\"text\":\"  你好 \",\"token\":\"a-1\"}").args)
         assertEquals("native", ok("{\"op\":\"speak\",\"action\":\"start\",\"device\":\"d1\",\"text\":\"x\",\"token\":\"a\",\"play\":\"native\"}").args["play"])
