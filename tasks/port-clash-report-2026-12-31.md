@@ -225,3 +225,10 @@ git commit -F /Users/bruce/rapp/agent/250068177/crew/port-clash-test-commit-msg.
 - B 改了时限以后绿不绿、E 是不是我的改动造成的：等第四份脚本。
 - Windows 门禁：bundle 暂不发。
 - **没合进 main**，没推送，没发版。
+
+## 第 4 轮结果（2026-12-31，zsh-3 跑 fb-ports-zsh3-4.sh、老庇跑 Windows 门禁；森·太一补记）
+
+- **复现测试 B 绿了**：`a_kept_server_slow_to_stop_has_its_port_back_when_it_comes_again` 1/1 过（13.21s），holder 等了 6.06 秒才退，服务写的是 ["bound","hup","bound"]，没有 in use。全文 /Users/bruce/rapp/agent/250068177/crew/fb-ports-zsh3-4.out。
+- **serve 那 40 条不是这次改的**：同样条件（ulimit -n 4096、RUST_TEST_THREADS=4、kern.tty.ptmx_max=511）下，main（e5f5792bf）serve 全量 215 过 1 挂，分支（52f811407）216 过 1 挂，挂的是同一条本机固有的 serve.rs:5006；只在分支上挂的 0 条。第 3 份脚本那 40 条是没设 fd 上限和并发数、pty 用光了。
+- **Windows 门禁过了**（老庇，52f811407）：rapp-term --lib 878/878、win_fg 4/4、win_local 8/8、win_run 11/11、win_serve 4/4，hub_ports / share_kind / share_lease / share_numbers / share_set 全 0 失败，workspace clippy 0 告警，flutter analyze 0 问题；全量 check-windows.ps1 剩下的失败是既有 Idle 并发和环境基线。实机 ConPTY：结束一个跑 python HTTP 服务的终端，服务 49ms 退出并放掉端口，rapp-term 139ms 后退出、删 .port 文件（exit 0），服务先退、终端后消失。报告 port-clash-win/report-windows.md。
+- **还没合进 main**：等东家一句话。
