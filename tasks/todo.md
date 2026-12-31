@@ -76,22 +76,25 @@
 
 装好新版以后，按这个顺序，前一条没做不做后一条：
 
-- [ ] 搬家：在有角色包的那台 Mac 上，东家在自己的终端里跑一次 `rapp host wear import`，把本机 `~/.rapp-roundtable/` 里七位的衣服存进中心服务。还没跑过
-- [ ] 搬家：东家把现在这张底图存成第一套主题并用上：照 `docs/roundtable/theme-spec.md` 备好文件夹，`rapp rt theme save <文件夹> --name <名字> --use`。还没跑过
-- [ ] 会读中心服务的圆桌窗口装好、看到衣服和主题都对，才把技能 `rapp-host-look`、`rapp-host-draw` 里的 `rapp-roundtable wardrobe` 换成 `rapp host wear`（用词有测试钉着：`rust/patrol/src/install.rs`）。换早了，Host 换的衣服窗口看不见
-- [ ] 手机也装了新版、不再问电脑要导出以后，才退掉 `rt_index`、`rt_file` 和 `rapp-roundtable export`
+- [x] 搬家：衣服。12-31 13:20–13:52 七位各自在自己那台用 `rapp host wear add <包> --wear` 传了现在那身，七位都在中心服务里，现穿的都是 `legacy`。**和规格不一样**：规格第 6 节写「每台各跑一次 `wear import` 就把七位都搬了」，代码里 `wear import` 只搬本机这位 Host 的（`--on` 别人的要东家凭据），所以没用 import。代码没改，规格加了修订注
+- [x] 搬家：主题。zsh-5 12-31 用 `rapp rt theme save … --name 小队的屋子 --use` 存进中心服务（`th-doio76kr`），用的是圆桌自带默认主题那六张 WebP，拉回来 sha256 一致
+- [x] 技能换成 `rapp host wear`（`feat/rt-data-finish`）。前提已满足：zsh-5 12-31 用真 rapp 0.15.304/305 验过圆桌窗口 v0.3.24/25 读中心服务。改法：Host 自己用 `rapp host wear use/add` 换上、放进衣橱，东家的话写 `--by owner`；不再经过「开窗口那台的 Host」（它没有东家凭据，放不进别人的衣橱）。`rapp-host-review`、`rapp-host-maze` 里交给那台 Host 的两句也跟着改了。用词测试 `look_skills_say_the_rules`，`SHIPPED` 加了 4 个摘要。升级以后服务自己换上新的技能文本（`rust/service/src/host/skills.rs` 调 `install::refresh`），Host 自己改过的不动
+- [ ] 手机也装了新版、不再问电脑要导出以后，才退掉 `rt_index`、`rt_file` 和 `rapp-roundtable export`。还差：① 手机直读中心服务的版本（0.15.305 起）发出去，东家的每部手机都装上；② 真机上看过手机在中心服务里有主题和衣服时不再取导出（下面「一位 Host 换一身…手机」那条）；③ 手机现在某一项中心服务里没有就从电脑导出补（计划 Task 8），退掉导出前要先把这一步改成用自带的主题和新人
 
-真机检查（都没验过）：
+真机检查（打了勾的是 12-31 用 testkit 两台假中心服务代替真机验的，只验服务这边；窗口、手机上看到的另列一条）：
 
 - [ ] 一位 Host 在一台电脑上换一身，另一台电脑和手机的圆桌都换成这一身
 - [ ] 存两套主题，`rapp rt theme use` 来回切：电脑和手机都跟着换，切回去不用重传图；`use --default` 换回自带的
 - [ ] 照 `docs/roundtable/theme-spec.md` 让 Codex 做一套，再只换一块用 `--base` 交：交得上去，摆出来对
 - [ ] 断网：桌子和角色照样摆出来，标成离线；连上以后自己更新
-- [ ] 清掉本机缓存再打开圆桌：自己重新拉齐；中心服务连不上、本机又没有缓存时，用自带的主题和新人
-- [ ] 在 Host 的终端里跑 `rapp rt theme use`：被拒（退出码 5）；`submit` 能交
-- [ ] 东家「先别换」「换回去」照旧管用；东家点名的那一身不受拦
-- [ ] 带图的备份和恢复：`rapp center backup` 以后在另一台 `rapp center restore`，主题、衣服、身份的图都在
-- [ ] 声音样本：存进中心服务，另一台取得到、放得出
+- [x] 清掉本机缓存，服务这边：缓存清了自己重新拉齐，和清之前一样；中心服务连不上、本机又没有缓存时 `rapp rt pull` 退出 4、什么也不写（testkit `rt_data::a_cleared_copy_comes_again_and_with_nothing_kept_nothing_is_made`）
+- [ ] 清掉本机缓存，窗口这边：删掉圆桌窗口的本机缓存（`characters/`、`wardrobe/`、`theme/`）再打开圆桌，自己重新拉齐；关掉中心服务再删缓存打开，用自带的主题和新人
+- [x] 在 Host 的终端里跑 `rapp rt theme use`：被拒（退出码 5）；`submit` 能交。testkit `rt_data::with_no_center_the_copy_stays_and_only_the_owner_does_the_owners` 用拿不到 `owner.token` 的目录当 Host（Host 沙箱就是这样挡的），`keep`、`use`、`use --default`、`rm`、`save`、`recruit use`、`wear back --on` 都退出 5，`submit` 交得上
+- [x] 东家「先别换」「换回去」、点名的那一身，服务这边：从另一台用东家凭据 `hold`，Host 换被拒（`hold`）；东家点名照样换上；`back` 以后 Host 7 天内穿不回那身（`avoid`），东家点名还能穿（testkit `rt_data::the_owners_hold_back_and_choice_from_the_other_computer`）
+- [ ] 东家「先别换」「换回去」、点名的那一身，窗口这边：在圆桌窗口的衣橱里点这三样，桌上照着变
+- [x] 带图的备份和恢复：中心服务那台取一份备份，拷到另一台 `rapp center restore --yes`，原来那台的中心服务关掉、另一台的缓存清空，主题、新人、衣服的图和声音样本逐字节都在（testkit `rt_data::a_backup_restored_on_the_other_device_has_the_pictures`）
+- [x] 声音样本：存进中心服务，另一台取得到，逐字节一样（testkit `rt_data::themes_recruits_outfits_and_a_voice_reach_the_other_device`）
+- [ ] 声音样本：另一台取下来的放得出声
 
 ## 会话运行看板：真机检查（RAPP-261224-02，规格 `docs/superpowers/specs/2026-12-13-rapp-project-canvas-design.md` §10.1.1，计划 `docs/superpowers/plans/2026-12-25-rapp-session-board.md`，分支 `feat/rt-board`）
 - [ ] 新版装好后，在 Mac 的 rApp 里打开项目 rapp 的画布「rt-board-test」（本机测试画布，配置 `canvas/rt-board-test.board.json`）：每分钟跑一次 `scripts/canvas-live-sessions.sh --config canvas/rt-board-test.board.json` 后，每个 agent 会话一张卡，组名在行头，「未分组」在最后
