@@ -106,13 +106,13 @@ fn row(key: &str) -> Value {
     json!({"id":format!("term:pty:{key}"),"host":null,"name":key,"command":"bash","panes":1,"attached":0,"activity":0,"dead":false,"unread":false})
 }
 
-/// A `fake_rows` item: a key, or `{"key","ps"?,"title"?,"fg"?,"name"?}` whose other fields go on the row as they are.
+/// A `fake_rows` item: a key, or `{"key","ps"?,"title"?,"fg"?,"name"?,"host_agent"?}` whose other fields go on the row as they are.
 fn fake_row(item: &Value) -> Option<Value> {
     if let Some(key) = item.as_str() {
         return Some(row(key));
     }
     let mut r = row(item["key"].as_str()?);
-    for f in ["ps", "title", "fg", "name"] {
+    for f in ["ps", "title", "fg", "name", "host_agent"] {
         if let Some(v) = item.get(f).filter(|v| !v.is_null()) {
             r[f] = v.clone();
         }
@@ -248,6 +248,24 @@ fn conn(mut s: TcpStream, token: &str, config_path: &str) {
                 Ok(_) => {
                     log(&format!("{verb} {req}"));
                     if req["term"] == "term:pty:gone" { json!({"error":"not-found"}) } else { json!({"ok":true}) }
+                }
+            };
+            send(&mut s, &v);
+        }
+        // `rapp term ls` (serve's `told`): the rows as `list` has them, each with its id, name and `host_agent`.
+        Some("told") => {
+            let v = match cfg {
+                Err(e) => json!({"error":e}),
+                Ok(c) => {
+                    let rows = term_list(&c)["terms"].as_array().cloned().unwrap_or_default();
+                    let told = |r: &Value| {
+                        let mut t = json!({"id": r["id"], "name": r["name"]});
+                        if r["host_agent"] == true {
+                            t["host_agent"] = json!(true);
+                        }
+                        t
+                    };
+                    json!({"ok":true,"busy":false,"terms":rows.iter().map(told).collect::<Vec<_>>()})
                 }
             };
             send(&mut s, &v);

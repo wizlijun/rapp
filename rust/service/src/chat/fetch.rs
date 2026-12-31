@@ -38,10 +38,41 @@ pub fn devices(state: &State) -> Vec<Dev> {
     out
 }
 
-/// The device named `word` (its id or its name, in any case).
+/// The device named `word` (its id or its name, in any case): one of [`devices`], else one that `rapp term` and `rapp host
+/// send` find (`ipc::device_or_id`): by the name the center service keeps for it, or by its id alone (chat-unknown 12-31:
+/// a Host seated by another device, reached by the relay, was `unknown device` here and nowhere else).
 pub fn device(state: &State, word: &str) -> Option<Dev> {
     let w = word.to_lowercase();
-    devices(state).into_iter().find(|d| d.id.to_lowercase() == w || d.name.to_lowercase() == w)
+    let mut devs = devices(state);
+    if let Some(i) = devs.iter().position(|d| d.id.to_lowercase() == w || d.name.to_lowercase() == w) {
+        return Some(devs.swap_remove(i));
+    }
+    match crate::ipc::device_or_id(state, word) {
+        crate::ipc::Device::Remote(id, name) => Some(Dev { id, name, local: false }),
+        crate::ipc::Device::Local => devs.into_iter().next(),
+        crate::ipc::Device::Unknown => None,
+    }
+}
+
+/// The seats (`seats`, device ids) that are not among `devs` and that [`device`] still finds: a Host another device
+/// seated, whose device is not in this one's list but can be asked all the same. Named by the center service, else by the
+/// name the seats keep for its device (`names`), else by its id.
+pub fn seated(state: &State, devs: &[Dev], seats: &[String], names: impl Fn(&str) -> Option<String>) -> Vec<Dev> {
+    let mut out: Vec<Dev> = Vec::new();
+    for id in seats {
+        if devs.iter().chain(out.iter()).any(|d| &d.id == id) {
+            continue;
+        }
+        if let Some(mut d) = device(state, id).filter(|d| !d.local && &d.id == id) {
+            if d.name == d.id {
+                if let Some(n) = names(id).filter(|n| !n.is_empty()) {
+                    d.name = n;
+                }
+            }
+            out.push(d);
+        }
+    }
+    out
 }
 
 /// The Host's terminal among the rows of `term_ls`.

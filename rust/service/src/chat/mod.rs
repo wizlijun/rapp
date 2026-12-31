@@ -481,11 +481,18 @@ fn with_duty(s: Seats, on_duty: &[String], named: &[(String, String, String, Opt
 
 async fn ls(state: &Arc<State>) -> Value {
     let started = Instant::now();
-    let devs = fetch::devices(state);
-    // Every piece at once, none waited for long (chat-ls-fast).
-    let (found, (s, at), context, events, face, cards, tasks, tv_doc) = tokio::join!(
+    let mut devs = fetch::devices(state);
+    // Every piece at once, none waited for long (chat-ls-fast). A seat whose device is not in the list but can be asked
+    // (chat-unknown) is asked once the seats are read.
+    let seated = async {
+        let (s, at) = seats_now(state).await;
+        let more = fetch::seated(state, &devs, &s.seats, |id| s.names.get(id).map(|n| n.1.clone()));
+        let found = found_all(state, &more).await;
+        ((s, at), more, found)
+    };
+    let (mut found, ((s, at), more, more_found), context, events, face, cards, tasks, tv_doc) = tokio::join!(
         found_all(state, &devs),
-        seats_now(state),
+        seated,
         context_now(state),
         events_now(state),
         face_now(state),
@@ -493,6 +500,8 @@ async fn ls(state: &Arc<State>) -> Value {
         crate::host::onboard::tasks_now(state, now()),
         tv_now_doc(state)
     );
+    devs.extend(more);
+    found.extend(more_found);
     let on_duty: Vec<String> = found.iter().filter(|f| matches!(f.0.row, Ok(Some(_)))).map(|f| f.0.dev.id.clone()).collect();
     // What the seats keep of each Host on duty here, for the devices that do not know it: its name and its device's.
     let named: Vec<(String, String, String, Option<String>)> = found
