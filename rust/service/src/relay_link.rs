@@ -480,19 +480,16 @@ async fn serve_relayed(state: Arc<State>, stream: Pipe, from: String, prio: Prio
         }
         return;
     }
-    // A session counts while its request is served; forwards, files and channels go through the pacer.
+    // A session counts while its request is served. Forwards and channels give way to sessions by priority only, the
+    // bucket is not theirs (pace-fair, 2026-12-31); files fetched from here still go through it (`peer::serve_value`).
     let mut _session = None;
-    let mut pipe = pipe;
     match Op::deserialize(&v) {
         Ok(Op::Mux) if state.channels => {
-            // Requests on the channel's substreams are paced with it and never count as sessions
-            // (the hub never sends `Open` over a channel).
-            let pipe = state.pacer.wrap(pipe);
+            // Requests on the channel's substreams never count as sessions (the hub never sends `Open` over a channel).
             return crate::channel::serve(state, pipe, prio, peer).await;
         }
         Ok(Op::Forward { .. } | Op::KvmUdp { .. } | Op::ResGet { .. } | Op::ResPreview { .. } | Op::ResPut { .. }) => {
             prio.set(state.forward_priority);
-            pipe = state.pacer.wrap(pipe);
         }
         // EndTerm, ForgetTerms, ParkTerm and the inventory are no session: they are left out on purpose.
         Ok(Op::Open { .. } | Op::OpenTerm { .. } | Op::RestoreTerms { .. } | Op::ResumeTerm { .. } | Op::CleanUndo { .. }) => _session = Some(state.pacer.session()),

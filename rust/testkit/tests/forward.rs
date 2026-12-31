@@ -1929,6 +1929,95 @@ async fn a_session_turns_pacing_on_and_off() {
     assert!(off["secs"].is_u64() && off["kbps"].is_u64(), "{off}");
 }
 
+/// 1 MiB: at the floor (256 kbit/s) 33 s, and still about 6 s ramping up from it at 5% a tick (9.5 s measured for 4 MiB).
+const BULK: usize = 1 << 20;
+/// What a forward that is not held back moves BULK in, here, with room for a busy machine.
+const UNPACED: Duration = Duration::from_secs(3);
+
+/// A local port that sends `n` bytes of 7 to whoever connects.
+async fn source(n: usize) -> (u16, tokio::task::JoinHandle<()>) {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let task = tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let _ = tcp.write_all(&vec![7u8; n]).await;
+                let _ = tcp.shutdown().await;
+            });
+        }
+    });
+    (port, task)
+}
+
+/// BULK through `pipe` to the echo and back: how long, from the first byte written to the last read.
+async fn echo_bulk<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(pipe: S) -> Duration {
+    let (mut r, mut w) = tokio::io::split(pipe);
+    let t = std::time::Instant::now();
+    let writer = tokio::spawn(async move { w.write_all(&vec![7u8; BULK]).await.unwrap() });
+    let mut got = vec![0u8; BULK];
+    tokio::time::timeout(Duration::from_secs(60), r.read_exact(&mut got)).await.unwrap().unwrap();
+    writer.await.unwrap();
+    assert!(got.iter().all(|&b| b == 7));
+    t.elapsed()
+}
+
+/// 峻哥 2026-12-31「转发免限速」: the phone with a terminal open through the relay turned pacing on, and its own forward
+/// (the 8101 it listens to speech on) was held at 256 kbit/s. With pacing on for that session, a forward from the same
+/// device, on its own stream, runs at full speed (pace-fair).
+#[tokio::test]
+async fn a_forward_from_the_device_with_a_session_is_not_paced() {
+    let (source_port, _source) = source(BULK).await;
+    let (rig, a, _b) = pacing_pair(true, source_port).await;
+    let (_s, v, conn) = a_session(&rig, &a).await;
+    let on = wait_log(a.home.path(), "pace", |v| v["on"] == true).await;
+    assert!(on["kbps"].as_u64().unwrap() >= 256, "{on}");
+    // One way, A to the device (the way pacing holds back): an echo both ways on a lone relayed stream sometimes stalls,
+    // with pacing off too (pace-fair report §5).
+    let mut pipe = relayed_request(&conn, &v.id, &a.id, &rig.key, json!({"op":"forward","port":source_port})).await;
+    let r = tokio::time::timeout(WAIT, read_json(&mut pipe)).await.unwrap().unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    let t = std::time::Instant::now();
+    let mut got = vec![0u8; BULK];
+    tokio::time::timeout(Duration::from_secs(60), pipe.read_exact(&mut got)).await.unwrap().unwrap();
+    let took = t.elapsed();
+    assert!(got.iter().all(|&b| b == 7));
+    println!("took {took:?}");
+    assert!(took < UNPACED, "{BULK} bytes took {took:?} with pacing on");
+    assert_eq!(pace_lines(&a).last().unwrap()["on"], true, "the session still paces");
+}
+
+/// The same through a channel from that device: the channel and its forwards are not paced either.
+#[tokio::test]
+async fn a_channel_from_the_device_with_a_session_is_not_paced() {
+    let (port, _echo) = echo().await;
+    let (rig, a, _b) = pacing_pair(true, port).await;
+    let (_s, v, conn) = a_session(&rig, &a).await;
+    wait_log(a.home.path(), "pace", |v| v["on"] == true).await;
+    let mut pipe = relayed_request(&conn, &v.id, &a.id, &rig.key, json!({"op":"mux"})).await;
+    let r = tokio::time::timeout(WAIT, read_json(&mut pipe)).await.unwrap().unwrap();
+    assert_eq!(r, json!({"ok":true}));
+    let (r, w) = tokio::io::split(pipe);
+    let mux = Mux::client(async move { Ok(Box::new(r) as Reader) }, Box::new(w) as Writer);
+    let (r, s) = sub_request(&mux, json!({"op":"forward","port":port})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let took = echo_bulk(s).await;
+    println!("took {took:?}");
+    assert!(took < UNPACED, "{BULK} bytes took {took:?} with pacing on");
+}
+
+/// Another device's forward (B's `rapp pipe`, a channel) while a session paces A: full speed too.
+#[tokio::test]
+async fn another_devices_forward_is_not_paced_by_a_session() {
+    let (port, _echo) = echo().await;
+    let (rig, a, b) = pacing_pair(true, port).await;
+    let fwd = held_forward(&b, &a, port).await;
+    let (_s, _v, _conn) = a_session(&rig, &a).await;
+    wait_log(a.home.path(), "pace", |v| v["on"] == true).await;
+    let took = echo_bulk(fwd).await;
+    println!("took {took:?}");
+    assert!(took < UNPACED, "{BULK} bytes took {took:?} with pacing on");
+}
+
 #[tokio::test]
 async fn a_failed_open_does_not_leave_pacing_on() {
     let (port, _echo) = echo().await;
