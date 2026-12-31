@@ -46,6 +46,21 @@ void main() {
     expect(make(ime: false, chosen: false).voice, isNull);
   }, variant: desktop);
 
+  test('a voice that comes after the app is up is taken once, and the app is told (android-parity)', () {
+    final s = MainState(hub: HubClient(FakeTransport()), data: DataDir(tmp.path), prefs: UiPrefs(), port: port);
+    addTearDown(s.dispose);
+    expect(s.voice, isNull);
+    var told = 0;
+    s.addListener(() => told++);
+    final v = FakeVoice();
+    s.adoptVoice(v);
+    expect(s.voice, same(v));
+    expect(told, 1);
+    s.adoptVoice(FakeVoice());
+    expect(s.voice, same(v), reason: 'one already there stays');
+    expect(told, 1);
+  });
+
   testWidgets('no switch elsewhere: voice as before', (t) async {
     final s = make(ime: true, chosen: false);
     expect(s.voiceSwitchable, isFalse);

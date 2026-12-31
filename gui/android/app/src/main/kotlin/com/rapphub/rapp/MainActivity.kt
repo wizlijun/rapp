@@ -69,6 +69,7 @@ class MainActivity : FlutterFragmentActivity() {
         speech.onRequestPermissionsResult(requestCode, grantResults)
         pos.onRequestPermissionsResult(requestCode, grantResults)
         host.alerts.onPermission(requestCode, grantResults)
+        Files.onCameraPermission(this, requestCode, grantResults)
     }
 
     override fun onDestroy() {

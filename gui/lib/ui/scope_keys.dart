@@ -11,13 +11,14 @@ import 'main_state.dart';
 bool get _apple => defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.iOS;
 
 /// What the project menu shows on the row [delta] (-1 or 1) steps to: this device's key, or null where it shows none
-/// (Android for now; an iPad or iPhone with no keyboard attached).
+/// (a phone or tablet with no keyboard attached).
 String? scopeKeyLabel(int delta) {
   final arrow = delta < 0 ? '←' : '→';
   return switch (defaultTargetPlatform) {
     TargetPlatform.macOS => '⌃⌘$arrow',
     TargetPlatform.iOS => keyboardAttached.value ? '⌃⌘$arrow' : null,
     TargetPlatform.windows || TargetPlatform.linux => 'Alt+Shift+$arrow',
+    TargetPlatform.android => keyboardAttached.value ? 'Alt+Shift+$arrow' : null,
     _ => null,
   };
 }

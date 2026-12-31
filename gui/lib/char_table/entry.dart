@@ -1,7 +1,7 @@
 // 「圆桌骑士」 (Round table knights): where the character table is opened from (iOS spec §17 item 18; plan Task 16, as
 // 峻哥 set it on 12-29). It sits above 「圆桌画布」 wherever that is: in the needs-you list on an iPad or a computer, and
 // at the top of the chat list on an iPhone (which has no 「圆桌画布」 of its own; the row goes above 「大群」).
-//  - iPhone, iPad: [charTableEntry] (made by mainMobile on iOS) opens [charTablePageOf]. The row shows only once pictures
+//  - iPhone, iPad, an Android phone or tablet: [charTableEntry] (made by mainMobile) opens [charTablePageOf]. The row shows only once pictures
 //    were found, the center service's or a computer's, or some are kept here ([charTableShown]); debug builds show it
 //    anyway ([charTableShowUnfound]).
 //  - A computer: the row is whatever [deskRtKnightsOpen] holds; nothing there, no row.
@@ -29,7 +29,7 @@ import 'sync.dart';
 /// itself before calling it. On an iPhone or iPad [charTableEntry] wins and this is not read.
 final deskRtKnightsOpen = ValueNotifier<VoidCallback?>(null);
 
-/// The entry on an iPhone or iPad; null elsewhere (and before mainMobile makes it).
+/// The entry on a phone or tablet (iOS, Android); null elsewhere (and before mainMobile makes it).
 final charTableEntry = ValueNotifier<CharTableEntry?>(null);
 
 /// Debug builds show the row with nothing found (for I0 and the simulator); tests set it.
@@ -115,10 +115,15 @@ class CharTableEntry extends ChangeNotifier {
 CharTableCache charTableCacheOf(String root, IosChannel channel) =>
     CharTableCache(Directory('$root/char-table'), noBackup: channel.excludeFromBackup);
 
-/// The entry of this iOS app: [cache] at `Application Support/rapp/char-table`, the pictures by the hub.
-CharTableEntry charTableEntryOf(MainState s, PhoneNav nav, CharTableCache cache, {required bool pad}) {
+/// The cache of the Android app: `<files>/rapp/char-table`, where CharTable.kt reads it. Nothing to keep out of backups:
+/// the app has none (`allowBackup="false"`).
+CharTableCache charTableCacheAt(String root) => CharTableCache(Directory('$root/char-table'));
+
+/// The entry of this app: [cache] (`Application Support/rapp/char-table` on iOS, [charTableCacheAt] on Android), the
+/// pictures by the hub. [pad] is asked each time the table opens: an Android fold or a window in split screen changes.
+CharTableEntry charTableEntryOf(MainState s, PhoneNav nav, CharTableCache cache, {required bool Function() pad}) {
   final sync = charTableSyncOf(s, cache);
-  return CharTableEntry(heard: s, sync: sync, page: (_) => charTablePageOf(s, nav, pad: pad, sync: sync));
+  return CharTableEntry(heard: s, sync: sync, page: (_) => charTablePageOf(s, nav, pad: pad(), sync: sync));
 }
 
 /// What a tap on 「圆桌骑士」 does here, given the context of the tap; null: no row. Rebuilds when that changes.

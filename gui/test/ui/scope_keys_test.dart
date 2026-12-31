@@ -128,12 +128,15 @@ void main() {
     }
   });
 
-  testKeys('android steps with alt-shift but shows no keys', (tester) async {
+  testKeys('android steps with alt-shift; the keys show only with a keyboard, as on an iPad (android-parity)', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     final (s, a, _) = state();
     expect(scopeKeyLabel(-1), isNull);
     expect(await chord(tester, s, _pc), (true, true, true));
     expect(s.currentProject, a);
+    keyboardAttached.value = true;
+    addTearDown(() => keyboardAttached.value = false);
+    expect((scopeKeyLabel(-1), scopeKeyLabel(1)), ('Alt+Shift+←', 'Alt+Shift+→'));
   });
 
   testKeys('with no project the keys are left to whoever has the keyboard', (tester) async {

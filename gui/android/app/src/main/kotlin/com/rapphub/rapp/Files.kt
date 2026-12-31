@@ -1,5 +1,6 @@
 package com.rapphub.rapp
 
+import android.Manifest
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -9,6 +10,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -123,6 +125,10 @@ object Files {
             it.photo?.parentFile?.deleteRecursively()
             it.result.success(null)
         }
+        askingCamera?.takeIf { it.gone }?.let {
+            askingCamera = null
+            it.result.success(null)
+        }
     }
 
     /** The picker for several files; the answer comes back through [onPicked]. One at a time: the second gets `busy`. */
@@ -192,14 +198,25 @@ object Files {
 
     private var attaching: Attaching? = null
 
+    const val ASK_CAMERA = 7103
+
+    /** 拍照 waiting for the camera's permission ([onCameraPermission]). */
+    private var askingCamera: Asked? = null
+
     /**
      * Attachments for a text terminal (session-resources spec §15) from [kind]; the answer comes back through
-     * [onAttachments]. One at a time: the second gets `busy`. The camera is another app's, so no permission is needed
-     * (CAMERA must stay out of the manifest: declared, it would be).
+     * [onAttachments]. One at a time: the second gets `busy`. The camera is another app's, but CAMERA is in the manifest
+     * (扫码加设备), and then the system's camera refuses an app that has not been given it (a SecurityException): it is asked
+     * for first, as iOS asks; refused, the answer is `no_camera` (android-parity).
      */
     fun pickAttachments(activity: Activity?, kind: String, result: MethodChannel.Result) {
-        if (attaching != null) return result.error("busy", "a picker is already open", null)
+        if (attaching != null || askingCamera != null) return result.error("busy", "a picker is already open", null)
         if (activity == null) return result.error("no_activity", "no window", null)
+        if (kind == "camera" && activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            askingCamera = Asked(result, activity)
+            activity.requestPermissions(arrayOf(Manifest.permission.CAMERA), ASK_CAMERA)
+            return
+        }
         fun open(intent: Intent) = activity.startActivityForResult(intent, PICK_ATTACHMENTS)
         fun documents(type: String) = open(
             Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -235,6 +252,14 @@ object Files {
             photo?.parentFile?.deleteRecursively()
             result.error("failed", null, null)
         }
+    }
+
+    /** From MainActivity.onRequestPermissionsResult: the camera's permission came back; given, 拍照 goes on. */
+    fun onCameraPermission(activity: Activity, requestCode: Int, grantResults: IntArray) {
+        if (requestCode != ASK_CAMERA) return
+        val a = askingCamera ?: return
+        askingCamera = null
+        if (cameraGranted(grantResults)) pickAttachments(activity, "camera", a.result) else a.result.error("no_camera", null, null)
     }
 
     /**
@@ -388,7 +413,9 @@ object Files {
             }
             "openFile" -> run(call, result) { path ->
                 val file = File(path)
-                val view = Intent(Intent.ACTION_VIEW).setDataAndType(uriFor(ctx, path), mime(file))
+                // A video plays in rApp, as iOS's preview plays it (android-parity); anything else in another app.
+                val view = if (playsInApp(mime(file)) && file.isFile) Intent(ctx, VideoActivity::class.java).putExtra(VideoActivity.PATH, file.path)
+                else Intent(Intent.ACTION_VIEW).setDataAndType(uriFor(ctx, path), mime(file))
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 main.post {
                     if (view.resolveActivity(ctx.packageManager) == null) {
@@ -563,7 +590,7 @@ object Files {
         }
     }
 
-    private fun mime(f: File): String {
+    internal fun mime(f: File): String {
         val ext = f.extension.lowercase()
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
@@ -582,3 +609,6 @@ object Files {
         return out
     }
 }
+
+/** Whether the permissions asked were all given ([grants] from onRequestPermissionsResult; none: the question was dropped). */
+internal fun cameraGranted(grants: IntArray): Boolean = grants.isNotEmpty() && grants.all { it == PackageManager.PERMISSION_GRANTED }

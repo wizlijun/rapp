@@ -80,9 +80,10 @@ Future<void> mainMobile({
   Future<void> Function()? onBack, // Android only: the back key's last step
   bool chmodData = true, // Android passes false
   Future<VoiceInput?>? voice, // Android: the answer asked at launch; null keeps the platform default (iOS)
+  Future<VoiceInput?>? lateVoice, // Android: the voice when native answered too late for [voice]
   AndroidUpdate Function(DataDir data, MobilePaths paths, void Function(String) log)? update, // Android only: 全局设置 › 版本与升级
-  CharTableCache Function(String root)? charTableCache, // iOS only: where 「圆桌骑士」 keeps its pictures
-  bool pad = false, // iOS: an iPad (the character table's chat comes over half the window)
+  CharTableCache Function(String root)? charTableCache, // where 「圆桌骑士」 keeps its pictures (iOS, Android)
+  bool Function()? pad, // a tablet now (the character table's chat comes over half the window); null: never
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
   watchKeyboardAttached(channel); // 直打 only when the keyboard on screen is the soft one
@@ -247,6 +248,13 @@ Future<void> mainMobile({
   // build answers with its wait and wording (offline ASR design §5.3) and loads a downloaded model; the system
   // build answers notImplemented and the defaults stay.
   if (voice != null) unawaited(state.voice?.loadEngine(localDir: data.localDir));
+  if (lateVoice != null) {
+    unawaited(lateVoice.then((v) {
+      if (v == null || state.voice != null) return;
+      state.adoptVoice(v);
+      unawaited(v.loadEngine(localDir: data.localDir));
+    }));
+  }
   // iOS: the built-in input method follows 全局设置 and the session on the stage. Lives as long as the app.
   final rimeGlue = rime?.call(state);
   // Background freezes and closes every session, coming back reconnects them; the screen stays awake while
@@ -272,7 +280,7 @@ Future<void> mainMobile({
   // 「圆桌骑士」: made once; it looks for pictures now, each time the center service is connected and whenever a
   // device comes online (char-table Task 16).
   if (hubClient != null && charTableCache != null) {
-    charTableEntry.value = charTableEntryOf(state, nav, charTableCache(root), pad: pad);
+    charTableEntry.value = charTableEntryOf(state, nav, charTableCache(root), pad: pad ?? () => false);
   }
   final rootNav = GlobalKey<NavigatorState>();
   if (hubClient != null) _startPush(state: state, hub: hubClient, nav: nav, channel: channel, os: os, log: log, root: rootNav);

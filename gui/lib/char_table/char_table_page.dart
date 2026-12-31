@@ -456,7 +456,7 @@ CharTableBridge charTableBridgeOf(BuildContext context, MainState s, HubChatSour
         : CharTableTv(
             center: () => switch (s.stateSync?.link) { final l? => LinkTvCenter(l), null => null },
             logic: () => hub.alive ? HubTvLogic(hub) : null,
-            here: HubTvHere(hub, cache: cache, isOnline: s.deviceOnline),
+            here: HubTvHere(hub, cache: cache, isOnline: s.deviceOnline, base: charTableBase),
             names: () => {
               for (final h in board()?.hosts ?? const <ChatHost>[])
                 if (h.name.isNotEmpty) h.device: h.name,

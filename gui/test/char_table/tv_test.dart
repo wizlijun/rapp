@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/char_table/bridge.dart';
+import 'package:rapp/char_table/char_table_pane.dart' show charTableAndroidBase;
 import 'package:rapp/char_table/tv.dart';
 import 'package:rapp/l10n/chat/chat_l10n.dart';
 
@@ -302,6 +303,13 @@ void main() {
       final url2 = await tvServe(cache, b.path, 'rapp://1/t/b.mp4');
       expect(cache.listSync().whereType<Directory>().single.listSync().map((e) => e.path.split('/').last), [url2.split('/').last]);
       await expectLater(tvServe(cache, '${dir.path}/x.html', 'rapp://1/t/x.html'), throwsA(isA<TvGetFailed>()));
+    });
+
+    test("on Android the file's address is under the page's own made-up http origin (CharTable.kt serves it)", () async {
+      final a = File('${dir.path}/a.mp4')..writeAsBytesSync([1]);
+      final cache = Directory('${dir.path}/char-table');
+      final url = await tvServe(cache, a.path, 'rapp://1/t/a.mp4', base: charTableAndroidBase);
+      expect(url, matches(RegExp(r'^http://table\.rapp-chars\.invalid/tv/[0-9a-f]{32}\.mp4$')));
     });
 
     test('why a getting failed, as rapp tv now says it', () {

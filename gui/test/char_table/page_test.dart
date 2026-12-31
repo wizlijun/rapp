@@ -119,6 +119,38 @@ void main() {
     expect(ChannelCharTablePane().id, isNot(p.id));
   });
 
+  test('on Android the view is an AndroidView of rapp/char-table, with the same params', () {
+    currentLanguageForTest = AppLanguage.zh;
+    charTableOnAndroid = true;
+    addTearDown(() {
+      currentLanguageForTest = null;
+      charTableOnAndroid = false;
+    });
+    final p = ChannelCharTablePane();
+    final v = p.view();
+    expect(v, isA<AndroidView>());
+    final a = v as AndroidView;
+    expect(a.viewType, 'rapp/char-table');
+    expect(a.creationParams, {'id': p.id, 'lang': 'zh'});
+  });
+
+  test("the page's own address: rapp-chars://table/ on iOS, a made-up http one on Android (no custom scheme there)", () {
+    expect(charTableBase, 'rapp-chars://table/');
+    charTableOnAndroid = true;
+    addTearDown(() => charTableOnAndroid = false);
+    expect(charTableBase, 'http://table.rapp-chars.invalid/');
+    expect(charTableAndroidBase, 'http://table.rapp-chars.invalid/');
+  });
+
+  test('a tablet is a window whose shortest side is 600 or more, as the phone form has it', () {
+    expect(charTablePadOf(const Size(1280, 800)), isTrue);
+    expect(charTablePadOf(const Size(800, 1280)), isTrue);
+    expect(charTablePadOf(const Size(960, 600)), isTrue);
+    expect(charTablePadOf(const Size(840, 900)), isTrue, reason: 'a fold open');
+    expect(charTablePadOf(const Size(400, 900)), isFalse, reason: 'a fold shut');
+    expect(charTablePadOf(const Size(915, 412)), isFalse, reason: 'a phone sideways');
+  });
+
   test("the shell's events are read as the page's", () {
     expect(charTableEventOf({'what': 'ready'}), const CharTableReady());
     expect(charTableEventOf({'what': 'do', 'url': 'rapp-do:open?key=seat%3A183996212'}), const CharTableOpen('seat:183996212'));
