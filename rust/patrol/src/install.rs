@@ -24,7 +24,7 @@ pub const SKILLS: [&str; 9] = [
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 83] = [
+const SHIPPED: [&str; 87] = [
     "dfe5331a0875b983",
     "b95be32fb11e9b09",
     "5a9e88a2c8694a98",
@@ -138,6 +138,10 @@ const SHIPPED: [&str; 83] = [
     // host-onboard + face-color: the face skill with the onboard and voice sections, the main colour told apart by hue
     // or lightness, the owner's seven only noted.
     "b135d9a318d63545",
+    "4b6b8cfaa95fb559",
+    "c7805fc45f740c4d",
+    "e8e9b7d0e8776320",
+    "1a030af2658bd5bf",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
@@ -741,7 +745,7 @@ mod tests {
     fn look_skills_say_the_rules() {
         let by = |n: &str| SKILLS.iter().filter_map(|s| skill(s)).find(|s| s.name == n).unwrap_or_else(|| panic!("{n} in SKILLS")).body;
         let look = by("rapp-host-look");
-        for must in ["换装：", "rapp host tally --json", "等级不改变权限", "一天最多一次，只在梦境里", "东家的话比规矩大", "来由", "不等", "lab/look.md", "今天不换", "wardrobe", "draw", "穿那身××的", "换回去", "别换了", "可以换了", "看看衣橱", "人不变", "主色不换", "画风全体统一", "1536×2048", "原创", "rapp host look"] {
+        for must in ["换装：", "rapp host tally --json", "等级不改变权限", "一天最多一次，只在梦境里", "东家的话比规矩大", "来由", "不等", "lab/look.md", "今天不换", "rapp host wear use", "draw", "穿那身××的", "换回去", "别换了", "可以换了", "看看衣橱", "人不变", "主色不换", "画风全体统一", "1536×2048", "原创", "rapp host look"] {
             assert!(look.contains(must), "look: {must}");
         }
         let draw = by("rapp-host-draw");
@@ -759,6 +763,14 @@ mod tests {
             assert!(look.contains(must), "look: {must}");
         }
         assert!(!look.contains("圆桌骑士"), "the knights are gone (12-28)");
+        // Round-table data spec 2026-12-31 §3.2: the wardrobe is in the center service and the Host's own; it puts on its
+        // own, and the owner's words go as `--by owner`. Nobody hands a pack to the window's computer any more.
+        for must in ["rapp host wear ls --json", "rapp host wear add", "rapp host wear back --by owner", "rapp host wear hold --by owner", "rapp host wear unhold --by owner", "不加 `--on`"] {
+            assert!(look.contains(must), "look: {must}");
+        }
+        assert!(!look.contains("wardrobe` 职责") && !look.contains("开窗口那台的 Host 换上"), "look: no Host of the window's computer in between");
+        assert!(review.contains("rapp host wear add") && !review.contains("开窗口那台的设备"), "review: back to the one who wears it");
+        assert!(maze.contains("rapp host wear"), "the maze lets the Host put on its own");
         for must in ["rapp host face get", "定脸单", "定脸请求：", "排在换装单前面", "标志物每一身都要带", "rapp host face candidates", "rapp host face sheets"] {
             assert!(draw.contains(must), "draw: {must}");
         }
