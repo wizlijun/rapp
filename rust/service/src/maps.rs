@@ -4,7 +4,6 @@
 
 use crate::state::State;
 use rapp_net::log::{Log, Lvl};
-use serde_json::json;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -66,17 +65,25 @@ pub async fn place_lease(state: &Arc<State>, id: &str, leased: &Leased) -> Optio
 /// back on it, a map for a lease made or gone. `at` is the step (`ensure`, `lease`, `refresh`, `unlease`).
 pub async fn log_moves(state: &State, before: &[rapp_ports::Was], at: &str) {
     let (_, mine) = numbers(state);
-    for (ev, mut v) in rapp_ports::moved(before, &state.maps, &mine, at) {
+    for (ev, v) in rapp_ports::moved(before, &state.maps, &mine, at) {
         #[cfg(target_os = "macos")]
-        if v["by"] == "program" {
-            if let Some((pid, comm)) = listener_of(state, v["wanted"].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(0)).await {
-                v["pid"] = json!(pid);
-                v["comm"] = json!(comm);
-            }
-        }
+        let v = with_listener(state, v).await;
         let lvl = if ev == "map_yielded" { Lvl::Warn } else { Lvl::Info };
         state.log.event(lvl, ev, v);
     }
+}
+
+/// macOS: a `map_yielded` whose number a program has, with that program's pid and name when `lsof` finds it.
+#[cfg(target_os = "macos")]
+async fn with_listener(state: &State, mut v: serde_json::Value) -> serde_json::Value {
+    if v["by"] == "program" {
+        let port = v["wanted"].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(0);
+        if let Some((pid, comm)) = listener_of(state, port).await {
+            v["pid"] = serde_json::json!(pid);
+            v["comm"] = serde_json::json!(comm);
+        }
+    }
+    v
 }
 
 /// macOS: the process of this user that listens on TCP `port` (`lsof` sees no other account's), by pid and name.
@@ -104,18 +111,6 @@ fn lsof_listener(out: &str) -> Option<(u32, String)> {
     Some((pid, comm))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lsof_listener_reads_the_first_process() {
-        assert_eq!(lsof_listener("p812\ncnode\nf23\np900\ncvite\n"), Some((812, "node".into())));
-        assert_eq!(lsof_listener("p812\n"), Some((812, String::new())));
-        assert_eq!(lsof_listener(""), None);
-        assert_eq!(lsof_listener("lsof: WARNING\n"), None);
-    }
-}
 
 /// The numbers a map keeps away from (those seen on other devices, and this device's own), and
 /// this device's own.
@@ -130,4 +125,17 @@ fn numbers(state: &State) -> (Vec<u16>, Vec<u16>) {
 pub fn serve(state: &Arc<State>) -> impl Fn(TcpListener, u16) -> JoinHandle<()> {
     // Accept errors are waited out: a PC does not take a listener away.
     rapp_ports::serve(state.clone(), None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lsof_listener_reads_the_first_process() {
+        assert_eq!(lsof_listener("p812\ncnode\nf23\np900\ncvite\n"), Some((812, "node".into())));
+        assert_eq!(lsof_listener("p812\n"), Some((812, String::new())));
+        assert_eq!(lsof_listener(""), None);
+        assert_eq!(lsof_listener("lsof: WARNING\n"), None);
+    }
 }
