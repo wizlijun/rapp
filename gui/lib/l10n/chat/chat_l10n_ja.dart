@@ -673,4 +673,33 @@ class ChatL10nJa extends ChatL10n {
 
   @override
   String get rtSpeakStopped => '止めました';
+
+  @override
+  String get rtOnboardNoCenter => '未実施 · そのコンピューターはセンターサービスにつながっていません。入社の記録はそこに置かれます';
+
+  @override
+  String get rtOnboardCenterDown => 'センターサービスにつながりません。何も書かず、何も送っていません。少ししてからもう一度どうぞ';
+
+  @override
+  String get rtOnboardNoTask => 'このホストにはまだ入社のタスクを送っていません';
+
+  @override
+  String get rtOnboardNotWanted => '今回の入社ではこれを頼んでいません';
+
+  @override
+  String get rtOnboardFacePicked => '顔はもう決まっているので、あと三つは頼めません';
+
+  @override
+  String get rtOnboardVoicePicked => '声はもう決まっています。先に声をあと三つ頼んでください';
+
+  @override
+  String get rtOnboardNoCard => 'このホストにはまだ身分カードがありません';
+
+  @override
+  String get rtOnboardNoComputer => 'これをできるコンピューターがオンラインにありません';
+
+  @override
+  String rtOnboardFailed(String code) {
+    return 'できませんでした：$code';
+  }
 }

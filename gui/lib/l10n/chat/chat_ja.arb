@@ -187,5 +187,14 @@
   "rtSpeakStatus": "LLM ゲートウェイが HTTP {status} を返しました",
   "rtSpeakGatewaySays": "LLM ゲートウェイ：{message}",
   "rtSpeakServiceFailed": "音声合成サービスが話せませんでした（{code}）",
-  "rtSpeakStopped": "止めました"
+  "rtSpeakStopped": "止めました",
+  "rtOnboardNoCenter": "未実施 · そのコンピューターはセンターサービスにつながっていません。入社の記録はそこに置かれます",
+  "rtOnboardCenterDown": "センターサービスにつながりません。何も書かず、何も送っていません。少ししてからもう一度どうぞ",
+  "rtOnboardNoTask": "このホストにはまだ入社のタスクを送っていません",
+  "rtOnboardNotWanted": "今回の入社ではこれを頼んでいません",
+  "rtOnboardFacePicked": "顔はもう決まっているので、あと三つは頼めません",
+  "rtOnboardVoicePicked": "声はもう決まっています。先に声をあと三つ頼んでください",
+  "rtOnboardNoCard": "このホストにはまだ身分カードがありません",
+  "rtOnboardNoComputer": "これをできるコンピューターがオンラインにありません",
+  "rtOnboardFailed": "できませんでした：{code}"
 }

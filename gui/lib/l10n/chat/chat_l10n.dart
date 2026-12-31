@@ -1212,6 +1212,60 @@ abstract class ChatL10n {
   /// In en, this message translates to:
   /// **'Stopped'**
   String get rtSpeakStopped;
+
+  /// 入职定制：那台电脑没有接中心服务
+  ///
+  /// In en, this message translates to:
+  /// **'Onboarding is kept in the center service, and that computer isn\'t connected to one'**
+  String get rtOnboardNoCenter;
+
+  /// 入职定制：中心服务连不上，什么也没做
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t reach the center service. Nothing was written or sent. Try again in a moment'**
+  String get rtOnboardCenterDown;
+
+  /// 入职定制：再来三个之前没发起过入职
+  ///
+  /// In en, this message translates to:
+  /// **'Onboarding hasn\'t been started for this Host yet'**
+  String get rtOnboardNoTask;
+
+  /// 入职定制：再来三个的那一半不在任务单里
+  ///
+  /// In en, this message translates to:
+  /// **'This onboarding didn\'t ask for that'**
+  String get rtOnboardNotWanted;
+
+  /// 入职定制：长相挑定后不能再来三个
+  ///
+  /// In en, this message translates to:
+  /// **'The face is already picked, so you can\'t ask for three more'**
+  String get rtOnboardFacePicked;
+
+  /// 入职定制：声音挑定后，东家没说再来三个
+  ///
+  /// In en, this message translates to:
+  /// **'The voice is already picked. Ask for three more voices first'**
+  String get rtOnboardVoicePicked;
+
+  /// 入职定制：挑之前那位还没有卡
+  ///
+  /// In en, this message translates to:
+  /// **'This Host doesn\'t have an identity card yet'**
+  String get rtOnboardNoCard;
+
+  /// 入职定制：手机要交给一台电脑做，可一台在线的都没有
+  ///
+  /// In en, this message translates to:
+  /// **'No computer is online to do this'**
+  String get rtOnboardNoComputer;
+
+  /// 入职定制：没认出来的失败，code 是服务回的码
+  ///
+  /// In en, this message translates to:
+  /// **'Didn\'t work: {code}'**
+  String rtOnboardFailed(String code);
 }
 
 class _ChatL10nDelegate extends LocalizationsDelegate<ChatL10n> {

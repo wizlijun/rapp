@@ -673,4 +673,33 @@ class ChatL10nZh extends ChatL10n {
 
   @override
   String get rtSpeakStopped => '停了';
+
+  @override
+  String get rtOnboardNoCenter => '没做 · 那台电脑没有接中心服务：入职记录放在中心服务里';
+
+  @override
+  String get rtOnboardCenterDown => '中心服务连不上，什么也没写、什么也没送；过一会再来';
+
+  @override
+  String get rtOnboardNoTask => '还没有给这位发过入职任务单';
+
+  @override
+  String get rtOnboardNotWanted => '这次入职没要这一项';
+
+  @override
+  String get rtOnboardFacePicked => '长相已经挑定了，不能再来三个';
+
+  @override
+  String get rtOnboardVoicePicked => '声音已经定了，要先说再来三个';
+
+  @override
+  String get rtOnboardNoCard => '这位还没有身份卡';
+
+  @override
+  String get rtOnboardNoComputer => '没有在线的电脑能做这件事';
+
+  @override
+  String rtOnboardFailed(String code) {
+    return '没做成：$code';
+  }
 }

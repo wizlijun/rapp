@@ -695,8 +695,8 @@ impl Op {
             Op::HostAct { .. } => true,
             // A second `start` opens a second terminal; a second `apply` is refused, but is recorded as a failure.
             Op::Diag { act, .. } => matches!(act.as_str(), "start" | "apply"),
-            // A line said twice, or a second Esc.
-            Op::Chat { act, .. } => matches!(act.as_str(), "say" | "stop" | "unsay"),
+            // A line said twice, or a second Esc; an onboarding started twice, three more asked twice, a pick made twice.
+            Op::Chat { act, .. } => matches!(act.as_str(), "say" | "stop" | "unsay" | "onboard_start" | "onboard_again" | "onboard_pick"),
             _ => false,
         }
     }
@@ -1155,6 +1155,11 @@ mod tests {
         assert_eq!(serde_json::from_value::<Op>(json!({"op": "chat", "act": "ls"})).unwrap(), ls);
         assert!(say.once() && Op::Chat { act: "stop".into(), args: Value::Null }.once());
         assert!(!ls.once() && !Op::Chat { act: "log".into(), args: Value::Null }.once());
+        // rt-ios-onboard: what the phone's onboarding writes is asked once; what it reads may be asked again.
+        for act in ["onboard_start", "onboard_again", "onboard_pick"] {
+            assert!(Op::Chat { act: act.into(), args: Value::Null }.once(), "{act}");
+        }
+        assert!(!Op::Chat { act: "onboard_show".into(), args: Value::Null }.once());
     }
 
     #[test]

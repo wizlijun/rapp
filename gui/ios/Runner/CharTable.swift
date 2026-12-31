@@ -5,7 +5,7 @@ import WebKit
 
 // The character table on iOS (round-table iOS spec §6, plan Task 9): the page from rapp-roundtable's iOS bundle
 // (gui/assets/pages/char-table) in a web view, its pictures from the cache Dart fills, and the one thing it may say: a
-// tap on a seat, and the `rt` bridge ([CharTableRt]: chat log, say, stop, view, voice, tv, speak, done by Dart).
+// tap on a seat, and the `rt` bridge ([CharTableRt]: chat log, say, stop, view, voice, tv, speak, onboard, done by Dart).
 //
 // The view `rapp/char-table`, creation params `{id: String, lang: "zh"|"en"|"ja"}`. The channel `rapp/char-table`,
 // every call with the view's `id`:
@@ -34,13 +34,14 @@ import WebKit
 // <cache> is Application Support/rapp/char-table: `page-index.json` (served as packs/index.json), `routes.json`
 // (`{"packs/<device>/<rel>": "files/<sha>.<ext>", "theme/table-bg.png": "files/…"}`; a theme from the center service has
 // its `theme/theme.json` there too; one without both backdrop and foreground is not used at all, the bundle's is),
-// `files/`, and `tv/`: the file on the TV now (`tv/<32 hex>.<ext>`, served as itself, in ranges for a video). Dart writes
-// them.
+// `files/`, `tv/`: the file on the TV now (`tv/<32 hex>.<ext>`, served as itself, in ranges for a video), and `onboard/<device>/`:
+// the candidates of a Host's onboarding (`c1-<12 hex>.png`, `v1-<12 hex>.wav`…, served as themselves). Dart writes them.
 
 /// Answers `rapp-chars://table/<path>` by the path (a query, such as a picture's `?v=<version>`, changes nothing):
 /// the page's own files from the bundle (the Recruit it falls back to, `default/`, among them), `packs/index.json` and the
 /// packs' pictures from the cache, the theme from the cache or the bundle ([theme]), the TV's file from the cache's `tv/`
-/// (with a `Range`, the part asked for: a video is played in ranges), and nothing else.
+/// (with a `Range`, the part asked for: a video is played in ranges), the candidates of an onboarding from its `onboard/`,
+/// and nothing else.
 final class CharTableFiles: NSObject, WKURLSchemeHandler {
   static let scheme = "rapp-chars"
   private static let host = "table"
@@ -119,6 +120,7 @@ final class CharTableFiles: NSObject, WKURLSchemeHandler {
     case "heic": return "image/heic"
     case "bmp": return "image/bmp"
     case "mp4", "m4v": return "video/mp4"
+    case "wav": return "audio/wav"
     case "mov": return "video/quicktime"
     default: return "application/octet-stream"
     }
@@ -137,6 +139,12 @@ final class CharTableFiles: NSObject, WKURLSchemeHandler {
   /// The TV's file Dart put in the cache (tv.dart's `tvServe`): `<32 hex>.<a kind the TV plays>`.
   static func isTvName(_ name: String) -> Bool {
     name.wholeMatch(of: #/[0-9a-f]{32}\.(png|jpg|jpeg|webp|gif|heic|bmp|mp4|mov|m4v)/#) != nil
+  }
+
+  /// A candidate of a Host's onboarding Dart put in the cache (onboard.dart): `onboard/<device>/<c|v><n>-<12 hex>.<kind>`, a
+  /// picture or a recording (rt-ios-onboard). The device as a folder's name: letters, digits, `_` and `-`.
+  static func isOnboard(device: String, name: String) -> Bool {
+    device.wholeMatch(of: #/[A-Za-z0-9_-]{1,64}/#) != nil && name.wholeMatch(of: #/[cv][1-9]-[0-9a-f]{12}\.(png|jpg|webp|wav)/#) != nil
   }
 
   /// The bytes [header] (`bytes=a-b`, `bytes=a-`, `bytes=-n`) asks of a file of [size]: the first and the last; nil
@@ -174,6 +182,10 @@ final class CharTableFiles: NSObject, WKURLSchemeHandler {
     if parts.count == 2, parts[0] == "tv" {
       guard Self.isTvName(parts[1]) else { return nil }
       return cache.flatMap { Self.file(parts[1], in: $0.appendingPathComponent("tv")) }
+    }
+    if parts.count == 3, parts[0] == "onboard" {
+      guard Self.isOnboard(device: parts[1], name: parts[2]) else { return nil }
+      return cache.flatMap { Self.file(parts[2], in: $0.appendingPathComponent("onboard").appendingPathComponent(parts[1])) }
     }
     if parts[0] == "packs" { return routed(path, in: routes()) }
     if path == "theme/theme.json" || Self.isThemePicture(path) { return theme(path) }
@@ -308,9 +320,14 @@ enum CharTableShell {
 ///                                                                              letters, digits and `-`; play: native, where
 ///                                                                              `hello` says `speakPlay: [native]`
 ///                                                                              ([CharTableSound]; anything else: the page plays)
+///   onboard {action: show | files, device} | {action: start, device, note?, only?} | {action: again, device, which, words?}
+///          | {action: pick, device, which, n}   note and words at most [noteMax] characters; only: voice; which: face or
+///                                               voice; n a whole number 1…9 (rt-ios-onboard)
 enum CharTableRt {
   static let name = "rt"
-  static let ops = ["log", "say", "stop", "view", "voice", "tv", "speak"]
+  static let ops = ["log", "say", "stop", "view", "voice", "tv", "speak", "onboard"]
+  /// The most characters of the owner's words for an onboarding (`rapp host onboard … --note`, `--words`).
+  static let noteMax = 500
   static let limitMax = 50
   /// The most characters a line to say may have (rapp speak R3.2).
   static let speakMax = 2000
@@ -318,6 +335,18 @@ enum CharTableRt {
   /// A token of a line the page says.
   static func token(_ v: Any?) -> String? {
     guard let s = v as? String, s.wholeMatch(of: #/[A-Za-z0-9-]{1,64}/#) != nil else { return nil }
+    return s
+  }
+
+  /// Which half of an onboarding: `face` or `voice`.
+  static func half(_ v: Any?) -> String? {
+    guard let s = v as? String, s == "face" || s == "voice" else { return nil }
+    return s
+  }
+
+  /// The owner's words for an onboarding: a string of at most [noteMax] characters (as Dart counts them, by code point).
+  static func note(_ v: Any?) -> String? {
+    guard let s = v as? String, s.unicodeScalars.count <= noteMax else { return nil }
     return s
   }
 
@@ -459,6 +488,41 @@ enum CharTableRt {
         return .success((op, ["action": "stop", "token": t]))
       default: return .failure(Refused(why: "action"))
       }
+    case "onboard":
+      guard let action = m["action"] as? String, ["show", "start", "again", "pick", "files"].contains(action) else {
+        return .failure(Refused(why: "action"))
+      }
+      guard let d = device(m["device"]) else { return .failure(Refused(why: "device")) }
+      var args: [String: Any] = ["action": action, "device": d]
+      switch action {
+      case "start":
+        if !none(m["note"]) {
+          guard let n = note(m["note"]) else { return .failure(Refused(why: "note")) }
+          args["note"] = n
+        }
+        // As the round-table window: one half by itself is only ever the voice.
+        if !none(m["only"]) {
+          guard (m["only"] as? String) == "voice" else { return .failure(Refused(why: "only")) }
+          args["only"] = "voice"
+        }
+      case "again":
+        guard let which = half(m["which"]) else { return .failure(Refused(why: "which")) }
+        args["which"] = which
+        if !none(m["words"]) {
+          guard let w = note(m["words"]) else { return .failure(Refused(why: "words")) }
+          args["words"] = w
+        }
+      case "pick":
+        guard let which = half(m["which"]) else { return .failure(Refused(why: "which")) }
+        // A JavaScript number that is a whole one, not a boolean.
+        guard let n = m["n"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue >= 1, n.doubleValue <= 9,
+          n.doubleValue == n.doubleValue.rounded()
+        else { return .failure(Refused(why: "n")) }
+        args["which"] = which
+        args["n"] = n.intValue
+      default: break
+      }
+      return .success((op, args))
     default:
       return .failure(Refused(why: "op"))
     }

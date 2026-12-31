@@ -715,4 +715,33 @@ class ChatL10nEn extends ChatL10n {
 
   @override
   String get rtSpeakStopped => 'Stopped';
+
+  @override
+  String get rtOnboardNoCenter => 'Onboarding is kept in the center service, and that computer isn\'t connected to one';
+
+  @override
+  String get rtOnboardCenterDown => 'Can\'t reach the center service. Nothing was written or sent. Try again in a moment';
+
+  @override
+  String get rtOnboardNoTask => 'Onboarding hasn\'t been started for this Host yet';
+
+  @override
+  String get rtOnboardNotWanted => 'This onboarding didn\'t ask for that';
+
+  @override
+  String get rtOnboardFacePicked => 'The face is already picked, so you can\'t ask for three more';
+
+  @override
+  String get rtOnboardVoicePicked => 'The voice is already picked. Ask for three more voices first';
+
+  @override
+  String get rtOnboardNoCard => 'This Host doesn\'t have an identity card yet';
+
+  @override
+  String get rtOnboardNoComputer => 'No computer is online to do this';
+
+  @override
+  String rtOnboardFailed(String code) {
+    return 'Didn\'t work: $code';
+  }
 }

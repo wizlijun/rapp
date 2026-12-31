@@ -588,3 +588,41 @@ fn the_nudge_is_marked_only_on_the_record_it_was_decided_on() {
     assert_eq!(nudged(&put_rec(&json!(null), XIAOJING, once), XIAOJING, &decided, None, None, now, false), None);
     assert_eq!(nudged(&json!(null), XIAOJING, &decided, None, None, now, false), None, "no record");
 }
+
+/// rt-ios-onboard: the owner's phone asks by a `chat` act; each is the command the round-table window's `rapp` sends, with
+/// only the fields it takes. Never an owner's token, never a caller: the phone's being paired is what makes it the owner's.
+#[test]
+fn a_phones_onboarding_is_the_windows_command() {
+    let c = |act: &str, args: Value| paired_cmd(act, &args);
+    assert_eq!(c("onboard_show", json!({"device": XIAOJING})).unwrap(), json!({"cmd": "host_onboard", "op": "show", "device": XIAOJING}));
+    assert_eq!(c("onboard_start", json!({"device": XIAOJING})).unwrap(), json!({"cmd": "host_onboard_start", "device": XIAOJING}));
+    assert_eq!(
+        c("onboard_start", json!({"device": XIAOJING, "note": "话少，声音低一点", "only": "voice", "owner": "x", "caller": "t1"})).unwrap(),
+        json!({"cmd": "host_onboard_start", "device": XIAOJING, "note": "话少，声音低一点", "only": "voice"})
+    );
+    assert_eq!(c("onboard_start", json!({"device": XIAOJING, "note": "  "})).unwrap(), json!({"cmd": "host_onboard_start", "device": XIAOJING}), "a blank note is none");
+    assert_eq!(c("onboard_again", json!({"device": XIAOJING, "which": "face"})).unwrap(), json!({"cmd": "host_onboard_again", "device": XIAOJING, "which": "face"}));
+    assert_eq!(
+        c("onboard_again", json!({"device": XIAOJING, "which": "voice", "words": "再沉一点"})).unwrap(),
+        json!({"cmd": "host_onboard_again", "device": XIAOJING, "which": "voice", "words": "再沉一点"})
+    );
+    assert_eq!(c("onboard_pick", json!({"device": XIAOJING, "n": 2})).unwrap(), json!({"cmd": "host_face_pick", "device": XIAOJING, "n": 2}));
+    assert_eq!(c("onboard_pick", json!({"device": XIAOJING, "n": 3, "voice": true})).unwrap(), json!({"cmd": "host_face_pick", "device": XIAOJING, "n": 3, "voice": true}));
+    for (act, args) in [
+        ("onboard_show", json!({})),
+        ("onboard_show", json!({"device": " "})),
+        ("onboard_start", json!({"device": XIAOJING, "note": 3})),
+        ("onboard_again", json!({"device": XIAOJING})),
+        ("onboard_pick", json!({"device": XIAOJING})),
+        ("onboard_pick", json!({"device": XIAOJING, "n": 0})),
+        ("onboard_pick", json!({"device": XIAOJING, "n": 10})),
+        ("onboard_pick", json!({"device": XIAOJING, "n": "2"})),
+        ("onboard_seal", json!({"device": XIAOJING})),
+    ] {
+        assert_eq!(c(act, args.clone()).unwrap_err()["error"], "usage", "{act} {args}");
+    }
+    // The IPC's names of these are still the owner's only there: a Host's terminal has no token (T1).
+    for cmd in ["host_onboard_start", "host_onboard_again", "host_face_pick"] {
+        assert!(crate::ipc::OWNER_ONLY.contains(&cmd), "{cmd}");
+    }
+}

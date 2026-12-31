@@ -1035,5 +1035,46 @@
   "rtSpeakStopped": "Stopped",
   "@rtSpeakStopped": {
     "description": "Host 出声：这一句被停了（网页点了停，或页面走了）"
+  },
+  "rtOnboardNoCenter": "Onboarding is kept in the center service, and that computer isn't connected to one",
+  "@rtOnboardNoCenter": {
+    "description": "入职定制：那台电脑没有接中心服务"
+  },
+  "rtOnboardCenterDown": "Can't reach the center service. Nothing was written or sent. Try again in a moment",
+  "@rtOnboardCenterDown": {
+    "description": "入职定制：中心服务连不上，什么也没做"
+  },
+  "rtOnboardNoTask": "Onboarding hasn't been started for this Host yet",
+  "@rtOnboardNoTask": {
+    "description": "入职定制：再来三个之前没发起过入职"
+  },
+  "rtOnboardNotWanted": "This onboarding didn't ask for that",
+  "@rtOnboardNotWanted": {
+    "description": "入职定制：再来三个的那一半不在任务单里"
+  },
+  "rtOnboardFacePicked": "The face is already picked, so you can't ask for three more",
+  "@rtOnboardFacePicked": {
+    "description": "入职定制：长相挑定后不能再来三个"
+  },
+  "rtOnboardVoicePicked": "The voice is already picked. Ask for three more voices first",
+  "@rtOnboardVoicePicked": {
+    "description": "入职定制：声音挑定后，东家没说再来三个"
+  },
+  "rtOnboardNoCard": "This Host doesn't have an identity card yet",
+  "@rtOnboardNoCard": {
+    "description": "入职定制：挑之前那位还没有卡"
+  },
+  "rtOnboardNoComputer": "No computer is online to do this",
+  "@rtOnboardNoComputer": {
+    "description": "入职定制：手机要交给一台电脑做，可一台在线的都没有"
+  },
+  "rtOnboardFailed": "Didn't work: {code}",
+  "@rtOnboardFailed": {
+    "description": "入职定制：没认出来的失败，code 是服务回的码",
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
   }
 }
