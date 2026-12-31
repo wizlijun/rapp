@@ -911,11 +911,11 @@ mod tests {
         assert_eq!(line(&argv, "/opt/bin/fish", UNASKED).unwrap(), r"claude --resume=x 'a b' 'a\\b' 'it\'s'");
         assert_eq!(
             line(&words(&["claude", "--resume", "id-1"]), r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", UTF8),
-            Some("claude --resume id-1".into())
+            Some(format!("& {} '--resume' 'id-1'", crate::pty::win_words::ps_prog("claude")))
         );
         assert_eq!(
             line(&words(&[r"C:\Program Files\claude.exe", "--resume", "a b"]), r"C:\Program Files\PowerShell\7\pwsh.exe", UTF8),
-            Some("& 'C:\\Program Files\\claude.exe' --resume 'a b'".into())
+            Some("& 'C:\\Program Files\\claude.exe' '--resume' 'a b'".into())
         );
         assert_eq!(
             line(&words(&["claude", "--resume", "a b"]), r"C:\Windows\System32\cmd.exe", UTF8),

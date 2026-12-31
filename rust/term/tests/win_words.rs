@@ -4,7 +4,8 @@
 //! words after `--` to the file `RAPP_WORDS_OUT` names.
 
 use base64::Engine;
-use rapp_term::pty::win_words::{cd_and_run, cmd_line, ps_call, WinShell};
+use rapp_term::pty::win_words::{cd_and_run, cmd_line, ps_call, ps_quote, WinShell};
+use rapp_term::serve::commands::quote_words_for;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -59,10 +60,15 @@ fn got(out: &Path) -> Vec<String> {
 }
 
 fn ps_cmd(exe: &Path, line: &str, out: &Path) -> Command {
+    ps_cmd_with(exe, line, out, "Bypass")
+}
+
+/// `policy`: the execution policy for this one PowerShell.
+fn ps_cmd_with(exe: &Path, line: &str, out: &Path, policy: &str) -> Command {
     let utf16: Vec<u8> = line.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let enc = base64::engine::general_purpose::STANDARD.encode(utf16);
     let mut c = Command::new(exe);
-    c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &enc]).env(OUT, out);
+    c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", policy, "-EncodedCommand", &enc]).env(OUT, out);
     c
 }
 
@@ -191,5 +197,49 @@ fn a_program_with_a_ps1_beside_its_cmd_gets_its_words() {
             assert!(st.success(), "{}", call.text);
             assert_eq!(got(&out), ["--settings", w], "{shell:?} {w:?}: {}", call.text);
         }
+    }
+}
+
+/// WinMan 2026-12-31: npm's `claude.ps1` comes before `claude.cmd` by name, and Windows' own execution policy,
+/// Restricted, refuses the script. Every line, the plain one too, runs the `.cmd` there, and the old line did not.
+#[test]
+fn a_bare_name_runs_its_cmd_where_scripts_are_restricted() {
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("words.json");
+    let bin = d.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let here = d.path().join("host dir");
+    std::fs::create_dir(&here).unwrap();
+    let me = std::env::current_exe().unwrap();
+    std::fs::write(bin.join("echo-words.cmd"), format!("@\"{}\" %*\r\n", me.display())).unwrap();
+    std::fs::write(bin.join("echo-words.ps1"), format!("& {} $args\r\n", ps_quote(&me.display().to_string()))).unwrap();
+    let path = format!("{};{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let mut prefix = argv(&[]);
+    prefix[0] = "echo-words".into();
+    let run = |exe: &Path, line: &str| -> Option<Vec<String>> {
+        let _ = ps_cmd_with(exe, line, &out, "Restricted").env("PATH", &path).status().unwrap();
+        out.exists().then(|| got(&out))
+    };
+    for (exe, shell, name) in shells() {
+        // What 0.15.303 typed for a plain start: the script, refused.
+        let old = format!("& 'echo-words' {}", prefix[1..].iter().map(|w| ps_quote(w)).collect::<Vec<_>>().join(" "));
+        assert_eq!(run(&exe, &old), None, "{name}: the script ran under Restricted: {old}");
+        for words in [&["--resume", "u-1"][..], &["--settings", AGY], &["-c", r#"instructions="be brief""#]] {
+            let mut argv = prefix.clone();
+            argv.extend(words.iter().map(|w| w.to_string()));
+            let lines = [
+                ps_call(&argv, Some(shell)).unwrap().text,
+                cd_and_run(&here.to_string_lossy(), &argv, Some(name)),
+                quote_words_for(&argv, &exe.to_string_lossy()).unwrap(),
+            ];
+            for line in lines {
+                assert_eq!(run(&exe, &line), Some(words.iter().map(|w| w.to_string()).collect()), "{name}: {line}");
+            }
+        }
+        // No such program: the name as it is, which PowerShell says it does not know.
+        let line = ps_call(&["no-such-program-rapp".to_string()], Some(shell)).unwrap().text;
+        let o = ps_cmd_with(&exe, &line, &out, "Restricted").output().unwrap();
+        let text = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+        assert!(text.contains("no-such-program-rapp"), "{name}: {text}");
     }
 }

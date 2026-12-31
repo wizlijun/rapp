@@ -2592,7 +2592,7 @@ mod tests {
         let c = HostCfg { dir: r"C:\h".into(), start: vec!["agy".into(), "--settings".into(), json.into()], ..cfg() };
         let esc = json.replace('"', r#"\""#);
         let start = ["agy", "--model", "gemini-4-neon-high", "--settings", json].map(String::from);
-        assert_eq!(c.line_of(&start, Some("powershell")), format!(r"Set-Location -LiteralPath 'C:\h'; if ($?) {{ & 'agy' '--model' 'gemini-4-neon-high' '--settings' '{esc}' }}"));
+        assert_eq!(c.line_of(&start, Some("powershell")), format!(r"Set-Location -LiteralPath 'C:\h'; if ($?) {{ & {} '--model' 'gemini-4-neon-high' '--settings' '{esc}' }}", rapp_term::pty::win_words::ps_prog("agy")));
         assert!(c.line_of(&start, Some("pwsh")).contains("$PSNativeCommandArgumentPassing = 'Legacy'"));
         assert_eq!(c.line_of(&start, None), c.line_of(&start, Some("pwsh")));
     }

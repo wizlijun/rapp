@@ -12,8 +12,13 @@
 //! outside them (PowerShell 7 leaves out one after a backslash): a blank after an odd number of `"` in a word
 //! (`x="1 2"`) cannot get through it at all. Such a command goes after `--%`, where 5.1 writes the rest of the
 //! line as it is: the words, written as the program reads them, are put in `$env:RAPP_ARGS` first and the line ends in
-//! `--% %RAPP_ARGS%`, which 5.1 expands once, after it looked for a `|`. A script (npm's `claude.ps1`) would get `--%`
-//! as a word: the program is the `.exe` or `.cmd` that `Get-Command -CommandType Application` finds.
+//! `--% %RAPP_ARGS%`, which 5.1 expands once, after it looked for a `|`.
+//!
+//! A program named bare (`claude`, no directory, no extension) is the `.exe` or `.cmd` that `Get-Command
+//! -CommandType Application` finds for it, never a script: npm puts `claude.ps1` next to `claude.cmd`, PowerShell
+//! finds the script first, and where the execution policy is Restricted (Windows' own, on WinMan) it refuses to run
+//! it; a script would also get `--%` as a word. The name itself only when there is no such program (a function, a
+//! script alone).
 
 use super::launch_win::quote_arg;
 
@@ -112,6 +117,20 @@ fn fits_51(w: &str) -> bool {
     true
 }
 
+/// How a PowerShell line names `prog`: a bare name (no directory, no extension, no wildcard) as the `.exe` or `.cmd`
+/// `Get-Command -CommandType Application` finds first, or the name itself when there is none (the module's notes); a
+/// path, or a name with its extension, as it is.
+pub fn ps_prog(prog: &str) -> String {
+    let q = ps_quote(prog);
+    let bare = !prog.is_empty()
+        && !prog.contains(['\\', '/', ':', '*', '?', '[', ']'])
+        && std::path::Path::new(prog).extension().is_none();
+    match bare {
+        true => format!("$((@(Get-Command -Name {q} -CommandType Application -TotalCount 1 -ErrorAction Ignore) + {q})[0])"),
+        false => q,
+    }
+}
+
 /// A PowerShell statement that runs a program. `tail`: it ends with `--%` and what follows it, which runs to the end of
 /// the line: nothing may come after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,7 +148,7 @@ pub const ARGS_VAR: &str = "RAPP_ARGS";
 /// (it turns them on and off at every `"`, `\"` too) still do something there.
 pub fn ps_call(argv: &[String], shell: Option<WinShell>) -> Option<PsCall> {
     let (prog, args) = argv.split_first()?;
-    let call = |words: Vec<String>| format!("& {} {}", ps_quote(prog), words.join(" "));
+    let call = |words: Vec<String>| format!("& {} {}", ps_prog(prog), words.join(" "));
     if args.iter().all(|a| as_is(a)) {
         let words = args.iter().map(|a| ps_quote(a)).collect();
         return Some(PsCall { text: call(words).trim_end().to_string(), tail: false });
@@ -140,9 +159,9 @@ pub fn ps_call(argv: &[String], shell: Option<WinShell>) -> Option<PsCall> {
         }
         let rest = args.iter().map(|a| quote_arg(a)).collect::<Vec<_>>().join(" ");
         let text = format!(
-            "$env:{ARGS_VAR} = {}; & (Get-Command -Name {} -CommandType Application -TotalCount 1) --% %{ARGS_VAR}%",
+            "$env:{ARGS_VAR} = {}; & {} --% %{ARGS_VAR}%",
             ps_quote(&rest),
-            ps_quote(prog)
+            ps_prog(prog)
         );
         return Some(PsCall { text, tail: true });
     }
@@ -315,9 +334,37 @@ pub(crate) mod sim {
         pub words: Vec<String>,
         pub verbatim: Option<String>,
         pub legacy: bool,
+        /// The program is the `.exe` or `.cmd` `Get-Command -CommandType Application` finds by its name.
+        pub found: bool,
+    }
+
+    /// `line` with the program written as [`super::ps_prog`] writes a bare name put back as that name, and whether it was.
+    fn unfind(line: &str) -> (String, bool) {
+        const AT: &str = "$((@(Get-Command -Name ";
+        let Some(at) = line.find(AT) else { return (line.to_string(), false) };
+        let rest = &line[at + AT.len()..];
+        let c: Vec<char> = rest.chars().collect();
+        assert_eq!(c[0], '\'', "{line}");
+        let mut end = 1;
+        loop {
+            if c[end] == '\'' {
+                if c.get(end + 1) == Some(&'\'') {
+                    end += 2;
+                    continue;
+                }
+                break;
+            }
+            end += 1;
+        }
+        let q: String = c[..=end].iter().collect();
+        let tail = format!("{q} -CommandType Application -TotalCount 1 -ErrorAction Ignore) + {q})[0])");
+        assert!(rest.starts_with(&tail), "{line}");
+        (format!("{}{q}{}", &line[..at], &rest[tail.len()..]), true)
     }
 
     pub fn ps_parse(line: &str) -> Call {
+        let (line, found) = unfind(line);
+        let line = line.as_str();
         let c: Vec<char> = line.chars().collect();
         let single = |ch: char| matches!(ch, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}');
         let mut toks: Vec<(bool, String)> = Vec::new();
@@ -385,11 +432,9 @@ pub(crate) mod sim {
             let after = toks.iter().position(|t| *t == (false, "--%".into())).map(|at| toks[at + 1].1.as_str());
             assert_eq!(after, Some(format!("%{}%", super::ARGS_VAR).as_str()), "{line}");
             verbatim = Some(toks[k + 2].1.clone());
-            let name = toks.iter().position(|t| *t == (false, "(Get-Command".into())).expect("Get-Command");
-            assert_eq!(toks[name + 1], (false, "-Name".into()), "{line}");
-            return Call { prog: toks[name + 2].1.clone(), words, verbatim, legacy: false };
+            return Call { prog, words, verbatim, legacy: false, found };
         }
-        Call { prog, words, verbatim, legacy: line.contains("& { $PSNativeCommandArgumentPassing = 'Legacy'; & ") }
+        Call { prog, words, verbatim, legacy: line.contains("& { $PSNativeCommandArgumentPassing = 'Legacy'; & "), found }
     }
 
     /// The words the program reads, for a line typed into PowerShell (`pwsh`: 7.3+, else 5.1); `cmd_file`: the
@@ -523,30 +568,31 @@ mod tests {
     #[test]
     fn plain_words_stay_as_they_were() {
         let argv = v(&["claude", "--model", "claude-opus-5-6", "it's", "--resume", "u-1"]);
-        let want = "& 'claude' '--model' 'claude-opus-5-6' 'it''s' '--resume' 'u-1'";
+        let want = format!("& {} '--model' 'claude-opus-5-6' 'it''s' '--resume' 'u-1'", ps_prog("claude"));
         for shell in [None, Some(WinShell::WindowsPowerShell), Some(WinShell::Pwsh)] {
-            assert_eq!(ps_call(&argv, shell), Some(PsCall { text: want.into(), tail: false }));
+            assert_eq!(ps_call(&argv, shell), Some(PsCall { text: want.clone(), tail: false }));
         }
-        assert_eq!(ps_call(&v(&["agy"]), None).unwrap().text, "& 'agy'");
+        assert_eq!(ps_call(&v(&[r"D:\tools\agy.exe"]), None).unwrap().text, r"& 'D:\tools\agy.exe'");
         // A blank alone: every PowerShell puts the word in `"…"` itself.
-        assert_eq!(ps_call(&v(&["claude", "a b", r"C:\x\"]), Some(WinShell::Pwsh)).unwrap().text, r"& 'claude' 'a b' 'C:\x\'");
+        assert_eq!(ps_call(&v(&["claude.cmd", "a b", r"C:\x\"]), Some(WinShell::Pwsh)).unwrap().text, r"& 'claude.cmd' 'a b' 'C:\x\'");
     }
 
     #[test]
     fn what_each_powershell_is_given_for_agys_settings() {
         let argv = v(&["agy", "--settings", AGY]);
         let esc = AGY.replace('"', r#"\""#);
-        assert_eq!(ps_call(&argv, Some(WinShell::WindowsPowerShell)).unwrap().text, format!("& 'agy' '--settings' '{esc}'"));
+        let agy = ps_prog("agy");
+        assert_eq!(ps_call(&argv, Some(WinShell::WindowsPowerShell)).unwrap().text, format!("& {agy} '--settings' '{esc}'"));
         assert_eq!(
             ps_call(&argv, Some(WinShell::Pwsh)).unwrap().text,
-            format!("& {{ $PSNativeCommandArgumentPassing = 'Legacy'; & 'agy' '--settings' '{esc}' }}")
+            format!("& {{ $PSNativeCommandArgumentPassing = 'Legacy'; & {agy} '--settings' '{esc}' }}")
         );
         // A blank after an odd number of `"`: 5.1 only through `--%`.
         let c = ps_call(&v(&["codex", "-c", r#"instructions="be brief""#]), Some(WinShell::WindowsPowerShell)).unwrap();
         assert_eq!(
             c,
             PsCall {
-                text: r#"$env:RAPP_ARGS = '-c "instructions=\"be brief\""'; & (Get-Command -Name 'codex' -CommandType Application -TotalCount 1) --% %RAPP_ARGS%"#.into(),
+                text: r#"$env:RAPP_ARGS = '-c "instructions=\"be brief\""'; & $((@(Get-Command -Name 'codex' -CommandType Application -TotalCount 1 -ErrorAction Ignore) + 'codex')[0]) --% %RAPP_ARGS%"#.into(),
                 tail: true
             }
         );
@@ -576,10 +622,10 @@ mod tests {
         let esc = AGY.replace('"', r#"\""#);
         assert_eq!(
             cd_and_run(dir, &argv, Some("powershell")),
-            format!(r"Set-Location -LiteralPath 'C:\Users\newuser\rapp\agent\462920235'; if ($?) {{ & 'agy' '--settings' '{esc}' }}")
+            format!(r"Set-Location -LiteralPath 'C:\Users\newuser\rapp\agent\462920235'; if ($?) {{ & {} '--settings' '{esc}' }}", ps_prog("agy"))
         );
         let pwsh = cd_and_run(dir, &argv, Some("pwsh"));
-        assert!(pwsh.starts_with(r"Set-Location -LiteralPath 'C:\Users\newuser\rapp\agent\462920235'; if ($?) { & { $PSNativeCommandArgumentPassing = 'Legacy'; & 'agy' "), "{pwsh}");
+        assert!(pwsh.starts_with(r"Set-Location -LiteralPath 'C:\Users\newuser\rapp\agent\462920235'; if ($?) { & { $PSNativeCommandArgumentPassing = 'Legacy'; & $((@(Get-Command -Name 'agy' "), "{pwsh}");
         assert_eq!(cd_and_run(dir, &argv, None), pwsh);
         assert_eq!(ps_argv(&pwsh, true, false).1, &argv[1..]);
         assert_eq!(ps_argv(&pwsh, false, false).1, &argv[1..]);
@@ -589,10 +635,37 @@ mod tests {
         assert_eq!(cd_and_run("C:/h", &v(&["agy", "a b"]), Some("bash")), "cd 'C:/h' && 'agy' 'a b'");
         assert_eq!(
             cd_and_run(r"C:\h", &v(&["codex", "-c", r#"instructions="be brief""#]), Some("powershell")),
-            r#"Set-Location -LiteralPath 'C:\h' -ErrorAction Stop; $env:RAPP_ARGS = '-c "instructions=\"be brief\""'; & (Get-Command -Name 'codex' -CommandType Application -TotalCount 1) --% %RAPP_ARGS%"#
+            r#"Set-Location -LiteralPath 'C:\h' -ErrorAction Stop; $env:RAPP_ARGS = '-c "instructions=\"be brief\""'; & $((@(Get-Command -Name 'codex' -CommandType Application -TotalCount 1 -ErrorAction Ignore) + 'codex')[0]) --% %RAPP_ARGS%"#
         );
         // cmd: a `%` between quotes stays cmd's, never a PowerShell line.
         assert_eq!(cd_and_run(r"C:\a b\100%", &v(&["agy"]), Some("cmd")), r#"cd /d "C:\a b\100%" && agy"#);
+    }
+
+    /// WinMan 2026-12-31: `Get-Command claude` finds npm's `claude.ps1` first, and the execution policy is Restricted,
+    /// so `& 'claude'` is refused. Every PowerShell line names a bare program by the `.exe` or `.cmd` it finds.
+    #[test]
+    fn a_bare_name_is_run_as_its_exe_or_cmd_never_its_ps1() {
+        for words in [&["--resume", "u-1"][..], &[], &["--settings", AGY], &["-c", r#"instructions="be brief""#]] {
+            let mut argv = v(&["claude"]);
+            argv.extend(v(words));
+            for shell in [None, Some(WinShell::WindowsPowerShell), Some(WinShell::Pwsh)] {
+                let text = ps_call(&argv, shell).unwrap().text;
+                let call = ps_parse(&text);
+                assert_eq!((call.prog.as_str(), call.found), ("claude", true), "{shell:?}: {text}");
+                let name = shell.map(|s| if s == WinShell::WindowsPowerShell { "powershell" } else { "pwsh" });
+                let line = cd_and_run(r"C:\h", &argv, name);
+                assert!(ps_parse(&line).found, "{line}");
+            }
+        }
+        // A path or a name with its extension is the file itself.
+        for prog in [r"D:\git\tools\agy\agy.exe", "claude.cmd", "./agy"] {
+            let call = ps_parse(&ps_call(&v(&[prog, "--settings", AGY]), Some(WinShell::WindowsPowerShell)).unwrap().text);
+            assert_eq!((call.prog.as_str(), call.found), (prog, false));
+        }
+        assert_eq!(
+            ps_call(&v(&["claude"]), None).unwrap().text,
+            "& $((@(Get-Command -Name 'claude' -CommandType Application -TotalCount 1 -ErrorAction Ignore) + 'claude')[0])"
+        );
     }
 
     #[test]

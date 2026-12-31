@@ -254,28 +254,11 @@ pub fn quote_words_for(argv: &[String], shell_path: &str) -> Option<String> {
         || base.eq_ignore_ascii_case("powershell")
         || base.eq_ignore_ascii_case("pwsh")
     {
-        let plain = |i: usize, c: char| c.is_ascii_alphanumeric() || "_+:,./\\-".contains(c) || (c == '=' && i > 0);
         if argv.iter().flat_map(|w| w.chars()).any(|c| c.is_control() && c != '\n') {
             return None;
         }
-        // A word with `"` or nothing in it: PowerShell would not hand it on as it is (win-host-launch).
-        if !argv.iter().skip(1).all(|w| crate::pty::win_words::as_is(w)) {
-            return crate::pty::win_words::ps_call(argv, crate::pty::win_words::WinShell::of(base)).map(|c| c.text);
-        }
-        let mut out = Vec::with_capacity(argv.len());
-        for (idx, w) in argv.iter().enumerate() {
-            if !w.is_empty() && w.char_indices().all(|(i, c)| plain(i, c)) {
-                out.push(w.clone());
-            } else {
-                let q = crate::pty::win_words::ps_quote(w);
-                if idx == 0 {
-                    out.push(format!("& {q}"));
-                } else {
-                    out.push(q);
-                }
-            }
-        }
-        return Some(out.join(" "));
+        // Each word as it is, `"` too, and a bare name as its .exe or .cmd, not npm's .ps1 (win-host-launch).
+        return crate::pty::win_words::ps_call(argv, crate::pty::win_words::WinShell::of(base)).map(|c| c.text);
     }
     if base.eq_ignore_ascii_case("cmd.exe") || base.eq_ignore_ascii_case("cmd") {
         if argv.iter().flat_map(|w| w.chars()).any(char::is_control) {
@@ -1875,11 +1858,11 @@ mod tests {
         }
         assert_eq!(
             quote_words_for(&words(&["claude", "it's $x", "a b"]), r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe").unwrap(),
-            "claude 'it''s $x' 'a b'"
+            format!("& {} 'it''s $x' 'a b'", crate::pty::win_words::ps_prog("claude"))
         );
         assert_eq!(
             quote_words_for(&words(&[r"C:\Program Files\tool.exe", "arg"]), "pwsh.exe").unwrap(),
-            r"& 'C:\Program Files\tool.exe' arg"
+            r"& 'C:\Program Files\tool.exe' 'arg'"
         );
         assert_eq!(
             quote_words_for(&words(&["echo", "hello world"]), "cmd.exe").unwrap(),
@@ -1900,6 +1883,14 @@ mod tests {
         }
         let line = quote_words_for(&argv, "cmd.exe").unwrap();
         assert_eq!(cmd_argv(&line), &argv[1..], "{line}");
+        // npm's claude.ps1 comes first by name, and a Restricted policy refuses it: the .exe or .cmd is looked up.
+        for shell in ["powershell.exe", "pwsh.exe"] {
+            for argv in [words(&["claude"]), words(&["claude", "--resume", "u-1"])] {
+                let line = quote_words_for(&argv, shell).unwrap();
+                let call = crate::pty::win_words::sim::ps_parse(&line);
+                assert_eq!((call.prog.as_str(), call.found), ("claude", true), "{shell}: {line}");
+            }
+        }
         // PowerShell takes `’` for a single quote too.
         let typo = words(&["claude", "it\u{2019}s"]);
         assert_eq!(ps_argv(&quote_words_for(&typo, "powershell.exe").unwrap(), false, false), ("claude".into(), typo[1..].to_vec()));
