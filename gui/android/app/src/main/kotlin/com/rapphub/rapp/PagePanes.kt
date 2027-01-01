@@ -130,6 +130,8 @@ internal object WebData {
             return true
         }
         clearProfile(context)
+        // the round table's own store, which is not the web pages' but goes with a wipe too
+        CharTableStore.clear()
         return true
     }
 

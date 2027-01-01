@@ -27,6 +27,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.flutter.plugin.common.BinaryMessenger
@@ -60,6 +61,41 @@ import java.util.concurrent.Executors
 //  - `audio` does nothing: no switch silences media here. A Host's line the app plays itself ([CharTableSound]) goes to an
 //    AudioTrack for media.
 
+/** The table's own store of web data (rt-ios-persist), apart from the web pages' ([WEB_PROFILE]) and the default one. */
+internal const val CHARS_PROFILE = "rapp-chars"
+
+/**
+ * Where the table's page keeps what it keeps (rt-ios-persist, 峻哥 01-01: the speaker's switch, who the bar talks to, what was
+ * not sent), so that it is there when the table opens again. On a device with profiles it is [CHARS_PROFILE], which only the
+ * table's page uses and a wipe or 清除网页数据 empties ([WebData.clear]); without profiles the table holds the default store
+ * as before ([DefaultWebData]), which keeps nothing once the last page of the app's own closes. On the main thread only.
+ */
+internal object CharTableStore {
+    /** The default store's hold for a device without profiles ([own] false); null: the table's own store. */
+    fun hold(own: Boolean = WebData.keepsLogin(), take: () -> DefaultWebData.Hold = { DefaultWebData.hold() }): DefaultWebData.Hold? =
+        if (own) null else take()
+
+    /** Gives back what [hold] took; the table's own store is kept. */
+    fun release(hold: DefaultWebData.Hold?, clear: () -> Unit) {
+        hold?.release(clear)
+    }
+
+    /** Gives [web] the table's store; first of all, before anything else is asked of it. */
+    @SuppressLint("RequiresFeature") // hold() said the device has profiles
+    fun use(web: WebView) {
+        ProfileStore.getInstance().getOrCreateProfile(CHARS_PROFILE)
+        WebViewCompat.setProfile(web, CHARS_PROFILE)
+    }
+
+    /** Empties the table's store (a wipe, 清除网页数据). */
+    @SuppressLint("RequiresFeature") // only where the device has profiles
+    fun clear() {
+        val profile = ProfileStore.getInstance().getOrCreateProfile(CHARS_PROFILE)
+        profile.cookieManager.removeAllCookies(null)
+        profile.webStorage.deleteAllData()
+    }
+}
+
 /**
  * One table's web view, known by [id]. What it says goes to [tell] as `{"what": …}` (`ready`, `do` with `url`, `failed`);
  * the page's `rt` calls go to [ask], whose answer is the page's reply. The web view is in a box so that a new one can take the
@@ -75,7 +111,8 @@ internal class CharTablePane(
     private val gone: () -> Unit = {},
 ) : PlatformView {
     private val box = FrameLayout(context)
-    private val hold = DefaultWebData.hold()
+    /** The default store, held on a device without profiles; null: the table's own store ([CharTableStore]). */
+    private val hold = CharTableStore.hold()
     private val assets: AssetManager = context.applicationContext.assets
     private val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val access = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
@@ -83,7 +120,7 @@ internal class CharTablePane(
     /** Which of the bundle's files the APK has, as they are asked (on the web view's threads). */
     private val inBundle = ConcurrentHashMap<String, Boolean>()
 
-    private var web: WebView = undoneIfThrows({ hold.release { forgetWebData() } }) { make() }
+    private var web: WebView = undoneIfThrows({ CharTableStore.release(hold) { forgetWebData() } }) { make() }
 
     /** The table's page has loaded and has window.rt: until then what Dart says is dropped (it sends everything on ready). */
     private var loaded = false
@@ -111,9 +148,14 @@ internal class CharTablePane(
 
     override fun dispose() {
         closed = true
-        hold.release {
+        // clearCache empties the resource cache only: what the page keeps in its own store stays for the next opening.
+        if (hold == null) {
             if (!dead) web.clearCache(true)
-            forgetWebData()
+        } else {
+            hold.release {
+                if (!dead) web.clearCache(true)
+                forgetWebData()
+            }
         }
         box.removeAllViews()
         if (!dead) web.destroy()
@@ -169,15 +211,22 @@ internal class CharTablePane(
         if (!closed) tell(mapOf("what" to what) + more)
     }
 
-    private fun make(): WebView = WebView(context).also { w -> undoneIfThrows(w::destroy) { load(w) } }
+    private fun make(): WebView = WebView(context).also { w ->
+        undoneIfThrows(w::destroy) {
+            // its own store first of all, before anything else is asked of the web view
+            if (hold == null) CharTableStore.use(w)
+            load(w)
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility") // the page's own script; the listener only notes the time
     @Suppress("DEPRECATION") // the two FromFileURLs: off by default, and it must stay so
     private fun load(w: WebView) {
         w.settings.apply {
             javaScriptEnabled = true // the table's own script; nothing of a Host's gets into the page as script
-            // The page keeps the talk box's height and the speaker's switch; the store is emptied when the last page of the app's
-            // own closes (DefaultWebData), as iOS's goes with its view.
+            // The page keeps the speaker's switch, who the bar talks to, what was not sent and the talk box's height, in the
+            // table's own store (CharTableStore) for the next opening; without profiles in the default store, which is emptied
+            // when the last page of the app's own closes (DefaultWebData).
             domStorageEnabled = true
             allowFileAccess = false
             allowFileAccessFromFileURLs = false
@@ -242,7 +291,7 @@ internal class CharTablePane(
             }
         }
         dead = true
-        hold.release { forgetWebData() }
+        CharTableStore.release(hold) { forgetWebData() }
         say("failed")
     }
 
