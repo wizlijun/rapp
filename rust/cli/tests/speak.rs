@@ -673,3 +673,29 @@ async fn check_against_the_fake() {
     assert_eq!(r.code, Some(1));
     assert!(String::from_utf8_lossy(&r.stdout).starts_with("✗ 还没填大模型网关的接入点 → 在 rApp 的设置里填上地址和 key\n"));
 }
+
+
+/// speak-clean: what is in brackets and strings that are no words are not read; the gateway is asked for the rest only.
+#[tokio::test]
+async fn only_what_is_read_goes_to_the_gateway() {
+    let fake = gateway(|_| three_pieces().0).await;
+    let (_d, local) = root(Some(fake.port));
+    let r = run(rapp(&local, &["785642303", "--", "提交 223bedb16 好了（见 crew/x.md），设备 785642303 在线"])).await;
+    assert_eq!(r.code, Some(0), "{}", r.stderr);
+    assert_eq!(fake.reqs.lock().unwrap()[0].body["input"], "提交好了，设备在线");
+}
+
+/// speak-clean: with nothing left to read, nothing is said and it is no failure: exit 0, no sound, the gateway not asked.
+#[tokio::test]
+async fn nothing_left_to_read_says_nothing() {
+    let fake = gateway(|_| three_pieces().0).await;
+    let (d, local) = root(Some(fake.port));
+    let r = run(rapp(&local, &["785642303", "--", "（全在括号里）223bedb16"])).await;
+    assert_eq!((r.code, r.stdout.len(), r.stderr.as_str()), (Some(0), 0, ""));
+    let out = d.path().join("said.wav");
+    let r = run(rapp(&local, &["785642303", "--json", "--out", out.to_str().unwrap(), "--", "`rapp speak` https://rapp.dev"])).await;
+    assert_eq!(r.code, Some(0), "{}", r.stderr);
+    assert_eq!(serde_json::from_slice::<Value>(&r.stdout).unwrap(), json!({"ok": true, "file": null, "empty": true}));
+    assert!(!out.exists());
+    assert_eq!(fake.conns.load(Ordering::SeqCst), 0, "the gateway was never asked");
+}

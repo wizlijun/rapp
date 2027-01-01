@@ -18,6 +18,7 @@ pub mod private;
 pub mod proc;
 pub mod quic;
 pub mod res_addr;
+pub mod spoken;
 pub mod audit;
 pub mod trust;
 pub mod tv;

@@ -846,6 +846,19 @@ async fn say(who: String, text: Text, out: Option<PathBuf>, json_out: bool) -> !
         Text::Stdin => read_stdin().unwrap_or_else(|e| end(&fail("usage", e), how)),
     };
     let debug = std::env::var("RAPP_SPEAK_DEBUG").is_ok_and(|v| v == "1");
+    // speak-clean (峻哥（owner）01-01): only what is read goes to the voice; with nothing left, nothing is said (no
+    // failure, no sound, the gateway not asked). Every round table on a computer says a line through here.
+    let text = rapp_net::spoken::clean(&text);
+    if text.is_empty() {
+        if debug {
+            eprintln!("{}", debug_line(&who, 0, None, "empty"));
+        }
+        if json_out && out.is_some() {
+            println!("{}", json!({"ok": true, "file": null, "empty": true}));
+        }
+        let _ = std::io::stdout().flush();
+        std::process::exit(0)
+    }
     let chars = text.chars().count();
     let mut voice = who.clone();
     let done = async {

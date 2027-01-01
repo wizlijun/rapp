@@ -37,6 +37,7 @@ mod services;
 mod session;
 mod load;
 mod terms;
+mod speak;
 mod tv;
 mod upgrade;
 mod watch;
@@ -752,6 +753,7 @@ impl Hub {
             }
             Some(c @ ("ctx_pm_read" | "ctx_pm_change" | "ctx_gardener_change")) => ctx_pm::command(c, v)?,
             Some(c @ ("tv_now" | "tv_change")) => tv::command(c, v)?,
+            Some("speak_clean") => speak::command(v),
             Some("res_ls") => res::list(self, v).await?,
             // On the heap: with all they wait for, a debug build ran out of stack polling them.
             Some("res_get") => Box::pin(res::get(self, v, stop.unwrap_or_default())).await?,

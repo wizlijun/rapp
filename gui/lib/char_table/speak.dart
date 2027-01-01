@@ -119,6 +119,7 @@ class SpeakWav {
 class CharTableSpeak {
   CharTableSpeak(
     this.endpoint, {
+    required this.clean,
     this.first = const Duration(seconds: 20),
     this.stall = const Duration(seconds: 20),
     this.total = const Duration(seconds: 120),
@@ -130,6 +131,10 @@ class CharTableSpeak {
 
   /// The gateway in this phone's settings, as it is now.
   final LlmEndpoint Function() endpoint;
+
+  /// What of a line is read out (speak-clean): the hub's `speak_clean`, the code `rapp speak` runs (rust/net/src/spoken.rs),
+  /// so the round table reads the same here as on a computer. Empty: nothing is left to read.
+  final Future<String> Function(String text) clean;
   final Duration first, stall, total;
 
   /// How long a stop that came before its start is remembered.
@@ -264,6 +269,16 @@ class CharTableSpeak {
     if (!base.startsWith('http://')) return _finish(line, charRtFailed('no_gateway', w.rtSpeakHttps));
     final uri = Uri.parse('$base/v1/audio/speech');
     final addr = uri.host.contains(':') ? '[${uri.host}]:${uri.port}' : '${uri.host}:${uri.port}';
+    // speak-clean (峻哥（owner）01-01): only what is read goes to the gateway, never the words as shown; with nothing left,
+    // nothing is said, and that is no failure. When the hub cannot say what is read, the line is not said.
+    final String said;
+    try {
+      said = (await clean(text).timeout(first)).trim();
+    } catch (e) {
+      return _finish(line, charRtFailed('failed', '$e'));
+    }
+    if (line.ended) return;
+    if (said.isEmpty) return _finish(line, {'ok': true});
     line.arm(first, () => _finish(line, charRtFailed('timeout', w.rtSpeakNoSound(first.inSeconds))));
     line.all = Timer(total, () => _finish(line, charRtFailed('timeout', w.rtSpeakTooLong(total.inSeconds))));
     try {
@@ -286,7 +301,7 @@ class CharTableSpeak {
         ..contentType = ContentType.json
         ..set(HttpHeaders.acceptHeader, 'audio/wav');
       req.add(utf8.encode(jsonEncode(
-          {'model': speakModel, 'input': text, 'voice': device, 'response_format': 'wav', 'stream': true})));
+          {'model': speakModel, 'input': said, 'voice': device, 'response_format': 'wav', 'stream': true})));
       final res = await req.close();
       answered = true;
       line.head = _clock();

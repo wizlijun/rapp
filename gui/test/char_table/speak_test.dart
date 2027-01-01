@@ -14,6 +14,9 @@ import 'package:rapp/l10n/chat/chat_l10n.dart';
 import 'package:rapp/llm_api.dart';
 
 final _zh = lookupChatL10n(const Locale('zh'));
+
+/// The hub's `speak_clean` where the words have nothing to take away (rust/net/src/spoken.rs has the rules and their tests).
+Future<String> _asIs(String text) async => text;
 const _key = 'sk-test-0123456789';
 
 /// A streamed WAV's head: 16-bit mono at [rate], lengths unknown (0xFFFFFFFF), as the gateway sends it.
@@ -108,8 +111,12 @@ void main() {
   late List<Map<String, Object?>> pushed;
 
   CharTableSpeak speaker(String url,
-      {String key = _key, Duration first = const Duration(seconds: 5), Duration stall = const Duration(seconds: 5), Duration total = const Duration(seconds: 10)}) {
-    final s = CharTableSpeak(() => LlmEndpoint(url: url, key: key), first: first, stall: stall, total: total, words: () => _zh);
+      {String key = _key,
+      Duration first = const Duration(seconds: 5),
+      Duration stall = const Duration(seconds: 5),
+      Duration total = const Duration(seconds: 10),
+      Future<String> Function(String text) clean = _asIs}) {
+    final s = CharTableSpeak(() => LlmEndpoint(url: url, key: key), clean: clean, first: first, stall: stall, total: total, words: () => _zh);
     s.push = pushed.add;
     return s;
   }
@@ -161,6 +168,50 @@ void main() {
     }
     expect(sound('rt-1'), body.sublist(0, body.length - 1), reason: 'as it came; an odd last byte is no sample');
     expect(pushed.where((p) => p['end'] == true).length, 1);
+  });
+
+  // speak-clean: the gateway is asked for what the hub's `speak_clean` leaves (rapp speak's own code), never the words as shown.
+  group('only what is read', () {
+    void answers() => g.handle = (r) async {
+          r.response.headers.contentType = ContentType('audio', 'wav');
+          r.response.add(wavHead());
+          r.response.add(pcm(14400));
+          await r.response.close();
+        };
+
+    test('the gateway gets the words the hub leaves', () async {
+      answers();
+      final asked = <String>[];
+      final s = speaker(g.url, clean: (t) async {
+        asked.add(t);
+        return '提交好了';
+      });
+      const shown = '提交 223bedb16 好了（见 crew/x.md）';
+      expect(await s.start('297283213', shown, 'a'), {'ok': true});
+      expect(asked, [shown]);
+      expect(jsonDecode(g.requests.single.body)['input'], '提交好了');
+      expect(pushed.any((p) => p.values.any((v) => v is String && v.contains('223bedb16'))), isFalse, reason: 'no words go to the page');
+    });
+
+    test('with nothing left, nothing is said: no gateway, no sound, no failure', () async {
+      answers();
+      final s = speaker(g.url, clean: (t) async => '');
+      expect(await s.start('297283213', '（全在括号里）', 'a'), {'ok': true});
+      expect(g.requests, isEmpty);
+      expect(pushed, [
+        {'token': 'a', 'end': true}
+      ]);
+    });
+
+    test('when the hub cannot say, the words as shown are never sent', () async {
+      answers();
+      final s = speaker(g.url, clean: (t) async => throw Exception('rapp-hub is not running'));
+      final r = await s.start('297283213', '提交 223bedb16', 'a');
+      expect(r['ok'], false);
+      expect(r['error'], 'failed');
+      expect(g.requests, isEmpty);
+      expect(pushed.last, {'token': 'a', 'end': true});
+    });
   });
 
   // phone-speak-stutter: the page plays a piece that comes late 80 ms after it came, so each late one was a gap of its own.
@@ -224,7 +275,7 @@ void main() {
       final gates = List.generate(4, (_) => Completer<void>());
       steps.addAll([gates[0], 1920, gates[1], 1920, gates[2], 1920, gates[3], 1920]); // 40 ms each
       sends(steps);
-      final s = CharTableSpeak(() => LlmEndpoint(url: g.url, key: _key), words: () => _zh, clock: () => now);
+      final s = CharTableSpeak(() => LlmEndpoint(url: g.url, key: _key), clean: _asIs, words: () => _zh, clock: () => now);
       s.push = pushed.add;
       final done = s.start('297283213', '你好', 'a');
       await until(() => pieces().length == 1);
@@ -246,7 +297,7 @@ void main() {
       var now = DateTime(2026, 12, 31, 12);
       final late = Completer<void>(), rest = Completer<void>();
       sends([14400, late, 4800, rest, 9600]);
-      final s = CharTableSpeak(() => LlmEndpoint(url: g.url, key: _key), words: () => _zh, clock: () => now);
+      final s = CharTableSpeak(() => LlmEndpoint(url: g.url, key: _key), clean: _asIs, words: () => _zh, clock: () => now);
       s.push = pushed.add;
       final stats = <Map<String, Object?>>[];
       s.onStats = stats.add;
@@ -504,7 +555,7 @@ void main() {
 
   test('a stop before its start: the start stops at once and asks nothing; after a while it is forgotten', () async {
     var now = DateTime(2026, 12, 30);
-    final s = CharTableSpeak(() => LlmEndpoint(url: g.url, key: _key), words: () => _zh, clock: () => now);
+    final s = CharTableSpeak(() => LlmEndpoint(url: g.url, key: _key), clean: _asIs, words: () => _zh, clock: () => now);
     s.push = pushed.add;
     g.handle = (r) async {
       r.response.bufferOutput = false;
