@@ -1,5 +1,60 @@
 [
   {
+    "tag_name": "v0.15.309",
+    "name": "rApp 0.15.309",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2027-01-01T03:58:14Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.309",
+    "body": "Mobile Round Table remembers settings and drafts, and cleaner Host voice playback (Round Table v0.3.29)\n- Reopening the mobile Round Table on iPhone, iPad, and Android now remembers the speaker switch, who you last talked to, and unsent draft text (cleared on wipe or Clear Web Data)\n- Host voice replies skip text inside parentheses and alphanumeric hashes such as commit IDs, and never split speech inside an open bracket\n- Round Table v0.3.29 keeps recognized words in the input box if hold-to-talk is interrupted\n- Compatible with 0.15.35 and later\n\n手机圆桌记住设置与草稿，圆桌语音朗读更干净（圆桌 v0.3.29）\n- iPhone、iPad 与安卓圆桌关了再开会记住喇叭开关、上次对谁说以及没发的草稿（抹掉或清除网页数据时一并清掉）\n- 圆桌朗读跳过括号里的补充内容和提交号这类字母数字串，且断句不会卡在未闭合括号里\n- 圆桌升级到 v0.3.29，按住说话中途断开时已识别的字会留在说话框里\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "Mobile Round Table remembers settings and drafts, and cleaner Host voice playback (Round Table v0.3.29)\n- Reopening the mobile Round Table on iPhone, iPad, and Android now remembers the speaker switch, who you last talked to, and unsent draft text (cleared on wipe or Clear Web Data)\n- Host voice replies skip text inside parentheses and alphanumeric hashes such as commit IDs, and never split speech inside an open bracket\n- Round Table v0.3.29 keeps recognized words in the input box if hold-to-talk is interrupted\n- Compatible with 0.15.35 and later",
+      "zh": "手机圆桌记住设置与草稿，圆桌语音朗读更干净（圆桌 v0.3.29）\n- iPhone、iPad 与安卓圆桌关了再开会记住喇叭开关、上次对谁说以及没发的草稿（抹掉或清除网页数据时一并清掉）\n- 圆桌朗读跳过括号里的补充内容和提交号这类字母数字串，且断句不会卡在未闭合括号里\n- 圆桌升级到 v0.3.29，按住说话中途断开时已识别的字会留在说话框里\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 2145,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.309/latest.json"
+      },
+      {
+        "name": "rapp-0.15.309-android-arm64.apk",
+        "size": 93157418,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.309/rapp-0.15.309-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.309-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.309/rapp-0.15.309-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.309-linux-arm64-headless.tar.gz",
+        "size": 23113352,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.309/rapp-0.15.309-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.309-macos-arm64.pkg",
+        "size": 72511151,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.309/rapp-0.15.309-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.309-macos-arm64.zip",
+        "size": 72592271,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.309/rapp-0.15.309-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.309-macos-x86_64.pkg",
+        "size": 69442961,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.309/rapp-0.15.309-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.309-macos-x86_64.zip",
+        "size": 69527847,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.309/rapp-0.15.309-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.308",
     "name": "rApp 0.15.308",
     "draft": false,
