@@ -448,7 +448,8 @@ CharTableBridge charTableBridgeOf(BuildContext context, MainState s, HubChatSour
             own: () => s.names?.selfId,
           ),
     // Each line's timings beside the held ones in rt-say.log (phone-speak-stutter): no words, no key.
-    speak: CharTableSpeak(() => s.llm)..onStats = s.rtSayLog.speak,
+    // speak-clean: what is read out is the hub's to say (rapp speak's own code), never the words as shown.
+    speak: CharTableSpeak(() => s.llm, clean: hub.speakClean)..onStats = s.rtSayLog.speak,
     onboard: cache == null
         ? null
         : CharTableOnboard(

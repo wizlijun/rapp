@@ -137,7 +137,7 @@ Future<String> run(String name, List<Send> plan, {double lead = 0.08, int bridge
     }
     await r.response.close();
   });
-  final s = CharTableSpeak(() => LlmEndpoint(url: 'http://127.0.0.1:${server.port}', key: 'k'), words: () => _zh);
+  final s = CharTableSpeak(() => LlmEndpoint(url: 'http://127.0.0.1:${server.port}', key: 'k'), clean: (t) async => t, words: () => _zh);
   final clock = Stopwatch()..start();
   final at = <double>[], ms = <double>[], cost = <double>[];
   s.push = (v) {

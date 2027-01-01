@@ -586,7 +586,7 @@ void main() {
 
   testWidgets("the page hands rt.speak, the audio session and the TV's way out to the pane, and takes them back", (tester) async {
     final pane = FakeCharTablePane();
-    final sp = CharTableSpeak(() => const LlmEndpoint(), words: () => _zh);
+    final sp = CharTableSpeak(() => const LlmEndpoint(), clean: (t) async => t, words: () => _zh);
     final tv = CharTableTv(center: () => null, logic: () => null, here: _NoHere(), names: () => {});
     await tester.pumpWidget(MaterialApp(
       theme: themeDataFor(RappTheme.matrix),

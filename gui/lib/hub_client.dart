@@ -1418,6 +1418,15 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// 圆桌的电视 (rt-ios-tv-speak): what the center service's `tv` document [data] has on, as `rapp tv now --json`
   /// says it without `play` and `why` (`answer`), and the source on now (`src`, null for the meeting), by the same code
   /// as `rapp tv` (rust/hub/src/tv.rs). [names]: a device's Host's name, for `by`.
+  /// What of [text] a Host's voice reads out (speak-clean, rust/hub/src/speak.rs): `rapp speak`'s own rules; empty when
+  /// nothing is left to read.
+  Future<String> speakClean(String text) async {
+    final r = await _request({'cmd': 'speak_clean', 'text': text}, 'speak_clean');
+    final t = r['text'];
+    if (t is! String) throw HubException('speak_clean: no text');
+    return t;
+  }
+
   Future<Map<String, dynamic>> tvNow(Object? data, Map<String, String> names) =>
       _request({'cmd': 'tv_now', 'data': data, 'names': names}, 'tv_now');
 
