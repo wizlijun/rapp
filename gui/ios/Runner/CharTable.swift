@@ -651,15 +651,17 @@ enum CharTablePower {
 /// switch, who the bar talks to, what was typed and not sent, the talk box's height) is there when the table opens again.
 /// Only the table's page uses it (the app's own page, nothing from the network; the pages of files keep nothing, the web
 /// pages have the default store), and a wipe or 清除网页数据 empties it with the web pages' ([forget], `clearWebData`).
-enum CharTableStore {
-  static let id = UUID(uuidString: "3E33707E-17D0-4415-9BB5-4F78B9E055D9")!
+/// On the main thread only, as WebKit's stores are (WKWebsiteDataStore is main-actor): an async [forget] left unbound ran
+/// on a background thread and WebKit stopped the app there (rt-ios-persist-2).
+@MainActor enum CharTableStore {
+  nonisolated static let id = UUID(uuidString: "3E33707E-17D0-4415-9BB5-4F78B9E055D9")!
 
   /// The same store each time for [id]: a table made again finds what the last one kept.
   static var store: WKWebsiteDataStore { WKWebsiteDataStore(forIdentifier: id) }
 
   /// Empties it; [done] once it is.
-  static func forget(_ done: @escaping () -> Void) {
-    store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast, completionHandler: done)
+  static func forget(_ done: @escaping @MainActor () -> Void) {
+    store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { done() }
   }
 
   static func forget() async {
@@ -689,7 +691,8 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
     self.tapped = tapped
     self.tell = tell
     let config = WKWebViewConfiguration()
-    config.websiteDataStore = CharTableStore.store
+    // Flutter makes platform views on the main thread.
+    config.websiteDataStore = MainActor.assumeIsolated { CharTableStore.store }
     // The TV's videos play in place, and a Host's voice (Web Audio) and the TV play without a tap of their own: the page
     // wakes its sound on the owner's taps (rt-ios-parity §2).
     config.allowsInlineMediaPlayback = true
