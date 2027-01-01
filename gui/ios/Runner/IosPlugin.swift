@@ -199,9 +199,11 @@ final class IosPlugin: NSObject, FlutterPlugin {
         result(FlutterError(code: "shareUrl", message: "no view controller to present from", details: nil))
       }
     case "clearWebData":
-      // The web pages' store; the pages of files keep nothing.
+      // The web pages' store, then the round table's (CharTableStore); the pages of files keep nothing.
       let store = WKWebsiteDataStore.default()
-      store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { result(nil) }
+      store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
+        CharTableStore.forget { result(nil) }
+      }
     case "webKeepsLogin":
       result(true)
     case "readerBeside":

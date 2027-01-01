@@ -647,8 +647,28 @@ enum CharTablePower {
   }
 }
 
-/// The web view of the character table, as [CanvasWeb] is the canvas's: the app's own page, nothing from the network,
-/// nothing left behind; the page tells a tap only by navigating, and asks for anything else only through the `rt`
+/// The table's own store of web data (rt-ios-persist, 峻哥 01-01): what the page keeps in its localStorage (the speaker's
+/// switch, who the bar talks to, what was typed and not sent, the talk box's height) is there when the table opens again.
+/// Only the table's page uses it (the app's own page, nothing from the network; the pages of files keep nothing, the web
+/// pages have the default store), and a wipe or 清除网页数据 empties it with the web pages' ([forget], `clearWebData`).
+enum CharTableStore {
+  static let id = UUID(uuidString: "3E33707E-17D0-4415-9BB5-4F78B9E055D9")!
+
+  /// The same store each time for [id]: a table made again finds what the last one kept.
+  static var store: WKWebsiteDataStore { WKWebsiteDataStore(forIdentifier: id) }
+
+  /// Empties it; [done] once it is.
+  static func forget(_ done: @escaping () -> Void) {
+    store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast, completionHandler: done)
+  }
+
+  static func forget() async {
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in forget { c.resume() } }
+  }
+}
+
+/// The web view of the character table, as [CanvasWeb] is the canvas's: the app's own page, nothing from the network;
+/// what it keeps is in a store of its own ([CharTableStore]); the page tells a tap only by navigating, and asks for anything else only through the `rt`
 /// bridge ([CharTableRt]), there when [rt] is given.
 final class CharTableWeb: NSObject, WKNavigationDelegate {
   let id: String
@@ -669,7 +689,7 @@ final class CharTableWeb: NSObject, WKNavigationDelegate {
     self.tapped = tapped
     self.tell = tell
     let config = WKWebViewConfiguration()
-    config.websiteDataStore = .nonPersistent()
+    config.websiteDataStore = CharTableStore.store
     // The TV's videos play in place, and a Host's voice (Web Audio) and the TV play without a tap of their own: the page
     // wakes its sound on the owner's taps (rt-ios-parity §2).
     config.allowsInlineMediaPlayback = true
