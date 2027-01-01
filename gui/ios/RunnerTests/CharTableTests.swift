@@ -266,13 +266,16 @@ final class CharTableTests: XCTestCase {
     XCTAssertEqual(told["thermal"] as? String, "serious")
   }
 
-  @MainActor func testTheWebViewHasNoHandlersAndNoStore() async throws {
+  @MainActor func testTheWebViewHasNoHandlersAndAStoreOfItsOwn() async throws {
     let ready = expectation(description: "ready")
     let table = CharTableWeb(id: "t", bundle: bundle, cache: cache, lang: "ja", tapped: { false }) {
       if $0["what"] as? String == "ready" { ready.fulfill() }
     }
     let config = table.web.configuration
-    XCTAssertFalse(config.websiteDataStore.isPersistent)
+    // What the page keeps is there when it opens again (rt-ios-persist), in a store no other page uses.
+    XCTAssertTrue(config.websiteDataStore.isPersistent)
+    XCTAssertEqual(config.websiteDataStore.identifier, CharTableStore.id)
+    XCTAssertFalse(config.websiteDataStore === WKWebsiteDataStore.default())
     XCTAssertTrue(config.urlSchemeHandler(forURLScheme: CharTableFiles.scheme) is CharTableFiles)
     // One script, the shell's style (CharTableShell): no message handler comes with it.
     XCTAssertEqual(config.userContentController.userScripts.map(\.source), [CharTableShell.script.source])
@@ -288,6 +291,33 @@ final class CharTableTests: XCTestCase {
     XCTAssertEqual(blocked as? String, "blocked", "nothing from the network")
     let picture = try await js("const r = await fetch('packs/d1/work.png?v=9'); return r.status + ' ' + r.headers.get('content-type')")
     XCTAssertEqual(picture as? String, "200 image/png", "pictures from the cache, the version ignored")
+  }
+
+  /// The speaker's switch, who the bar talks to and what was not sent are in the page's localStorage: a table opened again
+  /// (the same identifier, another web view) finds them; a wipe ([CharTableStore.forget]) leaves nothing.
+  @MainActor func testTheSameStoreIsThereWhenTheTableOpensAgain() async throws {
+    func open(_ id: String) async -> CharTableWeb {
+      let ready = expectation(description: "ready \(id)")
+      let table = CharTableWeb(id: id, bundle: bundle, cache: cache, lang: "en", tapped: { false }) {
+        if $0["what"] as? String == "ready" { ready.fulfill() }
+      }
+      await fulfillment(of: [ready], timeout: 10)
+      return table
+    }
+    func js(_ table: CharTableWeb, _ body: String) async throws -> Any? {
+      try await table.web.callAsyncJavaScript(body, arguments: [:], contentWorld: .page)
+    }
+    await CharTableStore.forget()
+    let first = await open("kept-1")
+    _ = try await js(first, "localStorage.setItem('rt-ios-persist.test', 'on'); return null")
+    let again = await open("kept-2")
+    XCTAssertEqual(again.web.configuration.websiteDataStore.identifier, first.web.configuration.websiteDataStore.identifier)
+    let kept = try await js(again, "return localStorage.getItem('rt-ios-persist.test')") as? String
+    XCTAssertEqual(kept, "on", "kept from one opening to the next")
+    await CharTableStore.forget()
+    let wiped = await open("kept-3")
+    let left = try await js(wiped, "return localStorage.getItem('rt-ios-persist.test')")
+    XCTAssertTrue(left == nil || left is NSNull, "a wipe leaves nothing: \(String(describing: left))")
   }
 
   @MainActor func testNothingIsCalledBeforeTheFirstLoad() async throws {
