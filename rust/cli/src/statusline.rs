@@ -24,6 +24,10 @@ fn dir() -> Option<PathBuf> {
 /// Two readings of a window whose reset times are this close (seconds) are of the same window.
 const SAME_RESET: i64 = 300;
 
+/// How long what a session handed over last is remembered (seconds), and for how many sessions at most.
+const SEEN_KEEP: i64 = 2 * 24 * 3600;
+const SEEN_MAX: usize = 64;
+
 /// How long a window nobody reports any more is kept past its reset time (seconds).
 const KEEP_PAST_RESET: i64 = 7 * 24 * 3600;
 
@@ -32,18 +36,26 @@ const KEEP_PAST_RESET: i64 = 7 * 24 * 3600;
 /// Every running CLI runs the status bar, each with the quota of its own last answer: one that sat idle hands over an
 /// old reading, and one that has not asked anything yet none at all. So each window keeps, out of `prev` (the record
 /// already there) and the input, the newer reading, with when it came (`rapp_read_at`): the later window, and within
-/// one window the larger share used (it only grows until the reset). A window the input leaves out stays, read when it
+/// one window a reading the session has just got (see [`newer`]), else the larger share used. A window the input leaves out stays, read when it
 /// was, until a week after its reset: Claude Code drops a window once its reset time passes, and the service shows such
 /// a window as 已恢复 rather than losing its row (SF-261212-16).
 pub fn record(input: &Value, prev: &Value, agy: bool, now: u64) -> Value {
     let old_at = prev["at"].as_i64().unwrap_or(0);
-    let rate_limits = merge(&input["rate_limits"], &prev["rate_limits"], old_at, now as i64);
+    let session = session_of(input, agy);
+    let last = |scope: &str| session.as_deref().map_or(&Value::Null, |s| &prev["rapp_seen"][s][scope]);
+    let rate_limits = merge(&input["rate_limits"], &prev["rate_limits"], old_at, now as i64, last("rate_limits"));
     let mut r = json!({"at": now, "rate_limits": rate_limits, "model": input["model"]});
+    let seen = seen_after(&prev["rapp_seen"], session.as_deref(), &input["rate_limits"], if agy { &input["quota"] } else { &Value::Null }, now as i64);
+    if !seen.as_object().is_some_and(serde_json::Map::is_empty) {
+        r["rapp_seen"] = seen;
+    }
     if agy {
         let mut data = input.clone();
         if let Some(obj) = data.as_object_mut() {
+            // Every subagent with its whole task, up to some 250 KB, rewritten at each status-bar refresh; nothing reads it.
+            obj.remove("subagents");
             let prev_data = &prev["data"];
-            let quota = merge(&obj.get("quota").cloned().unwrap_or(Value::Null), &prev_data["quota"], old_at, now as i64);
+            let quota = merge(&obj.get("quota").cloned().unwrap_or(Value::Null), &prev_data["quota"], old_at, now as i64, last("quota"));
             if !quota.is_null() {
                 obj.insert("quota".into(), quota);
             }
@@ -96,21 +108,91 @@ fn used_of(w: &Value) -> Option<f64> {
     None
 }
 
-/// Whether reading `new` of a window is newer than `old`.
-fn newer(new: &Value, new_at: i64, old: &Value, old_at: i64) -> bool {
+/// The session an input is of: agy's conversation (the id its own files give it), Claude Code's session.
+fn session_of(input: &Value, agy: bool) -> Option<String> {
+    first_str(input, if agy { &["/conversation_id", "/session_id"] } else { &["/session_id"] })
+}
+
+/// What of a window is told apart from what the same session handed over before: the share used and the reset.
+fn gist(w: &Value, at: i64) -> Value {
+    json!({"u": used_of(w), "r": reset_of(w, at)})
+}
+
+/// Whether the session handing over `w` has just got it: it handed over something else of that window the time before.
+/// A CLI hands over the quota of its own last answer at every refresh of the status bar, so one that sits idle hands over
+/// the same old reading again and again; a new one comes only with an answer. A session never seen before (a new
+/// terminal, or every one right after this update) has not, until its reading changes.
+fn changed(w: &Value, at: i64, last: &Value) -> bool {
+    if !last.is_object() {
+        return false;
+    }
+    let used = match (used_of(w), last["u"].as_f64()) {
+        (Some(a), Some(b)) => (a - b).abs() > 1e-6,
+        (a, b) => a.is_some() != b.is_some(),
+    };
+    let reset = match (reset_of(w, at), last["r"].as_i64()) {
+        (Some(a), Some(b)) => (a - b).abs() > SAME_RESET,
+        (a, b) => a.is_some() != b.is_some(),
+    };
+    used || reset
+}
+
+/// What each session handed over last (`rapp_seen`: session → `{"at", "rate_limits": {window: gist}, "quota": {..}}`),
+/// with this input's: sessions not heard from in [`SEEN_KEEP`] go, and past [`SEEN_MAX`] the ones heard from longest ago.
+fn seen_after(prev: &Value, session: Option<&str>, rate_limits: &Value, quota: &Value, now: i64) -> Value {
+    let mut m = prev.as_object().cloned().unwrap_or_default();
+    if let Some(s) = session {
+        let mut e = m.get(s).filter(|e| e.is_object()).cloned().unwrap_or_else(|| json!({}));
+        for (scope, ws) in [("rate_limits", rate_limits), ("quota", quota)] {
+            for (k, w) in ws.as_object().into_iter().flatten().filter(|(_, w)| w.is_object()) {
+                e[scope][k.as_str()] = gist(w, now);
+            }
+        }
+        e["at"] = json!(now);
+        m.insert(s.to_string(), e);
+    }
+    m.retain(|_, e| e["at"].as_i64().is_some_and(|t| t > now - SEEN_KEEP));
+    while m.len() > SEEN_MAX {
+        let Some(oldest) = m.iter().min_by_key(|(_, e)| e["at"].as_i64().unwrap_or(0)).map(|(k, _)| k.clone()) else { break };
+        m.remove(&oldest);
+    }
+    Value::Object(m)
+}
+
+/// Whether two readings are of the same window: their resets are within [`SAME_RESET`], or neither says one.
+fn same_window(new: &Value, new_at: i64, old: &Value, old_read: i64) -> bool {
+    match (reset_of(new, new_at), reset_of(old, old_read)) {
+        (Some(n), Some(o)) => (n - o).abs() <= SAME_RESET,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Whether reading `new` of a window is newer than `old`. `fresh`: the session handing it over has just got it
+/// ([`changed`]).
+///
+/// The later window wins. Within one window, a fresh reading wins even when it is lower: the platform can give quota
+/// back before the reset (agy-weekly: the week ran out 01-01, Google gave it back 01-02 without moving the reset, and
+/// the old rule kept 100% until the reset). Any other reading, which may be an idle CLI's old one, wins only when it is
+/// larger (the share used only grows by itself); and not even then over a fresh one (`rapp_fresh`), only when equal,
+/// since an idle CLI still holding the share from before the drop is larger.
+fn newer(new: &Value, new_at: i64, fresh: bool, old: &Value, old_at: i64) -> bool {
     let old_read = old["rapp_read_at"].as_i64().unwrap_or(old_at);
     match (reset_of(new, new_at), reset_of(old, old_read)) {
         (Some(n), Some(o)) if (n - o).abs() > SAME_RESET => n > o,
         (Some(_), None) => true,
         (None, Some(_)) => false,
+        _ if fresh => true,
         _ => match (used_of(new), used_of(old)) {
+            (Some(n), Some(o)) if old["rapp_fresh"] == true => (n - o).abs() <= 1e-6,
             (Some(n), Some(o)) => n + 1e-6 >= o,
             _ => true,
         },
     }
 }
 
-fn merge(new: &Value, old: &Value, old_at: i64, now: i64) -> Value {
+/// `last`: what the session of this input handed over of these windows before (`rapp_seen`), Null if nothing.
+fn merge(new: &Value, old: &Value, old_at: i64, now: i64, last: &Value) -> Value {
     let (new, old) = (new.as_object(), old.as_object());
     if new.is_none() && old.is_none() {
         return Value::Null;
@@ -130,11 +212,23 @@ fn merge(new: &Value, old: &Value, old_at: i64, now: i64) -> Value {
             o
         };
         let old_read = o.and_then(|v| v["rapp_read_at"].as_i64()).unwrap_or(old_at);
+        let fresh = n.is_some_and(|n| changed(n, now, &last[k.as_str()]));
         let w = match (n, o) {
-            (Some(n), Some(o)) if !newer(n, now, o, old_at) => kept(o),
-            (Some(n), _) => {
+            (Some(n), Some(o)) if !newer(n, now, fresh, o, old_at) => kept(o),
+            (Some(n), o) => {
+                // A reading that won over a fresh one of the same window without being fresh itself is equal to it.
+                let still = o.is_some_and(|o| o["rapp_fresh"] == true && same_window(n, now, o, old_read));
                 let mut n = n.clone();
                 n["rapp_read_at"] = json!(now);
+                match n.as_object_mut() {
+                    Some(m) if fresh || still => {
+                        m.insert("rapp_fresh".into(), json!(true));
+                    }
+                    Some(m) => {
+                        m.remove("rapp_fresh");
+                    }
+                    None => {}
+                }
                 n
             }
             (None, Some(o)) if reset_of(o, old_read).is_some_and(|r| r > now - KEEP_PAST_RESET) => kept(o),
@@ -370,6 +464,94 @@ mod tests {
         assert_eq!(merged["data"]["quota"]["gemini-weekly"]["remaining_fraction"], 0.45);
         assert_eq!(merged["data"]["email"], "u@example.com");
         assert_eq!(merged["data"]["plan_tier"], "Google AI Ultra");
+    }
+
+    /// agy's input of one terminal (conversation `conv`): the weekly gemini bucket with `left` remaining, resetting at
+    /// 2027-01-06T10:09:57Z as on 01-02 (agy-weekly).
+    fn agy_week(conv: &str, left: f64) -> Value {
+        json!({
+            "conversation_id": conv,
+            "email": "u@example.com",
+            "plan_tier": "Google AI Ultra",
+            "model": {"id": "Gemini 4 Neon (High)"},
+            "quota": {"gemini-weekly": {"remaining_fraction": left, "reset_time": "2027-01-06T10:09:57Z"}},
+        })
+    }
+
+    #[test]
+    fn a_fresh_reading_lower_in_the_same_window_wins() {
+        // 01-01 20:15 the week ran out (0 left). 01-02 07:00 Google gave it back without moving the reset: the same terminal,
+        // asking again, now hands over 92.7% left. It is a new reading, not an old one put back.
+        let t0 = 1_798_800_000;
+        let full = record(&agy_week("c1", 0.0), &Value::Null, true, t0);
+        let later = t0 + 5 * 3600;
+        let r = record(&agy_week("c1", 0.927), &full, true, later);
+        let w = &r["data"]["quota"]["gemini-weekly"];
+        assert_eq!((&w["remaining_fraction"], &w["rapp_read_at"]), (&json!(0.927), &json!(later)), "{r}");
+    }
+
+    #[test]
+    fn an_old_reading_still_does_not_come_back_after_a_drop() {
+        let t0 = 1_798_800_000;
+        // Before the limit: an agy terminal (c2) last asked at 20% left, then went idle; c1 ran the week out.
+        let r = record(&agy_week("c2", 0.20), &Value::Null, true, t0 - 600);
+        let r = record(&agy_week("c1", 0.0), &r, true, t0);
+        // The week came back: c1 reads 92.7% left.
+        let r = record(&agy_week("c1", 0.927), &r, true, t0 + 5 * 3600);
+        // The idle c2 keeps handing over its old 20%, and a terminal never seen before hands over 5% left: neither is a new
+        // reading of the window, so neither puts the used share back up.
+        let r = record(&agy_week("c2", 0.20), &r, true, t0 + 5 * 3600 + 30);
+        let r = record(&agy_week("c3", 0.05), &r, true, t0 + 5 * 3600 + 60);
+        let w = &r["data"]["quota"]["gemini-weekly"];
+        assert_eq!((&w["remaining_fraction"], &w["rapp_read_at"]), (&json!(0.927), &json!(t0 + 5 * 3600)), "{r}");
+        // c1 handing the same over again is still that reading, read now.
+        let r = record(&agy_week("c1", 0.927), &r, true, t0 + 5 * 3600 + 90);
+        assert_eq!(r["data"]["quota"]["gemini-weekly"]["rapp_read_at"], t0 + 5 * 3600 + 90);
+        // c3 asks and now reads 90% left: that is new, and it is kept.
+        let r = record(&agy_week("c3", 0.90), &r, true, t0 + 5 * 3600 + 120);
+        assert_eq!(r["data"]["quota"]["gemini-weekly"]["remaining_fraction"], 0.90, "{r}");
+        // And c2, still idle, still does not.
+        let r = record(&agy_week("c2", 0.20), &r, true, t0 + 5 * 3600 + 150);
+        assert_eq!(r["data"]["quota"]["gemini-weekly"]["remaining_fraction"], 0.90, "{r}");
+    }
+
+    #[test]
+    fn claude_sessions_are_told_apart_too() {
+        let with = |sid: &str, used: f64| {
+            let mut v = input(None, Some((used, 90_000)));
+            v["session_id"] = json!(sid);
+            v
+        };
+        let r = record(&with("s1", 100.0), &Value::Null, false, 100);
+        let r = record(&with("s2", 60.0), &r, false, 110);
+        let r = record(&with("s1", 4.0), &r, false, 5000);
+        assert_eq!(r["rate_limits"]["seven_day"]["used_percentage"], 4.0, "{r}");
+        let r = record(&with("s2", 60.0), &r, false, 5010);
+        assert_eq!(r["rate_limits"]["seven_day"]["used_percentage"], 4.0, "{r}");
+    }
+
+    #[test]
+    fn what_sessions_handed_over_is_kept_for_two_days_and_64_sessions() {
+        let mut r = Value::Null;
+        for i in 0..70 {
+            r = record(&agy_week(&format!("c{i}"), 0.5), &r, true, 1000 + i);
+        }
+        let seen = r["rapp_seen"].as_object().unwrap();
+        assert_eq!(seen.len(), SEEN_MAX, "{r}");
+        assert!(seen.contains_key("c69") && !seen.contains_key("c0"));
+        let r = record(&agy_week("late", 0.5), &r, true, (1069 + SEEN_KEEP + 1) as u64);
+        assert_eq!(r["rapp_seen"].as_object().unwrap().keys().collect::<Vec<_>>(), ["late"], "{r}");
+    }
+
+    #[test]
+    fn agy_subagents_are_not_kept() {
+        let mut input = agy_week("c1", 0.5);
+        input["subagents"] = json!([{"model": "Gemini 4 Neon (High)", "name": "research", "role": "x".repeat(20_000), "status": "completed"}]);
+        let r = record(&input, &Value::Null, true, 5);
+        assert!(r["data"].get("subagents").is_none(), "{r}");
+        assert_eq!(r["data"]["email"], "u@example.com");
+        assert_eq!(r["data"]["quota"]["gemini-weekly"]["remaining_fraction"], 0.5);
+        assert!(r.to_string().len() < 2_000, "{}", r.to_string().len());
     }
 
     #[test]
