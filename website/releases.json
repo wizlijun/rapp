@@ -1,5 +1,60 @@
 [
   {
+    "tag_name": "v0.15.311",
+    "name": "rApp 0.15.311",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2027-01-02T06:59:04Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.311",
+    "body": "AI usage status links stay valid across Windows upgrades\n- On Windows, the AI usage status-bar link now points to the stable command path instead of a versioned folder that gets cleaned up on upgrade\n- Existing links pointing to removed old version folders are automatically relinked so quota reporting resumes\n- Compatible with 0.15.35 and later\n\nWindows 升级后 AI 用量状态栏链接自动保持有效\n- Windows 上 AI 用量状态栏命令改为指向固定路径，不再指向升级后会被清理的旧版本目录\n- 原本指向已清理旧版本目录的链接会自动重新关联，恢复用量上报\n- 和 0.15.35 以后的版本互通",
+    "notes": {
+      "en": "AI usage status links stay valid across Windows upgrades\n- On Windows, the AI usage status-bar link now points to the stable command path instead of a versioned folder that gets cleaned up on upgrade\n- Existing links pointing to removed old version folders are automatically relinked so quota reporting resumes\n- Compatible with 0.15.35 and later",
+      "zh": "Windows 升级后 AI 用量状态栏链接自动保持有效\n- Windows 上 AI 用量状态栏命令改为指向固定路径，不再指向升级后会被清理的旧版本目录\n- 原本指向已清理旧版本目录的链接会自动重新关联，恢复用量上报\n- 和 0.15.35 以后的版本互通"
+    },
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1757,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.311/latest.json"
+      },
+      {
+        "name": "rapp-0.15.311-android-arm64.apk",
+        "size": 93141034,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.311/rapp-0.15.311-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.311-linux-arm64-headless-SHA256SUMS",
+        "size": 108,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.311/rapp-0.15.311-linux-arm64-headless-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.311-linux-arm64-headless.tar.gz",
+        "size": 23065811,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.311/rapp-0.15.311-linux-arm64-headless.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.311-macos-arm64.pkg",
+        "size": 72464653,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.311/rapp-0.15.311-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.311-macos-arm64.zip",
+        "size": 72553439,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.311/rapp-0.15.311-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.311-macos-x86_64.pkg",
+        "size": 69443669,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.311/rapp-0.15.311-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.311-macos-x86_64.zip",
+        "size": 69528982,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.311/rapp-0.15.311-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.310",
     "name": "rApp 0.15.310",
     "draft": false,
