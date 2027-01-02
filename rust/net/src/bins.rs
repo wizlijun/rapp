@@ -23,21 +23,42 @@ pub fn find(name: &str, bin_dir: Option<&Path>) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// `exe`, a running program's own path, as one that outlives updates (Linux alignment check #2): the headless Linux
-/// package runs `<root>/<version>/<name>` and keeps only two versions, so what is written down for later (a status
-/// bar's command, the shell hook's program) names `<root>/current/<name>` when `<root>/current` is a link that has it.
+/// Whether `name` is the directory of one version of rApp, which a later update takes away: `0.15.3` (the headless Linux
+/// package, `<root>/<version>/`) or `app-0.15.3` (Windows, `<install>\app-<version>\`). Both keep only two versions.
+pub fn is_version_dir(name: &str) -> bool {
+    let v = name.strip_prefix("app-").unwrap_or(name);
+    v.starts_with(|c: char| c.is_ascii_digit()) && v.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+/// `exe`, a running program's own path, as one that outlives updates, for what is written down for later (a status bar's
+/// command, the shell hook's program). A program in a version directory ([`is_version_dir`]) is named by
+/// - `<root>/current/<name>` when `<root>/current` is a link that has it (the headless Linux package, Linux alignment
+///   check #2);
+/// - `<install>\bin\rapp.exe` for `<install>\app-<version>\rapp-cli.exe` (Windows: every `rapp-svc` start copies its own
+///   version's `rapp-cli.exe` there, and `current` is a file, not a link).
+///
 /// Anything else stays as it is.
 pub fn stable(exe: &Path) -> PathBuf {
-    let current = || -> Option<PathBuf> {
+    let named = || -> Option<PathBuf> {
         let dir = exe.parent()?;
         let v = dir.file_name()?.to_str()?;
-        let versioned = v.starts_with(|c: char| c.is_ascii_digit()) && v.chars().all(|c| c.is_ascii_digit() || c == '.');
-        let link = dir.parent()?.join("current");
-        let is_link = std::fs::symlink_metadata(&link).ok()?.file_type().is_symlink();
-        let p = link.join(exe.file_name()?);
-        (versioned && is_link && p.is_file()).then_some(p)
+        if !is_version_dir(v) {
+            return None;
+        }
+        let (root, name) = (dir.parent()?, exe.file_name()?);
+        let link = root.join("current");
+        if std::fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()) {
+            let p = link.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        let x = std::env::consts::EXE_SUFFIX;
+        let cli = v.starts_with("app-") && name.to_str()? == format!("rapp-cli{x}");
+        let bin = root.join("bin").join(format!("rapp{x}"));
+        (cli && bin.is_file()).then_some(bin)
     };
-    current().unwrap_or_else(|| exe.to_path_buf())
+    named().unwrap_or_else(|| exe.to_path_buf())
 }
 
 #[cfg(test)]
@@ -63,6 +84,33 @@ mod tests {
         assert_eq!(stable(&root.join("bin/rapp-cli")), root.join("bin/rapp-cli"), "not a version directory");
         let app = Path::new("/Applications/rapp.app/Contents/MacOS/rapp-cli");
         assert_eq!(stable(app), app);
+    }
+
+    /// WinMan 01-02: Windows runs `<install>\app-<version>\rapp-cli.exe`, keeps two versions, and every `rapp-svc` start copies
+    /// its own `rapp-cli.exe` to `<install>\bin\rapp.exe`; what is written down for later names that one. Other programs of
+    /// that version, and directories that are no version, stay as they are.
+    #[test]
+    fn a_windows_version_is_named_by_bin_rapp() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let x = std::env::consts::EXE_SUFFIX;
+        let put = |p: &Path| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "").unwrap();
+        };
+        let cli = root.join("app-0.15.309").join(format!("rapp-cli{x}"));
+        put(&cli);
+        assert_eq!(stable(&cli), cli, "no bin\\rapp.exe yet");
+        put(&root.join("bin").join(format!("rapp{x}")));
+        assert_eq!(stable(&cli), root.join("bin").join(format!("rapp{x}")));
+        let term = root.join("app-0.15.309").join(format!("rapp-term{x}"));
+        put(&term);
+        assert_eq!(stable(&term), term, "bin has only rapp-cli");
+        for dir in ["app-next", "app-", "debug"] {
+            let other = root.join(dir).join(format!("rapp-cli{x}"));
+            put(&other);
+            assert_eq!(stable(&other), other, "{dir} is no version directory");
+        }
     }
 
     #[test]
