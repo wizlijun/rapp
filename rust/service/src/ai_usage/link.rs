@@ -62,14 +62,15 @@ pub fn linked(p: Provider, home: &Path) -> bool {
 }
 
 /// Whether `statusLine` points at the relay for `p` by a program that is not there any more: an update took that
-/// version away (Linux alignment check #2). It is to be linked again.
+/// version away (Linux alignment check #2; Windows, WinMan 01-02). It is to be linked again.
 pub fn gone(p: Provider, home: &Path) -> bool {
     command(p, home).is_some_and(|c| is_relay_for(p, &c) && program_gone(&c))
 }
 
-/// Whether `cmd` starts with a program of one version of the headless Linux package by its whole path
-/// (`'/opt/rapp/0.15.3/rapp-cli' statusline`, quoted as [`super::relay_command`] writes it, or not) that is not there.
-/// Only that layout drops old versions; a path of any other shape is never taken for gone.
+/// Whether `cmd` starts with a program of one version of rApp by its whole path that is not there: the headless Linux
+/// package's (`'/opt/rapp/0.15.3/rapp-cli' statusline`) or Windows' (`"C:\Program Files\rapp\app-0.15.3\rapp-cli.exe"
+/// statusline`), quoted as [`super::relay_command`] writes it, or not. Only those layouts drop old versions
+/// ([`rapp_net::bins::is_version_dir`]); a path of any other shape is never taken for gone.
 fn program_gone(cmd: &str) -> bool {
     let cmd = cmd.trim_start();
     let first = match cmd.chars().next() {
@@ -78,8 +79,7 @@ fn program_gone(cmd: &str) -> bool {
     };
     let Some(f) = first.map(Path::new).filter(|f| f.is_absolute()) else { return false };
     let version = f.parent().and_then(Path::file_name).and_then(|v| v.to_str()).unwrap_or("");
-    let versioned = version.starts_with(|c: char| c.is_ascii_digit()) && version.chars().all(|c| c.is_ascii_digit() || c == '.');
-    versioned && !f.is_file()
+    rapp_net::bins::is_version_dir(version) && !f.is_file()
 }
 
 fn is_any_relay(cmd: &str) -> bool {
@@ -273,6 +273,39 @@ mod tests {
         let (home2, keep2) = setup(Some("{}"));
         link(Provider::Claude, home2.path(), keep2.path(), "rapp statusline", None).unwrap();
         assert!(linked(Provider::Claude, home2.path()) && !gone(Provider::Claude, home2.path()));
+    }
+
+    /// WinMan 01-02: Windows keeps `<install>\app-<version>\` for two versions as well, and agy's status bar still named
+    /// `app-0.15.114\rapp-cli.exe` long after it was gone: that is not linked, it is gone, and linking again (to
+    /// `bin\rapp.exe`) keeps the user's own command. Claude Code's is the same. A program of that shape that is not our
+    /// relay is never ours to take.
+    #[test]
+    fn a_windows_relay_whose_version_is_gone_is_linked_again() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("app-0.15.114").join("rapp-cli.exe");
+        let new = root.path().join("bin").join("rapp.exe");
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::write(&new, "").unwrap();
+        let relay = |f: &Path, agy: bool| format!("\"{}\" statusline{}", f.display(), if agy { " --agy" } else { "" });
+        for p in [Provider::Agy, Provider::Claude] {
+            let agy = p == Provider::Agy;
+            let (home, keep) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let h = home.path();
+            let path = settings_path(p, h).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, json!({"statusLine":{"type":"command","command":"C:\\bar\\mine.cmd"}}).to_string()).unwrap();
+            link(p, h, keep.path(), &relay(&old, agy), None).unwrap();
+            assert!(!linked(p, h) && gone(p, h), "{p:?}: app-0.15.114 is not there");
+            link(p, h, keep.path(), &relay(&new, agy), None).unwrap();
+            assert!(linked(p, h) && !gone(p, h), "{p:?}");
+            let now: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(now["statusLine"]["command"], relay(&new, agy));
+            let orig: Value = serde_json::from_slice(&std::fs::read(relay_dir(h).join(format!("{}.orig.json", p.id()))).unwrap()).unwrap();
+            assert_eq!(orig["command"], "C:\\bar\\mine.cmd", "{p:?}: the user's own command is still passed on");
+        }
+        // Not our relay: left alone however its program is.
+        let (home, _keep) = setup(Some(&json!({"statusLine":{"type":"command","command":format!("\"{}\" --bar", root.path().join("app-1.0/mine.exe").display())}}).to_string()));
+        assert!(!linked(Provider::Claude, home.path()) && !gone(Provider::Claude, home.path()));
     }
 
     #[test]

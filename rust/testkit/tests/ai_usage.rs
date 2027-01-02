@@ -197,6 +197,30 @@ async fn linking_claude_brings_its_quota() {
     assert_eq!(std::fs::read_to_string(user.path().join(".claude/settings.json")).unwrap(), "{\"model\":\"opus\"}\n");
 }
 
+/// WinMan 01-02: a status bar linked by a program of a Windows version an update took away
+/// (`<install>\app-0.15.114\rapp-cli.exe`) is linked again by the service itself, to the relay it writes now; the user's
+/// own command is still the one passed on.
+#[tokio::test]
+async fn a_status_bar_of_a_windows_version_that_is_gone_links_itself_again() {
+    let user = user_home();
+    let gone = user.path().join("Program Files/rapp/app-0.15.114/rapp-cli.exe");
+    let cmd = format!("\"{}\" statusline", gone.display());
+    std::fs::write(user.path().join(".claude/settings.json"), json!({"model":"opus","statusLine":{"type":"command","command":cmd}}).to_string()).unwrap();
+    std::fs::create_dir_all(user.path().join(".config/rapp/statusline")).unwrap();
+    std::fs::write(user.path().join(".config/rapp/statusline/claude.orig.json"), json!({"command":"~/bin/mine"}).to_string()).unwrap();
+    let a = start(user.path()).await;
+    ipc(&a, json!({"cmd":"set_component","id":"ai_usage","on":true})).await;
+    let read = || -> Value { serde_json::from_str(&std::fs::read_to_string(user.path().join(".claude/settings.json")).unwrap()).unwrap() };
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while read()["statusLine"]["command"] != "/opt/rapp/rapp-cli statusline" {
+        assert!(tokio::time::Instant::now() < deadline, "never linked again: {}", read());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(read()["model"], "opus");
+    let orig: Value = serde_json::from_str(&std::fs::read_to_string(user.path().join(".config/rapp/statusline/claude.orig.json")).unwrap()).unwrap();
+    assert_eq!(orig["command"], "~/bin/mine");
+}
+
 #[tokio::test]
 async fn agy_transcript_subagent_and_quota_link_end_to_end() {
     let home = tempfile::tempdir().unwrap();

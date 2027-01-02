@@ -208,7 +208,7 @@ fn system_user() -> Result<(PathBuf, link::Owner), &'static str> {
 pub fn relay_command(opts: &AiUsageOpts, p: Provider) -> String {
     let base = opts.relay.clone().unwrap_or_else(|| {
         let exe = if cfg!(windows) { "rapp-cli.exe" } else { "rapp-cli" };
-        // Named so that it outlives updates of the headless Linux package (`<root>/current/rapp-cli`).
+        // Named so that it outlives updates: `<root>/current/rapp-cli` (headless Linux), `<install>\bin\rapp.exe` (Windows).
         match std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(exe))).filter(|p| p.is_file()).map(|p| rapp_net::bins::stable(&p)) {
             Some(p) if cfg!(windows) => format!("\"{}\" statusline", p.display()),
             Some(p) => format!("'{}' statusline", p.display().to_string().replace('\'', "'\\''")),
